@@ -931,15 +931,16 @@ try {
   })
   const markers = logLines.map((line) => parseMarker(line.text)).filter(Boolean)
   const runs = subscriberRuns(markers)
-  const customers = databaseCreated
-    ? await withDatabase(databaseUrl, async (client) => {
-        const { rows } = await client.query(
-          `SELECT count(*)::int AS customers FROM customer WHERE email LIKE $1`,
-          [`mp-${runId}-%`]
-        )
-        return rows[0].customers
-      })
-    : null
+  const customers = await withDatabase(databaseUrl, async (client) => {
+    const { rows } = await client.query(
+      `SELECT count(*)::int AS customers FROM customer WHERE email LIKE $1`,
+      [`mp-${runId}-%`]
+    )
+    return rows[0].customers
+  }).catch((error) => {
+    note(`Could not read the final customer count: ${error.message}`)
+    return null
+  })
   Object.assign(summary, {
     finishedAt: new Date().toISOString(),
     processes: processes.map((p) => ({
@@ -968,7 +969,7 @@ try {
     )
   }
   console.log(`\nRedis database ${summary.redis.database}: ${keys ? `${keys.length} keys ${JSON.stringify(summary.redis.keyFamilies)}` : "keys not read"}`)
-  console.log(`PostgreSQL ${databaseName}: ${databaseCreated ? `${customers} customers created by the check` : "not created"}`)
+  console.log(`PostgreSQL ${databaseName}: ${customers === null ? "customers not read" : `${customers} customers created by the check`}`)
   console.log(`Subscriber runs: ${Object.keys(runs).length} customers, all on the worker: ${everyRunOnWorker}`)
   console.log(`\n${renderResults(results)}`)
   console.log(`\nLogs and summary: ${outputDir}`)
