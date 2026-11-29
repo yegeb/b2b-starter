@@ -1,0 +1,271 @@
+import { randomUUID } from "node:crypto";
+import { hostname } from "node:os";
+import { MedusaError } from "@medusajs/framework/utils";
+import {
+  assertRetryPolicy,
+  classifyPublishError,
+  describePublishError,
+  retryDelayMs,
+  type RetryPolicy,
+} from "./retry";
+import type {
+  ClaimedPublicationIntent,
+  ClaimPublicationIntentsInput,
+} from "./service";
+import { publicationMessage, type PublicationTransport } from "./transport";
+
+/**
+ * Worker publisher (CMPE 48A task E3).
+ *
+ * One claim cycle:
+ *
+ * 1. Claim up to `batchSize` due `pending` rows for one lease. The claim
+ *    commits before any publish starts.
+ * 2. Publish each envelope to its topic and wait for the acknowledgement.
+ * 3. After the acknowledgement, mark the row `published` with the message ID.
+ *    After a failed publish, store the next attempt time and end the claim.
+ *
+ * A publisher that stops between 2 and 3 leaves its claim. When the lease
+ * ends, a publisher claims the row again and publishes the envelope again
+ * with the same business event ID. Consumers deduplicate on that ID.
+ *
+ * `start` runs one cycle at once and then one cycle each poll interval, so a
+ * restarted worker publishes the `pending` rows that it finds, and later the
+ * rows whose retry time or lease ends. Cycles of one publisher never overlap.
+ * Concurrent publishers take disjoint rows (see `claimPublicationIntents`).
+ */
+
+export interface PublicationIntentStore {
+  claimPublicationIntents(
+    input: ClaimPublicationIntentsInput
+  ): Promise<ClaimedPublicationIntent[]>;
+  markPublicationIntentPublished(
+    id: string,
+    messageId: string
+  ): Promise<boolean>;
+  schedulePublicationIntentRetry(
+    id: string,
+    input: { owner: string; delayMs: number; error: string }
+  ): Promise<boolean>;
+}
+
+export type PublisherLogger = {
+  info(message: string): void;
+  warn(message: string): void;
+  error(message: string, error?: unknown): void;
+};
+
+export type PublicationPublisherOptions = {
+  /** A unique name of this publisher. Default: host, process and a random part. */
+  owner?: string;
+  batchSize: number;
+  leaseMs: number;
+  pollIntervalMs: number;
+  retry: RetryPolicy;
+  /** The jitter source, in [0, 1). */
+  random?: () => number;
+};
+
+export type PublishCycleResult = {
+  claimed: number;
+  published: number;
+  /** Failed publishes that got a retry time. */
+  retried: number;
+  /** Acknowledged publishes whose mark failed. The lease end republishes them. */
+  unmarked: number;
+};
+
+const EMPTY_CYCLE: PublishCycleResult = {
+  claimed: 0,
+  published: 0,
+  retried: 0,
+  unmarked: 0,
+};
+
+const addCycles = (
+  a: PublishCycleResult,
+  b: PublishCycleResult
+): PublishCycleResult => ({
+  claimed: a.claimed + b.claimed,
+  published: a.published + b.published,
+  retried: a.retried + b.retried,
+  unmarked: a.unmarked + b.unmarked,
+});
+
+export const defaultPublisherOwner = () =>
+  `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
+
+export class PublicationPublisher {
+  readonly owner: string;
+  private readonly options: Required<
+    Omit<PublicationPublisherOptions, "owner">
+  >;
+  private timer: NodeJS.Timeout | undefined;
+  private running: Promise<PublishCycleResult> | undefined;
+  private started = false;
+
+  constructor(
+    private readonly deps: {
+      store: PublicationIntentStore;
+      transport: PublicationTransport;
+      logger: PublisherLogger;
+    },
+    options: PublicationPublisherOptions
+  ) {
+    for (const name of ["batchSize", "leaseMs", "pollIntervalMs"] as const) {
+      if (!Number.isSafeInteger(options[name]) || options[name] < 1) {
+        throw new MedusaError(
+          MedusaError.Types.INVALID_DATA,
+          `${name} must be a positive integer`
+        );
+      }
+    }
+    this.owner = options.owner ?? defaultPublisherOwner();
+    this.options = {
+      batchSize: options.batchSize,
+      leaseMs: options.leaseMs,
+      pollIntervalMs: options.pollIntervalMs,
+      retry: assertRetryPolicy(options.retry),
+      random: options.random ?? Math.random,
+    };
+  }
+
+  get isStarted() {
+    return this.started;
+  }
+
+  /** Run one claim cycle. */
+  async publishOnce(): Promise<PublishCycleResult> {
+    const rows = await this.deps.store.claimPublicationIntents({
+      owner: this.owner,
+      limit: this.options.batchSize,
+      leaseMs: this.options.leaseMs,
+    });
+    if (!rows.length) {
+      return EMPTY_CYCLE;
+    }
+    const outcomes = await Promise.all(rows.map((row) => this.settle(row)));
+    return {
+      claimed: rows.length,
+      published: outcomes.filter((outcome) => outcome === "published").length,
+      retried: outcomes.filter((outcome) => outcome === "retried").length,
+      unmarked: outcomes.filter((outcome) => outcome === "unmarked").length,
+    };
+  }
+
+  /** Run claim cycles until a cycle claims less than a full batch. */
+  async drain(): Promise<PublishCycleResult> {
+    let total = EMPTY_CYCLE;
+    for (;;) {
+      const cycle = await this.publishOnce();
+      total = addCycles(total, cycle);
+      if (cycle.claimed < this.options.batchSize) {
+        return total;
+      }
+    }
+  }
+
+  /** Drain at once, then drain once per poll interval until `stop`. */
+  start(): void {
+    if (this.started) {
+      return;
+    }
+    this.started = true;
+    this.deps.logger.info(
+      `Publication publisher started owner=${this.owner} batch=${this.options.batchSize} ` +
+        `lease_ms=${this.options.leaseMs} poll_ms=${this.options.pollIntervalMs}`
+    );
+    this.tick();
+  }
+
+  /** Stop polling and wait for the running cycle to settle. */
+  async stop(): Promise<void> {
+    if (!this.started) {
+      return;
+    }
+    this.started = false;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    await this.running?.catch(() => undefined);
+    this.deps.logger.info(`Publication publisher stopped owner=${this.owner}`);
+  }
+
+  private tick() {
+    this.timer = undefined;
+    this.running = this.drain();
+    this.running
+      .catch((error) => {
+        this.deps.logger.error(
+          `Publication claim cycle failed owner=${
+            this.owner
+          }: ${describePublishError(error)}`,
+          error
+        );
+        return EMPTY_CYCLE;
+      })
+      .finally(() => {
+        this.running = undefined;
+        if (this.started) {
+          this.timer = setTimeout(
+            () => this.tick(),
+            this.options.pollIntervalMs
+          );
+          this.timer.unref();
+        }
+      });
+  }
+
+  private async settle(
+    row: ClaimedPublicationIntent
+  ): Promise<"published" | "retried" | "unmarked"> {
+    const { logger, store, transport } = this.deps;
+    const at = `event_id=${row.event_id} topic=${row.topic} attempts=${row.attempts}`;
+
+    let messageId: string;
+    try {
+      messageId = await transport.publish(publicationMessage(row));
+    } catch (error) {
+      const { code, transient } = classifyPublishError(error);
+      const delayMs = retryDelayMs(
+        row.attempts,
+        this.options.retry,
+        this.options.random
+      );
+      try {
+        await store.schedulePublicationIntentRetry(row.id, {
+          owner: this.owner,
+          delayMs,
+          error: describePublishError(error),
+        });
+      } catch (storeError) {
+        // The claim stays until the lease ends. Then the row is due again.
+        logger.error(
+          `Publication retry not stored ${at}: ${describePublishError(
+            storeError
+          )}`,
+          storeError
+        );
+      }
+      logger.warn(
+        `Publication publish failed ${at} code=${code} transient=${transient} retry_in_ms=${delayMs}`
+      );
+      return "retried";
+    }
+
+    try {
+      await store.markPublicationIntentPublished(row.id, messageId);
+    } catch (error) {
+      // The topic has the message. The row stays claimed until the lease
+      // ends, and then a publisher sends it again with the same event ID.
+      logger.error(
+        `Publication acknowledged but not marked ${at} message_id=${messageId}: ${describePublishError(
+          error
+        )}`,
+        error
+      );
+      return "unmarked";
+    }
+    logger.info(`Publication published ${at} message_id=${messageId}`);
+    return "published";
+  }
+}

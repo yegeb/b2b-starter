@@ -15,8 +15,15 @@ export type PublicationIntentStatus =
  *
  * The unique index on `event_id` has no `deleted_at` scope, so a business key
  * can be staged once only, also after a soft delete. A new row is `pending`.
- * The worker publisher (E3) marks it `published` after the topic
- * acknowledges the message.
+ *
+ * The worker publisher (E3) claims a due `pending` row for one lease:
+ * `claimed_by` names the publisher and `claim_expires_at` ends the lease.
+ * Each claim adds one to `attempts` and sets `last_attempt_at`. After the
+ * topic acknowledges the message, the publisher sets `published`,
+ * `published_at` and `message_id`. After a failed publish it sets
+ * `next_attempt_at` from the retry backoff, `last_error` and ends the claim.
+ * A publisher that stops leaves its claim, and another publisher claims the
+ * row again when the lease ends.
  */
 export const PublicationIntent = model
   .define("publication_intent", {
@@ -29,6 +36,19 @@ export const PublicationIntent = model
       .enum(Object.values(PublicationIntentStatus))
       .default(PublicationIntentStatus.PENDING),
     published_at: model.dateTime().nullable(),
+    /** Publish attempts started, counted when a publisher claims the row. */
+    attempts: model.number().default(0),
+    /** The earliest time of the next claim. Null means now. */
+    next_attempt_at: model.dateTime().nullable(),
+    last_attempt_at: model.dateTime().nullable(),
+    /** The publisher that holds the current claim. */
+    claimed_by: model.text().nullable(),
+    /** The end of the current claim. */
+    claim_expires_at: model.dateTime().nullable(),
+    /** The error code and message of the last failed attempt. */
+    last_error: model.text().nullable(),
+    /** The Pub/Sub message ID of the acknowledged publish. */
+    message_id: model.text().nullable(),
   })
   .indexes([
     {
@@ -40,5 +60,9 @@ export const PublicationIntent = model
     {
       name: "IDX_publication_intent_status",
       on: ["status"],
+    },
+    {
+      name: "IDX_publication_intent_due",
+      on: ["status", "next_attempt_at"],
     },
   ]);

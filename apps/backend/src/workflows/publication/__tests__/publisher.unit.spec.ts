@@ -1,0 +1,368 @@
+import {
+  classifyPublishError,
+  ClaimedPublicationIntent,
+  DEFAULT_RETRY_POLICY,
+  describePublishError,
+  orderPlacedIntent,
+  PublicationIntentStore,
+  PublicationPublisher,
+  PublicationTransport,
+  publicationMessage,
+  quoteDocumentRequestedIntent,
+  retryDelayCeilingMs,
+  retryDelayMs,
+} from "../../../modules/publication";
+
+const silentLogger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+
+const deferred = <T>() => {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+};
+
+const claimed = (orderId: string, attempts = 1): ClaimedPublicationIntent => {
+  const intent = orderPlacedIntent({
+    id: orderId,
+    cart_id: `cart_${orderId}`,
+    created_at: new Date("2026-11-29T10:00:00.000Z"),
+  });
+  return {
+    id: `pubint_${orderId}`,
+    event_id: intent.event_id,
+    topic: intent.topic,
+    kind: intent.kind,
+    envelope: intent.envelope,
+    attempts,
+    claimed_by: "unit",
+    claim_expires_at: new Date(Date.now() + 60_000),
+  };
+};
+
+/** A store that hands out the given batches, one per claim. */
+const storeWith = (...batches: ClaimedPublicationIntent[][]) => {
+  const queue = [...batches];
+  return {
+    claimPublicationIntents: jest.fn(async () => queue.shift() ?? []),
+    markPublicationIntentPublished: jest.fn(async () => true),
+    schedulePublicationIntentRetry: jest.fn(async () => true),
+  } satisfies PublicationIntentStore;
+};
+
+const options = {
+  owner: "unit",
+  batchSize: 2,
+  leaseMs: 60_000,
+  pollIntervalMs: 10,
+  retry: { initialDelayMs: 100, multiplier: 2, maxDelayMs: 300 },
+};
+
+describe("retry backoff", () => {
+  it("doubles the ceiling from 1 s up to the 60 s bound", () => {
+    expect(
+      Array.from({ length: 9 }, (_, index) => retryDelayCeilingMs(index + 1))
+    ).toEqual([
+      1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 60_000,
+    ]);
+  });
+
+  it("keeps each delay between half the ceiling and the ceiling", () => {
+    for (let attempts = 1; attempts <= 12; attempts++) {
+      const ceiling = retryDelayCeilingMs(attempts);
+      for (const random of [0, 0.25, 0.5, 0.999999, 1, -1, 2]) {
+        const delay = retryDelayMs(
+          attempts,
+          DEFAULT_RETRY_POLICY,
+          () => random
+        );
+        expect(delay).toBeGreaterThanOrEqual(ceiling / 2);
+        expect(delay).toBeLessThanOrEqual(ceiling);
+        expect(delay).toBeLessThanOrEqual(DEFAULT_RETRY_POLICY.maxDelayMs);
+      }
+    }
+  });
+});
+
+describe("publish error classes", () => {
+  it.each([
+    [4, "DEADLINE_EXCEEDED"],
+    [8, "RESOURCE_EXHAUSTED"],
+    [10, "ABORTED"],
+    [13, "INTERNAL"],
+    [14, "UNAVAILABLE"],
+  ])("treats gRPC code %i as the transient %s", (code, name) => {
+    expect(classifyPublishError({ code })).toEqual({
+      code: name,
+      transient: true,
+    });
+  });
+
+  it.each(["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EAI_AGAIN"])(
+    "treats the network error %s as transient",
+    (code) => {
+      expect(classifyPublishError({ code })).toEqual({ code, transient: true });
+    }
+  );
+
+  it.each([
+    [{ code: 3 }, "INVALID_ARGUMENT"],
+    [{ code: 5 }, "NOT_FOUND"],
+    [{ code: 7 }, "PERMISSION_DENIED"],
+    [{ code: "ENOENT" }, "ENOENT"],
+    [new Error("plain"), "UNKNOWN"],
+    [undefined, "UNKNOWN"],
+  ])("records %j as the non-transient %s", (error, code) => {
+    expect(classifyPublishError(error)).toEqual({ code, transient: false });
+  });
+
+  it("stores the code and the first line of the message only", () => {
+    const error = Object.assign(new Error("14 UNAVAILABLE: no\nstack"), {
+      code: 14,
+    });
+    expect(describePublishError(error)).toBe("UNAVAILABLE: 14 UNAVAILABLE: no");
+    expect(describePublishError(new Error("x".repeat(900)))).toHaveLength(500);
+  });
+});
+
+describe("publication message", () => {
+  it("sends the envelope as JSON data with the event ID as an attribute", () => {
+    const intent = orderPlacedIntent({
+      id: "order_1",
+      cart_id: "cart_1",
+      created_at: "2026-11-29T10:00:00.000Z",
+    });
+    const message = publicationMessage(intent);
+    expect(message.topic).toBe("notifications");
+    expect(JSON.parse(message.data.toString("utf8"))).toEqual(intent.envelope);
+    expect(message.attributes).toEqual({
+      event_id: "order-order_1-placed",
+      kind: "order.placed",
+      version: "1",
+    });
+  });
+
+  it("routes a quote document request to the quote-documents topic", () => {
+    const intent = quoteDocumentRequestedIntent({
+      quote_id: "quo_1",
+      revision: 2,
+      snapshot: { total: "24.00" },
+      sent_at: "2026-11-29T10:00:00.000Z",
+    });
+    expect(publicationMessage(intent)).toEqual(
+      expect.objectContaining({
+        topic: "quote-documents",
+        attributes: {
+          event_id: "quote-quo_1-sent-r2",
+          kind: "quote.document.requested",
+          version: "1",
+        },
+      })
+    );
+  });
+});
+
+describe("PublicationPublisher", () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it("marks a row only after the topic acknowledges the message", async () => {
+    const row = claimed("order_ack");
+    const store = storeWith([row]);
+    const ack = deferred<string>();
+    const transport: PublicationTransport = {
+      publish: jest.fn(() => ack.promise),
+      close: jest.fn(async () => undefined),
+    };
+    const publisher = new PublicationPublisher(
+      { store, transport, logger: silentLogger },
+      options
+    );
+
+    const cycle = publisher.publishOnce();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(transport.publish).toHaveBeenCalledWith(publicationMessage(row));
+    expect(store.markPublicationIntentPublished).not.toHaveBeenCalled();
+
+    ack.resolve("message-1");
+    await expect(cycle).resolves.toEqual({
+      claimed: 1,
+      published: 1,
+      retried: 0,
+      unmarked: 0,
+    });
+    expect(store.markPublicationIntentPublished).toHaveBeenCalledWith(
+      row.id,
+      "message-1"
+    );
+    expect(store.schedulePublicationIntentRetry).not.toHaveBeenCalled();
+    expect(store.claimPublicationIntents).toHaveBeenCalledWith({
+      owner: "unit",
+      limit: 2,
+      leaseMs: 60_000,
+    });
+  });
+
+  it("stores a bounded retry time after a failed publish and never marks it", async () => {
+    const rows = [claimed("order_r1", 1), claimed("order_r3", 3)];
+    const store = storeWith(rows);
+    const transport: PublicationTransport = {
+      publish: jest.fn(async () => {
+        throw Object.assign(new Error("14 UNAVAILABLE: down"), { code: 14 });
+      }),
+      close: jest.fn(async () => undefined),
+    };
+    const publisher = new PublicationPublisher(
+      { store, transport, logger: silentLogger },
+      { ...options, random: () => 0.5 }
+    );
+
+    await expect(publisher.publishOnce()).resolves.toEqual(
+      expect.objectContaining({ claimed: 2, retried: 2, published: 0 })
+    );
+    expect(store.markPublicationIntentPublished).not.toHaveBeenCalled();
+    // Ceilings 100 ms and min(400, 300) ms with a jitter of one half.
+    expect(store.schedulePublicationIntentRetry.mock.calls).toEqual([
+      [
+        rows[0].id,
+        {
+          owner: "unit",
+          delayMs: 75,
+          error: "UNAVAILABLE: 14 UNAVAILABLE: down",
+        },
+      ],
+      [
+        rows[1].id,
+        {
+          owner: "unit",
+          delayMs: 225,
+          error: "UNAVAILABLE: 14 UNAVAILABLE: down",
+        },
+      ],
+    ]);
+  });
+
+  it("leaves the claim of an acknowledged row whose mark fails", async () => {
+    const row = claimed("order_unmarked");
+    const store = storeWith([row]);
+    store.markPublicationIntentPublished.mockRejectedValueOnce(
+      new Error("connection lost")
+    );
+    const transport: PublicationTransport = {
+      publish: jest.fn(async () => "message-2"),
+      close: jest.fn(async () => undefined),
+    };
+    const publisher = new PublicationPublisher(
+      { store, transport, logger: silentLogger },
+      options
+    );
+    await expect(publisher.publishOnce()).resolves.toEqual(
+      expect.objectContaining({ claimed: 1, unmarked: 1 })
+    );
+    expect(store.schedulePublicationIntentRetry).not.toHaveBeenCalled();
+  });
+
+  it("drains full batches and stops after a partial batch", async () => {
+    const store = storeWith(
+      [claimed("order_a"), claimed("order_b")],
+      [claimed("order_c")]
+    );
+    const transport: PublicationTransport = {
+      publish: jest.fn(async () => "id"),
+      close: jest.fn(async () => undefined),
+    };
+    const publisher = new PublicationPublisher(
+      { store, transport, logger: silentLogger },
+      options
+    );
+    await expect(publisher.drain()).resolves.toEqual({
+      claimed: 3,
+      published: 3,
+      retried: 0,
+      unmarked: 0,
+    });
+    expect(store.claimPublicationIntents).toHaveBeenCalledTimes(2);
+  });
+
+  it("publishes at start, never overlaps cycles and waits for the running cycle on stop", async () => {
+    const row = claimed("order_start");
+    const store = storeWith([row]);
+    const ack = deferred<string>();
+    const transport: PublicationTransport = {
+      publish: jest.fn(() => ack.promise),
+      close: jest.fn(async () => undefined),
+    };
+    const publisher = new PublicationPublisher(
+      { store, transport, logger: silentLogger },
+      options
+    );
+
+    publisher.start();
+    publisher.start();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // The first cycle waits for the acknowledgement, so no second claim runs.
+    expect(store.claimPublicationIntents).toHaveBeenCalledTimes(1);
+    expect(transport.publish).toHaveBeenCalledTimes(1);
+
+    let stopped = false;
+    const stopping = publisher.stop().then(() => (stopped = true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(stopped).toBe(false);
+    ack.resolve("message-3");
+    await stopping;
+    expect(store.markPublicationIntentPublished).toHaveBeenCalledWith(
+      row.id,
+      "message-3"
+    );
+
+    const claims = store.claimPublicationIntents.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(store.claimPublicationIntents).toHaveBeenCalledTimes(claims);
+    expect(publisher.isStarted).toBe(false);
+  });
+
+  it("keeps polling after a failed claim", async () => {
+    const store = storeWith();
+    store.claimPublicationIntents.mockRejectedValueOnce(new Error("db down"));
+    const transport: PublicationTransport = {
+      publish: jest.fn(async () => "id"),
+      close: jest.fn(async () => undefined),
+    };
+    const publisher = new PublicationPublisher(
+      { store, transport, logger: silentLogger },
+      options
+    );
+    publisher.start();
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(
+        store.claimPublicationIntents.mock.calls.length
+      ).toBeGreaterThanOrEqual(2);
+      expect(silentLogger.error).toHaveBeenCalledWith(
+        expect.stringContaining("Publication claim cycle failed"),
+        expect.any(Error)
+      );
+    } finally {
+      await publisher.stop();
+    }
+  });
+
+  it.each(["batchSize", "leaseMs", "pollIntervalMs"] as const)(
+    "rejects a %s that is not a positive integer",
+    (name) => {
+      expect(
+        () =>
+          new PublicationPublisher(
+            {
+              store: storeWith(),
+              transport: { publish: jest.fn(), close: jest.fn() },
+              logger: silentLogger,
+            },
+            { ...options, [name]: 0 }
+          )
+      ).toThrow(`${name} must be a positive integer`);
+    }
+  );
+});

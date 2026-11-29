@@ -27,6 +27,7 @@
     "test:unit": "TEST_TYPE=unit NODE_OPTIONS=--experimental-vm-modules jest --silent --runInBand --forceExit"
   },
   "dependencies": {
+    "@google-cloud/pubsub": "6.4.1",
     "@hookform/resolvers": "5.5.7",
     "@medusajs/admin-sdk": "2.22.7",
     "@medusajs/admin-shared": "2.22.7",
