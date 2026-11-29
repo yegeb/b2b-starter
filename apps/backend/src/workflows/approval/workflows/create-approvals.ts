@@ -1,21 +1,38 @@
 import { Modules } from "@medusajs/framework/utils";
 import { transform } from "@medusajs/framework/workflows-sdk";
-import { createRemoteLinkStep } from "@medusajs/medusa/core-flows";
+import {
+  acquireLockStep,
+  createRemoteLinkStep,
+  releaseLockStep,
+} from "@medusajs/medusa/core-flows";
 import { createWorkflow, WorkflowResponse } from "@medusajs/framework/workflows-sdk";
 import { APPROVAL_MODULE } from "../../../modules/approval";
 import { ModuleCreateApproval } from "../../../types";
 import { createApprovalStep } from "../steps";
 import { createApprovalStatusStep } from "../steps/create-approval-status";
 
+/**
+ * The cart lock serializes approval requests with each other and with cart
+ * completion, using the key and limits of the core complete-cart workflow.
+ */
+const CART_LOCK_TIMEOUT_SECONDS = 30;
+const CART_LOCK_TTL_SECONDS = 120;
+
 export const createApprovalsWorkflow = createWorkflow(
   "create-approvals",
   function (input: ModuleCreateApproval | ModuleCreateApproval[]) {
-    const result = createApprovalStep(input);
-
     const cartIds = transform(input, (input) => {
       const approvals = Array.isArray(input) ? input : [input];
       return approvals.map((approval) => approval.cart_id);
     });
+
+    acquireLockStep({
+      key: cartIds,
+      timeout: CART_LOCK_TIMEOUT_SECONDS,
+      ttl: CART_LOCK_TTL_SECONDS,
+    });
+
+    const result = createApprovalStep(input);
 
     const approvalStatusResult = createApprovalStatusStep(cartIds);
 
@@ -51,6 +68,8 @@ export const createApprovalsWorkflow = createWorkflow(
     );
 
     createRemoteLinkStep(linkData);
+
+    releaseLockStep({ key: cartIds });
 
     return new WorkflowResponse(result);
   }

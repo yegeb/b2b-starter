@@ -54,5 +54,25 @@ medusaIntegrationTestRunner({
       expect(await pendingApprovals(cart.id)).toHaveLength(1);
       expect(await pendingApprovals(other.id)).toHaveLength(1);
     });
+
+    it("creates one pending approval when a buyer sends concurrent requests for one cart", async () => {
+      const buyer = await store.token("buyer_a");
+      const cart = await store.createCart("buyer_a", buyer);
+
+      const responses = await Promise.all(
+        [1, 2, 3].map(() =>
+          api
+            .post(`/store/carts/${cart.id}/approvals`, {}, store.headers(buyer))
+            .catch((error) => error.response)
+        )
+      );
+
+      expect(responses.map(describeResponse).sort()).toEqual([
+        "200",
+        "400 Cart already has a pending approval",
+        "400 Cart already has a pending approval",
+      ]);
+      expect(await pendingApprovals(cart.id)).toHaveLength(1);
+    });
   },
 });
