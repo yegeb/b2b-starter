@@ -43,6 +43,18 @@ The installed Medusa test runner enables TLS for other host strings.
 Set `JWT_SECRET` and `COOKIE_SECRET` to test-only values if the suites need them.
 Never use production or demo credentials for this command.
 
+The publisher suite (`publication-publisher/`) also needs a local Pub/Sub emulator.
+Set `PUBSUB_EMULATOR_HOST` to its `host:port` on a loopback address.
+The suite refuses any other host and creates its own project ID and topics on the emulator.
+For example, start the emulator with Docker:
+
+```sh
+docker run --detach --name pubsub-emulator --publish 127.0.0.1:8085:8085 \
+  gcr.io/google.com/cloudsdktool/google-cloud-cli:592.0.0-emulators \
+  gcloud beta emulators pubsub start --host-port=0.0.0.0:8085 --project=local-emulator
+export PUBSUB_EMULATOR_HOST=127.0.0.1:8085
+```
+
 ## A1 recorded run
 
 The A1 run used Node 22.23.4, pnpm 9.15.0, a frozen lockfile, and a dedicated PostgreSQL 16 instance.

@@ -50,9 +50,9 @@ Run from the repo root unless noted. Root scripts fan out through Turborepo.
 | Create admin user | `cd apps/backend && pnpm medusa user -e <email> -p <password>` |
 
 - Node `>=22.23.4` is enforced (`engine-strict=true` in `.npmrc`).
-- HTTP integration tests need a reachable PostgreSQL; `@medusajs/test-utils` creates a temporary database per run.
+- HTTP integration tests need a reachable PostgreSQL; `@medusajs/test-utils` creates a temporary database per run. The publisher suite also needs `PUBSUB_EMULATOR_HOST` set to a local Pub/Sub emulator.
 - `pnpm test` runs the Vitest UI tests: `apps/storefront/src/**/*.test.tsx` and `apps/backend/src/admin/**/*.test.tsx`. It does not run the HTTP integration suites.
-- `pnpm test:unit` runs `apps/backend/src/**/__tests__/*.unit.spec.ts` (the Redis config, runtime role, publication envelope and reconciliation pass tests). Do not rely on `pnpm test:integration:modules`: there are no `src/modules/*/__tests__` files, so it exits with "No tests found".
+- `pnpm test:unit` runs `apps/backend/src/**/__tests__/*.unit.spec.ts` (the Redis config, runtime role, Pub/Sub config, publication envelope, publisher and reconciliation pass tests). Do not rely on `pnpm test:integration:modules`: there are no `src/modules/*/__tests__` files, so it exits with "No tests found".
 - `pnpm test:integration:redis` needs `DB_*` variables (use `DB_HOST=localhost`, because the test runner enables TLS for any other host) and a `REDIS_URL` that carries the password of a disposable password-protected Redis. CI runs it in the `Backend Redis provider tests` job.
 
 ## Directory Structure
