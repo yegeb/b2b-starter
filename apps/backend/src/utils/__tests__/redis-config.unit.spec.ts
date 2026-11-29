@@ -121,4 +121,19 @@ describe("medusa-config.ts", () => {
       expect.arrayContaining(["company", "quote", "approval", "event_bus", "workflows", "locking"])
     );
   });
+
+  it.each([
+    ["server", { workerMode: "server", admin: { disable: false } }],
+    ["worker", { workerMode: "worker", admin: { disable: true } }],
+    [undefined, { workerMode: "shared", admin: { disable: false } }],
+  ])("selects the role from MEDUSA_WORKER_MODE=%s", (mode, expected) => {
+    const config = loadConfig({ REDIS_URL, MEDUSA_WORKER_MODE: mode });
+
+    expect(config.projectConfig.workerMode).toBe(expected.workerMode);
+    expect(config.admin.disable).toBe(expected.admin.disable);
+  });
+
+  it("refuses to start with an unknown MEDUSA_WORKER_MODE", () => {
+    expect(() => loadConfig({ MEDUSA_WORKER_MODE: "wroker" })).toThrow(/MEDUSA_WORKER_MODE/);
+  });
 });

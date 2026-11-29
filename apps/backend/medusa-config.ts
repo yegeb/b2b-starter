@@ -2,6 +2,7 @@ import { QUOTE_MODULE } from "./src/modules/quote";
 import { APPROVAL_MODULE } from "./src/modules/approval";
 import { COMPANY_MODULE } from "./src/modules/company";
 import { buildRedisConfig } from "./src/utils/redis-config";
+import { resolveRuntimeRole } from "./src/utils/runtime-role";
 import { loadEnv, defineConfig } from "@medusajs/framework/utils";
 
 loadEnv(process.env.NODE_ENV || "development", process.cwd());
@@ -10,9 +11,16 @@ loadEnv(process.env.NODE_ENV || "development", process.cwd());
 // is set. See src/utils/redis-config.ts.
 const redis = buildRedisConfig();
 
+// MEDUSA_WORKER_MODE selects the process role: server (API), worker or shared
+// (both, the default). The worker serves no Admin. Every role reads the same
+// JWT_SECRET and COOKIE_SECRET. See src/utils/runtime-role.ts.
+const role = resolveRuntimeRole();
+
 module.exports = defineConfig({
+  admin: role.admin,
   projectConfig: {
     databaseUrl: process.env.DATABASE_URL,
+    workerMode: role.workerMode,
     http: {
       storeCors: process.env.STORE_CORS!,
       adminCors: process.env.ADMIN_CORS!,
