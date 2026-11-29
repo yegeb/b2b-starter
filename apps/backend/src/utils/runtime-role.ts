@@ -11,10 +11,10 @@ import { MedusaError } from "@medusajs/framework/utils";
  * | `worker` | no (only `/health`)   | yes                             |
  * | `shared` | yes                   | yes                             |
  *
- * Medusa reads the variable itself. It ignores a value that is not one of the
- * three and then runs without any role: a mistyped `wroker` starts an API that
- * consumes no events, and nothing in the logs says so. This module rejects such
- * a value at startup. An unset or blank variable keeps the Medusa default,
+ * Medusa reads the variable itself. It treats a value that is not one of the
+ * three like `shared`: a mistyped `wroker` starts a process that serves HTTP and
+ * also consumes events and workflow jobs, so it competes with the real worker,
+ * and nothing in the logs says so. This module rejects such a value at startup. An unset or blank variable keeps the Medusa default,
  * `shared`, so local development and one-process runs need no setting.
  */
 

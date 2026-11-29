@@ -33,7 +33,6 @@
 //
 // Optional:
 //   - MULTIPROCESS_CHECK_OUTPUT_DIR: directory for logs and the summary.
-//   - MULTIPROCESS_CHECK_SKIP_BUILD=1: reuse apps/backend/.medusa/server.
 //
 // The check generates every secret at run time, passes it to the child
 // processes through the environment only, and removes it from every log. When
@@ -42,7 +41,7 @@
 
 import { spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { createWriteStream, existsSync } from "node:fs"
+import { createWriteStream } from "node:fs"
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { createServer } from "node:net"
@@ -581,18 +580,13 @@ async function main() {
     return `database ${redisTarget.database}`
   })
 
-  if (process.env.MULTIPROCESS_CHECK_SKIP_BUILD !== "1") {
-    await check("Build the backend", async () => {
-      const build = await runCommand("build", ["build"], {
-        cwd: backendDir,
-        env: { ...inherited, NODE_ENV: "production" },
-      })
-      if (build.code !== 0) throw new Error(`medusa build exited with ${build.code}. See logs/build.log.`)
+  await check("Build the backend", async () => {
+    const build = await runCommand("build", ["build"], {
+      cwd: backendDir,
+      env: { ...inherited, NODE_ENV: "production" },
     })
-  }
-  if (!existsSync(join(serverDir, "medusa-config.js"))) {
-    throw new Error("Missing apps/backend/.medusa/server. Build the backend first.")
-  }
+    if (build.code !== 0) throw new Error(`medusa build exited with ${build.code}. See logs/build.log.`)
+  })
 
   await withDatabase(serverUrl, (client) => client.query(`CREATE DATABASE "${databaseName}"`))
   databaseCreated = true
