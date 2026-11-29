@@ -7,13 +7,22 @@ import {
 } from "@medusajs/medusa/core-flows";
 import { createWorkflow, WorkflowResponse } from "@medusajs/framework/workflows-sdk";
 import { APPROVAL_MODULE } from "../../../modules/approval";
-import { ModuleCreateApproval } from "../../../types";
+import { approvalRequestedIntent } from "../../../modules/publication";
+import {
+  ApprovalStatusType,
+  ApprovalType,
+  ModuleApproval,
+  ModuleCreateApproval,
+} from "../../../types";
+import { stagePublicationIntentsStep } from "../../publication/steps/stage-publication-intents";
 import { createApprovalStep } from "../steps";
 import { createApprovalStatusStep } from "../steps/create-approval-status";
 
 /**
  * The cart lock serializes approval requests with each other and with cart
- * completion, using the key and limits of the core complete-cart workflow.
+ * completion, using the key and limits of the core complete-cart workflow. It
+ * also tells the publication reconciliation pass that a request is still in
+ * progress.
  */
 const CART_LOCK_TIMEOUT_SECONDS = 30;
 const CART_LOCK_TTL_SECONDS = 120;
@@ -68,6 +77,25 @@ export const createApprovalsWorkflow = createWorkflow(
     );
 
     createRemoteLinkStep(linkData);
+
+    // The cart links are the last business write, so each staged intent
+    // belongs to a committed, linked approval. Company approvers receive
+    // notifications for Admin-type approvals only.
+    const intents = transform(result, (approvals) =>
+      (Array.isArray(approvals) ? approvals : [approvals])
+        .filter(
+          (approval: ModuleApproval) =>
+            approval.type === ApprovalType.ADMIN &&
+            approval.status === ApprovalStatusType.PENDING
+        )
+        .map((approval) =>
+          approvalRequestedIntent(
+            approval as ModuleApproval & { created_at: Date }
+          )
+        )
+    );
+
+    stagePublicationIntentsStep(intents);
 
     releaseLockStep({ key: cartIds });
 
