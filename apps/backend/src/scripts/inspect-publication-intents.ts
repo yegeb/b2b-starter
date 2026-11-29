@@ -36,10 +36,13 @@ export default async function inspectPublicationIntents({
           envelope,
         })
       ),
-      checkpoints: checkpoints.map(({ source, reconciled_until }) => ({
-        source,
-        reconciled_until,
-      })),
+      checkpoints: checkpoints.map(
+        ({ source, reconciled_until, covered_from }) => ({
+          source,
+          reconciled_until,
+          covered_from,
+        })
+      ),
     })}`
   );
 }

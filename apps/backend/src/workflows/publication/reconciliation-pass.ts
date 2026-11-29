@@ -22,7 +22,9 @@ export type ReconcileOutcome =
  * A pass reads the commit markers of one source in creation order and stages
  * each missing intent. It starts at the stored checkpoint minus the overlap,
  * so it reads again a marker whose transaction committed after a later marker
- * was read. The unique `event_id` makes the repeated reads harmless.
+ * was read. The unique `event_id` makes the repeated reads harmless. The pass
+ * never starts before the checkpoint's coverage start, so the overlap cannot
+ * reach records committed before the publication module was installed.
  *
  * After each page the pass moves the checkpoint to the last marker of the
  * decided prefix. A marker whose transition still holds the cart lock is
@@ -50,8 +52,14 @@ export type ReconciliationStats = Record<ReconcileOutcome, number> & {
   reconciled_until: Date | null;
 };
 
+export type ReconciliationCheckpointState = {
+  reconciledUntil: Date;
+  /** The coverage start. A pass never reads a marker created before it. */
+  coveredFrom: Date | null;
+};
+
 export type ReconciliationPassPorts = {
-  loadCheckpoint(): Promise<Date | null>;
+  loadCheckpoint(): Promise<ReconciliationCheckpointState | null>;
   saveCheckpoint(reconciledUntil: Date): Promise<Date>;
   listMarkers(from: Date | null, take: number): Promise<CommitMarker[]>;
   /** The event ID that the marker's intent has. */
@@ -86,10 +94,18 @@ export async function runReconciliationPass(
     in_flight: 0,
     markers: 0,
     pages: 0,
-    reconciled_until: await ports.loadCheckpoint(),
+    reconciled_until: null,
   };
-  const start = stats.reconciled_until
-    ? new Date(stats.reconciled_until.getTime() - overlapMs)
+  const checkpoint = await ports.loadCheckpoint();
+  stats.reconciled_until = checkpoint?.reconciledUntil ?? null;
+  // The overlap reads late commits again, but never before the coverage start.
+  const start = checkpoint
+    ? new Date(
+        Math.max(
+          checkpoint.reconciledUntil.getTime() - overlapMs,
+          checkpoint.coveredFrom?.getTime() ?? Number.NEGATIVE_INFINITY
+        )
+      )
     : null;
 
   let cursor: { at: number; read: Set<string> } | null = null;

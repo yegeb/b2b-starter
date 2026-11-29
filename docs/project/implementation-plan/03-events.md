@@ -99,7 +99,7 @@ A unique index on `event_id` has no `deleted_at` scope, so a business key can be
 The module stages rows with `INSERT ... ON CONFLICT ("event_id") DO NOTHING` in one transaction and reports which event IDs already existed.
 The worker publisher (E3) reads the `pending` rows and marks them `published` after acknowledgement.
 E2 implements no publisher, no retry and no acknowledgement.
-[Envelopes and IDs](../../../apps/backend/src/modules/publication/envelopes.ts) · [Module service](../../../apps/backend/src/modules/publication/service.ts) · [Migration](../../../apps/backend/src/modules/publication/migrations/Migration20261129174944.ts)
+[Envelopes and IDs](../../../apps/backend/src/modules/publication/envelopes.ts) · [Module service](../../../apps/backend/src/modules/publication/service.ts) · [Migrations](../../../apps/backend/src/modules/publication/migrations/Migration20261129174944.ts) · [Coverage start](../../../apps/backend/src/modules/publication/migrations/Migration20261129190925.ts)
 
 | Kind | Topic | Event ID | Version 1 envelope fields |
 | --- | --- | --- | --- |
@@ -154,7 +154,8 @@ For any other link the pass runs the same reconcile workflow with a 1 s lock wai
 A held cart lock makes the link `in_flight`, and the checkpoint stays before it.
 After each page the pass stores the creation time of the last link in the decided prefix.
 A new worker resumes from that checkpoint.
-The migration stores the start of coverage for both sources, so records committed before the migration get no intent.
+The module migrations record a coverage start, `covered_from`, for both sources.
+A pass never starts before it, also inside the overlap, so records committed before the module was installed get no intent.
 `PUBLICATION_RECONCILIATION_JOB=off` stops the scheduled pass in one process, and the integration suites set it.
 
 **Merchant send interface for Q1.** Q1 owns the revision allocation and the frozen snapshot, and E2 builds neither.
@@ -194,20 +195,22 @@ Several custom compensations then deleted every employee or message, could not u
 | Repeated passes, redelivered `order.placed`, four concurrent workflows and two concurrent passes | One intent per business key. Five concurrent direct writes of one envelope insert one row. |
 | A completion still holds the cart lock | The pass reports `in_flight`, stages nothing and keeps the checkpoint. After the release it stages the intent. |
 | A quote request, merchant send and acceptance | The draft order has no cart link and no intent. |
+| A cart link created just before the recorded coverage start | The pass does not read it, also inside the overlap, and stages no intent. |
 
 The [pass unit tests](../../../apps/backend/src/workflows/publication/__tests__/reconciliation-pass.unit.spec.ts) cover many links in one millisecond and a link deleted during a pass.
-They also cover a late commit inside the overlap, an in-flight link and a pass that stops between pages.
+They also cover a late commit inside the overlap, the coverage start, an in-flight link and a pass that stops between pages.
 
 **Local verification.** On 29 November 2026 the E2 branch ran with Node 22.23.4, pnpm 9.15.0 and disposable PostgreSQL 16 and Redis 7 containers.
 The backend typecheck passed, and backend lint passed without warnings.
-The backend unit suite passed 49 tests across four suites.
-The full backend HTTP suite passed 111 tests across 12 suites with the local providers.
+The backend unit suite passed 50 tests across four suites.
+The full backend HTTP suite passed 112 tests across 12 suites with the local providers.
 With password-protected Redis, the Redis provider suite passed 6 tests.
-The E1, E2, approval request and step compensation specs passed 33 tests with Redis.
+The E1, E2, approval request and step compensation specs passed 34 tests with Redis.
 The migration replay check passed, and the multi-process check passed 56 checks with no failure.
 Before the fixes, a refused approval request left the cart with no approval.
 Three concurrent requests left two pending approvals with the local providers and three with Redis.
 Before the compensation guards, 13 of the 20 compensation cases failed.
+Before the coverage start, a pass staged an order whose cart link was created inside the overlap before the recorded start.
 The scheduled job case runs the workflow that Medusa's job loader registers for the job, as the scheduler does.
 No local run waited for the one-minute cron timer.
 Run the specs with `pnpm --filter @b2b-starter/backend test:integration:http --runTestsByPath integration-tests/http/publication-intents/publication-intents.spec.ts` and disposable `DB_*` settings.

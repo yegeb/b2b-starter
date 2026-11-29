@@ -13,6 +13,7 @@ import {
 class FakeSource {
   rows: { id: string; micros: number }[] = [];
   checkpoint: Date | null = null;
+  coveredFrom: Date | null = null;
   staged = new Set<string>();
   reconciled: string[] = [];
   reads: { from: Date | null; take: number }[] = [];
@@ -28,7 +29,10 @@ class FakeSource {
 
   ports(): ReconciliationPassPorts {
     return {
-      loadCheckpoint: async () => this.checkpoint,
+      loadCheckpoint: async () =>
+        this.checkpoint
+          ? { reconciledUntil: this.checkpoint, coveredFrom: this.coveredFrom }
+          : null,
       saveCheckpoint: async (until) => {
         if (!this.checkpoint || until > this.checkpoint) {
           this.checkpoint = until;
@@ -117,6 +121,25 @@ describe("runReconciliationPass", () => {
       expect.objectContaining({ existing: 1, staged: 1, markers: 2 })
     );
     expect(source.checkpoint).toEqual(new Date("2026-11-29T10:01:00.000Z"));
+  });
+
+  it("never reads a marker created before the coverage start, also inside the overlap", async () => {
+    const source = new FakeSource()
+      .add("link_before", at("2026-11-29T09:55:00.000Z"))
+      .add("link_after", at("2026-11-29T10:00:00.001Z"));
+    source.checkpoint = new Date("2026-11-29T10:00:00.000Z");
+    source.coveredFrom = new Date("2026-11-29T10:00:00.000Z");
+
+    await runReconciliationPass(source.ports(), { overlapMs: 10 * 60 * 1000 });
+    expect(source.reads[0].from).toEqual(new Date("2026-11-29T10:00:00.000Z"));
+    expect(source.reconciled).toEqual(["link_after"]);
+
+    // Once the checkpoint moves past the coverage start plus the overlap, the
+    // overlap applies again.
+    source.checkpoint = new Date("2026-11-29T11:00:00.000Z");
+    source.reads = [];
+    await runReconciliationPass(source.ports(), { overlapMs: 10 * 60 * 1000 });
+    expect(source.reads[0].from).toEqual(new Date("2026-11-29T10:50:00.000Z"));
   });
 
   it("keeps an in-flight marker above the checkpoint and still stages later markers", async () => {

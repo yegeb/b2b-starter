@@ -38,7 +38,14 @@ export async function reconcilePublicationSource(
         const [checkpoint] = await publication.listReconciliationCheckpoints({
           source: sourceName,
         });
-        return checkpoint ? new Date(checkpoint.reconciled_until) : null;
+        return checkpoint
+          ? {
+              reconciledUntil: new Date(checkpoint.reconciled_until),
+              coveredFrom: checkpoint.covered_from
+                ? new Date(checkpoint.covered_from)
+                : null,
+            }
+          : null;
       },
       saveCheckpoint: (reconciledUntil) =>
         publication.advanceReconciliationCheckpoint(

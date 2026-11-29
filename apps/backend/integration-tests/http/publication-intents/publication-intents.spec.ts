@@ -116,7 +116,11 @@ type InspectOutput = {
     status: string;
     envelope: unknown;
   }[];
-  checkpoints: { source: string; reconciled_until: string }[];
+  checkpoints: {
+    source: string;
+    reconciled_until: string;
+    covered_from: string | null;
+  }[];
 };
 
 /** Reads the intents from a new backend process that serves no events or jobs. */
@@ -446,6 +450,10 @@ medusaIntegrationTestRunner({
         PublicationKind.APPROVAL_REQUESTED,
         PublicationKind.ORDER_PLACED,
       ]);
+      // The migrations record a coverage start for each source.
+      expect(
+        inspected.checkpoints.every((entry) => Boolean(entry.covered_from))
+      ).toBe(true);
     });
 
     it("stages exactly one order intent after the subscriber fails, also on repeated passes and redelivery", async () => {
@@ -600,6 +608,28 @@ medusaIntegrationTestRunner({
         staging.mockRestore();
       }
       expect(await allIntents()).toEqual([]);
+    });
+
+    it("stages no intent for a link created before the recorded coverage start, also inside the overlap", async () => {
+      const { order } = await placeOrderWithFailedSubscriber();
+      const [marker] = await orderMarker(order.id);
+      // Record the coverage start just after the order, as the migration does
+      // on a store that already holds this order.
+      const coverageStart = new Date(new Date(marker.created_at).getTime() + 1);
+      const [row] = await publication.listReconciliationCheckpoints({
+        source: PublicationKind.ORDER_PLACED,
+      });
+      await publication.updateReconciliationCheckpoints({
+        id: row.id,
+        reconciled_until: coverageStart,
+        covered_from: coverageStart,
+      });
+
+      const stats = await reconcilePublicationSources(getContainer());
+      expect(stats[PublicationKind.ORDER_PLACED]).toEqual(
+        expect.objectContaining({ markers: 0, staged: 0 })
+      );
+      expect(await intents([orderPlacedEventId(order.id)])).toEqual([]);
     });
 
     it("leaves an in-flight completion and a quote draft order unstaged", async () => {
