@@ -13,7 +13,7 @@ if (process.env.TEST_TYPE === "integration:http" || process.env.TEST_TYPE === "i
 if (process.env.TEST_TYPE === "integration:redis" && !process.env.REDIS_URL) {
   // The Redis suite proves the Redis providers, so it must not run without Redis.
   // eslint-disable-next-line @medusajs/use-medusa-error-not-generic-error
-  throw new Error("Redis integration tests require REDIS_URL to point at a disposable Redis instance");
+  throw new Error("Redis integration tests require REDIS_URL to point at a disposable password-protected Redis instance");
 }
 
 const { loadEnv } = require("@medusajs/framework/utils");

@@ -17,11 +17,20 @@ import { describeRuntimeProviders } from "../../src/utils/runtime-providers";
 
 jest.setTimeout(120 * 1000);
 
-// This suite proves the Redis wiring on a disposable Redis. It reads the
-// connection string from REDIS_URL, which the `test:integration:redis` script
-// requires. The runner loads medusa-config.ts, so the same variable switches the
-// application to Redis.
+// This suite proves the Redis wiring on a disposable, password-protected Redis.
+// It reads the connection string from REDIS_URL, which the
+// `test:integration:redis` script requires. The runner loads medusa-config.ts,
+// so the same variable switches the application to Redis.
 const redisUrl = process.env.REDIS_URL as string;
+const redisPassword = decodeURIComponent(new URL(redisUrl).password);
+
+// The same address with the credentials removed.
+const redisUrlWithoutPassword = (() => {
+  const url = new URL(redisUrl);
+  url.username = "";
+  url.password = "";
+  return url.toString();
+})();
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -58,8 +67,29 @@ medusaIntegrationTestRunner({
       await redis.quit();
     });
 
+    it("runs against a Redis that requires the password in REDIS_URL", async () => {
+      expect(redisPassword).not.toBe("");
+      expect(await redis.ping()).toBe("PONG");
+
+      // Without the password the server answers every command with NOAUTH.
+      // The ready check is off so that the client reaches the server and gets
+      // that answer instead of retrying the failed handshake.
+      const anonymous = new Redis(redisUrlWithoutPassword, {
+        enableReadyCheck: false,
+        maxRetriesPerRequest: 1,
+      });
+      anonymous.on("error", () => {});
+      try {
+        await expect(anonymous.ping()).rejects.toThrow(/NOAUTH/);
+      } finally {
+        anonymous.disconnect();
+      }
+    });
+
     it("selects the Redis providers for sessions, events, workflows and locks", () => {
-      expect(describeRuntimeProviders(getContainer())).toEqual({
+      const providers = describeRuntimeProviders(getContainer());
+      expect(JSON.stringify(providers)).not.toContain(redisPassword);
+      expect(providers).toEqual({
         workerMode: "shared",
         sessionStore: "redis",
         eventBus: {

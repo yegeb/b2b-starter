@@ -85,12 +85,28 @@ Both engines use the class name `WorkflowsModuleService`, so the report reads th
 **Automated proof.**
 
 - `redis-config.unit.spec.ts` checks the option paths, the unset and blank cases, and that `medusa-config.ts` selects the in-process providers without `REDIS_URL`. The `Run the backend unit tests` step in the baseline job runs it.
-- `integration-tests/redis/redis-providers.spec.ts` boots the application with `REDIS_URL` set. It asserts the provider report, a session under the `sess:` prefix with a ten-hour expiry, an event delivered through the `events-queue` counter, a workflow checkpoint that exists in Redis until its async step finishes, and a second lock owner that Redis rejects. The `Backend Redis provider tests` job in `pr-checks.yml` runs it against Redis and PostgreSQL service containers with `pnpm test:integration:redis`.
+- `integration-tests/redis/redis-providers.spec.ts` boots the application with `REDIS_URL` set. It asserts the provider report, a session under the `sess:` prefix with a ten-hour expiry, an event delivered through the `events-queue` counter, a workflow checkpoint that exists in Redis until its async step finishes, and a second lock owner that Redis rejects. The `Backend Redis provider tests` job in `pr-checks.yml` runs it with `pnpm test:integration:redis` against a password-protected Redis container and a PostgreSQL service container.
+  Its first test also proves that the server answers `NOAUTH` to a connection that omits the password, and that the provider report does not contain the password.
 - The `Inspect providers with REDIS_URL set` step migrates a disposable database and runs `inspect-runtime-providers.ts`.
   It fails unless the single `RUNTIME_PROVIDERS` line names the Redis session store, event bus, workflow engine storage and locking provider.
 - The `Inspect providers with REDIS_URL unset` step does the same and fails unless every provider is the in-process default.
+- The `Start a password-protected Redis` step generates the Redis password with `openssl rand`, masks it with `::add-mask::` and passes it to later steps only inside `REDIS_URL`. No file holds it.
+- The `Reject a REDIS_URL without the password` step runs the provider report with the password removed. It fails unless the command exits non-zero with `NOAUTH` and prints no `RUNTIME_PROVIDERS` line.
+- The `Check the logs for the Redis password` step fails if the raw output of the test, migration and provider commands holds the password.
 - The job uses a trust-auth PostgreSQL, so no database password is committed.
 - The suite refuses to start without `REDIS_URL`. A local run with the original config, which has no Redis settings, and a reachable disposable Redis failed all five tests. The tests therefore fail when the application keeps the in-process providers.
+
+**Password-protected Redis.** The suite and the provider report also ran on a disposable PostgreSQL 16 and a Redis 7 started with `--requirepass`, on 29 November 2026. The password came from `openssl rand` at run time and was passed only inside `REDIS_URL`.
+
+| Check | Result |
+| --- | --- |
+| `pnpm test:integration:redis` with the password in `REDIS_URL` | Six of six tests passed. |
+| The same run against a Redis without a password | Two of six tests fail, starting with the check that `REDIS_URL` carries a password. |
+| Provider report with the password | The same Redis provider names as the table above. |
+| Provider report with `REDIS_URL` set to the same address without the password | Exit code 1 and `NOAUTH Authentication required.` in under a few seconds. No `RUNTIME_PROVIDERS` line. |
+| Password search in the test, migration and provider output | Zero matches. |
+
+The Medusa test runner reads the PostgreSQL host name to decide about TLS. It enables TLS unless the host is `localhost`, so local runs of the Redis suite need `DB_HOST=localhost` and not `127.0.0.1`.
 
 **Not yet proved.** The tests prove selection and single-process behavior. The two-API and worker proof, restart behavior and connection counts belong to R2. Redis persistence and memory limits belong to 07.
 
