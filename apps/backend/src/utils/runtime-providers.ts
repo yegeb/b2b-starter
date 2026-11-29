@@ -27,7 +27,7 @@ export type RuntimeProviders = {
  */
 export function describeRuntimeProviders(container: MedusaContainer): RuntimeProviders {
   const config = container.resolve(ContainerRegistrationKeys.CONFIG_MODULE) as {
-    projectConfig: { redisUrl?: string; workerMode?: string; sessionOptions?: { dynamodbOptions?: unknown } };
+    projectConfig: { redisUrl?: string; workerMode?: string };
     modules: Record<string, ModuleConfig | false | undefined>;
   };
   const moduleConfig = (key: string): ModuleConfig =>
@@ -45,9 +45,7 @@ export function describeRuntimeProviders(container: MedusaContainer): RuntimePro
 
   return {
     workerMode: config.projectConfig.workerMode,
-    sessionStore: config.projectConfig.redisUrl && !config.projectConfig.sessionOptions?.dynamodbOptions
-      ? "redis"
-      : "memory",
+    sessionStore: config.projectConfig.redisUrl ? "redis" : "memory",
     eventBus: {
       module: moduleConfig(Modules.EVENT_BUS).resolve,
       service: service(Modules.EVENT_BUS),

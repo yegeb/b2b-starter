@@ -44,8 +44,6 @@ export const EVENT_BUS_JOB_OPTIONS = {
 } as const;
 
 export type RedisRuntimeConfig = {
-  /** `true` when `REDIS_URL` is set to a non-blank value. */
-  enabled: boolean;
   /** Spread into `defineConfig({ projectConfig })`. Empty when Redis is off. */
   projectConfig: { redisUrl?: string };
   /** Spread into `defineConfig({ modules })`. Empty when Redis is off. */
@@ -67,11 +65,10 @@ export function buildRedisConfig(
   const redisUrl = env.REDIS_URL?.trim();
 
   if (!redisUrl) {
-    return { enabled: false, projectConfig: {}, modules: {} };
+    return { projectConfig: {}, modules: {} };
   }
 
   return {
-    enabled: true,
     projectConfig: { redisUrl },
     modules: {
       [Modules.EVENT_BUS]: {

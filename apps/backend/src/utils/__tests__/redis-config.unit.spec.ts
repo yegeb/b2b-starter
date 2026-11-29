@@ -1,9 +1,4 @@
-import {
-  buildRedisConfig,
-  EVENT_BUS_JOB_OPTIONS,
-  REDIS_LOCKING_PROVIDER_ID,
-  REDIS_PROVIDER_PACKAGES,
-} from "../redis-config";
+import { buildRedisConfig } from "../redis-config";
 
 // Not a real credential: a placeholder for the shape of a Redis URL.
 const REDIS_URL = "redis://:placeholder@redis.test:6379/0";
@@ -13,7 +8,6 @@ describe("buildRedisConfig", () => {
     "leaves Medusa defaults in place without a usable REDIS_URL (%j)",
     (env) => {
       expect(buildRedisConfig(env)).toEqual({
-        enabled: false,
         projectConfig: {},
         modules: {},
       });
@@ -21,10 +15,7 @@ describe("buildRedisConfig", () => {
   );
 
   it("points the session store at REDIS_URL", () => {
-    const config = buildRedisConfig({ REDIS_URL });
-
-    expect(config.enabled).toBe(true);
-    expect(config.projectConfig).toEqual({ redisUrl: REDIS_URL });
+    expect(buildRedisConfig({ REDIS_URL }).projectConfig).toEqual({ redisUrl: REDIS_URL });
   });
 
   it("registers the Redis event bus with bounded retries", () => {
@@ -32,10 +23,16 @@ describe("buildRedisConfig", () => {
 
     expect(event_bus).toEqual({
       resolve: "@medusajs/medusa/event-bus-redis",
-      options: { redisUrl: REDIS_URL, jobOptions: EVENT_BUS_JOB_OPTIONS },
+      options: {
+        redisUrl: REDIS_URL,
+        jobOptions: {
+          attempts: 3,
+          backoff: { type: "exponential", delay: 1000 },
+          removeOnComplete: true,
+          removeOnFail: { age: 604800, count: 1000 },
+        },
+      },
     });
-    expect(EVENT_BUS_JOB_OPTIONS.attempts).toBeGreaterThan(1);
-    expect(EVENT_BUS_JOB_OPTIONS.backoff.delay).toBeGreaterThan(0);
   });
 
   it("registers the Redis workflow engine under options.redis", () => {
@@ -63,8 +60,6 @@ describe("buildRedisConfig", () => {
         ],
       },
     });
-    expect(REDIS_LOCKING_PROVIDER_ID).toBe("locking-redis");
-    expect(REDIS_PROVIDER_PACKAGES.lockingProvider).toBe("@medusajs/medusa/locking-redis");
   });
 
   it("trims whitespace around REDIS_URL", () => {

@@ -94,7 +94,7 @@ Both engines use the class name `WorkflowsModuleService`, so the report reads th
 - The `Reject a REDIS_URL without the password` step runs the provider report with the password removed. It fails unless the command exits non-zero with `NOAUTH` and prints no `RUNTIME_PROVIDERS` line.
 - The `Check the logs for the Redis password` step fails if the raw output of the test, migration and provider commands holds the password.
 - The job uses a trust-auth PostgreSQL, so no database password is committed.
-- The suite refuses to start without `REDIS_URL`. A local run with the original config, which has no Redis settings, and a reachable disposable Redis failed all five tests. The tests therefore fail when the application keeps the in-process providers.
+- The suite refuses to start without `REDIS_URL`. A local run with the original config, which has no Redis settings, and a reachable disposable Redis failed all five tests of an earlier version of the suite. That version did not yet have the password test, which the current suite of six tests adds. The tests therefore fail when the application keeps the in-process providers.
 
 **Password-protected Redis.** The suite and the provider report also ran on a disposable PostgreSQL 16 and a Redis 7 started with `--requirepass`, on 29 November 2026. The password came from `openssl rand` at run time and was passed only inside `REDIS_URL`.
 
