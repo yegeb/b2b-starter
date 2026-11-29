@@ -60,9 +60,9 @@ Each concern needs an explicit setting in the application config.
 
 **Event retry policy.** The module default is one attempt and `removeOnComplete: true`.
 The R1 config sets three attempts, exponential backoff from 1 second, and a failed-job history bounded by age and count.
-A retry re-runs every subscriber of that event, so subscribers added in milestone 03 must be idempotent.
+A retry re-runs every subscriber of that event, so subscribers added in milestone 3 must be idempotent.
 No subscriber exists in R1, so no side effect is repeated today.
-Recovery from the durable intent after the attempts run out is left to milestone 03.
+Recovery from the durable intent after the attempts run out is left to milestone 3.
 
 **Decision for an unset `REDIS_URL`.** The config keeps every Medusa default. One backend process then runs with in-memory sessions, events, workflows and locks. Local development, the HTTP integration suites and the browser tests keep working without Redis.
 An empty or blank value counts as unset.

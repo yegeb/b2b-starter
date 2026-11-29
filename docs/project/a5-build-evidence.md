@@ -4,7 +4,7 @@ This record addresses [A5](https://github.com/yegeb/b2b-starter/issues/37).
 It records a local application test on 25 November 2026 against source commit `fc5f49ab`.
 It describes local Docker builds only.
 It does not prove a cloud release build or choose a cloud release path.
-The [tentative cloud architecture](tentative-cloud-architecture.pdf) is not settled, and this record does not depend on it.
+The [cloud architecture PDF](tentative-cloud-architecture.pdf) is the target design, and this record does not depend on it.
 
 ## Setup
 
