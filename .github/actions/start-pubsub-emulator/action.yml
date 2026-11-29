@@ -1,0 +1,23 @@
+name: Start the Pub/Sub emulator
+description: >-
+  Start a local Pub/Sub emulator in a container on 127.0.0.1:8085 and wait
+  until it answers. The tests and checks refuse any host that is not a
+  loopback address, and no job holds Google Cloud credentials.
+runs:
+  using: composite
+  steps:
+    - name: Start the Pub/Sub emulator
+      shell: bash
+      run: |
+        docker run --detach --name pubsub-emulator --publish 127.0.0.1:8085:8085 \
+          gcr.io/google.com/cloudsdktool/google-cloud-cli:592.0.0-emulators \
+          gcloud beta emulators pubsub start --host-port=0.0.0.0:8085 --project=ci-local-emulator > /dev/null
+        for attempt in $(seq 1 60); do
+          if curl --silent --fail http://127.0.0.1:8085/ > /dev/null; then
+            exit 0
+          fi
+          sleep 2
+        done
+        docker logs pubsub-emulator >&2
+        echo "The Pub/Sub emulator did not become ready" >&2
+        exit 1

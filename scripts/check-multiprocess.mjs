@@ -18,6 +18,11 @@
 //      step. Every process is replaced. A new process completes the step.
 //   5. Locks. Two processes contend for one key at the same time and exactly
 //      one gets it. A third contender is refused until the owner releases.
+//   6. Publication (task E3). Every process has the same Pub/Sub emulator
+//      settings. An approval requested through an API reaches the
+//      notifications topic once, published by the worker and by no API. An
+//      approval requested while the worker is stopped or killed stays pending
+//      and the restarted worker publishes it when it starts.
 //
 // Every process log line is tagged with its process name. The check writes the
 // tagged logs, per-process logs and a summary to the output directory.
@@ -29,6 +34,9 @@
 //   - MULTIPROCESS_CHECK_REDIS_URL: a disposable, password-protected Redis.
 //     The path selects the database number. The check refuses to start when
 //     that database holds any key, and it never deletes a key.
+//   - MULTIPROCESS_CHECK_PUBSUB_EMULATOR_HOST: `host:port` of a local Pub/Sub
+//     emulator on a loopback address. The check creates topics and
+//     subscriptions in its own project ID there. It never calls Google Cloud.
 //   - Dependencies installed with `pnpm install --frozen-lockfile`.
 //
 // Optional:
@@ -48,8 +56,10 @@ import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { isDeepStrictEqual } from "node:util"
 import {
   countKeyFamilies,
+  describeEmulatorHost,
   describeRedisUrl,
   LineSplitter,
   parseMarker,
@@ -73,8 +83,10 @@ if (!serverUrl) {
   process.exit(2)
 }
 let redisTarget
+let pubsubEmulatorHost
 try {
   redisTarget = describeRedisUrl(process.env.MULTIPROCESS_CHECK_REDIS_URL)
+  pubsubEmulatorHost = describeEmulatorHost(process.env.MULTIPROCESS_CHECK_PUBSUB_EMULATOR_HOST)
 } catch (error) {
   console.error(error.message)
   process.exit(2)
@@ -122,6 +134,10 @@ for (const name of Object.keys(inherited)) {
   if (
     name.startsWith("MULTIPROCESS_CHECK_") ||
     name.startsWith("DEMO_") ||
+    name.startsWith("PUBSUB_") ||
+    name.startsWith("GOOGLE_") ||
+    name.startsWith("GCLOUD_") ||
+    name.startsWith("CLOUDSDK_") ||
     [
       "DATABASE_URL",
       "DB_NAME",
@@ -130,10 +146,26 @@ for (const name of Object.keys(inherited)) {
       "COOKIE_SECRET",
       "MEDUSA_WORKER_MODE",
       "MEDUSA_BACKEND_URL",
+      "PUBLICATION_PUBLISHER",
     ].includes(name)
   ) {
     delete inherited[name]
   }
+}
+
+// Every process gets the same Pub/Sub settings. Only the worker publishes.
+const pubsub = {
+  projectId: `mp-check-${runId}`,
+  topics: {
+    notifications: `notifications-${runId}`,
+    "quote-documents": `quote-documents-${runId}`,
+  },
+}
+const pubsubEnv = {
+  PUBSUB_EMULATOR_HOST: pubsubEmulatorHost,
+  PUBSUB_PROJECT_ID: pubsub.projectId,
+  PUBSUB_TOPIC_NOTIFICATIONS: pubsub.topics.notifications,
+  PUBSUB_TOPIC_QUOTE_DOCUMENTS: pubsub.topics["quote-documents"],
 }
 
 const databaseName = `multiprocess_check_${runId}`
@@ -179,6 +211,7 @@ const baseEnv = (extra) => ({
   ADMIN_CORS: "http://localhost:9000",
   AUTH_CORS: "http://localhost:9000",
   MULTIPROCESS_CHECK_ENABLED: "1",
+  ...pubsubEnv,
   ...extra,
 })
 
@@ -398,6 +431,55 @@ async function withDatabase(url, action) {
   }
 }
 
+// The observer subscribes to both topics in the emulator and acknowledges every
+// message, so each publish is one delivery.
+const { PubSub } = requireFromBackend("@google-cloud/pubsub")
+const deliveries = [] // { topic, messageId, eventId, attributes, data }
+const observerSubscriptions = []
+let pubsubClient = null
+
+async function observeTopics() {
+  // The client reads the emulator address from the environment. Children get
+  // their own copy of it through baseEnv.
+  process.env.PUBSUB_EMULATOR_HOST = pubsubEmulatorHost
+  // The default universe domain keeps the auth library from probing the
+  // Compute Engine metadata server. The client stays in emulator mode.
+  pubsubClient = new PubSub({ projectId: pubsub.projectId, clientOptions: { universeDomain: "googleapis.com" } })
+  for (const [logical, name] of Object.entries(pubsub.topics)) {
+    const [topic] = await pubsubClient.createTopic(name)
+    const [subscription] = await topic.createSubscription(`${name}-observer`)
+    subscription.on("message", (message) => {
+      deliveries.push({
+        topic: logical,
+        messageId: message.id,
+        eventId: message.attributes.event_id,
+        attributes: { ...message.attributes },
+        data: message.data.toString("utf8"),
+      })
+      message.ack()
+    })
+    subscription.on("error", (error) => note(`Observer error on ${name}: ${error.message}`))
+    observerSubscriptions.push(subscription)
+  }
+}
+
+const deliveriesOf = (eventId) => deliveries.filter((delivery) => delivery.eventId === eventId)
+
+async function intentRow(eventId) {
+  const { rows } = await withDatabase(databaseUrl, (client) =>
+    client.query(
+      `SELECT event_id, topic, status, envelope, attempts, message_id, claimed_by
+       FROM publication_intent WHERE event_id = $1`,
+      [eventId]
+    )
+  )
+  return rows[0] ?? null
+}
+
+// The publisher logs one line per acknowledged and marked publish.
+const publishLines = (eventId) =>
+  logLines.filter((line) => line.text.includes(`Publication published event_id=${eventId} `))
+
 let databaseCreated = false
 const redis = new Redis(redisTarget.url, { maxRetriesPerRequest: 2 })
 redis.on("error", () => {})
@@ -488,6 +570,98 @@ async function createCustomer(api) {
 
 const me = (api, headers) => http(api.url, "/store/customers/me", { store: true, headers })
 
+// The demo buyer requests an approval for a new cart, as the storefront does.
+// The approval workflow runs in the API process and commits the pending
+// publication intent there.
+let storefront = null
+async function requestApproval(api, token) {
+  const auth = { authorization: `Bearer ${token}` }
+  if (!storefront) {
+    const { regions } = expectStatus(await http(api.url, "/store/regions", { store: true }), 200, "regions").json
+    const region = regions.find(
+      (candidate) => candidate.currency_code === "eur" && candidate.countries?.some((c) => c.iso_2 === "dk")
+    )
+    if (!region) throw new Error("No EUR region contains Denmark.")
+    const { products } = expectStatus(
+      await http(api.url, `/store/products?region_id=${region.id}&fields=id,*variants`, { store: true }),
+      200,
+      "products"
+    ).json
+    const variant = products.flatMap((product) => product.variants ?? []).find((v) => v.sku === "WEBCAM-BLACK")
+    if (!variant) throw new Error("The demo variant WEBCAM-BLACK is not for sale.")
+    const { customer } = expectStatus(
+      await http(api.url, "/store/customers/me?fields=*employee", { store: true, headers: auth }),
+      200,
+      "buyer profile"
+    ).json
+    if (!customer.employee?.company_id) throw new Error("The demo buyer has no company.")
+    storefront = { regionId: region.id, variantId: variant.id, companyId: customer.employee.company_id, email: customer.email }
+  }
+  const { cart } = expectStatus(
+    await http(api.url, "/store/carts", {
+      method: "POST",
+      store: true,
+      headers: auth,
+      body: {
+        region_id: storefront.regionId,
+        email: storefront.email,
+        metadata: { company_id: storefront.companyId },
+        shipping_address: {
+          first_name: "Buyer",
+          last_name: "Example",
+          address_1: "Demo Street 1",
+          city: "Copenhagen",
+          postal_code: "1050",
+          country_code: "dk",
+        },
+        items: [{ variant_id: storefront.variantId, quantity: 1 }],
+      },
+    }),
+    200,
+    "create cart"
+  ).json
+  const { approvals } = expectStatus(
+    await http(api.url, `/store/carts/${cart.id}/approvals`, { method: "POST", store: true, headers: auth, body: {} }),
+    200,
+    "request approval"
+  ).json
+  const approval = approvals.find((candidate) => candidate.type === "admin")
+  if (!approval) throw new Error(`The request created no Admin approval: ${JSON.stringify(approvals)}.`)
+  return { approvalId: approval.id, cartId: cart.id, eventId: `approval-${approval.id}-requested` }
+}
+
+// Waits for the delivery of one event and checks it against the stored intent.
+async function expectPublishedOnce(eventId, what) {
+  await waitUntil(() => deliveriesOf(eventId).length > 0, `the delivery of ${eventId} ${what}`, { timeout: 60_000 })
+  await sleep(2000)
+  const received = deliveriesOf(eventId)
+  if (received.length !== 1) throw new Error(`${eventId} has ${received.length} deliveries, expected 1.`)
+  const [delivery] = received
+  const row = await waitUntil(
+    async () => {
+      const current = await intentRow(eventId)
+      return current?.status === "published" ? current : null
+    },
+    `the intent ${eventId} to be marked published`,
+    { timeout: 30_000 }
+  )
+  if (delivery.topic !== "notifications" || row.topic !== "notifications") {
+    throw new Error(`${eventId} went to ${delivery.topic}, stored for ${row.topic}.`)
+  }
+  if (!isDeepStrictEqual(JSON.parse(delivery.data), row.envelope)) {
+    throw new Error(`The delivered data differs from the stored envelope of ${eventId}.`)
+  }
+  if (delivery.attributes.event_id !== row.envelope.event_id || delivery.attributes.kind !== row.envelope.kind) {
+    throw new Error(`The attributes of ${eventId} differ from the envelope: ${JSON.stringify(delivery.attributes)}.`)
+  }
+  if (row.message_id !== delivery.messageId) {
+    throw new Error(`The row stores message ${row.message_id}, the topic delivered ${delivery.messageId}.`)
+  }
+  const publishers = [...new Set(publishLines(eventId).map((line) => line.tag))]
+  if (publishers.join() !== "worker") throw new Error(`${eventId} was published by ${publishers.join(", ") || "no process"}.`)
+  return { delivery, row, publishers }
+}
+
 // ---------------------------------------------------------------------------
 // Results
 
@@ -543,6 +717,8 @@ async function cleanup() {
     await sleep(500)
     for (const child of children) killGroup(child, "SIGKILL")
     await redis.quit().catch(() => {})
+    await Promise.allSettled(observerSubscriptions.map((subscription) => subscription.close()))
+    await pubsubClient?.close().catch(() => {})
     if (databaseCreated) {
       await withDatabase(serverUrl, (client) =>
         client.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`)
@@ -641,6 +817,11 @@ async function main() {
       throw new Error(`Providers differ. Got ${JSON.stringify(got)}.`)
     }
     return JSON.stringify(got)
+  })
+
+  await prerequisite("Create the Pub/Sub topics and observer subscriptions in the emulator", async () => {
+    await observeTopics()
+    return `project ${pubsub.projectId}, topics ${Object.values(pubsub.topics).join(", ")}`
   })
 
   await prerequisite("Start API A, API B and the worker on separate ports", async () => {
@@ -780,6 +961,28 @@ async function main() {
     return `${customer.id} ran ${lines.length} time on worker pid ${lines[0].fields.pid}`
   })
 
+  // Publication -----------------------------------------------------------------
+  phase("publication")
+  let buyerToken
+  await check("Only the worker starts the publisher, with the same Pub/Sub settings on every process", async () => {
+    const started = (tag) => logLines.some((line) => line.tag === tag && line.text.includes("Publication publisher started"))
+    const refused = (tag) =>
+      logLines.some((line) => line.tag === tag && line.text.includes("Publication publisher disabled: the server role does not publish"))
+    if (!started("worker")) throw new Error("The worker logged no publisher start.")
+    for (const tag of ["api-a", "api-b"]) {
+      if (started(tag)) throw new Error(`${tag} started a publisher.`)
+      if (!refused(tag)) throw new Error(`${tag} did not log that the server role does not publish.`)
+    }
+    return "worker started, api-a and api-b disabled by role"
+  })
+  await check("An approval requested through API A reaches the notifications topic once, published by the worker", async () => {
+    buyerToken = await buyerLogin()
+    const { eventId } = await requestApproval(api.a, buyerToken)
+    const { delivery, row } = await expectPublishedOnce(eventId, "after the request")
+    summary.publication = { firstEventId: eventId }
+    return `${eventId} message ${delivery.messageId}, attempts ${row.attempts}`
+  })
+
   // Rolling restarts: one process at a time ---------------------------------------
   phase("restarts")
   const sessionStillWorks = async (p, what) => {
@@ -810,6 +1013,7 @@ async function main() {
   const workerStops = async (signal, expectedRuns) => {
     const label = signal === "SIGTERM" ? "gracefully" : "with a crash"
     const queued = []
+    let pendingApproval
     await check(`Stop the worker ${label}: the APIs keep serving and events wait in the Redis queue`, async () => {
       await worker.stop(signal)
       if (await worker.healthy()) throw new Error("The worker still answers.")
@@ -825,6 +1029,14 @@ async function main() {
       }
       return `${queued.length} customers created, ${waiting} waiting job(s) in the Redis event queue`
     })
+    await check(`An approval requested while the worker is stopped ${label} stays pending and unpublished`, async () => {
+      pendingApproval = await requestApproval(api.b, buyerToken)
+      await sleep(3000)
+      const row = await intentRow(pendingApproval.eventId)
+      if (row?.status !== "pending") throw new Error(`The intent is ${row?.status ?? "missing"}, expected pending.`)
+      if (deliveriesOf(pendingApproval.eventId).length) throw new Error("The approval was published with no worker.")
+      return `${pendingApproval.eventId} pending, ${row.attempts} attempt(s)`
+    })
     await check(`Restart the worker: every queued event runs on it ${expectedRuns}`, async () => {
       await worker.start()
       for (const customer of queued) await waitForSubscriber(customer.id, "after the worker restart")
@@ -838,6 +1050,16 @@ async function main() {
       const waiting = await waitingEvents()
       if (waiting !== 0) throw new Error(`${waiting} job(s) still wait in the queue.`)
       return `run counts ${counts.join(",")}, queue drained`
+    })
+    await check(`The restarted worker publishes the approval that waited ${label}`, async () => {
+      if (!pendingApproval) throw new Error("No approval waited for the worker.")
+      const generation = worker.generation
+      const { delivery } = await expectPublishedOnce(pendingApproval.eventId, "after the worker restart")
+      const line = publishLines(pendingApproval.eventId)[0]
+      if (line.generation !== generation) {
+        throw new Error(`Generation ${line.generation} published it, expected the restarted generation ${generation}.`)
+      }
+      return `${pendingApproval.eventId} message ${delivery.messageId} from worker generation ${generation}`
     })
   }
   await workerStops("SIGTERM", "exactly once")
@@ -954,6 +1176,27 @@ try {
     subscriberRuns: runs,
     results,
   })
+  const publishedBy = [
+    ...new Set(logLines.filter((line) => line.text.includes("Publication published event_id=")).map((line) => line.tag)),
+  ]
+  summary.publication = {
+    ...summary.publication,
+    deliveries: deliveries.map(({ topic, messageId, eventId }) => ({ topic, messageId, eventId })),
+    publishedBy,
+  }
+  if (publishedBy.some((tag) => tag !== "worker")) {
+    results.push({ phase: "final state", name: "Only the worker published", ok: false, detail: publishedBy.join(", ") })
+  }
+  // With the emulator, no process may look for Google Cloud credentials.
+  const probes = [...new Set(logLines.filter((line) => line.text.includes("MetadataLookupWarning")).map((line) => line.tag))]
+  if (probes.length) {
+    results.push({
+      phase: "final state",
+      name: "No process probed the Compute Engine metadata server",
+      ok: false,
+      detail: probes.join(", "),
+    })
+  }
   const everyRunOnWorker = Object.values(runs).every((list) => list.every((name) => name === "worker"))
   if (!everyRunOnWorker) {
     results.push({ phase: "final state", name: "Every subscriber run happened on the worker", ok: false, detail: JSON.stringify(runs) })

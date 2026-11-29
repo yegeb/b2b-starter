@@ -194,6 +194,8 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Start the Pub/Sub emulator
+        uses: ./.github/actions/start-pubsub-emulator
       - name: Start a password-protected Redis
         # The password exists only in this job. It is generated here, masked before
         # any other command runs, and reaches later steps only inside REDIS_URL.
@@ -239,6 +241,16 @@ jobs:
             integration-tests/http/approvals/repeated-requests.spec.ts \
             integration-tests/http/workflows/step-compensation.spec.ts \
             2>&1 | tee "$RUNNER_TEMP/redis-publication-intents.log"
+      - name: Publish pending intents to the Pub/Sub emulator with Redis
+        env:
+          DB_HOST: localhost
+          DB_PORT: '5432'
+          DB_USERNAME: postgres
+          PUBSUB_EMULATOR_HOST: 127.0.0.1:8085
+        run: |
+          DB_PASSWORD="$REDIS_PASSWORD" pnpm --filter @b2b-starter/backend test:integration:http --runTestsByPath \
+            integration-tests/http/publication-publisher/publication-publisher.spec.ts \
+            2>&1 | tee "$RUNNER_TEMP/redis-publication-publisher.log"
       - name: Inspect providers with REDIS_URL set
         working-directory: apps/backend
         env:
@@ -300,9 +312,9 @@ jobs:
             const got = { sessionStore: r.sessionStore, eventBus: [r.eventBus.module, r.eventBus.service], engine: [r.workflowEngine.module, r.workflowEngine.storage], locking: [r.locking.defaultProvider, r.locking.providers.map((p) => p.resolve)] };
             if (JSON.stringify(got) !== JSON.stringify(want)) { console.error("provider mismatch", JSON.stringify(got), JSON.stringify(want)); process.exit(1); }
           ' "$RUNNER_TEMP/memory.log"
-      - name: Remove the Redis container
+      - name: Remove the Redis and emulator containers
         if: always()
-        run: docker rm --force redis-auth > /dev/null 2>&1 || true
+        run: docker rm --force redis-auth pubsub-emulator > /dev/null 2>&1 || true
 
   multiprocess-check:
     name: Two APIs and one worker with Redis
@@ -351,9 +363,12 @@ jobs:
           exit 1
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Start the Pub/Sub emulator
+        uses: ./.github/actions/start-pubsub-emulator
       - name: Start two APIs and one worker, run the matrix, restart one process at a time
         env:
           MULTIPROCESS_CHECK_DATABASE_URL: postgres://postgres@localhost:5432/postgres
+          MULTIPROCESS_CHECK_PUBSUB_EMULATOR_HOST: 127.0.0.1:8085
           MULTIPROCESS_CHECK_OUTPUT_DIR: ${{ runner.temp }}/multiprocess-check
         run: node scripts/check-multiprocess.mjs
       - name: Upload multi-process check logs
@@ -394,12 +409,15 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Start the Pub/Sub emulator
+        uses: ./.github/actions/start-pubsub-emulator
       - name: Run the backend HTTP integration tests
         env:
           DB_HOST: localhost
           DB_PORT: '5432'
           DB_USERNAME: postgres
           DB_PASSWORD: postgres
+          PUBSUB_EMULATOR_HOST: 127.0.0.1:8085
         run: pnpm test:integration:http
       - name: Install the Playwright browser
         run: pnpm --filter @b2b-starter/e2e exec playwright install --with-deps chromium
