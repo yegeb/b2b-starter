@@ -1,6 +1,6 @@
 # 03 · Worker bridge and Pub/Sub
 
-**Assignment.** Backend owns the bridge. Use A3, R1–R2 and architecture §2.1. Trace each business transition before choosing an event. Medusa's internal event bus connects API and worker. The worker publishes selected messages to the two GCP topics.
+**Assignment.** Backend owns the bridge. Use A3, R1–R2 and architecture §2.1. Trace each business transition before choosing an event. Medusa's internal event bus connects API and worker. The worker publishes selected messages to the two GCP topics. The PDF diagram draws the quote-document request from the API, and this plan routes it through the worker, as [deviation DV1](10-integration.md#deviations-from-the-architecture-pdf) records.
 
 | Proposed topic | Producer boundary | Consumer and example payload fields |
 | --- | --- | --- |
