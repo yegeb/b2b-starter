@@ -156,9 +156,9 @@ The test-only subscriber, workflow and exec actions do nothing unless `MULTIPROC
 
 **Runtime results, 29 November 2026.**
 
-- Local run on this machine: PostgreSQL 16 and Redis 7 containers with generated passwords, Node 22.23.4. All 27 checks passed in 75 seconds. Final state: 9 customers created, 9 subscriber runs, all on the worker, 18 Redis keys, and every process healthy.
-- Control run with the Redis settings removed from the built config: 16 of 28 checks failed. The second API answered 401 for the cookie, the subscriber ran on an API, and both lock contenders acquired the lock.
-- Control run with every process in `shared` mode: 7 of 28 checks failed. The worker served `/app`, and APIs ran the subscriber.
+- Local run on this machine, commit `657aa2d`: PostgreSQL 16 and Redis 7 containers with generated passwords, Node 22.23.4. All 28 checks passed in 105 seconds. The build is one of the checks. Final state: 9 customers created, 9 subscriber runs, all on the worker, 18 Redis keys, and every process healthy.
+- Control run with the Redis settings removed from the built config, commit `657aa2d`: 2 of 7 checks failed. The check stopped at its setup stage, because the provider prerequisite is fatal. The provider check reported the memory session store, `LocalEventBusService`, `InMemoryDistributedTransactionStorage` and the in-memory lock provider. The summary files were still written.
+- Control run with every process in `shared` mode, commit `657aa2d`: 7 of 29 checks failed. The worker served `/app`, APIs ran the subscriber, and queued events ran with no worker.
 - CI run: see the evidence comment on [issue 39](https://github.com/yegeb/b2b-starter/issues/39).
 
 **Not proved.** The run uses one host and loopback. It does not prove behavior on the release image, behind HTTPS, with Redis persistence, or with VM recovery. Those belong to K3, K4, 07 and G5.
