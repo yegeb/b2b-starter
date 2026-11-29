@@ -514,6 +514,10 @@ export default async function initial_data_seed({
     });
   };
 
+  // These laptop prices are whole major currency units, not minor units.
+  const laptop256PriceMajor = 1299;
+  const laptop512PriceMajor = 1259;
+
   await ensureProduct({
     title: '16" Ultra-Slim AI Laptop | 3K OLED | 1.1cm Thin | 6-Speaker Audio',
     collection_id: collection.id,
@@ -557,11 +561,11 @@ export default async function initial_data_seed({
         manage_inventory: false,
         prices: [
           {
-            amount: 1299,
+            amount: laptop256PriceMajor,
             currency_code: "eur",
           },
           {
-            amount: 1299,
+            amount: laptop256PriceMajor,
             currency_code: "usd",
           },
         ],
@@ -576,11 +580,11 @@ export default async function initial_data_seed({
         manage_inventory: false,
         prices: [
           {
-            amount: 1259,
+            amount: laptop512PriceMajor,
             currency_code: "eur",
           },
           {
-            amount: 1259,
+            amount: laptop512PriceMajor,
             currency_code: "usd",
           },
         ],
