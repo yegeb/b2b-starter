@@ -308,7 +308,12 @@ The backend typecheck passed, and backend lint passed without warnings.
 The backend unit suite passed 95 tests across six suites.
 The full backend HTTP suite passed 118 tests across 13 suites with the local providers and the emulator.
 An earlier full run failed the publisher spec in its setup, when a Medusa module migration timed out acquiring a database connection before any test ran.
-The next full run and every separate run passed, so the cause is not established.
+A loop of 15 setups reproduced it once, in another module.
+The local PostgreSQL container listened on `127.0.0.1:55432` only, and that port is in the macOS ephemeral range.
+For `DB_HOST=localhost` the client tries `::1` first, and one probe connection in 20000 connected to itself (`::1:55432` to `::1:55432`) and never answered.
+The module pools in the test runner have no connect timeout, so the pool reported the hang after its 30 s create timeout.
+The same probe on port 15432 had no such connection, and the [HTTP test notes](../../../apps/backend/integration-tests/http/README.md) now name the port rule.
+CI publishes PostgreSQL on port 5432, which is outside the ephemeral range, and no CI run has shown the failure.
 With password-protected Redis, the Redis provider suite passed 6 tests.
 The E1, E2, approval request, step compensation and publisher specs passed 40 tests with Redis.
 The migration replay check passed.

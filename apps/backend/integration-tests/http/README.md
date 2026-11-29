@@ -40,6 +40,10 @@ Set `DB_HOST`, `DB_PORT`, `DB_USERNAME`, and `DB_PASSWORD` explicitly before run
 The command fails if any of these values is missing.
 For a local PostgreSQL instance without TLS, use `localhost` as `DB_HOST`.
 The installed Medusa test runner enables TLS for other host strings.
+Publish a PostgreSQL container on a port below 32768, or on both `127.0.0.1` and `::1`.
+The client tries `::1` first for `localhost`.
+When nothing listens on `::1` and the port is in the ephemeral range of the operating system (49152 to 65535 on macOS, 32768 to 60999 on Linux), the client can pick the same port as its source and connect to itself.
+That connection never answers, and the runner reports `Knex: Timeout acquiring a connection` after 30 s, usually during the module migrations of a suite.
 Set `JWT_SECRET` and `COOKIE_SECRET` to test-only values if the suites need them.
 Never use production or demo credentials for this command.
 
