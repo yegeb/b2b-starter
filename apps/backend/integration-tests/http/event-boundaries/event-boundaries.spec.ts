@@ -27,7 +27,7 @@ import {
 } from "../../../src/scripts/demo-fixtures";
 import { createApprovalsWorkflow } from "../../../src/workflows/approval/workflows";
 import { APPROVAL_MODULE } from "../../../src/modules/approval";
-import { ApprovalType } from "../../../src/types";
+import { ApprovalType, IApprovalModuleService } from "../../../src/types";
 import { merchantSendQuoteWorkflow } from "../../../src/workflows/quote/workflows";
 import { describeRuntimeProviders } from "../../../src/utils/runtime-providers";
 
@@ -255,7 +255,8 @@ medusaIntegrationTestRunner({
       const failedCart = await cart("buyer_a", buyer);
       await barrier();
       events.length = 0;
-      const approvalService = getContainer().resolve(APPROVAL_MODULE);
+      const approvalService =
+        getContainer().resolve<IApprovalModuleService>(APPROVAL_MODULE);
       let approvalCreated!: () => void;
       const created = new Promise<void>((resolve) => {
         approvalCreated = resolve;
