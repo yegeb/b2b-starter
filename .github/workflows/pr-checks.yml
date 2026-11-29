@@ -221,6 +221,13 @@ jobs:
           DB_USERNAME: postgres
         run: |
           pnpm test:integration:redis 2>&1 | tee "$RUNNER_TEMP/redis-tests.log"
+      - name: Trace business event boundaries with Redis
+        env:
+          DB_HOST: localhost
+          DB_PORT: '5432'
+          DB_USERNAME: postgres
+        run: |
+          DB_PASSWORD="$REDIS_PASSWORD" pnpm --filter @b2b-starter/backend test:integration:http --runTestsByPath integration-tests/http/event-boundaries/event-boundaries.spec.ts 2>&1 | tee "$RUNNER_TEMP/redis-boundaries.log"
       - name: Inspect providers with REDIS_URL set
         working-directory: apps/backend
         env:

@@ -29,7 +29,12 @@ export const createApprovalStatusStep = createStep(
           },
         ]);
 
-      return new StepResponse(approvalStatus, [approvalStatus.id]);
+      return new StepResponse(approvalStatus, {
+        previous: {
+          id: existingApprovalStatus.id,
+          status: existingApprovalStatus.status as ApprovalStatusType,
+        },
+      });
     }
 
     const approvalStatusesToCreate = cartIds.map((cartId) => ({
@@ -41,16 +46,32 @@ export const createApprovalStatusStep = createStep(
       approvalStatusesToCreate
     );
 
-    return new StepResponse(approvalStatus, [approvalStatus.id]);
+    return new StepResponse(approvalStatus, {
+      createdIds: [approvalStatus.id],
+    });
   },
-  async (statusIds: string[], { container }) => {
-    if (!statusIds) {
+  async (
+    compensation: {
+      previous?: { id: string; status: ApprovalStatusType };
+      createdIds?: string[];
+    },
+    { container }
+  ) => {
+    if (!compensation) {
       return;
     }
 
     const approvalModuleService =
       container.resolve<IApprovalModuleService>(APPROVAL_MODULE);
 
-    await approvalModuleService.deleteApprovalStatuses(statusIds);
+    if (compensation.previous) {
+      await approvalModuleService.updateApprovalStatuses([
+        compensation.previous,
+      ]);
+    } else if (compensation.createdIds?.length) {
+      await approvalModuleService.deleteApprovalStatuses(
+        compensation.createdIds
+      );
+    }
   }
 );
