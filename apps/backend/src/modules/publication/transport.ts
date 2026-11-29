@@ -62,6 +62,16 @@ export type PubSubTransportOptions = {
 };
 
 /**
+ * With an emulator, the auth library still resolves the universe domain
+ * through Application Default Credentials, which probes the Compute Engine
+ * metadata server. The default universe domain skips that lookup. The client
+ * stays in emulator mode and sends no credentials.
+ */
+export const EMULATOR_CLIENT_OPTIONS = {
+  clientOptions: { universeDomain: "googleapis.com" },
+};
+
+/**
  * The production transport. The client reads `PUBSUB_EMULATOR_HOST` itself
  * and then sends to the emulator without credentials. Otherwise it uses
  * Application Default Credentials, for example Workload Identity. No key file
@@ -72,7 +82,12 @@ export class PubSubTransport implements PublicationTransport {
   private readonly topics = new Map<PublicationTopic, Topic>();
 
   constructor(private readonly options: PubSubTransportOptions) {
-    this.client = new PubSub({ projectId: options.projectId });
+    this.client = new PubSub({
+      projectId: options.projectId,
+      ...(process.env.PUBSUB_EMULATOR_HOST?.trim()
+        ? EMULATOR_CLIENT_OPTIONS
+        : {}),
+    });
   }
 
   private topic(name: PublicationTopic): Topic {

@@ -3,6 +3,7 @@ import { createServer, connect, type Server, type Socket } from "node:net";
 import { PubSub, type Subscription } from "@google-cloud/pubsub";
 import { MedusaError } from "@medusajs/framework/utils";
 import {
+  EMULATOR_CLIENT_OPTIONS,
   PUBLICATION_TOPICS,
   type PublicationTopic,
 } from "../../src/modules/publication";
@@ -74,7 +75,7 @@ export async function createEmulatorTopics(): Promise<EmulatorTopics> {
   const topicNames = Object.fromEntries(
     PUBLICATION_TOPICS.map((topic) => [topic, `${topic}-${runId}`])
   ) as Record<PublicationTopic, string>;
-  const client = new PubSub({ projectId });
+  const client = new PubSub({ projectId, ...EMULATOR_CLIENT_OPTIONS });
   const deliveries: Delivery[] = [];
   const subscriptions: Subscription[] = [];
 

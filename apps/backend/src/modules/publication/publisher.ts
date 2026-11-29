@@ -103,6 +103,8 @@ export class PublicationPublisher {
   private timer: NodeJS.Timeout | undefined;
   private running: Promise<PublishCycleResult> | undefined;
   private started = false;
+  /** Each start opens a new loop. A stop or a later start ends the old one. */
+  private loop = 0;
 
   constructor(
     private readonly deps: {
@@ -155,11 +157,17 @@ export class PublicationPublisher {
 
   /** Run claim cycles until a cycle claims less than a full batch. */
   async drain(): Promise<PublishCycleResult> {
+    return this.drainWhile(() => true);
+  }
+
+  private async drainWhile(
+    proceed: () => boolean
+  ): Promise<PublishCycleResult> {
     let total = EMPTY_CYCLE;
     for (;;) {
       const cycle = await this.publishOnce();
       total = addCycles(total, cycle);
-      if (cycle.claimed < this.options.batchSize) {
+      if (cycle.claimed < this.options.batchSize || !proceed()) {
         return total;
       }
     }
@@ -171,29 +179,42 @@ export class PublicationPublisher {
       return;
     }
     this.started = true;
+    const loop = ++this.loop;
     this.deps.logger.info(
       `Publication publisher started owner=${this.owner} batch=${this.options.batchSize} ` +
         `lease_ms=${this.options.leaseMs} poll_ms=${this.options.pollIntervalMs}`
     );
-    this.tick();
+    this.tick(loop);
   }
 
-  /** Stop polling and wait for the running cycle to settle. */
+  /**
+   * Stop polling and wait for the running cycle to settle. A drain of a long
+   * backlog ends after its current batch.
+   */
   async stop(): Promise<void> {
     if (!this.started) {
       return;
     }
     this.started = false;
+    this.loop += 1;
     clearTimeout(this.timer);
     this.timer = undefined;
     await this.running?.catch(() => undefined);
     this.deps.logger.info(`Publication publisher stopped owner=${this.owner}`);
   }
 
-  private tick() {
+  private tick(loop: number) {
     this.timer = undefined;
-    this.running = this.drain();
-    this.running
+    const previous = this.running;
+    const current = (async () => {
+      // A cycle of an earlier loop can still run after a quick restart.
+      await previous?.catch(() => undefined);
+      return loop === this.loop
+        ? this.drainWhile(() => loop === this.loop)
+        : EMPTY_CYCLE;
+    })();
+    this.running = current;
+    current
       .catch((error) => {
         this.deps.logger.error(
           `Publication claim cycle failed owner=${
@@ -204,10 +225,12 @@ export class PublicationPublisher {
         return EMPTY_CYCLE;
       })
       .finally(() => {
-        this.running = undefined;
-        if (this.started) {
+        if (this.running === current) {
+          this.running = undefined;
+        }
+        if (loop === this.loop) {
           this.timer = setTimeout(
-            () => this.tick(),
+            () => this.tick(loop),
             this.options.pollIntervalMs
           );
           this.timer.unref();

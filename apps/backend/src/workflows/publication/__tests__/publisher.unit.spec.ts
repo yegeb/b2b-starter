@@ -8,6 +8,7 @@ import {
   PublicationPublisher,
   PublicationTransport,
   publicationMessage,
+  PubSubTransport,
   quoteDocumentRequestedIntent,
   retryDelayCeilingMs,
   retryDelayMs,
@@ -323,6 +324,62 @@ describe("PublicationPublisher", () => {
     expect(publisher.isStarted).toBe(false);
   });
 
+  it("ends a long backlog drain after the current batch when it stops", async () => {
+    let claims = 0;
+    const store = storeWith();
+    store.claimPublicationIntents.mockImplementation(async () => {
+      claims += 1;
+      return [claimed(`order_b${claims}a`), claimed(`order_b${claims}b`)];
+    });
+    const transport: PublicationTransport = {
+      publish: jest.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return "id";
+      }),
+      close: jest.fn(async () => undefined),
+    };
+    const publisher = new PublicationPublisher(
+      { store, transport, logger: silentLogger },
+      options
+    );
+    publisher.start();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    await publisher.stop();
+    const atStop = claims;
+    expect(atStop).toBeGreaterThan(1);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(claims).toBe(atStop);
+  });
+
+  it("never runs two cycles at once after a quick stop and start", async () => {
+    let active = 0;
+    let most = 0;
+    const store = storeWith();
+    store.claimPublicationIntents.mockImplementation(async () => {
+      active += 1;
+      most = Math.max(most, active);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      active -= 1;
+      return [];
+    });
+    const transport: PublicationTransport = {
+      publish: jest.fn(async () => "id"),
+      close: jest.fn(async () => undefined),
+    };
+    const publisher = new PublicationPublisher(
+      { store, transport, logger: silentLogger },
+      options
+    );
+    publisher.start();
+    const stopping = publisher.stop();
+    publisher.start();
+    await stopping;
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    await publisher.stop();
+    expect(most).toBe(1);
+    expect(store.claimPublicationIntents.mock.calls.length).toBeGreaterThan(1);
+  });
+
   it("keeps polling after a failed claim", async () => {
     const store = storeWith();
     store.claimPublicationIntents.mockRejectedValueOnce(new Error("db down"));
@@ -365,4 +422,61 @@ describe("PublicationPublisher", () => {
       ).toThrow(`${name} must be a positive integer`);
     }
   );
+});
+
+describe("PubSubTransport", () => {
+  const previous = process.env.PUBSUB_EMULATOR_HOST;
+  afterEach(() => {
+    if (previous === undefined) {
+      delete process.env.PUBSUB_EMULATOR_HOST;
+    } else {
+      process.env.PUBSUB_EMULATOR_HOST = previous;
+    }
+  });
+
+  const client = (transport: PubSubTransport) =>
+    (
+      transport as unknown as {
+        client: {
+          isEmulator: boolean;
+          auth: { clientOptions: { universeDomain?: string } };
+        };
+      }
+    ).client;
+  const options = {
+    projectId: "b2b-local-test",
+    topicNames: {
+      notifications: "notifications",
+      "quote-documents": "quote-documents",
+    },
+    publishTimeoutMs: 1_000,
+  };
+
+  it("uses the emulator without a credential lookup when the emulator host is set", async () => {
+    process.env.PUBSUB_EMULATOR_HOST = "127.0.0.1:8085";
+    const transport = new PubSubTransport(options);
+    try {
+      expect(client(transport).isEmulator).toBe(true);
+      // A set universe domain keeps the auth library away from the metadata
+      // server.
+      expect(client(transport).auth.clientOptions.universeDomain).toBe(
+        "googleapis.com"
+      );
+    } finally {
+      await transport.close();
+    }
+  });
+
+  it("leaves credentials to Application Default Credentials without an emulator", async () => {
+    delete process.env.PUBSUB_EMULATOR_HOST;
+    const transport = new PubSubTransport(options);
+    try {
+      expect(client(transport).isEmulator).toBe(false);
+      expect(
+        client(transport).auth.clientOptions.universeDomain
+      ).toBeUndefined();
+    } finally {
+      await transport.close();
+    }
+  });
 });
