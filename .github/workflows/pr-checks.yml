@@ -286,6 +286,66 @@ jobs:
         if: always()
         run: docker rm --force redis-auth > /dev/null 2>&1 || true
 
+  multiprocess-check:
+    name: Two APIs and one worker with Redis
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      # Disposable PostgreSQL for this job only. It uses trust auth, so no password exists.
+      # The check creates and drops its own database on it.
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.4'
+          cache: pnpm
+      - name: Test the multi-process check helpers
+        run: node --test tests/check-multiprocess.test.mjs
+      - name: Start a password-protected Redis
+        run: |
+          # The password exists only in this job. It is masked before any other
+          # command can print it.
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          echo "MULTIPROCESS_CHECK_REDIS_URL=redis://:${password}@127.0.0.1:6379/0" >> "$GITHUB_ENV"
+          docker run -d --name multiprocess-check-redis -p 127.0.0.1:6379:6379 \
+            redis:7 redis-server --requirepass "$password"
+          for _ in $(seq 1 30); do
+            docker exec multiprocess-check-redis redis-cli -a "$password" --no-auth-warning ping 2>/dev/null | grep -q PONG && exit 0
+            sleep 1
+          done
+          echo "Redis did not start" >&2
+          exit 1
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Start two APIs and one worker, run the matrix, restart one process at a time
+        env:
+          MULTIPROCESS_CHECK_DATABASE_URL: postgres://postgres@localhost:5432/postgres
+          MULTIPROCESS_CHECK_OUTPUT_DIR: ${{ runner.temp }}/multiprocess-check
+        run: node scripts/check-multiprocess.mjs
+      - name: Upload multi-process check logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: multiprocess-check
+          path: ${{ runner.temp }}/multiprocess-check
+          if-no-files-found: ignore
+
   integration:
     name: Backend HTTP and browser tests
     runs-on: ubuntu-latest
