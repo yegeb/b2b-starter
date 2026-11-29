@@ -509,6 +509,10 @@ async function check(name, action) {
   }
 }
 
+async function prerequisite(name, action) {
+  if (!(await check(name, action))) throw new Error(`A setup step failed: ${name}`)
+}
+
 const phase = (name) => {
   phaseName = name
   note(`== ${name}`)
@@ -569,7 +573,7 @@ const processes = [api.a, api.b, worker]
 async function main() {
   // Setup ------------------------------------------------------------------
   phase("setup")
-  await check("Redis is reachable with its password and the selected database is empty", async () => {
+  await prerequisite("Redis is reachable with its password and the selected database is empty", async () => {
     await redis.ping()
     const size = await redis.dbsize()
     if (size !== 0) {
@@ -580,7 +584,7 @@ async function main() {
     return `database ${redisTarget.database}`
   })
 
-  await check("Build the backend", async () => {
+  await prerequisite("Build the backend", async () => {
     const build = await runCommand("build", ["build"], {
       cwd: backendDir,
       env: { ...inherited, NODE_ENV: "production" },
@@ -597,17 +601,17 @@ async function main() {
   const setupEnv = baseEnv({ ...demoPasswords })
   delete setupEnv.REDIS_URL
   delete setupEnv.MULTIPROCESS_CHECK_ENABLED
-  await check("Migrate the empty database once with the release command", async () => {
+  await prerequisite("Migrate the empty database once with the release command", async () => {
     const migrate = await runCommand("migrate", ["db:migrate"], { env: setupEnv })
     if (migrate.code !== 0) throw new Error(`medusa db:migrate exited with ${migrate.code}. See logs/migrate.log.`)
   })
-  await check("Create the demo fixtures", async () => {
+  await prerequisite("Create the demo fixtures", async () => {
     const fixtures = await runCommand("fixtures", ["exec", "./src/scripts/demo-fixtures.js"], {
       env: setupEnv,
     })
     if (fixtures.code !== 0) throw new Error(`demo-fixtures exited with ${fixtures.code}. See logs/fixtures.log.`)
   })
-  await check("Read the publishable key and the demo buyer", async () => {
+  await prerequisite("Read the publishable key and the demo buyer", async () => {
     const { rows } = await withDatabase(databaseUrl, (client) =>
       client.query(`SELECT token FROM api_key WHERE type = 'publishable' AND deleted_at IS NULL LIMIT 1`)
     )
@@ -617,7 +621,7 @@ async function main() {
     return "publishable key found"
   })
 
-  await check("The effective providers are the Redis providers", async () => {
+  await prerequisite("The effective providers are the Redis providers", async () => {
     const { code, markers } = await runAction("exec-providers", "providers")
     if (code !== 0) throw new Error(`providers action exited with ${code}.`)
     const report = JSON.parse(markers.find((m) => m.kind === "providers").fields.report)
@@ -639,7 +643,7 @@ async function main() {
     return JSON.stringify(got)
   })
 
-  await check("Start API A, API B and the worker on separate ports", async () => {
+  await prerequisite("Start API A, API B and the worker on separate ports", async () => {
     await api.a.start()
     await api.b.start()
     await worker.start()
