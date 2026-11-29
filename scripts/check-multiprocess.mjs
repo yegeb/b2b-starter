@@ -925,16 +925,21 @@ try {
 
 // Final-state summary -------------------------------------------------------------
 try {
-  const keys = await allKeys()
+  const keys = await allKeys().catch((error) => {
+    note(`Could not read the final Redis keys: ${error.message}`)
+    return null
+  })
   const markers = logLines.map((line) => parseMarker(line.text)).filter(Boolean)
   const runs = subscriberRuns(markers)
-  const customers = await withDatabase(databaseUrl, async (client) => {
-    const { rows } = await client.query(
-      `SELECT count(*)::int AS customers FROM customer WHERE email LIKE $1`,
-      [`mp-${runId}-%`]
-    )
-    return rows[0].customers
-  })
+  const customers = databaseCreated
+    ? await withDatabase(databaseUrl, async (client) => {
+        const { rows } = await client.query(
+          `SELECT count(*)::int AS customers FROM customer WHERE email LIKE $1`,
+          [`mp-${runId}-%`]
+        )
+        return rows[0].customers
+      })
+    : null
   Object.assign(summary, {
     finishedAt: new Date().toISOString(),
     processes: processes.map((p) => ({
@@ -943,7 +948,7 @@ try {
       port: p.port,
       generations: p.history,
     })),
-    redis: { database: redisTarget.database, keyFamilies: countKeyFamilies(keys), totalKeys: keys.length },
+    redis: { database: redisTarget.database, keyFamilies: keys && countKeyFamilies(keys), totalKeys: keys?.length ?? null },
     database: { name: databaseName, customersCreatedByCheck: customers },
     subscriberRuns: runs,
     results,
@@ -962,8 +967,8 @@ try {
         p.generations.map((g) => `gen${g.generation}:pid ${g.pid} ${g.stop ?? "-"}`).join(" -> ")
     )
   }
-  console.log(`\nRedis database ${summary.redis.database}: ${summary.redis.totalKeys} keys ${JSON.stringify(summary.redis.keyFamilies)}`)
-  console.log(`PostgreSQL ${databaseName}: ${customers} customers created by the check`)
+  console.log(`\nRedis database ${summary.redis.database}: ${keys ? `${keys.length} keys ${JSON.stringify(summary.redis.keyFamilies)}` : "keys not read"}`)
+  console.log(`PostgreSQL ${databaseName}: ${databaseCreated ? `${customers} customers created by the check` : "not created"}`)
   console.log(`Subscriber runs: ${Object.keys(runs).length} customers, all on the worker: ${everyRunOnWorker}`)
   console.log(`\n${renderResults(results)}`)
   console.log(`\nLogs and summary: ${outputDir}`)
