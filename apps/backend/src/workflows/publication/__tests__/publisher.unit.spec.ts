@@ -1,3 +1,8 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   classifyPublishError,
   ClaimedPublicationIntent,
@@ -425,13 +430,49 @@ describe("PublicationPublisher", () => {
 });
 
 describe("PubSubTransport", () => {
-  const previous = process.env.PUBSUB_EMULATOR_HOST;
-  afterEach(() => {
-    if (previous === undefined) {
-      delete process.env.PUBSUB_EMULATOR_HOST;
-    } else {
-      process.env.PUBSUB_EMULATOR_HOST = previous;
+  const isolatedEnv = [
+    "PUBSUB_EMULATOR_HOST",
+    "GCE_METADATA_HOST",
+    "GCE_METADATA_IP",
+    "METADATA_SERVER_DETECTION",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "HOME",
+  ] as const;
+  const previousEnv = Object.fromEntries(
+    isolatedEnv.map((name) => [name, process.env[name]])
+  );
+  let metadataServer: Server;
+  let metadataRequests: string[];
+  let emptyHome: string;
+
+  beforeEach(async () => {
+    metadataRequests = [];
+    metadataServer = createServer((request, response) => {
+      metadataRequests.push(request.url ?? "");
+      response.writeHead(404, { "Metadata-Flavor": "Google" });
+      response.end();
+    });
+    await new Promise<void>((resolve) =>
+      metadataServer.listen(0, "127.0.0.1", resolve)
+    );
+    const { port } = metadataServer.address() as AddressInfo;
+    emptyHome = await mkdtemp(join(tmpdir(), "pubsub-transport-"));
+    for (const name of isolatedEnv) delete process.env[name];
+    process.env.GCE_METADATA_HOST = `127.0.0.1:${port}`;
+    process.env.HOME = emptyHome;
+  });
+
+  afterEach(async () => {
+    for (const name of isolatedEnv) {
+      const value = previousEnv[name];
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
     }
+    await new Promise((resolve) => metadataServer.close(resolve));
+    await rm(emptyHome, { recursive: true, force: true });
   });
 
   const client = (transport: PubSubTransport) =>
@@ -439,7 +480,7 @@ describe("PubSubTransport", () => {
       transport as unknown as {
         client: {
           isEmulator: boolean;
-          auth: { clientOptions: { universeDomain?: string } };
+          auth: { getUniverseDomain(): Promise<string> };
         };
       }
     ).client;
@@ -452,29 +493,27 @@ describe("PubSubTransport", () => {
     publishTimeoutMs: 1_000,
   };
 
-  it("uses the emulator without a credential lookup when the emulator host is set", async () => {
+  it("uses the emulator without a metadata server request when the emulator host is set", async () => {
     process.env.PUBSUB_EMULATOR_HOST = "127.0.0.1:8085";
     const transport = new PubSubTransport(options);
     try {
       expect(client(transport).isEmulator).toBe(true);
-      // A set universe domain keeps the auth library away from the metadata
-      // server.
-      expect(client(transport).auth.clientOptions.universeDomain).toBe(
+      // The default universe domain of Google APIs.
+      await expect(client(transport).auth.getUniverseDomain()).resolves.toBe(
         "googleapis.com"
       );
+      expect(metadataRequests).toEqual([]);
     } finally {
       await transport.close();
     }
   });
 
   it("leaves credentials to Application Default Credentials without an emulator", async () => {
-    delete process.env.PUBSUB_EMULATOR_HOST;
     const transport = new PubSubTransport(options);
     try {
       expect(client(transport).isEmulator).toBe(false);
-      expect(
-        client(transport).auth.clientOptions.universeDomain
-      ).toBeUndefined();
+      await client(transport).auth.getUniverseDomain();
+      expect(metadataRequests.length).toBeGreaterThan(0);
     } finally {
       await transport.close();
     }

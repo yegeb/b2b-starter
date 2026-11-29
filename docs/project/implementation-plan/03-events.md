@@ -313,13 +313,15 @@ The local PostgreSQL container listened on `127.0.0.1:55432` only, and that port
 For `DB_HOST=localhost` the client tries `::1` first, and one probe connection in 20000 connected to itself (`::1:55432` to `::1:55432`) and never answered.
 The module pools in the test runner have no connect timeout, so the pool reported the hang after its 30 s create timeout.
 The same probe on port 15432 had no such connection, and the [HTTP test notes](../../../apps/backend/integration-tests/http/README.md) now name the port rule.
+The Jest configuration now rejects `DB_HOST=localhost` with a port from 32768 to 65535, and a unit test covers the rule ([#137](https://github.com/yegeb/b2b-starter/issues/137)).
 CI publishes PostgreSQL on port 5432, which is outside the ephemeral range, and no CI run has shown the failure.
 With password-protected Redis, the Redis provider suite passed 6 tests.
 The E1, E2, approval request, step compensation and publisher specs passed 40 tests with Redis.
 The migration replay check passed.
 The multi-process check passed 35 checks with no failure.
 Before the universe domain setting, the emulator runs logged a metadata server probe from the auth library.
-The check now fails when a process logs that probe, and a unit test checks the setting.
+The check now fails when a process logs that probe ([#138](https://github.com/yegeb/b2b-starter/issues/138)).
+A unit test points the metadata server host at a local listener and shows that an emulator client resolves its universe domain without a request to it, while a client without the emulator sends one.
 Start the emulator with `docker run --publish 127.0.0.1:8085:8085 gcr.io/google.com/cloudsdktool/google-cloud-cli:592.0.0-emulators gcloud beta emulators pubsub start --host-port=0.0.0.0:8085`.
 Run the spec with `PUBSUB_EMULATOR_HOST=127.0.0.1:8085 pnpm --filter @b2b-starter/backend test:integration:http --runTestsByPath integration-tests/http/publication-publisher/publication-publisher.spec.ts` and disposable `DB_*` settings.
 The suite refuses an emulator host that is not a loopback address.
