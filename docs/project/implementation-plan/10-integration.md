@@ -14,6 +14,10 @@
 
 ## Release review on 19 November 2026
 
+**Status on 29 November 2026.** Gates 1 and 2 passed their acceptance checks.
+Issues [#16](https://github.com/yegeb/b2b-starter/issues/16) and [#17](https://github.com/yegeb/b2b-starter/issues/17) record the closure evidence, and GitHub shows milestones 01 and 02 as closed.
+The rest of this section is the 19 November review.
+
 The [application run](01-application.md) supplies real test inputs for E1, Q1 and P1. API approval and checkout succeeded. The original HTTP test command and ordinary buyer account screen failed. Both fixes passed their targeted checks in a disposable copy. Keep their implementation and clean-checkout verification in milestone 1. Verify independently on a clean checkout before using that journey as a success metric.
 
 | Gate | Evidence artifact to record at implementation | Condition to advance |
@@ -44,7 +48,7 @@ Use staged dependencies for local and deployed tests. N2/Q2 can use test adapter
 | Google Cloud Functions | Three deployed second-generation function configurations, triggers and end-to-end outcome for each. |
 | Performance evaluation | Locust source, representative traffic, independent/dependent variables, raw CSV, aligned resource telemetry, charts and interpretation. |
 | Reproducibility and Terraform bonus | Repository revision, clean-checkout record, Terraform files and provider lock, manifests, README and resource inventory. |
-| Report and budget | Final architecture diagram, changes from tentative design, deployment procedure and actual spend reconciled to the $300 credit. |
+| Report and budget | Final architecture diagram, changes from the PDF target design, deployment procedure and actual spend reconciled to the $300 credit. |
 | Presentation and video | Presentation rehearsal and playable demo with duration at or below two minutes. |
 
 **Closure rule.** Record the actual verification date and artifact at each gate. Keep an open requirement visible when only a plan, fixture or static inspection exists. Reconcile the diagram and the cost ledger to the system the team actually deploys. [Course brief](<../CMPE 48A Term Project.pdf>)
