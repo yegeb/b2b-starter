@@ -14,8 +14,9 @@ import { MedusaError } from "@medusajs/framework/utils";
  * Medusa reads the variable itself. It treats a value that is not one of the
  * three like `shared`: a mistyped `wroker` starts a process that serves HTTP and
  * also consumes events and workflow jobs, so it competes with the real worker,
- * and nothing in the logs says so. This module rejects such a value at startup. An unset or blank variable keeps the Medusa default,
- * `shared`, so local development and one-process runs need no setting.
+ * and nothing in the logs says so. This module rejects such a value at
+ * startup. An unset or blank variable keeps the Medusa default, `shared`, so
+ * local development and one-process runs need no setting.
  */
 
 export const WORKER_MODES = ["server", "worker", "shared"] as const;

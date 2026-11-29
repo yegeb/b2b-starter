@@ -52,7 +52,7 @@ Run from the repo root unless noted. Root scripts fan out through Turborepo.
 - Node `>=22.23.4` is enforced (`engine-strict=true` in `.npmrc`).
 - HTTP integration tests need a reachable PostgreSQL; `@medusajs/test-utils` creates a temporary database per run.
 - `pnpm test` runs the Vitest UI tests: `apps/storefront/src/**/*.test.tsx` and `apps/backend/src/admin/**/*.test.tsx`. It does not run the HTTP integration suites.
-- `pnpm test:unit` runs `apps/backend/src/**/__tests__/*.unit.spec.ts` (the Redis config test). Do not rely on `pnpm test:integration:modules`: there are no `src/modules/*/__tests__` files, so it exits with "No tests found".
+- `pnpm test:unit` runs `apps/backend/src/**/__tests__/*.unit.spec.ts` (the Redis config and runtime role tests). Do not rely on `pnpm test:integration:modules`: there are no `src/modules/*/__tests__` files, so it exits with "No tests found".
 - `pnpm test:integration:redis` needs `DB_*` variables (use `DB_HOST=localhost`, because the test runner enables TLS for any other host) and a `REDIS_URL` that carries the password of a disposable password-protected Redis. CI runs it in the `Backend Redis provider tests` job.
 
 ## Directory Structure
@@ -73,7 +73,7 @@ Run from the repo root unless noted. Root scripts fan out through Turborepo.
 │   │       ├── migration-scripts/  # initial-data-seed.ts, runs on db:migrate
 │   │       ├── modules/            # Custom modules: approval/, company/, quote/
 │   │       ├── search/             # Product search indexing helpers
-│   │       ├── subscribers/        # Event subscribers (empty)
+│   │       ├── subscribers/        # Event subscribers (test-only multiprocess-check)
 │   │       ├── types/              # Shared types per domain
 │   │       ├── utils/
 │   │       └── workflows/          # approval/, company/, employee/, order/, quote/, hooks/ (core-flow hooks)
