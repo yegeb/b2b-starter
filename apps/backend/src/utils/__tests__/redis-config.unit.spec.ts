@@ -1,7 +1,6 @@
 import { buildRedisConfig } from "../redis-config";
 
-// Not a real credential: a placeholder for the shape of a Redis URL.
-const REDIS_URL = "redis://:placeholder@redis.test:6379/0";
+const REDIS_URL = "redis://redis.test:6379/0";
 
 describe("buildRedisConfig", () => {
   it.each([{}, { REDIS_URL: "" }, { REDIS_URL: "   " }])(
