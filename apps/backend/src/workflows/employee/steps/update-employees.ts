@@ -45,7 +45,13 @@ export const updateEmployeesStep = createStep(
       currentData as unknown as QueryEmployee
     );
   },
-  async (currentData: ModuleUpdateEmployee, { container }) => {
+  async (currentData: ModuleUpdateEmployee | undefined, { container }) => {
+    // The engine also runs this compensation after the step's own invoke
+    // fails, and passes no input then.
+    if (!currentData) {
+      return;
+    }
+
     const companyModuleService =
       container.resolve<ICompanyModuleService>(COMPANY_MODULE);
 

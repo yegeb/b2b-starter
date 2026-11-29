@@ -37,7 +37,13 @@ export const removeAdminRoleStep = createStep(
 
     return new StepResponse(undefined, providerIdentity.id);
   },
-  async (providerIdentityId: string, { container }) => {
+  async (providerIdentityId: string | undefined, { container }) => {
+    // The engine also runs this compensation after the step's own invoke
+    // fails, and passes no input then.
+    if (!providerIdentityId) {
+      return;
+    }
+
     const authModuleService = container.resolve<IAuthModuleService>(
       Modules.AUTH
     );

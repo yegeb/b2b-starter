@@ -1,6 +1,7 @@
 import { QUOTE_MODULE } from "./src/modules/quote";
 import { APPROVAL_MODULE } from "./src/modules/approval";
 import { COMPANY_MODULE } from "./src/modules/company";
+import { PUBLICATION_MODULE } from "./src/modules/publication";
 import { buildRedisConfig } from "./src/utils/redis-config";
 import { resolveRuntimeRole } from "./src/utils/runtime-role";
 import { loadEnv, defineConfig } from "@medusajs/framework/utils";
@@ -40,6 +41,11 @@ module.exports = defineConfig({
     },
     [APPROVAL_MODULE]: {
       resolve: "./modules/approval",
+    },
+    // Durable publication intents for approval requests and placed orders.
+    // See src/modules/publication/envelopes.ts.
+    [PUBLICATION_MODULE]: {
+      resolve: "./modules/publication",
     },
   },
 });

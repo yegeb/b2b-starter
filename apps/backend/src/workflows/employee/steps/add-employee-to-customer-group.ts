@@ -55,10 +55,14 @@ export const addEmployeeToCustomerGroupStep = createStep(
     });
   },
   async (
-    input: { customer_id: string | undefined; group_id: string | undefined },
+    input:
+      | { customer_id: string | undefined; group_id: string | undefined }
+      | undefined,
     { container }
   ) => {
-    if (!input.customer_id || !input.group_id) {
+    // The engine also runs this compensation after the step's own invoke
+    // fails, and passes no input then.
+    if (!input?.customer_id || !input.group_id) {
       return;
     }
 

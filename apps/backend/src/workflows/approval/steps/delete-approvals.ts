@@ -12,7 +12,13 @@ export const deleteApprovalsStep = createStep(
 
     return new StepResponse(undefined, input);
   },
-  async (approvalIds: string[], { container }) => {
+  async (approvalIds: string[] | undefined, { container }) => {
+    // The engine also runs this compensation after the step's own invoke
+    // fails, and passes no input then.
+    if (!approvalIds?.length) {
+      return;
+    }
+
     const approvalModule =
       container.resolve<IApprovalModuleService>(APPROVAL_MODULE);
 

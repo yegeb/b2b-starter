@@ -103,7 +103,14 @@ export const createApprovalStep = createStep(
       approvals.map((approval) => approval.id)
     );
   },
-  async (approvalIds: string[], { container }) => {
+  async (approvalIds: string[] | undefined, { container }) => {
+    // A refused request, such as one for a cart that already has a pending
+    // approval, also runs this compensation, without IDs. A delete without
+    // IDs would match every approval.
+    if (!approvalIds?.length) {
+      return;
+    }
+
     const approvalModuleService =
       container.resolve<IApprovalModuleService>(APPROVAL_MODULE);
 

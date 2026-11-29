@@ -16,7 +16,13 @@ export const updateCompaniesStep = createStep(
 
     return new StepResponse(updatedCompanies, previousData);
   },
-  async (previousData: ModuleUpdateCompany, { container }) => {
+  async (previousData: ModuleUpdateCompany | undefined, { container }) => {
+    // The engine also runs this compensation after the step's own invoke
+    // fails, and passes no input then.
+    if (!previousData) {
+      return;
+    }
+
     const companyModule =
       container.resolve<ICompanyModuleService>(COMPANY_MODULE);
 

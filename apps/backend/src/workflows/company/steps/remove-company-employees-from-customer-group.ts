@@ -57,9 +57,15 @@ export const removeCompanyEmployeesFromCustomerGroupStep = createStep(
     });
   },
   async (
-    input: { customer_ids: string[]; group_id: string },
+    input: { customer_ids: string[]; group_id: string } | undefined,
     { container }
   ) => {
+    // The engine also runs this compensation after the step's own invoke
+    // fails, and passes no input then.
+    if (!input?.customer_ids?.length) {
+      return;
+    }
+
     const customerModuleService = container.resolve<ICustomerModuleService>(
       Modules.CUSTOMER
     );

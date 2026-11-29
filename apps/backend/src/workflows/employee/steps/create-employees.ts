@@ -33,7 +33,14 @@ export const createEmployeesStep = createStep(
 
     return new StepResponse(employee as unknown as ModuleEmployee, employee.id);
   },
-  async (employeeId: string, { container }) => {
+  async (employeeId: string | undefined, { container }) => {
+    // The engine also runs this compensation after the step's own invoke
+    // fails, and passes no input then.
+    // A delete without an ID would match every employee.
+    if (!employeeId) {
+      return;
+    }
+
     const companyModuleService =
       container.resolve<ICompanyModuleService>(COMPANY_MODULE);
     await companyModuleService.deleteEmployees([employeeId]);

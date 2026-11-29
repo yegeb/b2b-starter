@@ -26,11 +26,18 @@ export const linkEmployeeToCustomerStep = createStep(
     return new StepResponse(undefined, input);
   },
   async (
-    input: { employeeId: string; customerId: string },
+    input: { employeeId: string; customerId: string } | undefined,
     { container }
   ): Promise<
-    StepResponse<undefined, { employeeId: string; customerId: string }>
+    | StepResponse<undefined, { employeeId: string; customerId: string }>
+    | undefined
   > => {
+    // The engine also runs this compensation after the step's own invoke
+    // fails, and passes no input then.
+    if (!input) {
+      return;
+    }
+
     const remoteLink = container.resolve(ContainerRegistrationKeys.LINK);
 
     const link = {

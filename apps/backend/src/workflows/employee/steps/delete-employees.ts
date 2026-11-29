@@ -16,7 +16,13 @@ export const deleteEmployeesStep = createStep(
 
     return new StepResponse(ids);
   },
-  async (ids: string[], { container }) => {
+  async (ids: string[] | undefined, { container }) => {
+    // The engine also runs this compensation after the step's own invoke
+    // fails, and passes no input then.
+    if (!ids?.length) {
+      return;
+    }
+
     const companyModuleService =
       container.resolve<ICompanyModuleService>(COMPANY_MODULE);
     await companyModuleService.restoreEmployees(ids);
