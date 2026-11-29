@@ -34,6 +34,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Type-check the backend
         run: pnpm --filter @b2b-starter/backend typecheck
+      - name: Run the backend unit tests
+        run: pnpm --filter @b2b-starter/backend test:unit
       - name: Build the backend
         run: pnpm --filter @b2b-starter/backend build
       - name: Type-check the storefront
@@ -157,6 +159,132 @@ jobs:
           name: linux-container-build-check
           path: ${{ runner.temp }}/linux-container-build-check
           if-no-files-found: ignore
+
+  redis-providers:
+    name: Backend Redis provider tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      # Disposable database for this job only; PostgreSQL uses trust auth, so no password exists.
+      # Redis runs from a step instead, because a service container cannot take a password.
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: medusa_redis
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.4'
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Start a password-protected Redis
+        # The password exists only in this job. It is generated here, masked before
+        # any other command runs, and reaches later steps only inside REDIS_URL.
+        run: |
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          echo "REDIS_PASSWORD=$password" >> "$GITHUB_ENV"
+          echo "REDIS_URL=redis://:${password}@localhost:6379" >> "$GITHUB_ENV"
+          docker run --detach --name redis-auth --publish 127.0.0.1:6379:6379 \
+            --env REDIS_PASSWORD="$password" redis:7 \
+            sh -c 'exec redis-server --requirepass "$REDIS_PASSWORD"' > /dev/null
+          for attempt in $(seq 1 30); do
+            if docker exec --env REDISCLI_AUTH="$password" redis-auth redis-cli ping 2>/dev/null | grep -q PONG; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Redis did not become ready" >&2
+          exit 1
+      - name: Run the Redis provider tests
+        env:
+          # The test runner builds a TLS-free URL only for the host name `localhost`.
+          DB_HOST: localhost
+          DB_PORT: '5432'
+          DB_USERNAME: postgres
+        run: |
+          pnpm test:integration:redis 2>&1 | tee "$RUNNER_TEMP/redis-tests.log"
+      - name: Inspect providers with REDIS_URL set
+        working-directory: apps/backend
+        env:
+          DATABASE_URL: postgres://postgres@localhost:5432/medusa_inspect_redis
+        run: |
+          createdb -h localhost -U postgres medusa_inspect_redis
+          pnpm medusa db:migrate 2>&1 | tee "$RUNNER_TEMP/redis-migrate.log"
+          pnpm medusa exec ./src/scripts/inspect-runtime-providers.ts 2>&1 | tee "$RUNNER_TEMP/redis.log"
+          node -e '
+            const fs = require("fs");
+            const lines = fs.readFileSync(process.argv[1], "utf8").split("\n").filter((l) => l.startsWith("RUNTIME_PROVIDERS "));
+            if (lines.length !== 1) { console.error("expected one RUNTIME_PROVIDERS line, got " + lines.length); process.exit(1); }
+            const r = JSON.parse(lines[0].slice("RUNTIME_PROVIDERS ".length));
+            const want = {sessionStore:"redis",eventBus:["@medusajs/medusa/event-bus-redis","RedisEventBusService"],engine:["@medusajs/medusa/workflow-engine-redis","RedisDistributedTransactionStorage"],locking:["locking-redis",["@medusajs/medusa/locking-redis"]]};
+            const got = { sessionStore: r.sessionStore, eventBus: [r.eventBus.module, r.eventBus.service], engine: [r.workflowEngine.module, r.workflowEngine.storage], locking: [r.locking.defaultProvider, r.locking.providers.map((p) => p.resolve)] };
+            if (JSON.stringify(got) !== JSON.stringify(want)) { console.error("provider mismatch", JSON.stringify(got), JSON.stringify(want)); process.exit(1); }
+          ' "$RUNNER_TEMP/redis.log"
+      - name: Reject a REDIS_URL without the password
+        working-directory: apps/backend
+        env:
+          DATABASE_URL: postgres://postgres@localhost:5432/medusa_inspect_redis
+        run: |
+          # The same address with the credentials removed.
+          export REDIS_URL=redis://localhost:6379
+          if timeout 180 pnpm medusa exec ./src/scripts/inspect-runtime-providers.ts > "$RUNNER_TEMP/redis-nopassword.log" 2>&1; then
+            echo "The app started without the Redis password" >&2
+            exit 1
+          fi
+          grep -q "NOAUTH" "$RUNNER_TEMP/redis-nopassword.log"
+          if grep -q "^RUNTIME_PROVIDERS " "$RUNNER_TEMP/redis-nopassword.log"; then
+            echo "The provider report ran without the Redis password" >&2
+            exit 1
+          fi
+      - name: Check the logs for the Redis password
+        run: |
+          # The runner masks the password in the job log. This also proves that the
+          # raw output of every command above never held it.
+          for log in "$RUNNER_TEMP"/redis*.log; do
+            if grep -qF -- "$REDIS_PASSWORD" "$log"; then
+              echo "The Redis password appears in $(basename "$log")" >&2
+              exit 1
+            fi
+          done
+      - name: Inspect providers with REDIS_URL unset
+        working-directory: apps/backend
+        env:
+          DATABASE_URL: postgres://postgres@localhost:5432/medusa_inspect_memory
+        run: |
+          unset REDIS_URL
+          createdb -h localhost -U postgres medusa_inspect_memory
+          pnpm medusa db:migrate
+          pnpm medusa exec ./src/scripts/inspect-runtime-providers.ts | tee "$RUNNER_TEMP/memory.log"
+          node -e '
+            const fs = require("fs");
+            const lines = fs.readFileSync(process.argv[1], "utf8").split("\n").filter((l) => l.startsWith("RUNTIME_PROVIDERS "));
+            if (lines.length !== 1) { console.error("expected one RUNTIME_PROVIDERS line, got " + lines.length); process.exit(1); }
+            const r = JSON.parse(lines[0].slice("RUNTIME_PROVIDERS ".length));
+            const want = {sessionStore:"memory",eventBus:["@medusajs/medusa/event-bus-local","LocalEventBusService"],engine:["@medusajs/medusa/workflow-engine-inmemory","InMemoryDistributedTransactionStorage"],locking:["in-memory",[]]};
+            const got = { sessionStore: r.sessionStore, eventBus: [r.eventBus.module, r.eventBus.service], engine: [r.workflowEngine.module, r.workflowEngine.storage], locking: [r.locking.defaultProvider, r.locking.providers.map((p) => p.resolve)] };
+            if (JSON.stringify(got) !== JSON.stringify(want)) { console.error("provider mismatch", JSON.stringify(got), JSON.stringify(want)); process.exit(1); }
+          ' "$RUNNER_TEMP/memory.log"
+      - name: Remove the Redis container
+        if: always()
+        run: docker rm --force redis-auth > /dev/null 2>&1 || true
 
   integration:
     name: Backend HTTP and browser tests
