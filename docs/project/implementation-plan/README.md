@@ -66,8 +66,10 @@ Work on one brief at a time. The sequence below orders investigations. The [rele
 - Use the PDF's $225 working target and $75 reserve against the $300 trial ceiling. Credit available today, domain control, quotas and sender access remain team-specific inputs. Record their status in 07–09. Do not count a pricing estimate as an account balance.
 - End every cloud session with the G6 teardown. Keep only the G6 persistent inventory between sessions.
 
-## Decisions needed before milestone 04
+## Decisions needed before milestone 4
 
+The "Needed before" column is the deadline for each row.
+The stock Admin upload provider (I5) and the email delivery mode (N2) are needed during milestone 3.
 The team makes these decisions. The plan lists the options and does not choose one.
 Record each answer and its date in the owning brief and in G1 ([#58](https://github.com/yegeb/b2b-starter/issues/58)).
 

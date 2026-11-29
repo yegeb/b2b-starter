@@ -28,7 +28,7 @@ Product export writes its file through the File Module, and product import reads
 **Decision for I5.** Replace `file-local` with a Cloud Storage provider for every File Module operation, so no upload path depends on pod disk.
 Store stock uploads in the catalog bucket under an upload prefix outside the originals trigger, so a stock upload starts no image job.
 Keep product import and export files in a private location.
-The team selects the provider from the options in [Decisions needed before milestone 04](README.md#decisions-needed-before-milestone-04).
+The team selects the provider from the options in [Decisions needed before milestone 4](README.md#decisions-needed-before-milestone-4).
 Stock uploads skip image processing, as [deviation DV2](10-integration.md#deviations-from-the-architecture-pdf) records.
 
 **Proposed I2–I4 contract.** Accept JPEG and PNG initially. Start with a 5 MiB upload cap and a 16-megapixel decoded cap. Produce bounded 320 px and 1024 px derivatives without upscaling. Use the source generation in every derivative and result key. The function writes a success result only after both objects exist. The worker checks the current upload ID under a product-scoped lock before attachment. Verify dimensions, MIME, stale-result handling and a worker restart between reading the result and updating the product. The merchant sees a failed state for rejected inputs. Size limits require a memory/time pilot within P3. Use the same project and `us-central1` for the originals bucket, storage trigger and function. [Direct storage events](https://docs.cloud.google.com/run/docs/triggering/storage-triggers) · [Generation preconditions](https://docs.cloud.google.com/storage/docs/request-preconditions)
