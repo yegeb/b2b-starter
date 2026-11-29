@@ -110,6 +110,59 @@ The Medusa test runner reads the PostgreSQL host name to decide about TLS. It en
 
 **Not yet proved.** The tests prove selection and single-process behavior. The two-API and worker proof, restart behavior and connection counts belong to R2. Redis persistence and memory limits belong to 07.
 
+## R2 result: two APIs and one worker with Redis
+
+**Observed in source, Medusa 2.22.7, 29 November 2026.**
+`MEDUSA_WORKER_MODE` selects the role. Medusa ignores a value that is not `server`, `worker` or `shared`, and the process then behaves like `shared`. [Issue 122](https://github.com/yegeb/b2b-starter/issues/122)
+[`runtime-role.ts`](../../../apps/backend/src/utils/runtime-role.ts) rejects such a value at startup.
+An unset or blank value keeps `shared`.
+[`medusa-config.ts`](../../../apps/backend/medusa-config.ts) passes the role as `projectConfig.workerMode` and sets `admin.disable` for the worker.
+The worker still opens an HTTP port and registers only `/health`. It loads no other route and no Admin.
+`medusa exec` always runs as `server`, so an exec process enqueues events and never consumes them.
+
+| Process | `MEDUSA_WORKER_MODE` | Start command | Health check | Serves | Consumes |
+| --- | --- | --- | --- | --- | --- |
+| API replica | `server` | `medusa start -H <host> -p <port>` | `GET /health` returns 200 | Store, Admin and auth routes | Nothing |
+| Worker | `worker` | `medusa start -H <host> -p <port>` | `GET /health` returns 200 | `/health` only | Events, workflow retries, timeouts and scheduled jobs |
+| Release job | any | `medusa db:migrate` | Exit status 0 | Nothing | Nothing |
+
+Every process of one deployment reads the same `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET` and `COOKIE_SECRET`.
+The values come from the environment only. [`.env.template`](../../../apps/backend/.env.template) names them and holds no value.
+Run `medusa build` once, with `MEDUSA_WORKER_MODE` unset, so the one image holds the Admin assets. Set the role when the container starts.
+
+**Findings for 08 and K4.**
+
+- In production mode, Medusa marks the session cookie `Secure`. Express sets it only for a request that arrives over HTTPS. The ingress must forward `X-Forwarded-Proto: https`. A plain HTTP request to an API gets no cookie.
+- The event bus keeps its queue under the prefix `RedisEventBusService:events-queue:`. A job that waits for a worker sits in the `prioritized` set. The R1 queue name `events-queue` is the part after the prefix.
+- A worker does not need a Service. It needs a liveness probe on its `/health` port.
+- The worker seeds the search index when it starts. Plan for that start-up time in its readiness probe.
+- Run the migration job before the first API or worker starts. The check runs `db:migrate` and the demo fixtures without `REDIS_URL`, so events from setup stay in memory and no stale event waits in Redis.
+
+**Check.** `node scripts/check-multiprocess.mjs` runs the matrix. It needs `MULTIPROCESS_CHECK_DATABASE_URL` (a PostgreSQL connection that can create databases) and `MULTIPROCESS_CHECK_REDIS_URL` (a disposable, password-protected Redis).
+It refuses to start when the selected Redis database holds a key, and it never deletes a key.
+It generates every secret at run time, tags every log line with its process name, and writes the logs and `summary.json` to `MULTIPROCESS_CHECK_OUTPUT_DIR`.
+The test-only subscriber, workflow and exec actions do nothing unless `MULTIPROCESS_CHECK_ENABLED=1`: [subscriber](../../../apps/backend/src/subscribers/multiprocess-check.ts), [workflow](../../../apps/backend/src/workflows/multiprocess-check.ts), [actions](../../../apps/backend/src/scripts/multiprocess-check.ts).
+
+| Matrix row | Check and observed result |
+| --- | --- |
+| API replicas | Both APIs return 200 on `/store/regions` and `/app`. The worker returns 200 on `/health`, and 404 on `/app` and `/store/regions`. |
+| Sessions | A session opened on API A returns the same customer on A and B with the cookie alone. Redis holds one `sess:` key with a ten-hour TTL. A request with no credential gets 401 on both. |
+| Bearer path | The storefront bearer token returns the same customer on both APIs. A third API with other `JWT_SECRET` and `COOKIE_SECRET` rejects the token and the cookie with 401. |
+| Worker and events | A customer created through API B runs the subscriber on the worker, with `worker_mode=worker`, and on no API. |
+| Event survives restart | With the worker stopped by SIGTERM, three customers wait as three jobs in the queue. After the restart each runs once on the worker and the queue is empty. The same holds after SIGKILL. |
+| Durable workflow | A process starts the workflow. Its async step waits, with state `invoking` in PostgreSQL. Both APIs and the worker are then replaced. A new process completes the step. The final state is `done`. |
+| Locks | Two processes contend for one key at the same time. Exactly one acquires it. A third contender is refused. A fourth acquires it after the release. |
+| One at a time | API A stops with SIGKILL, then API B with SIGTERM, then the worker with SIGTERM and with SIGKILL. During each stop the running processes serve the session. Each replacement accepts the original cookie. |
+
+**Runtime results, 29 November 2026.**
+
+- Local run on this machine: PostgreSQL 16 and Redis 7 containers with generated passwords, Node 22.23.4. All 27 checks passed in 75 seconds. Final state: 9 customers created, 9 subscriber runs, all on the worker, 18 Redis keys, and every process healthy.
+- Control run with the Redis settings removed from the built config: 16 of 28 checks failed. The second API answered 401 for the cookie, the subscriber ran on an API, and both lock contenders acquired the lock.
+- Control run with every process in `shared` mode: 7 of 28 checks failed. The worker served `/app`, and APIs ran the subscriber.
+- CI run: see the evidence comment on [issue 39](https://github.com/yegeb/b2b-starter/issues/39).
+
+**Not proved.** The run uses one host and loopback. It does not prove behavior on the release image, behind HTTPS, with Redis persistence, or with VM recovery. Those belong to K3, K4, 07 and G5.
+
 ## R3 release migration contract
 
 **Command.** The release job runs `medusa db:migrate` once for each release digest.
