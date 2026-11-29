@@ -59,7 +59,13 @@ export const updateApprovalStep = createStep(
 
     return new StepResponse(updatedApproval, previousData);
   },
-  async (previousData: ModuleUpdateApproval, { container }) => {
+  async (previousData: ModuleUpdateApproval | undefined, { container }) => {
+    // The engine also runs this compensation after the step's own invoke
+    // fails, and passes no input then.
+    if (!previousData) {
+      return;
+    }
+
     const approvalModule =
       container.resolve<IApprovalModuleService>(APPROVAL_MODULE);
 

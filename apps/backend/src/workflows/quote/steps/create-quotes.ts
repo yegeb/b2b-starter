@@ -28,7 +28,14 @@ export const createQuotesStep = createStep(
       quotes.map((quote) => quote.id)
     );
   },
-  async (quoteIds: string[], { container }) => {
+  async (quoteIds: string[] | undefined, { container }) => {
+    // The engine also runs this compensation after the step's own invoke
+    // fails, and passes no input then.
+    // A delete without IDs would match every quote.
+    if (!quoteIds?.length) {
+      return;
+    }
+
     const quoteModule = container.resolve<IQuoteModuleService>(QUOTE_MODULE);
 
     await quoteModule.deleteQuotes(quoteIds);

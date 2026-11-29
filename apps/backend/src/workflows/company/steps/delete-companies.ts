@@ -12,7 +12,13 @@ export const deleteCompaniesStep = createStep(
 
     return new StepResponse(ids, ids);
   },
-  async (companyIds: string[], { container }) => {
+  async (companyIds: string[] | undefined, { container }) => {
+    // The engine also runs this compensation after the step's own invoke
+    // fails, and passes no input then.
+    if (!companyIds?.length) {
+      return;
+    }
+
     const companyModule =
       container.resolve<ICompanyModuleService>(COMPANY_MODULE);
 

@@ -37,7 +37,13 @@ export const deleteApprovalSettingsStep = createStep(
       approvalSettings.map((setting) => setting.company_id)
     );
   },
-  async (companyIds: string[], { container }) => {
+  async (companyIds: string[] | undefined, { container }) => {
+    // The engine also runs this compensation after the step's own invoke
+    // fails, and passes no input then.
+    if (!companyIds?.length) {
+      return;
+    }
+
     const approvalModule =
       container.resolve<IApprovalModuleService>(APPROVAL_MODULE);
 
