@@ -28,6 +28,7 @@ export type Fixtures = {
     lateApproval: string
   }
   quote: { id: string; draftOrderId: string }
+  sendQuote: { id: string; draftOrderId: string; itemId: string }
 }
 
 export const fixtures = JSON.parse(

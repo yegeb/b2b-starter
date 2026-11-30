@@ -1,7 +1,7 @@
 import { expect, test } from "./test"
 import { backendUrl, fixtures, openPage, signInToAdmin } from "./fixtures"
 
-const { buyer, companyA, quote } = fixtures
+const { buyer, companyA, quote, sendQuote } = fixtures
 
 test.beforeEach(async ({ page }) => {
   await signInToAdmin(page)
@@ -46,4 +46,50 @@ test("an edit of a grouped quote price keeps the edited value", async ({
   await expect(price).toHaveValue("150")
   await expect(dialog.getByText("€150.00").first()).toBeVisible()
   await expect(dialog.getByText("NaN")).toHaveCount(0)
+})
+
+test("a send after a concurrent edit asks for a new review, and the reviewed send succeeds", async ({
+  page,
+}) => {
+  await openPage(page, `${backendUrl}/app/quotes/${sendQuote.id}`)
+  const send = page.getByRole("button", { name: "Send Quote" })
+  await expect(send).toBeEnabled()
+
+  // Another merchant session changes the draft after this page loaded its
+  // preview, so the page holds a stale edit version.
+  const edit = await page.request.post(
+    `${backendUrl}/admin/order-edits/${sendQuote.draftOrderId}/items/item/${sendQuote.itemId}`,
+    { data: { quantity: 2 } }
+  )
+  expect(edit.ok()).toBe(true)
+
+  await send.click()
+  await page.getByRole("button", { name: "Continue" }).click()
+  await expect(
+    page.getByText(
+      "The quote changed after you reviewed it. Review the quote again."
+    )
+  ).toBeVisible()
+
+  // The page reloaded the preview with the edit, so the send now succeeds.
+  await expect(page.getByText("2x")).toBeVisible()
+  await expect(send).toBeEnabled()
+  await send.click()
+  await page.getByRole("button", { name: "Continue" }).click()
+  await expect(page.getByText("Successfully sent quote to customer")).toBeVisible()
+  await expect(send).toHaveCount(0)
+
+  const preview = await page.request.get(
+    `${backendUrl}/admin/quotes/${sendQuote.id}/preview`
+  )
+  expect(preview.ok()).toBe(true)
+  const { edit_version } = await preview.json()
+  const retry = await page.request.post(
+    `${backendUrl}/admin/quotes/${sendQuote.id}/send`,
+    { data: { edit_version } }
+  )
+  expect(retry.ok()).toBe(true)
+  expect((await retry.json()).revision).toEqual(
+    expect.objectContaining({ revision: 1 })
+  )
 })

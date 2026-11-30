@@ -189,6 +189,14 @@ export const createFixtures = async ({ backendUrl, admin, runId }) => {
     token: buyer.token,
     body: { cart_id: quoteCartId },
   })
+  // A second quote that the Admin test sends, so the first one stays
+  // pending_merchant for the other quote tests.
+  const sendQuoteCartId = await createCart(buyer)
+  const { quote: sendQuote } = await call("/store/quotes", {
+    store: true,
+    token: buyer.token,
+    body: { cart_id: sendQuoteCartId },
+  })
 
   const credentials = ({ email, password, customerId }) => ({
     email,
@@ -217,5 +225,10 @@ export const createFixtures = async ({ backendUrl, admin, runId }) => {
       lateApproval: lateApprovalCartId,
     },
     quote: { id: quote.id, draftOrderId: quote.draft_order_id },
+    sendQuote: {
+      id: sendQuote.id,
+      draftOrderId: sendQuote.draft_order_id,
+      itemId: sendQuote.draft_order.items[0].id,
+    },
   }
 }
