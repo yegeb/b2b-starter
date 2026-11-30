@@ -4,6 +4,21 @@ import {
 } from "@medusajs/medusa/api/utils/validators";
 import { z } from "@medusajs/framework/zod";
 
+/**
+ * The quote revisions and the merchant edit version stay internal. A buyer
+ * request for any of them, or for every quote column, is refused with 400.
+ */
+const internalQuoteFields = ["revisions", "edit_version", "edit_fingerprint"];
+
+const requestsInternalQuoteField = (field: string) => {
+  const path = field.trim().replace(/^[+-]/, "").replace(/^\*/, "");
+  return (
+    path === "" ||
+    path === "*" ||
+    path.split(".").some((segment) => internalQuoteFields.includes(segment))
+  );
+};
+
 export type GetQuoteParamsType = z.infer<typeof GetQuoteParams>;
 export const GetQuoteParams = createFindParams({
   limit: 15,
@@ -25,7 +40,12 @@ export const GetQuoteParams = createFindParams({
       updated_at: createOperatorMap().optional(),
     })
   )
-  .strict();
+  .strict()
+  .refine(
+    ({ fields }) =>
+      !fields?.split(",").filter(Boolean).some(requestsInternalQuoteField),
+    { message: "The requested quote fields are not available", path: ["fields"] }
+  );
 
 export type CreateQuoteType = z.infer<typeof CreateQuote>;
 export const CreateQuote = z

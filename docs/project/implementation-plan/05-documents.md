@@ -200,7 +200,8 @@ A repeated send through the API then returned revision 1.
 - The browser tests passed 9 tests. Before the toast fix, the new test failed with 2 elements for the change message.
 
 **Changes after this run.** The review of the Q1 branch made three changes that the results above do not include.
-The store quote routes now accept only an allowed list of fields, without `revisions`, `edit_version` and `edit_fingerprint`.
+The store quote query validator now refuses a `fields` value that names `revisions`, `edit_version` or `edit_fingerprint`, or that selects every quote column with `*`.
+Other buyer field requests, such as `+draft_order.is_draft_order`, work as before.
 The new send spec test `gives a buyer no revision, outbox or edit version data of a sent quote` expects 400 for these fields on `GET /store/quotes/:id` and `GET /store/quotes`.
 The merchant send workflow no longer checks the quote status before the lock, so the module transaction alone refuses an `accepted` or `merchant_rejected` quote.
 The race test no longer requires at least one send and one conflict.
