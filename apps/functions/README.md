@@ -7,6 +7,9 @@ The trigger and the fixtures are documented in [Worker bridge and Pub/Sub](../..
 Task I3 adds the image function `processProductImage` in `src/image`.
 A Cloud Storage trigger on the private originals bucket calls it, and it writes catalog derivatives and a private result for each original generation.
 The function is documented in [Originals, resized catalog images and processing results](../../docs/project/implementation-plan/06-images.md).
+Task Q2 adds the quote document function `quoteDocument` in `src/quote-document`.
+A Pub/Sub trigger on the quote documents topic calls it, and it writes one private PDF and one status object for each sent quote revision.
+The function is documented in [Quote snapshots, PDF function and download](../../docs/project/implementation-plan/05-documents.md#quote-document-function-q2).
 
 | Path | Content |
 | --- | --- |
@@ -15,12 +18,14 @@ The function is documented in [Originals, resized catalog images and processing 
 | `src/shared/trigger.ts` | `createPubSubTrigger`: outcomes, retries, the age bound and the logs |
 | `src/shared/stores.ts` | The duplicate guard and the rejection record, with test adapters |
 | `src/shared/storage-event.ts` | Decoding of the Cloud Storage object-finalized CloudEvent |
-| `src/shared/cloud-storage.ts` | The Cloud Storage client policy of the API adapter and create-only object operations |
+| `src/shared/cloud-storage.ts` | The Cloud Storage client policy of the API adapter and the conditional object operations |
 | `src/image/` | The image function: configuration, validation and resizing, result keys and the event handler |
+| `src/quote-document/` | The quote document function: snapshot checks, the PDF, the objects and the trigger |
+| `src/index.ts` | The functions that the Functions Framework serves |
 | `fixtures/v1/` | Versioned message fixtures and the notification template catalog (N1), which the worker tests also read |
 | `fixtures/images/v1/` | Original key cases and one result of each status, which the backend tests also read |
 | `fixtures/cloud-storage/v1/` | Cloud Storage configuration cases, which the backend adapter tests also read |
-| `test/` | The probe function, the Pub/Sub emulator suite and the Cloud Storage emulator suite |
+| `test/` | The probe function, the quote function server, the in-memory object store and the emulator suites |
 
 
 ## Checks
@@ -36,6 +41,7 @@ pnpm --filter @b2b-starter/functions build
 The emulator suites need a Pub/Sub emulator and a Cloud Storage emulator on loopback ports.
 The trigger suite pushes the fixtures from the Pub/Sub emulator to a probe function on this machine.
 The image suite creates its own buckets in fake-gcs-server and sends storage events to `processProductImage` behind the Functions Framework server.
+The quote document suite pushes quote document requests from the Pub/Sub emulator to `quoteDocument`, which writes to fake-gcs-server.
 
 ```sh
 docker run --detach --name pubsub-emulator --publish 127.0.0.1:8085:8085 \
@@ -49,7 +55,7 @@ PUBSUB_EMULATOR_HOST=127.0.0.1:8085 CLOUD_STORAGE_EMULATOR_HOST=127.0.0.1:4443 \
   pnpm --filter @b2b-starter/functions test:emulator
 ```
 
-The probe listens on `127.0.0.1`, and the emulator pushes to `host.docker.internal`.
+The functions listen on `127.0.0.1`, and the emulator pushes to `host.docker.internal`.
 Docker Desktop forwards that name to the loopback address of the host.
 On Linux, set `FUNCTION_TEST_LISTEN_HOST` to the gateway of the Docker bridge network, as the CI job does.
-Set `FUNCTION_TEST_OUTPUT_DIR` to keep the probe logs and the run summaries, with the generations of the image suite.
+Set `FUNCTION_TEST_OUTPUT_DIR` to keep the function logs and the run summaries, with the generations of the image suite.

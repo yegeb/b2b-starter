@@ -11,9 +11,11 @@ import {
   buildCloudStorageClientConfig,
   CloudStorageBucket,
   createCloudStorageClient,
+  ObjectChangedError,
   ObjectExistsError,
   ObjectNotFoundError,
   ObjectTooLargeError,
+  readCurrentObject,
   type StoredObject,
 } from "../src/shared/cloud-storage.ts";
 import { STORAGE_OBJECT_FINALIZED } from "../src/shared/storage-event.ts";
@@ -192,6 +194,35 @@ describe("CloudStorageBucket on the emulator", () => {
       ObjectNotFoundError
     );
     expect(await catalog.getObject(`${key}.missing`)).toBeUndefined();
+  });
+
+  it("replaces only the named generation and reads the live one", async () => {
+    const key = `adapter/${run}/replaced.json`;
+    const options = { contentType: "application/json", metadata: { a: "1" } };
+    await expect(
+      catalog.replaceObject(key, "1", Buffer.from("{}"), options)
+    ).rejects.toBeInstanceOf(ObjectChangedError);
+    const first = await catalog.createObject(key, Buffer.from('{"n":1}'), options);
+    const second = await catalog.replaceObject(
+      key,
+      first.generation,
+      Buffer.from('{"n":2}'),
+      options
+    );
+    expect(BigInt(second.generation)).toBeGreaterThan(BigInt(first.generation));
+    expect(second).toMatchObject({ key, size: 7, metadata: { a: "1" } });
+    // The first generation is gone, so a stale writer cannot replace it.
+    await expect(
+      catalog.replaceObject(key, first.generation, Buffer.from('{"n":3}'), options)
+    ).rejects.toBeInstanceOf(ObjectChangedError);
+    expect(await readCurrentObject(catalog, key, 1024)).toEqual({
+      object: second,
+      data: Buffer.from('{"n":2}'),
+    });
+    expect(await readCurrentObject(catalog, `${key}.missing`, 1024)).toBeUndefined();
+    await expect(readCurrentObject(catalog, key, 6)).rejects.toBeInstanceOf(
+      ObjectTooLargeError
+    );
   });
 });
 

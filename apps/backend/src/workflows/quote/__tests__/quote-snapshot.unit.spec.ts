@@ -6,6 +6,7 @@ import {
   quoteSnapshotHash,
   toDecimalString,
 } from "../../../modules/quote/snapshot";
+import { quoteFixtureSnapshot } from "../../publication/__tests__/event-fixtures";
 
 const raw = (value: string) => ({ value, precision: 20 });
 
@@ -321,5 +322,13 @@ describe("quote document snapshot (Q1)", () => {
         "The quote snapshot does not have the version 1 shape"
       );
     }
+  });
+
+  it("gives the fixture snapshot the hash that the PDF function computes", () => {
+    // apps/functions/src/quote-document/quote-document.test.ts asserts the
+    // same digest, so the producer and the function hash alike.
+    expect(quoteSnapshotHash(quoteFixtureSnapshot())).toBe(
+      "4baae73777159b966ad130c7d3d5b7bdc69729c48fb134af740a936b8449cf8f"
+    );
   });
 });

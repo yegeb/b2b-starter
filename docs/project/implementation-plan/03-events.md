@@ -403,7 +403,8 @@ A delivery that fails releases the claim.
 A delivery that stops keeps the claim until the lease ends.
 The store is injectable ([stores](../../../apps/functions/src/shared/stores.ts)).
 E4 has in-memory and file test adapters, and the file adapter is safe for one process only.
-N3 and Q2 add durable receipts, for example with Cloud Storage generation preconditions.
+N3 adds durable receipts, for example with Cloud Storage generation preconditions.
+Q2 uses its create-once PDF and conditional status object as the guard, as [Quote document function (Q2)](05-documents.md#quote-document-function-q2) records.
 A process can stop after its effect and before the receipt, so the effect itself must also be idempotent by event ID: the provider idempotency key in N3 and the create-once object in Q2.
 
 The age bound ends the retries of one publish.
@@ -525,7 +526,7 @@ CI results must be recorded from the final pull request run.
 | --- | --- | --- |
 | Commerce write rolls back | No notification or PDF for the failed transition. | E2 shows no intent for compensated approvals and orders. Q1 shows no status change, revision or intent after a database failure of the revision insert. A later workflow failure removes a revision that no publisher claimed. |
 | Commerce commits while publisher is unavailable | An identifiable pending intent survives. The recovered worker publishes it. | E2 shows the pending intent in a new process. E3 shows a stored retry time after an unreachable endpoint and one publish after recovery. A restarted worker publishes an approval committed while it was stopped. |
-| Publish succeeds, worker stops before marking the row | The worker can republish. Consumers deduplicate using the business ID. | E3 shows two deliveries with the same event ID and data after a SIGKILL between the acknowledgement and the mark. Consumer deduplication is open for N3 and Q2. |
+| Publish succeeds, worker stops before marking the row | The worker can republish. Consumers deduplicate using the business ID. | E3 shows two deliveries with the same event ID and data after a SIGKILL between the acknowledgement and the mark. Consumer deduplication is open for N3. Q2 keeps one PDF for each revision after a duplicate and a replay. |
 | A consumer succeeds before delivery acknowledgement | Replay produces one logical document or one accepted delivery per recipient. | E4 shows a function that stops after its receipt and before the acknowledgment. The redelivery is a duplicate, and the event has one effect. N3 and Q2 own the durable receipt and the idempotent effect. |
 | Permanent payload or provider error | Record a redacted reason and event ID. A reviewer can distinguish terminal failure from a retry. | E4 stores `failed` rows with the event ID and a redacted reason, apart from `pending` rows with a retry time. The trigger records each rejection with the event ID, the message ID, a code and a redacted reason, and logs it as terminal. It logs a retry as not terminal. |
 | A failure that does not clear | The retries end, and valid work continues. | E4 ends publisher retries after 20 attempts with `ATTEMPTS_EXHAUSTED`. The trigger ends them with `EXPIRED` after the age bound, and a dead-letter policy can forward the message. Valid messages around the failures had one effect each. |

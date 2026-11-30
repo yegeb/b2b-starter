@@ -20,7 +20,7 @@ Backend owns the open retention period with infrastructure and the team. Record 
 | ID · owner | Depends on | Task and acceptance evidence |
 | --- | --- | --- |
 | Q1 · Backend | A3, A4, E2 | Define which status transitions allow a send. Save the snapshot and publication intent consistently. Treat a repeated request for the same send as the same revision. Test a changed quantity/price and a retry. Compare the frozen fields with the merchant-visible preview. Implemented locally on 30 November 2026, as [Merchant send revisions (Q1)](#merchant-send-revisions-q1) records. |
-| Q2 · Backend | Q1, E4 | Implement the second-generation PDF function and create the private object once per revision. Use object-generation preconditions and validate metadata on replay. Parse the resulting PDF. Assert quote reference, currency, line quantities and total match the fixture. An older replay cannot overwrite a newer revision. |
+| Q2 · Backend | Q1, E4 | Implement the second-generation PDF function and create the private object once per revision. Use object-generation preconditions and validate metadata on replay. Parse the resulting PDF. Assert quote reference, currency, line quantities and total match the fixture. An older replay cannot overwrite a newer revision. Implemented locally on 30 November 2026, as [Quote document function (Q2)](#quote-document-function-q2) records. |
 | Q3 · Backend | Q1, Q2 | Add owner-scoped Store and merchant-authorized Admin document handlers. Use the recorded revision to select the object. Define pending, ready and failed states. Persist a terminal generation failure through a private status object observable by the API. Verify valid access, missing documents, wrong buyer and anonymous access, including direct object access. |
 | Q4 · Frontend | Q3 | Add document state and download to buyer quote details and merchant quote details. Poll pending state with a bound. Test pending → ready, failure, and a reopened earlier revision. Compare the downloaded file with the fixture after the live draft changes. |
 | Q5 · Infrastructure | G3, Q2, Q3, K3 | Deploy the quote-documents topic trigger and PDF function with a dedicated identity, zero minimum and two maximum instances. Use an authorized merchant send. Verify one private PDF per revision, parsed contents and authorized buyer download. Record function and object metadata against the event ID. |
@@ -232,3 +232,92 @@ Set `REDIS_URL` to a disposable password-protected Redis to select Redis provide
 The publisher spec also needs `PUBSUB_EMULATOR_HOST`.
 The local provider CI job runs every HTTP spec, and the Redis CI job runs both Q1 specs.
 CI results must be recorded from the final pull request run.
+
+## Quote document function (Q2)
+
+**Observed in source, 30 November 2026.** The inspected base is `a38365a` with the Q2 changes.
+The function `quoteDocument` renders the PDF of one sent revision from the snapshot in the request.
+It reads no database and no other application data.
+It wraps its handler with the [shared trigger](../../../apps/functions/src/shared/trigger.ts) of E4.
+[Function entry](../../../apps/functions/src/index.ts) · [Handler](../../../apps/functions/src/quote-document/handler.ts) · [Objects](../../../apps/functions/src/quote-document/documents.ts) · [Renderer](../../../apps/functions/src/quote-document/render.ts) · [Snapshot checks](../../../apps/functions/src/quote-document/snapshot.ts) · [Trigger](../../../apps/functions/src/quote-document/trigger.ts)
+
+**Configuration.** The function uses the official `@google-cloud/storage` client with the runtime identity and no key file.
+
+| Variable | Use |
+| --- | --- |
+| `CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET` | The private document bucket. The bucket must deny public access. |
+| `CLOUD_STORAGE_EMULATOR_HOST` | `host:port` of a local emulator, as in I1. Unset in a deployment. The function refuses `STORAGE_EMULATOR_HOST`. |
+
+The function reads the settings at the first delivery.
+A missing or invalid setting fails each delivery, and Pub/Sub keeps the message until an operator corrects the setting.
+
+**Objects.** Each revision has its own keys, so a delivery for one revision never writes the objects of another revision.
+
+| Object | Content |
+| --- | --- |
+| `quotes/<quote_id>/r<revision>.pdf` | The PDF, created once with `ifGenerationMatch=0`. Its custom metadata holds `event_id`, `quote_id`, `revision`, `snapshot_hash` and `pdf_sha256`. |
+| `quotes/<quote_id>/r<revision>.status.json` | The state of the revision for Q3. No object means pending. |
+| `rejections/quote-document/<message_id>.json` | One record for each terminal outcome, with the event ID, the code and a redacted reason. |
+
+The status object has `version` 1, `state`, `event_id`, `quote_id`, `revision`, `object` and `updated_at`.
+A `ready` status adds `generation`, `snapshot_hash`, `pdf_sha256` and `bytes` of the PDF.
+A `failed` status adds `code` and a redacted `reason`, for example `DOCUMENT_MISMATCH: the stored document bytes do not match their digest`.
+No status holds customer details or snapshot text.
+
+**Delivery steps.**
+
+1. The trigger checks the envelope, its event ID and the age bound.
+2. The handler computes the snapshot hash with the canonical JSON of Q1. A unit test in each package asserts the same digest for the A3 fixture.
+3. When the PDF object exists, the handler reads it. It accepts the object only when the metadata matches the request and the bytes match `pdf_sha256`, and then goes to step 8 without a new render.
+4. When the revision has a terminal `failed` status, the handler rejects the delivery with that code. It does not render the PDF or create the object.
+5. The handler checks the snapshot fields that the PDF shows. An invalid snapshot gets the terminal `INVALID_SNAPSHOT` status.
+6. When the object of step 3 did not match, the revision gets the terminal `DOCUMENT_MISMATCH` status, and the object stays for review.
+7. The handler renders the PDF and creates the PDF object with `ifGenerationMatch=0`. When a concurrent delivery created the object first, the handler checks it as in steps 3 and 6.
+8. The handler writes the `ready` status with the generation of the PDF.
+
+Each status write names the generation that it replaces, so two deliveries cannot overwrite each other without notice.
+The function reads at most 8 MiB of a PDF object and 64 KiB of a status object.
+A stored PDF above the bound is a `DOCUMENT_MISMATCH`, and a rendered PDF above it is a `RENDER_FAILED`, so a replay can always read a PDF that the function wrote.
+An unreadable or oversized status object counts as no status, and the next status write replaces it.
+The image function (I3) and this function use the same Cloud Storage operations in `apps/functions/src/shared/cloud-storage.ts`.
+A storage error is not terminal: the trigger answers with a retry, and Pub/Sub delivers the message again.
+
+**Replay rules.**
+
+- The trigger keeps no receipts. The create-once PDF and the conditional status writes are the duplicate guard, also across function instances.
+- Each delivery first checks the stored PDF of its revision. When the object exists and its metadata and bytes match the request, the delivery records `ready` and logs `processed`. It does not check or render the snapshot again, and it writes no object.
+- So a duplicate or a replay of a ready revision stays ready, also after a renderer or validator change or a renderer failure.
+- A `ready` status stays until a `ready` status with a larger PDF generation replaces it. So when an operator removes a ready PDF and a replay creates it again, the status names the new object.
+- A content failure, such as `DOCUMENT_MISMATCH` or `INVALID_SNAPSHOT`, replaces `ready` and is terminal. A terminal revision is not rendered again, so a replay of it creates no PDF object. A content failure replaces `ready` only when the stored PDF does not match the request, for example because the snapshot hash or the bytes differ.
+- An `EXPIRED` rejection of the trigger writes a `failed` status with the code `EXPIRED` when the revision has no status. It never replaces `ready`. A later delivery of the same request, such as an operator replay of the intent, replaces it.
+- An older revision has other keys, so its replay leaves a newer revision intact.
+
+**PDF.** The renderer uses PDFKit with the embedded DejaVu Sans font, which covers Turkish, Greek and Cyrillic text.
+The PDF shows the quote number, the revision, the quote reference, the send time and the currency.
+The item table shows each line with its quantity, unit price, tax and total, and each shipping method.
+The totals show the items subtotal, shipping, discount and credit when not zero, tax and the total of the snapshot.
+The renderer rounds an amount half away from zero to the digits of the currency, only for display.
+The document dates are the send time, so the same request always gives the same bytes.
+
+**Observed at runtime, 30 November 2026.** The unit suite runs the trigger with an in-memory object store that has the generation rules of Cloud Storage.
+The emulator suite runs the function with the Functions Framework, as a deployed function runs.
+The Pub/Sub emulator pushes the requests to it through a push subscription, and the function writes to fake-gcs-server `1.56.1`.
+A test parses each PDF with pdf.js.
+
+| Case | Observed result |
+| --- | --- |
+| The A3 request | One PDF and a `ready` status. The parsed text has `Reference <quote_id>`, `Currency EUR`, the row `1080p HD Pro Webcam 2 24.00 0.00 48.00` and `Total EUR 48.00`. |
+| 3 x 19.99 EUR with a 25% tax rate and 10 EUR shipping | The rows `Desk lamp 3 19.99 14.99 74.96` and `Shipping: Standard shipping 10.00 2.50 12.50`, then `Tax 17.49` and `Total EUR 87.46`. |
+| A duplicate and a replay of one revision | All three deliveries logged `processed`. The PDF kept its generation, the status stayed equal, and the quote has two objects. |
+| Two deliveries at once (unit) | Both processed, with one PDF and one `ready` status. |
+| Revision 1 replayed after revision 2 | Revision 2 kept its generation, its status and the total 87.46. |
+| PDF bytes replaced after `ready` | The next delivery was rejected with `DOCUMENT_MISMATCH`. The status is `failed`, the object stays, and a later delivery stays `failed`. |
+| An existing PDF with another snapshot hash | Rejected with `DOCUMENT_MISMATCH: the stored document has another snapshot hash` and a `failed` status. |
+| Malformed JSON, an invalid quantity and a valid request in one batch | `MALFORMED_JSON`, then `INVALID_SNAPSHOT` with a `failed` status, then `processed`. Each message had one delivery. |
+| A stored PDF above 8 MiB, a rendered PDF above 8 MiB and a status object above 64 KiB (unit) | `DOCUMENT_MISMATCH`, `RENDER_FAILED` with no PDF object, and a `ready` status that replaced the oversized object. |
+| A storage write error (unit) | A retry with no status. The next delivery made the revision ready. |
+| A request older than the age bound (unit) | `EXPIRED` and a `failed` status. A replay made it `ready`, and the late redelivery of the old message left it `ready`. |
+| 60 lines with a Turkish title (unit) | More pages, each with `Page <n> of <total>`, and the title text intact. |
+
+Run the emulator suite with `PUBSUB_EMULATOR_HOST` and `CLOUD_STORAGE_EMULATOR_HOST` as the [functions README](../../../apps/functions/README.md#checks) shows.
+The CI job `Function tests with the Pub/Sub and Cloud Storage emulators` runs it on each pull request.
