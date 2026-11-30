@@ -2,7 +2,7 @@ import { Storage, type File } from "@google-cloud/storage";
 import { PassThroughClient } from "google-auth-library";
 
 /**
- * Cloud Storage access of the functions (CMPE 48A task I3).
+ * Cloud Storage access of the functions (CMPE 48A tasks I3 and Q2).
  *
  * This module applies the client policy of the API adapter in
  * `apps/backend/src/utils/cloud-storage.ts` (task I1) to the functions:
@@ -16,8 +16,10 @@ import { PassThroughClient } from "google-auth-library";
  *   stops it after 60 s. The retry of a single-request write never settles
  *   after a timeout or a refused connection ([#155]). A failed request
  *   rejects, and the function asks the trigger for a redelivery.
- * - Every write creates a new object with the `ifGenerationMatch: 0`
- *   precondition and never replaces an existing one.
+ * - Every write has a generation precondition. `createObject` sends
+ *   `ifGenerationMatch: 0` and never replaces an existing object.
+ *   `replaceObject` names the generation that it replaces, so two writers
+ *   never overwrite each other without noticing.
  *
  * The functions are deployed without the Medusa framework of the API, so
  * they keep this framework-free copy, as `contract.ts` and `redact.ts` do.
@@ -159,6 +161,19 @@ export class ObjectExistsError extends Error {
   }
 }
 
+/** The live generation is not the one that a replacement named. */
+export class ObjectChangedError extends Error {
+  readonly bucket: string;
+  readonly key: string;
+
+  constructor(bucket: string, key: string, generation: string) {
+    super(`gs://${bucket}/${key} is no longer generation ${generation}`);
+    this.name = "ObjectChangedError";
+    this.bucket = bucket;
+    this.key = key;
+  }
+}
+
 /** The object generation does not exist or no longer exists. */
 export class ObjectNotFoundError extends Error {
   constructor(bucket: string, key: string, generation: string) {
@@ -193,6 +208,17 @@ export interface ObjectStore {
     data: Buffer,
     options: CreateObjectOptions
   ): Promise<StoredObject>;
+  /**
+   * Replaces generation `generation` of `key` in one request. Throws
+   * `ObjectChangedError` when the live generation is another one or when no
+   * object exists.
+   */
+  replaceObject(
+    key: string,
+    generation: string,
+    data: Buffer,
+    options: CreateObjectOptions
+  ): Promise<StoredObject>;
   /** The current generation of `key`, or undefined when no object exists. */
   getObject(key: string): Promise<StoredObject | undefined>;
   /**
@@ -210,13 +236,13 @@ const storedObject = (file: File): StoredObject => {
     key: file.name,
     generation: String(metadata.generation),
     size: Number(metadata.size),
-    contentType: String(metadata.contentType),
+    contentType: String(metadata.contentType ?? ""),
     md5Hash: String(metadata.md5Hash ?? ""),
+    // A metadata update can set a value to null, which removes the key.
     metadata: Object.fromEntries(
-      Object.entries(metadata.metadata ?? {}).map(([name, value]) => [
-        name,
-        String(value),
-      ])
+      Object.entries(metadata.metadata ?? {}).flatMap(([name, value]) =>
+        value === null || value === undefined ? [] : [[name, String(value)]]
+      )
     ),
   };
 };
@@ -238,6 +264,36 @@ export class CloudStorageBucket implements ObjectStore {
     data: Buffer,
     options: CreateObjectOptions
   ): Promise<StoredObject> {
+    const stored = await this.write(key, "0", data, options);
+    if (!stored) {
+      throw new ObjectExistsError(this.name, key);
+    }
+    return stored;
+  }
+
+  async replaceObject(
+    key: string,
+    generation: string,
+    data: Buffer,
+    options: CreateObjectOptions
+  ): Promise<StoredObject> {
+    if (!/^[1-9][0-9]*$/.test(generation)) {
+      throw new RangeError(`${generation} is not an object generation`);
+    }
+    const stored = await this.write(key, generation, data, options);
+    if (!stored) {
+      throw new ObjectChangedError(this.name, key, generation);
+    }
+    return stored;
+  }
+
+  /** Undefined when the precondition failed (HTTP 412). */
+  private async write(
+    key: string,
+    ifGenerationMatch: string,
+    data: Buffer,
+    options: CreateObjectOptions
+  ): Promise<StoredObject | undefined> {
     const file = this.storage.bucket(this.name).file(key);
     try {
       await file.save(data, {
@@ -247,11 +303,11 @@ export class CloudStorageBucket implements ObjectStore {
           ...(options.cacheControl ? { cacheControl: options.cacheControl } : {}),
           metadata: options.metadata ?? {},
         },
-        preconditionOpts: { ifGenerationMatch: 0 },
+        preconditionOpts: { ifGenerationMatch },
       });
     } catch (error) {
       if (statusOf(error) === 412) {
-        throw new ObjectExistsError(this.name, key);
+        return undefined;
       }
       throw error;
     }
@@ -301,205 +357,45 @@ export class CloudStorageBucket implements ObjectStore {
   }
 }
 
-// Transitional Q2 operations, replaced by the `ObjectStore` operations in a
-// later commit of this branch.
+/** Reads of the live generation that `readCurrentObject` makes at most. */
+export const CURRENT_OBJECT_READ_ATTEMPTS = 3;
 
-export const cloudStorageClientConfig = buildCloudStorageClientConfig;
+/** The object changed between each metadata read and the content read. */
+export class ObjectChangingError extends Error {
+  readonly code = "OBJECT_CHANGING";
 
-export const requiredBucketName = (
-  variable: string,
-  env: Record<string, string | undefined> = process.env
-): string => {
-  const name = parseBucketName(variable, env[variable]);
-  if (!name) {
-    throw new CloudStorageConfigError(`${variable} is required`);
+  constructor(bucket: string, key: string) {
+    super(
+      `gs://${bucket}/${key} changed during each of ${CURRENT_OBJECT_READ_ATTEMPTS} reads`
+    );
+    this.name = "ObjectChangingError";
   }
-  return name;
-};
-/** One object generation. */
-export type ObjectInfo = {
-  key: string;
-  /** The object generation, a decimal int64 string. */
-  generation: string;
-  size: number;
-  contentType: string;
-  /** Custom metadata of the object. */
-  metadata: Record<string, string>;
-};
-
-export type WriteObjectOptions = {
-  contentType: string;
-  /** Custom metadata, stored as `x-goog-meta-*` on the object. */
-  metadata?: Record<string, string>;
-  /**
-   * The write succeeds only while the live generation of the object is this
-   * value. `"0"` means that no live object exists.
-   */
-  ifGenerationMatch: string;
-};
-
-/**
- * Conditional object operations on one bucket. Every write names the
- * generation that it replaces, so two writers never overwrite each other
- * without noticing.
- */
-export interface ObjectBucket {
-  /**
-   * Writes `data` in one request. Returns the new generation, or undefined
-   * when the precondition failed (HTTP 412).
-   */
-  write(
-    key: string,
-    data: Buffer,
-    options: WriteObjectOptions
-  ): Promise<ObjectInfo | undefined>;
-  /** The live generation of `key`, or undefined when no object exists. */
-  stat(key: string): Promise<ObjectInfo | undefined>;
-  /**
-   * The live generation of `key` with its bytes, or undefined when no
-   * object exists. The bytes belong to the returned generation.
-   */
-  read(key: string): Promise<{ info: ObjectInfo; data: Buffer } | undefined>;
 }
 
-const statusCodeOf = (error: unknown) => Number((error as { code?: unknown })?.code);
-
-const objectInfo = (file: File): ObjectInfo => {
-  const metadata = file.metadata;
-  return {
-    key: file.name,
-    generation: String(metadata.generation),
-    size: Number(metadata.size),
-    contentType: String(metadata.contentType ?? ""),
-    metadata: Object.fromEntries(
-      Object.entries(metadata.metadata ?? {}).flatMap(([name, value]) =>
-        value === null || value === undefined ? [] : [[name, String(value)]]
-      )
-    ),
-  };
-};
-
-/** An `ObjectBucket` on Cloud Storage or its emulator. */
-export class CloudStorageObjectBucket implements ObjectBucket {
-  readonly storage: Storage;
-  readonly name: string;
-
-  constructor(storage: Storage, name: string) {
-    this.storage = storage;
-    this.name = name;
-  }
-
-  async write(
-    key: string,
-    data: Buffer,
-    options: WriteObjectOptions
-  ): Promise<ObjectInfo | undefined> {
-    const file = this.storage.bucket(this.name).file(key);
-    try {
-      await file.save(data, {
-        resumable: false,
-        contentType: options.contentType,
-        metadata: { metadata: options.metadata ?? {} },
-        preconditionOpts: { ifGenerationMatch: options.ifGenerationMatch },
-      });
-    } catch (error) {
-      if (statusCodeOf(error) === 412) return undefined;
-      throw error;
+/**
+ * The live generation of `key` with its content, or undefined when no
+ * object exists. The content belongs to the returned generation. Without
+ * object versioning, a replaced generation is gone, so a read of it fails
+ * with `ObjectNotFoundError`, and this function reads the new generation.
+ * Throws `ObjectTooLargeError` as `readObject` does.
+ */
+export const readCurrentObject = async (
+  store: ObjectStore,
+  key: string,
+  maxBytes: number
+): Promise<{ object: StoredObject; data: Buffer } | undefined> => {
+  for (let attempt = 0; attempt < CURRENT_OBJECT_READ_ATTEMPTS; attempt += 1) {
+    const object = await store.getObject(key);
+    if (!object) {
+      return undefined;
     }
-    return objectInfo(file);
-  }
-
-  async stat(key: string): Promise<ObjectInfo | undefined> {
-    const file = this.storage.bucket(this.name).file(key);
     try {
-      await file.getMetadata();
+      return { object, data: await store.readObject(key, object.generation, maxBytes) };
     } catch (error) {
-      if (statusCodeOf(error) === 404) return undefined;
-      throw error;
-    }
-    return objectInfo(file);
-  }
-
-  async read(key: string): Promise<{ info: ObjectInfo; data: Buffer } | undefined> {
-    // Without object versioning, a replaced generation is gone, so a
-    // download of it fails with 404. Read the new generation then.
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const info = await this.stat(key);
-      if (!info) return undefined;
-      try {
-        const [data] = await this.storage
-          .bucket(this.name)
-          .file(key, { generation: info.generation })
-          .download();
-        return { info, data };
-      } catch (error) {
-        if (statusCodeOf(error) !== 404) throw error;
+      if (!(error instanceof ObjectNotFoundError)) {
+        throw error;
       }
     }
-    throw Object.assign(
-      new Error(`the object ${key} changed during each of 3 reads`),
-      { code: "OBJECT_CHANGING" }
-    );
   }
-}
-
-/**
- * One process only. A test adapter with the same generation rules as Cloud
- * Storage: each write gets a new, larger generation.
- */
-export class InMemoryObjectBucket implements ObjectBucket {
-  private readonly objects = new Map<string, { info: ObjectInfo; data: Buffer }>();
-  private nextGeneration = 1_000;
-
-  async write(
-    key: string,
-    data: Buffer,
-    options: WriteObjectOptions
-  ): Promise<ObjectInfo | undefined> {
-    const current = this.objects.get(key)?.info.generation ?? "0";
-    if (current !== options.ifGenerationMatch) return undefined;
-    const info: ObjectInfo = {
-      key,
-      generation: String((this.nextGeneration += 1)),
-      size: data.length,
-      contentType: options.contentType,
-      metadata: { ...(options.metadata ?? {}) },
-    };
-    this.objects.set(key, { info, data: Buffer.from(data) });
-    return { ...info, metadata: { ...info.metadata } };
-  }
-
-  async stat(key: string): Promise<ObjectInfo | undefined> {
-    const entry = this.objects.get(key);
-    return entry ? { ...entry.info, metadata: { ...entry.info.metadata } } : undefined;
-  }
-
-  async read(key: string): Promise<{ info: ObjectInfo; data: Buffer } | undefined> {
-    const entry = this.objects.get(key);
-    return entry
-      ? { info: { ...entry.info, metadata: { ...entry.info.metadata } }, data: Buffer.from(entry.data) }
-      : undefined;
-  }
-
-  /** Test access: replace or remove an object without a precondition. */
-  put(key: string, data: Buffer, contentType: string, metadata: Record<string, string> = {}) {
-    this.objects.set(key, {
-      info: {
-        key,
-        generation: String((this.nextGeneration += 1)),
-        size: data.length,
-        contentType,
-        metadata: { ...metadata },
-      },
-      data: Buffer.from(data),
-    });
-  }
-
-  remove(key: string) {
-    this.objects.delete(key);
-  }
-
-  keys(): string[] {
-    return [...this.objects.keys()].sort();
-  }
-}
+  throw new ObjectChangingError(store.name, key);
+};

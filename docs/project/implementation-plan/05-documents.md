@@ -276,6 +276,10 @@ No status holds customer details or snapshot text.
 8. The handler writes the `ready` status with the generation of the PDF.
 
 Each status write names the generation that it replaces, so two deliveries cannot overwrite each other without notice.
+The function reads at most 8 MiB of a PDF object and 64 KiB of a status object.
+A stored PDF above the bound is a `DOCUMENT_MISMATCH`, and a rendered PDF above it is a `RENDER_FAILED`, so a replay can always read a PDF that the function wrote.
+An unreadable or oversized status object counts as no status, and the next status write replaces it.
+The image function (I3) and this function use the same Cloud Storage operations in `apps/functions/src/shared/cloud-storage.ts`.
 A storage error is not terminal: the trigger answers with a retry, and Pub/Sub delivers the message again.
 
 **Replay rules.**
@@ -295,7 +299,7 @@ The totals show the items subtotal, shipping, discount and credit when not zero,
 The renderer rounds an amount half away from zero to the digits of the currency, only for display.
 The document dates are the send time, so the same request always gives the same bytes.
 
-**Observed at runtime, 30 November 2026.** The unit suite runs the trigger with an in-memory bucket that has the generation rules of Cloud Storage.
+**Observed at runtime, 30 November 2026.** The unit suite runs the trigger with an in-memory object store that has the generation rules of Cloud Storage.
 The emulator suite runs the function with the Functions Framework, as a deployed function runs.
 The Pub/Sub emulator pushes the requests to it through a push subscription, and the function writes to fake-gcs-server `1.56.1`.
 A test parses each PDF with pdf.js.
@@ -310,6 +314,7 @@ A test parses each PDF with pdf.js.
 | PDF bytes replaced after `ready` | The next delivery was rejected with `DOCUMENT_MISMATCH`. The status is `failed`, the object stays, and a later delivery stays `failed`. |
 | An existing PDF with another snapshot hash | Rejected with `DOCUMENT_MISMATCH: the stored document has another snapshot hash` and a `failed` status. |
 | Malformed JSON, an invalid quantity and a valid request in one batch | `MALFORMED_JSON`, then `INVALID_SNAPSHOT` with a `failed` status, then `processed`. Each message had one delivery. |
+| A stored PDF above 8 MiB, a rendered PDF above 8 MiB and a status object above 64 KiB (unit) | `DOCUMENT_MISMATCH`, `RENDER_FAILED` with no PDF object, and a `ready` status that replaced the oversized object. |
 | A storage write error (unit) | A retry with no status. The next delivery made the revision ready. |
 | A request older than the age bound (unit) | `EXPIRED` and a `failed` status. A replay made it `ready`, and the late redelivery of the old message left it `ready`. |
 | 60 lines with a Turkish title (unit) | More pages, each with `Page <n> of <total>`, and the title text intact. |

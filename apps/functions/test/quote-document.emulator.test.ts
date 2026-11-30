@@ -7,9 +7,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  cloudStorageClientConfig,
-  CloudStorageObjectBucket,
+  buildCloudStorageClientConfig,
+  CloudStorageBucket,
   createCloudStorageClient,
+  readCurrentObject,
 } from "../src/shared/cloud-storage.ts";
 import type { QuoteDocumentRequestedEnvelope } from "../src/shared/contract.ts";
 import type { TriggerLogEntry } from "../src/shared/trigger.ts";
@@ -39,10 +40,11 @@ import {
  * | `FUNCTION_TEST_OUTPUT_DIR`    | Function log and run summary. Default a temporary folder |
  */
 
+const MAX_READ_BYTES = 64 * 1024 * 1024;
 const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 
 const pubSubHost = requireLoopbackEmulator();
-const storageConfig = cloudStorageClientConfig();
+const storageConfig = buildCloudStorageClientConfig();
 const storageHost = storageConfig.emulatorHost;
 if (!storageHost || !LOOPBACK_HOSTS.includes(new URL(`http://${storageHost}`).hostname)) {
   throw new Error(
@@ -84,7 +86,7 @@ describe("quote document function behind the Pub/Sub and Cloud Storage emulators
   const topic = `quote-documents-${run}`;
   const bucketName = `q2-documents-${run}`;
   const storage = createCloudStorageClient(storageConfig);
-  const bucket = new CloudStorageObjectBucket(storage, bucketName);
+  const bucket = new CloudStorageBucket(storage, bucketName);
   const summary: Record<string, unknown> = { run, pubsub: pubSubHost, storage: storageHost };
   let outputDir: string;
   let child: ChildProcess | undefined;
@@ -113,12 +115,12 @@ describe("quote document function behind the Pub/Sub and Cloud Storage emulators
   };
 
   const status = async (quoteId: string, revision: number) => {
-    const stored = await bucket.read(`quotes/${quoteId}/r${revision}.status.json`);
+    const stored = await readCurrentObject(bucket, `quotes/${quoteId}/r${revision}.status.json`, MAX_READ_BYTES);
     return stored ? (JSON.parse(stored.data.toString("utf8")) as DocumentStatus) : undefined;
   };
 
   const pdf = async (quoteId: string, revision: number) => {
-    const stored = await bucket.read(`quotes/${quoteId}/r${revision}.pdf`);
+    const stored = await readCurrentObject(bucket, `quotes/${quoteId}/r${revision}.pdf`, MAX_READ_BYTES);
     if (!stored) throw new Error(`No PDF for ${quoteId} r${revision}`);
     return stored;
   };
@@ -179,7 +181,7 @@ describe("quote document function behind the Pub/Sub and Cloud Storage emulators
       expect.objectContaining({ outcome: "processed", event_id: request.event_id })
     );
     const created = await pdf(request.quote_id, 1);
-    expect(created.info.metadata).toEqual(
+    expect(created.object.metadata).toEqual(
       expect.objectContaining({
         event_id: request.event_id,
         revision: "1",
@@ -198,7 +200,7 @@ describe("quote document function behind the Pub/Sub and Cloud Storage emulators
     );
     const ready = await status(request.quote_id, 1);
     expect(ready).toEqual(
-      expect.objectContaining({ state: "ready", generation: created.info.generation })
+      expect.objectContaining({ state: "ready", generation: created.object.generation })
     );
 
     // The worker can publish one event twice, and an operator can replay it.
@@ -206,7 +208,7 @@ describe("quote document function behind the Pub/Sub and Cloud Storage emulators
     const replay = await publish(request);
     expect((await deliveryOf(duplicate)).outcome).toBe("processed");
     expect((await deliveryOf(replay)).outcome).toBe("processed");
-    expect((await pdf(request.quote_id, 1)).info.generation).toBe(created.info.generation);
+    expect((await pdf(request.quote_id, 1)).object.generation).toBe(created.object.generation);
     expect(await status(request.quote_id, 1)).toEqual(ready);
     const [files] = await storage.bucket(bucketName).getFiles({ prefix: `quotes/${request.quote_id}/` });
     expect(files.map((file) => file.name).sort()).toEqual([
@@ -214,9 +216,9 @@ describe("quote document function behind the Pub/Sub and Cloud Storage emulators
       `quotes/${request.quote_id}/r1.status.json`,
     ]);
     summary.a3 = {
-      object: created.info.key,
-      generation: created.info.generation,
-      bytes: created.info.size,
+      object: created.object.key,
+      generation: created.object.generation,
+      bytes: created.object.size,
       rows: text.rows,
       deliveries: [first, duplicate, replay].map((id) => logs().find((entry) => entry.message_id === id)?.outcome),
     };
@@ -248,12 +250,12 @@ describe("quote document function behind the Pub/Sub and Cloud Storage emulators
     const newerPdf = await pdf(quoteId, 2);
     const newerStatus = await status(quoteId, 2);
     expect((await deliveryOf(await publish(older))).outcome).toBe("processed");
-    expect((await pdf(quoteId, 2)).info.generation).toBe(newerPdf.info.generation);
+    expect((await pdf(quoteId, 2)).object.generation).toBe(newerPdf.object.generation);
     expect(await status(quoteId, 2)).toEqual(newerStatus);
     expect((await readPdfText((await pdf(quoteId, 2)).data)).rows).toContain("Total EUR 87.46");
     summary.older_replay = {
-      newer_generation: newerPdf.info.generation,
-      newer_generation_after_replay: (await pdf(quoteId, 2)).info.generation,
+      newer_generation: newerPdf.object.generation,
+      newer_generation_after_replay: (await pdf(quoteId, 2)).object.generation,
     };
   });
 
@@ -262,10 +264,10 @@ describe("quote document function behind the Pub/Sub and Cloud Storage emulators
     expect((await deliveryOf(await publish(corrupted))).outcome).toBe("processed");
     const stored = await pdf(corrupted.quote_id, 1);
     // Replace the bytes and keep the metadata, without a precondition.
-    await storage.bucket(bucketName).file(stored.info.key).save(Buffer.from("%PDF-1.3 corrupted"), {
+    await storage.bucket(bucketName).file(stored.object.key).save(Buffer.from("%PDF-1.3 corrupted"), {
       resumable: false,
       contentType: "application/pdf",
-      metadata: { metadata: stored.info.metadata },
+      metadata: { metadata: stored.object.metadata },
     });
     const afterCorruption = await publish(corrupted);
     expect(await deliveryOf(afterCorruption)).toEqual(
@@ -305,7 +307,7 @@ describe("quote document function behind the Pub/Sub and Cloud Storage emulators
     expect(await status(mismatched.quote_id, 1)).toEqual(
       expect.objectContaining({ state: "failed", code: "DOCUMENT_MISMATCH" })
     );
-    const rejection = await bucket.read(`rejections/quote-document/${afterCorruption}.json`);
+    const rejection = await readCurrentObject(bucket, `rejections/quote-document/${afterCorruption}.json`, MAX_READ_BYTES);
     expect(JSON.parse(rejection!.data.toString("utf8"))).toEqual(
       expect.objectContaining({ event_id: corrupted.event_id, code: "DOCUMENT_MISMATCH" })
     );

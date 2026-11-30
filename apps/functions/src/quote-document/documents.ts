@@ -1,11 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  cloudStorageClientConfig,
-  CloudStorageObjectBucket,
+  buildCloudStorageClientConfig,
+  CloudStorageBucket,
+  CloudStorageConfigError,
   createCloudStorageClient,
-  requiredBucketName,
-  type ObjectBucket,
-  type ObjectInfo,
+  ObjectChangedError,
+  ObjectExistsError,
+  ObjectTooLargeError,
+  parseBucketName,
+  readCurrentObject,
+  type ObjectStore,
+  type StoredObject,
 } from "../shared/cloud-storage.ts";
 import type { RejectionRecord } from "../shared/stores.ts";
 
@@ -50,6 +55,13 @@ export const QUOTE_DOCUMENT_FUNCTION = "quote-document";
 export const PDF_CONTENT_TYPE = "application/pdf";
 export const STATUS_CONTENT_TYPE = "application/json";
 export const STATUS_VERSION = 1;
+/**
+ * The largest PDF that the function writes or reads. A rendered quote of the
+ * largest snapshot that the 128 KiB envelope cap allows stays far below it.
+ */
+export const MAX_PDF_BYTES = 8 * 1024 * 1024;
+/** The largest status object that the function reads. */
+export const MAX_STATUS_BYTES = 64 * 1024;
 /** Writes of the status object that lose to a concurrent writer, at most. */
 export const STATUS_WRITE_ATTEMPTS = 5;
 
@@ -147,14 +159,14 @@ const retryable = (code: string, message: string) =>
   Object.assign(new Error(message), { code });
 
 export type PdfCheck =
-  | { ok: true; info: ObjectInfo; pdfSha256: string }
+  | { ok: true; object: StoredObject; pdfSha256: string }
   | { ok: false; detail: string };
 
 export class QuoteDocumentStore {
-  readonly bucket: ObjectBucket;
+  readonly bucket: ObjectStore;
   private readonly now: () => number;
 
-  constructor(bucket: ObjectBucket, options: { now?: () => number } = {}) {
+  constructor(bucket: ObjectStore, options: { now?: () => number } = {}) {
     this.bucket = bucket;
     this.now = options.now ?? Date.now;
   }
@@ -174,18 +186,22 @@ export class QuoteDocumentStore {
     pdf: Buffer
   ): Promise<Extract<PdfCheck, { ok: true }> | undefined> {
     const pdfSha256 = sha256(pdf);
-    const info = await this.bucket.write(documentKey(revision), pdf, {
-      contentType: PDF_CONTENT_TYPE,
-      metadata: {
-        event_id: request.eventId,
-        quote_id: revision.quoteId,
-        revision: String(revision.revision),
-        snapshot_hash: request.snapshotHash,
-        pdf_sha256: pdfSha256,
-      },
-      ifGenerationMatch: "0",
-    });
-    return info ? { ok: true, info, pdfSha256 } : undefined;
+    try {
+      const object = await this.bucket.createObject(documentKey(revision), pdf, {
+        contentType: PDF_CONTENT_TYPE,
+        metadata: {
+          event_id: request.eventId,
+          quote_id: revision.quoteId,
+          revision: String(revision.revision),
+          snapshot_hash: request.snapshotHash,
+          pdf_sha256: pdfSha256,
+        },
+      });
+      return { ok: true, object, pdfSha256 };
+    } catch (error) {
+      if (error instanceof ObjectExistsError) return undefined;
+      throw error;
+    }
   }
 
   /**
@@ -216,11 +232,17 @@ export class QuoteDocumentStore {
     revision: DocumentRevision,
     request: { eventId: string; snapshotHash: string }
   ): Promise<PdfCheck | undefined> {
-    const stored = await this.bucket.read(documentKey(revision));
+    let stored: Awaited<ReturnType<typeof readCurrentObject>>;
+    try {
+      stored = await readCurrentObject(this.bucket, documentKey(revision), MAX_PDF_BYTES);
+    } catch (error) {
+      if (!(error instanceof ObjectTooLargeError)) throw error;
+      return { ok: false, detail: `the stored document is larger than ${MAX_PDF_BYTES} bytes` };
+    }
     if (!stored) return undefined;
-    const { info, data } = stored;
-    const metadata = info.metadata;
-    if (info.contentType !== PDF_CONTENT_TYPE) {
+    const { object, data } = stored;
+    const metadata = object.metadata;
+    if (object.contentType !== PDF_CONTENT_TYPE) {
       return { ok: false, detail: "the stored document is not a PDF" };
     }
     if (
@@ -237,13 +259,30 @@ export class QuoteDocumentStore {
     if (metadata.pdf_sha256 !== pdfSha256) {
       return { ok: false, detail: "the stored document bytes do not match their digest" };
     }
-    return { ok: true, info, pdfSha256 };
+    return { ok: true, object, pdfSha256 };
   }
 
   /** The status of the revision. An unreadable status object is absent. */
   async readStatus(revision: DocumentRevision): Promise<DocumentStatus | undefined> {
-    const stored = await this.bucket.read(statusKey(revision));
-    return stored ? parseStatus(stored.data) : undefined;
+    return (await this.readStatusObject(statusKey(revision)))?.status;
+  }
+
+  /**
+   * The live status object at `key` with its parsed status, or undefined
+   * when no object exists. An unreadable or oversized status object has no
+   * status, so the next `recordStatus` replaces it.
+   */
+  private async readStatusObject(
+    key: string
+  ): Promise<{ object: StoredObject; status: DocumentStatus | undefined } | undefined> {
+    try {
+      const stored = await readCurrentObject(this.bucket, key, MAX_STATUS_BYTES);
+      return stored && { object: stored.object, status: parseStatus(stored.data) };
+    } catch (error) {
+      if (!(error instanceof ObjectTooLargeError)) throw error;
+      const object = await this.bucket.getObject(key);
+      return object && { object, status: undefined };
+    }
   }
 
   /**
@@ -254,14 +293,22 @@ export class QuoteDocumentStore {
   async recordStatus(next: DocumentStatus): Promise<DocumentStatus> {
     const key = statusKey({ quoteId: next.quote_id, revision: next.revision });
     for (let attempt = 0; attempt < STATUS_WRITE_ATTEMPTS; attempt += 1) {
-      const stored = await this.bucket.read(key);
-      const current = stored ? parseStatus(stored.data) : undefined;
+      const stored = await this.readStatusObject(key);
+      const current = stored?.status;
       if (current && !replaces(current, next)) return current;
-      const written = await this.bucket.write(key, Buffer.from(JSON.stringify(next)), {
-        contentType: STATUS_CONTENT_TYPE,
-        ifGenerationMatch: stored?.info.generation ?? "0",
-      });
-      if (written) return next;
+      const data = Buffer.from(JSON.stringify(next));
+      const options = { contentType: STATUS_CONTENT_TYPE };
+      try {
+        await (stored
+          ? this.bucket.replaceObject(key, stored.object.generation, data, options)
+          : this.bucket.createObject(key, data, options));
+        return next;
+      } catch (error) {
+        // A concurrent delivery wrote the status first. Read it again.
+        if (!(error instanceof ObjectExistsError || error instanceof ObjectChangedError)) {
+          throw error;
+        }
+      }
     }
     throw retryable(
       "STATUS_CONFLICT",
@@ -275,11 +322,15 @@ export class QuoteDocumentStore {
    */
   async recordRejection(record: RejectionRecord): Promise<void> {
     const name = record.message_id ?? randomUUID();
-    await this.bucket.write(
-      `rejections/${record.function}/${name}.json`,
-      Buffer.from(JSON.stringify(record)),
-      { contentType: STATUS_CONTENT_TYPE, ifGenerationMatch: "0" }
-    );
+    try {
+      await this.bucket.createObject(
+        `rejections/${record.function}/${name}.json`,
+        Buffer.from(JSON.stringify(record)),
+        { contentType: STATUS_CONTENT_TYPE }
+      );
+    } catch (error) {
+      if (!(error instanceof ObjectExistsError)) throw error;
+    }
   }
 }
 
@@ -287,9 +338,10 @@ export class QuoteDocumentStore {
 export const quoteDocumentStoreFromEnvironment = (
   env: Record<string, string | undefined> = process.env
 ): QuoteDocumentStore => {
-  const client = cloudStorageClientConfig(env);
-  const bucket = requiredBucketName(QUOTE_DOCUMENTS_BUCKET_ENV, env);
-  return new QuoteDocumentStore(
-    new CloudStorageObjectBucket(createCloudStorageClient(client), bucket)
-  );
+  const client = buildCloudStorageClientConfig(env);
+  const bucket = parseBucketName(QUOTE_DOCUMENTS_BUCKET_ENV, env[QUOTE_DOCUMENTS_BUCKET_ENV]);
+  if (!bucket) {
+    throw new CloudStorageConfigError(`${QUOTE_DOCUMENTS_BUCKET_ENV} is required`);
+  }
+  return new QuoteDocumentStore(new CloudStorageBucket(createCloudStorageClient(client), bucket));
 };

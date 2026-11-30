@@ -7,11 +7,14 @@ import {
   fractionalSnapshot,
   quoteRequest,
 } from "../../test/quote-fixtures.ts";
-import { InMemoryObjectBucket, type ObjectBucket } from "../shared/cloud-storage.ts";
+import { InMemoryObjectStore } from "../../test/object-store.ts";
+import { readCurrentObject, type ObjectStore } from "../shared/cloud-storage.ts";
 import type { QuoteDocumentRequestedEnvelope } from "../shared/contract.ts";
 import type { TriggerLogEntry } from "../shared/trigger.ts";
 import {
   documentKey,
+  MAX_PDF_BYTES,
+  MAX_STATUS_BYTES,
   QuoteDocumentStore,
   replaces,
   revisionOfEventId,
@@ -22,7 +25,7 @@ import { formatAmount, formatQuantity, renderQuotePdf } from "./render.ts";
 import { snapshotHash, type DocumentSnapshot } from "./snapshot.ts";
 import { createQuoteDocumentTrigger } from "./trigger.ts";
 
-const renderer = vi.hoisted(() => ({ calls: 0, fail: false }));
+const renderer = vi.hoisted(() => ({ calls: 0, fail: false, bytes: 0 }));
 
 vi.mock("./render.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./render.ts")>();
@@ -31,14 +34,17 @@ vi.mock("./render.ts", async (importOriginal) => {
     renderQuotePdf: async (...args: Parameters<typeof actual.renderQuotePdf>) => {
       renderer.calls += 1;
       if (renderer.fail) throw new RangeError("injected renderer failure");
+      if (renderer.bytes) return Buffer.alloc(renderer.bytes);
       return actual.renderQuotePdf(...args);
     },
   };
 });
 
+const MAX_READ_BYTES = 64 * 1024 * 1024;
+
 const NOW = Date.parse("2026-11-30T10:00:00.000Z");
 
-const setup = (bucket: ObjectBucket = new InMemoryObjectBucket()) => {
+const setup = (bucket: ObjectStore = new InMemoryObjectStore("b2b-quote-documents")) => {
   const logs: TriggerLogEntry[] = [];
   let now = NOW;
   const store = new QuoteDocumentStore(bucket, { now: () => now });
@@ -69,13 +75,13 @@ const setup = (bucket: ObjectBucket = new InMemoryObjectBucket()) => {
   };
 };
 
-const readStatus = async (bucket: ObjectBucket, quoteId: string, revision: number) => {
-  const stored = await bucket.read(statusKey({ quoteId, revision }));
+const readStatus = async (bucket: ObjectStore, quoteId: string, revision: number) => {
+  const stored = await readCurrentObject(bucket, statusKey({ quoteId, revision }), MAX_READ_BYTES);
   return stored ? (JSON.parse(stored.data.toString("utf8")) as DocumentStatus) : undefined;
 };
 
-const pdfOf = async (bucket: ObjectBucket, quoteId: string, revision: number) => {
-  const stored = await bucket.read(documentKey({ quoteId, revision }));
+const pdfOf = async (bucket: ObjectStore, quoteId: string, revision: number) => {
+  const stored = await readCurrentObject(bucket, documentKey({ quoteId, revision }), MAX_READ_BYTES);
   if (!stored) throw new Error(`No PDF for ${quoteId} r${revision}`);
   return stored;
 };
@@ -233,8 +239,8 @@ describe("quote document trigger", () => {
     expect(await deliver(A3_FIXTURE)).toEqual(
       expect.objectContaining({ outcome: "processed", eventId: A3_FIXTURE.event_id })
     );
-    const { info, data } = await pdfOf(bucket, "quo_e4fixture01", 1);
-    expect(info).toEqual(
+    const { object, data } = await pdfOf(bucket, "quo_e4fixture01", 1);
+    expect(object).toEqual(
       expect.objectContaining({
         key: "quotes/quo_e4fixture01/r1.pdf",
         contentType: "application/pdf",
@@ -254,9 +260,9 @@ describe("quote document trigger", () => {
       quote_id: "quo_e4fixture01",
       revision: 1,
       object: "quotes/quo_e4fixture01/r1.pdf",
-      generation: info.generation,
+      generation: object.generation,
       snapshot_hash: A3_SNAPSHOT_HASH,
-      pdf_sha256: info.metadata.pdf_sha256,
+      pdf_sha256: object.metadata.pdf_sha256,
       bytes: data.length,
       updated_at: "2026-11-30T10:00:00.000Z",
     });
@@ -271,9 +277,9 @@ describe("quote document trigger", () => {
     // A redelivery of the same message, then a republish with a new ID.
     expect((await deliver(A3_FIXTURE, { messageId: "first" })).outcome).toBe("processed");
     expect((await deliver(A3_FIXTURE, { messageId: "replay" })).outcome).toBe("processed");
-    expect((await pdfOf(bucket, "quo_e4fixture01", 1)).info.generation).toBe(before.info.generation);
+    expect((await pdfOf(bucket, "quo_e4fixture01", 1)).object.generation).toBe(before.object.generation);
     expect(await readStatus(bucket, "quo_e4fixture01", 1)).toEqual(status);
-    expect((bucket as InMemoryObjectBucket).keys()).toEqual([
+    expect((bucket as InMemoryObjectStore).keys()).toEqual([
       "quotes/quo_e4fixture01/r1.pdf",
       "quotes/quo_e4fixture01/r1.status.json",
     ]);
@@ -299,12 +305,12 @@ describe("quote document trigger", () => {
     const { bucket, deliver } = setup();
     await deliver(A3_FIXTURE, { messageId: "first" });
     const removed = await pdfOf(bucket, "quo_e4fixture01", 1);
-    (bucket as InMemoryObjectBucket).remove(removed.info.key);
+    (bucket as InMemoryObjectStore).delete(removed.object.key);
     expect((await deliver(A3_FIXTURE, { messageId: "replay" })).outcome).toBe("processed");
     const recreated = await pdfOf(bucket, "quo_e4fixture01", 1);
-    expect(recreated.info.generation).not.toBe(removed.info.generation);
+    expect(recreated.object.generation).not.toBe(removed.object.generation);
     expect(await readStatus(bucket, "quo_e4fixture01", 1)).toEqual(
-      expect.objectContaining({ state: "ready", generation: recreated.info.generation })
+      expect.objectContaining({ state: "ready", generation: recreated.object.generation })
     );
   });
 
@@ -321,10 +327,26 @@ describe("quote document trigger", () => {
     } finally {
       renderer.fail = false;
     }
-    expect(await bucket.stat("quotes/quo_e4fixture01/r1.pdf")).toBeUndefined();
+    expect(await bucket.getObject("quotes/quo_e4fixture01/r1.pdf")).toBeUndefined();
     expect(await readStatus(bucket, "quo_e4fixture01", 1)).toEqual(
       expect.objectContaining({ state: "failed", code: "RENDER_FAILED" })
     );
+  });
+
+  it("records RENDER_FAILED and writes no PDF when the rendered PDF is too large", async () => {
+    const { bucket, deliver } = setup();
+    renderer.bytes = MAX_PDF_BYTES + 1;
+    try {
+      expect(await deliver(A3_FIXTURE)).toEqual(
+        expect.objectContaining({
+          outcome: "rejected",
+          reason: `RENDER_FAILED: the PDF is larger than ${MAX_PDF_BYTES} bytes`,
+        })
+      );
+    } finally {
+      renderer.bytes = 0;
+    }
+    expect(await bucket.getObject("quotes/quo_e4fixture01/r1.pdf")).toBeUndefined();
   });
 
   it("does not render a revision again after a terminal render failure", async () => {
@@ -341,7 +363,7 @@ describe("quote document trigger", () => {
       expect.objectContaining({ outcome: "rejected", code: "RENDER_FAILED" })
     );
     expect(renderer.calls).toBe(calls);
-    expect(await bucket.stat("quotes/quo_e4fixture01/r1.pdf")).toBeUndefined();
+    expect(await bucket.getObject("quotes/quo_e4fixture01/r1.pdf")).toBeUndefined();
     expect(await readStatus(bucket, "quo_e4fixture01", 1)).toEqual(status);
   });
 
@@ -375,7 +397,7 @@ describe("quote document trigger", () => {
     expect(status).toEqual(
       expect.objectContaining({
         state: "ready",
-        generation: (await pdfOf(bucket, "quo_e4fixture01", 1)).info.generation,
+        generation: (await pdfOf(bucket, "quo_e4fixture01", 1)).object.generation,
       })
     );
   });
@@ -401,11 +423,10 @@ describe("quote document trigger", () => {
     const { bucket, deliver } = setup();
     await deliver(A3_FIXTURE);
     const stored = await pdfOf(bucket, "quo_e4fixture01", 1);
-    (bucket as InMemoryObjectBucket).put(
-      stored.info.key,
+    (bucket as InMemoryObjectStore).put(
+      stored.object.key,
       Buffer.from("%PDF-1.3 corrupted"),
-      "application/pdf",
-      stored.info.metadata
+      { contentType: "application/pdf", metadata: stored.object.metadata }
     );
     expect(await deliver(A3_FIXTURE, { messageId: "after-corruption" })).toEqual(
       expect.objectContaining({
@@ -425,25 +446,53 @@ describe("quote document trigger", () => {
     // The failure is terminal: a later delivery does not make it ready.
     expect((await deliver(A3_FIXTURE, { messageId: "later" })).outcome).toBe("rejected");
     expect((await readStatus(bucket, "quo_e4fixture01", 1))?.state).toBe("failed");
-    const rejection = await bucket.read("rejections/quote-document/after-corruption.json");
+    const rejection = await readCurrentObject(bucket, "rejections/quote-document/after-corruption.json", MAX_READ_BYTES);
     expect(JSON.parse(rejection!.data.toString())).toEqual(
       expect.objectContaining({ event_id: A3_FIXTURE.event_id, code: "DOCUMENT_MISMATCH" })
     );
   });
 
+  it("marks a revision failed when its stored PDF is larger than the read bound", async () => {
+    const { bucket, deliver } = setup();
+    (bucket as InMemoryObjectStore).put(
+      "quotes/quo_e4fixture01/r1.pdf",
+      Buffer.alloc(MAX_PDF_BYTES + 1),
+      { contentType: "application/pdf" }
+    );
+    expect(await deliver(A3_FIXTURE)).toEqual(
+      expect.objectContaining({
+        outcome: "rejected",
+        reason: `DOCUMENT_MISMATCH: the stored document is larger than ${MAX_PDF_BYTES} bytes`,
+      })
+    );
+  });
+
+  it("replaces an oversized status object that it cannot read", async () => {
+    const { bucket, deliver } = setup();
+    (bucket as InMemoryObjectStore).put(
+      statusKey({ quoteId: "quo_e4fixture01", revision: 1 }),
+      Buffer.alloc(MAX_STATUS_BYTES + 1, 0x20),
+      { contentType: "application/json" }
+    );
+    expect((await deliver(A3_FIXTURE)).outcome).toBe("processed");
+    expect((await readStatus(bucket, "quo_e4fixture01", 1))?.state).toBe("ready");
+  });
+
   it("marks a revision failed when an existing object has another snapshot hash", async () => {
     const { bucket, deliver } = setup();
     const request = quoteRequest("quo_other", 1);
-    (bucket as InMemoryObjectBucket).put(
+    (bucket as InMemoryObjectStore).put(
       "quotes/quo_other/r1.pdf",
       Buffer.from("%PDF-1.3 other"),
-      "application/pdf",
       {
-        event_id: request.event_id,
-        quote_id: "quo_other",
-        revision: "1",
-        snapshot_hash: "0".repeat(64),
-        pdf_sha256: "unused",
+        contentType: "application/pdf",
+        metadata: {
+          event_id: request.event_id,
+          quote_id: "quo_other",
+          revision: "1",
+          snapshot_hash: "0".repeat(64),
+          pdf_sha256: "unused",
+        },
       }
     );
     expect(await deliver(request)).toEqual(
@@ -474,27 +523,20 @@ describe("quote document trigger", () => {
     expect(await readStatus(bucket, "quo_invalid", 1)).toEqual(
       expect.objectContaining({ state: "failed", code: "INVALID_SNAPSHOT" })
     );
-    expect(await bucket.stat("quotes/quo_invalid/r1.pdf")).toBeUndefined();
+    expect(await bucket.getObject("quotes/quo_invalid/r1.pdf")).toBeUndefined();
     expect(JSON.stringify(logs)).not.toContain("buyer@example.com");
     expect((await deliver(quoteRequest("quo_valid", 1))).outcome).toBe("processed");
   });
 
   it("asks for a retry, and writes no status, when the storage fails", async () => {
-    const inner = new InMemoryObjectBucket();
-    let failing = true;
-    const flaky: ObjectBucket = {
-      write: (...args) =>
-        failing ? Promise.reject(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" })) : inner.write(...args),
-      stat: (key) => inner.stat(key),
-      read: (key) => inner.read(key),
-    };
-    const { deliver, logs } = setup(flaky);
+    const inner = new InMemoryObjectStore("b2b-quote-documents");
+    inner.fail("createObject", Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }));
+    const { deliver, logs } = setup(inner);
     await expect(deliver(A3_FIXTURE, { messageId: "flaky" })).rejects.toThrow(
       "ECONNRESET: socket hang up"
     );
     expect(logs.at(-1)).toEqual(expect.objectContaining({ outcome: "retry", terminal: false }));
     expect(inner.keys()).toEqual([]);
-    failing = false;
     expect((await deliver(A3_FIXTURE, { messageId: "flaky" })).outcome).toBe("processed");
     expect((await readStatus(inner, "quo_e4fixture01", 1))?.state).toBe("ready");
   });

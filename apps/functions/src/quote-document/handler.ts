@@ -4,6 +4,7 @@ import { PermanentEventError, type EventHandler } from "../shared/trigger.ts";
 import {
   documentKey,
   isTerminal,
+  MAX_PDF_BYTES,
   STATUS_VERSION,
   type DocumentRevision,
   type FailedStatus,
@@ -69,18 +70,18 @@ export const createQuoteDocumentHandler =
       throw new PermanentEventError(stored.state === "failed" ? stored.code : code, detail);
     };
 
-    const markReady = async ({ info, pdfSha256 }: Extract<PdfCheck, { ok: true }>) => {
+    const markReady = async ({ object, pdfSha256 }: Extract<PdfCheck, { ok: true }>) => {
       const status = await store.recordStatus({
         version: STATUS_VERSION,
         state: "ready",
         event_id: eventId,
         quote_id: revision.quoteId,
         revision: revision.revision,
-        object: info.key,
-        generation: info.generation,
+        object: object.key,
+        generation: object.generation,
         snapshot_hash: request.snapshotHash,
         pdf_sha256: pdfSha256,
-        bytes: info.size,
+        bytes: object.size,
         updated_at: store.timestamp(),
       });
       if (status.state === "failed") {
@@ -88,7 +89,7 @@ export const createQuoteDocumentHandler =
         throw new PermanentEventError(status.code, "the revision has a terminal failure status");
       }
       return {
-        object: info.key,
+        object: object.key,
         generation: status.generation,
         snapshot_hash: status.snapshot_hash,
       };
@@ -124,6 +125,10 @@ export const createQuoteDocumentHandler =
       // The message of the error can hold snapshot text, so it is not kept.
       const name = error instanceof Error ? error.name : typeof error;
       return fail("RENDER_FAILED", `the PDF renderer threw ${name}`);
+    }
+    if (pdf.length > MAX_PDF_BYTES) {
+      // A replay could not read it back, so the revision never gets it.
+      return fail("RENDER_FAILED", `the PDF is larger than ${MAX_PDF_BYTES} bytes`);
     }
 
     const stored =
