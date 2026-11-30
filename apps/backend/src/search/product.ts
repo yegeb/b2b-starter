@@ -14,6 +14,8 @@ import {
 import { ProductOptionRow, toOptionValues } from './helpers/option-values'
 import { loadPricing, priceFields, toProductPricing } from './helpers/pricing'
 import { resolveProductIds } from './helpers/resolve-product-ids'
+import { PRODUCT_SEARCH_EVENT_PREFIX } from './helpers/serialized-ingestion'
+import { PRODUCT_EVENTS } from './product-events'
 
 const PRODUCT_GRAPH_FIELDS = [
   'id',
@@ -140,30 +142,11 @@ const source = {
  *
  * `integration-tests/http/search/` checks each case through `/store/search`.
  */
-const PRODUCT_EVENTS = [
-  'product.created',
-  'product.updated',
-  'product.deleted',
-  'product-variant.created',
-  'product-variant.updated',
-  'product-variant.deleted',
-  'product-option.created',
-  'product-option.updated',
-  'product-option.deleted',
-  'product-option-value.updated',
-  'product-option-value.deleted',
-  'product-tag.updated',
-  'product-tag.deleted',
-  'product-category.updated',
-  'product-category.deleted',
-  'sales-channel.deleted',
-  'price-list.created',
-  'price-list.updated',
-  'price-list.deleted',
-  'price-list.prices_added',
-  'price-list.prices_updated',
-  'price-list.prices_removed',
-]
+const consumeProductEvent = graphConsume<typeof productFields, ProductRow>({
+  ...source,
+  resolve_ids: resolveProductIds,
+  is_delete: (event) => event.name === 'product.deleted',
+})
 
 export default defineSearchIndex({
   name: 'product',
@@ -174,11 +157,10 @@ export default defineSearchIndex({
     // Typeahead: completed terms must match in full, the last term is a prefix.
     typo_tolerance: { enabled: true },
   },
-  events: PRODUCT_EVENTS,
-  consume: graphConsume<typeof productFields, ProductRow>({
-    ...source,
-    resolve_ids: resolveProductIds,
-    is_delete: (event) => event.name === 'product.deleted',
-  }),
+  events: PRODUCT_EVENTS.map((event) => PRODUCT_SEARCH_EVENT_PREFIX + event),
+  consume: (event, context) => consumeProductEvent(
+    { ...event, name: event.name.slice(PRODUCT_SEARCH_EVENT_PREFIX.length) },
+    context
+  ),
   seed: graphSeed<typeof productFields, ProductRow>(source),
 })

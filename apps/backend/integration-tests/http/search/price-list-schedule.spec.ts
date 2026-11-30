@@ -1,4 +1,5 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils";
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
 import {
   SEARCH_REFRESH_MODULE,
   SearchRefreshModuleService,
@@ -265,6 +266,56 @@ medusaIntegrationTestRunner({
         })
       );
       expect(await readHit()).toEqual(salePrice);
+    });
+
+    it("keeps the newer price when an event overlaps a scheduled refresh", async () => {
+      const priceList = await createPriceList({
+        starts_at: (await inDatabaseTime(-DATE_OFFSET_MS)).toISOString(),
+        prices: [],
+      });
+      const batch = (body: Record<string, unknown>) =>
+        api.post(`/admin/price-lists/${priceList.id}/prices/batch`, body, adminHeaders);
+      const { data: { created: [price] } } = await batch({
+        create: [{ variant_id: variant.id, currency_code: "usd", amount: 60 }],
+      });
+      expect(await ingestion.waitForIdle()).toBe(true);
+      expect(await waitForValue(readHit, (hit) => hit?.min_price_usd === 60)).toEqual(salePrice);
+
+      const query = getContainer().resolve(ContainerRegistrationKeys.QUERY);
+      const graph = query.graph.bind(query);
+      let release!: () => void;
+      let announce!: () => void;
+      const paused = new Promise<void>((resolve) => { announce = resolve; });
+      const resume = new Promise<void>((resolve) => { release = resolve; });
+      let intercepted = false;
+      const spy = jest.spyOn(query, "graph").mockImplementation(async (args) => {
+        const result = await graph(args);
+        if (!intercepted && args.fields?.includes("variants.calculated_price.calculated_amount") &&
+          result.data.some((row: any) => row.variants?.some((item: any) => item.calculated_price?.calculated_amount === 60))) {
+          intercepted = true;
+          announce();
+          await resume;
+        }
+        return result;
+      });
+      const pass = runPass();
+      try {
+        await paused;
+        await batch({ update: [{ id: price.id, variant_id: variant.id, currency_code: "usd", amount: 50 }] });
+        await waitForValue(readHit, (hit) => hit?.min_price_usd === 50, {
+          timeoutMs: 1_000,
+          intervalMs: 50,
+        });
+      } finally {
+        release();
+        spy.mockRestore();
+      }
+      await pass;
+      expect(await waitForValue(readHit, (hit) => hit?.min_price_usd === 50)).toEqual(
+        expect.objectContaining({ min_price_usd: 50 })
+      );
+      expect(await ingestion.waitForIdle()).toBe(true);
+      expect((await readHit())?.min_price_usd).toBe(50);
     });
 
     it("leaves a draft price list out when its start date passes", async () => {

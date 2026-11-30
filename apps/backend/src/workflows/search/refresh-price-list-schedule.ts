@@ -17,6 +17,7 @@ import {
   GraphQuery,
   productIdsForPriceLists,
 } from "../../search/helpers/price-lists";
+import { ingestProductSearchEvent } from "../../search/helpers/serialized-ingestion";
 import {
   PRICE_LIST_SCHEDULE_SOURCE,
   PriceListSchedulePassOptions,
@@ -103,7 +104,7 @@ export async function refreshPriceListScheduleSearch(
       // The Search Module applies the event to each index that declares it,
       // the same way it applies an event from the event bus.
       refreshProducts: (productIds) =>
-        searchModule.ingest({
+        ingestProductSearchEvent(container, {
           name: ProductWorkflowEvents.UPDATED,
           data: productIds.map((id) => ({ id })),
         }),

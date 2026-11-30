@@ -5,6 +5,7 @@ import type {
   SearchTypes,
 } from "@medusajs/framework/types";
 import { Modules } from "@medusajs/framework/utils";
+import { PRODUCT_SEARCH_EVENT_PREFIX } from "../../src/search/helpers/serialized-ingestion";
 
 /**
  * Waits until the app's start-up seed makes the index ready, and returns the
@@ -149,6 +150,10 @@ export const trackSearchIngestion = (
   const spy = jest
     .spyOn(searchModule, "ingest")
     .mockImplementation(async (event) => {
+      const originalEvent = event;
+      event = { ...event, name: event.name.startsWith(PRODUCT_SEARCH_EVENT_PREFIX)
+        ? event.name.slice(PRODUCT_SEARCH_EVENT_PREFIX.length)
+        : event.name };
       inProgress++;
       lastChange = Date.now();
       try {
@@ -157,7 +162,7 @@ export const trackSearchIngestion = (
           failure = undefined;
           throw error;
         }
-        const tasks = await ingest(event);
+        const tasks = await ingest(originalEvent);
         applied.push(event);
         return tasks;
       } finally {
