@@ -458,6 +458,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Start the Pub/Sub emulator
         uses: ./.github/actions/start-pubsub-emulator
+      - name: Start the Cloud Storage emulator
+        uses: ./.github/actions/start-storage-emulator
       - name: Run the backend HTTP integration tests
         env:
           DB_HOST: localhost
@@ -465,6 +467,7 @@ jobs:
           DB_USERNAME: postgres
           DB_PASSWORD: postgres
           PUBSUB_EMULATOR_HOST: 127.0.0.1:8085
+          CLOUD_STORAGE_EMULATOR_HOST: 127.0.0.1:4443
         run: pnpm test:integration:http
       - name: Install the Playwright browser
         run: pnpm --filter @b2b-starter/e2e exec playwright install --with-deps chromium

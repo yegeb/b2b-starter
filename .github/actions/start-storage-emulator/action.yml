@@ -1,0 +1,24 @@
+name: Start the Cloud Storage emulator
+description: >-
+  Start fake-gcs-server in a container on 127.0.0.1:4443 and wait until its
+  JSON API answers. It keeps objects in memory and accepts requests without
+  credentials. The tests refuse any host that is not a loopback address, and
+  no job holds Google Cloud credentials.
+runs:
+  using: composite
+  steps:
+    - name: Start the Cloud Storage emulator
+      shell: bash
+      run: |
+        docker run --detach --name storage-emulator --publish 127.0.0.1:4443:4443 \
+          fsouza/fake-gcs-server:1.56.1@sha256:797ce226d62f947c009dc40246b30cfb456b8473d8241407f9d6f2c04e4d69ef \
+          -scheme http -port 4443 -backend memory -external-url http://127.0.0.1:4443 > /dev/null
+        for attempt in $(seq 1 30); do
+          if curl --silent --fail http://127.0.0.1:4443/storage/v1/b > /dev/null; then
+            exit 0
+          fi
+          sleep 1
+        done
+        docker logs storage-emulator >&2
+        echo "The Cloud Storage emulator did not become ready" >&2
+        exit 1
