@@ -260,6 +260,16 @@ jobs:
             integration-tests/http/publication-failures/publication-failures.spec.ts \
             integration-tests/http/quote-revisions/quote-revision-publisher.spec.ts \
             2>&1 | tee "$RUNNER_TEMP/redis-publication-publisher.log"
+      - name: Refresh product search with Redis
+        env:
+          DB_HOST: localhost
+          DB_PORT: '5432'
+          DB_USERNAME: postgres
+        run: |
+          DB_PASSWORD="$REDIS_PASSWORD" pnpm --filter @b2b-starter/backend test:integration:http --runTestsByPath \
+            integration-tests/http/search/product-search-refresh.spec.ts \
+            integration-tests/http/search/price-list-schedule.spec.ts \
+            2>&1 | tee "$RUNNER_TEMP/redis-search-refresh.log"
       - name: Inspect providers with REDIS_URL set
         working-directory: apps/backend
         env:

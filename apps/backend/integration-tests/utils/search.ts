@@ -101,3 +101,89 @@ export const waitForValue = async <T>(
 
   return value;
 };
+
+type IngestedEvent = { name: string; data?: unknown };
+
+const eventIds = (data: unknown): string[] =>
+  (Array.isArray(data) ? data : [data])
+    .map((entry) => (entry as { id?: unknown } | null)?.id)
+    .filter((id): id is string => typeof id === "string");
+
+export type SearchIngestionTracker = {
+  /**
+   * Waits until the index applied an event with this name for this ID.
+   * Returns false when the time limit ends first.
+   */
+  waitForApplied: (name: string, id: string) => Promise<boolean>;
+  /**
+   * Waits until no event is in progress and none started for `quietMs`.
+   * Returns false when the time limit ends first.
+   */
+  waitForIdle: (options?: { quietMs?: number }) => Promise<boolean>;
+  /** Makes the next ingestion that `matches` selects throw `error`. */
+  failNext: (matches: (event: IngestedEvent) => boolean, error: Error) => void;
+  restore: () => void;
+};
+
+/**
+ * Observes each event that the Search Module applies, through a spy on its
+ * `ingest` method.
+ *
+ * The test app subscribes in the test process with both the local and the
+ * Redis event bus, and a worker pass calls the same method. A test waits for
+ * the result of an event instead of for a listener of the event bus, which
+ * only the local event bus exposes. Call `restore` in `afterEach`.
+ */
+export const trackSearchIngestion = (
+  container: MedusaContainer
+): SearchIngestionTracker => {
+  const searchModule = container.resolve<ISearchModuleService>(Modules.SEARCH);
+  const ingest = searchModule.ingest.bind(searchModule);
+  const applied: IngestedEvent[] = [];
+  let inProgress = 0;
+  let lastChange = Date.now();
+  let failure:
+    | { matches: (event: IngestedEvent) => boolean; error: Error }
+    | undefined;
+
+  const spy = jest
+    .spyOn(searchModule, "ingest")
+    .mockImplementation(async (event) => {
+      inProgress++;
+      lastChange = Date.now();
+      try {
+        if (failure?.matches(event)) {
+          const { error } = failure;
+          failure = undefined;
+          throw error;
+        }
+        const tasks = await ingest(event);
+        applied.push(event);
+        return tasks;
+      } finally {
+        inProgress--;
+        lastChange = Date.now();
+      }
+    });
+
+  return {
+    waitForApplied: (name, id) =>
+      waitForValue(
+        async () =>
+          applied.some(
+            (event) => event.name === name && eventIds(event.data).includes(id)
+          ),
+        (done) => done
+      ),
+    waitForIdle: ({ quietMs = 500 } = {}) =>
+      waitForValue(
+        async () => inProgress === 0 && Date.now() - lastChange >= quietMs,
+        (idle) => idle,
+        { intervalMs: 100 }
+      ),
+    failNext: (matches, error) => {
+      failure = { matches, error };
+    },
+    restore: () => spy.mockRestore(),
+  };
+};

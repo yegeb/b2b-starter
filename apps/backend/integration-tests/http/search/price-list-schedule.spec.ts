@@ -1,18 +1,16 @@
-import type { ISearchModuleService } from "@medusajs/framework/types";
-import { Modules } from "@medusajs/framework/utils";
-import {
-  medusaIntegrationTestRunner,
-  TestEventUtils,
-} from "@medusajs/test-utils";
+import { medusaIntegrationTestRunner } from "@medusajs/test-utils";
 import {
   SEARCH_REFRESH_MODULE,
   SearchRefreshModuleService,
 } from "../../../src/modules/search-refresh";
 import { PRICE_LIST_SCHEDULE_SOURCE } from "../../../src/workflows/search/price-list-schedule-pass";
 import { refreshPriceListScheduleSearch } from "../../../src/workflows/search/refresh-price-list-schedule";
+import { describeRuntimeProviders } from "../../../src/utils/runtime-providers";
 import { adminHeaders, createAdminUser } from "../../utils/admin";
 import {
   findProductHit,
+  SearchIngestionTracker,
+  trackSearchIngestion,
   waitForSearchIndexReady,
   waitForValue,
 } from "../../utils/search";
@@ -31,6 +29,10 @@ jest.setTimeout(120 * 1000);
   job runs. Then it searches through `POST /store/search`, the route that the
   storefront calls. `integration-tests/setup.js` turns the scheduled job off,
   so only the test runs passes.
+
+  The suite runs with the local event bus, and with the Redis event bus when
+  REDIS_URL is set. It waits for the result of each event in the search
+  index, which works with both.
 */
 
 const PRODUCT_TITLE = "Walnut Monitor Stand";
@@ -42,6 +44,7 @@ medusaIntegrationTestRunner({
   env: {},
   testSuite: ({ api, getContainer, dbConnection }) => {
     let storeHeaders, product, variant;
+    let ingestion: SearchIngestionTracker;
 
     const readHit = () =>
       findProductHit(api, storeHeaders, PRODUCT_TITLE, product.id);
@@ -75,13 +78,10 @@ medusaIntegrationTestRunner({
     const inDatabaseTime = async (offsetMs: number) =>
       new Date((await databaseNow()).getTime() + offsetMs);
 
-    // Waits until the search index handles `price-list.created`, so a later
-    // stale read cannot come from an event that is still in progress.
+    // Waits until the search index applies `price-list.created` and no other
+    // event is in progress, so a later stale read cannot come from an event
+    // that is still in progress.
     const createPriceList = async (data: Record<string, unknown>) => {
-      const indexed = TestEventUtils.waitSubscribersExecution(
-        "price-list.created",
-        getContainer().resolve(Modules.EVENT_BUS)
-      );
       const {
         data: { price_list: priceList },
       } = await api.post(
@@ -98,7 +98,10 @@ medusaIntegrationTestRunner({
         },
         adminHeaders
       );
-      await indexed;
+      expect(
+        await ingestion.waitForApplied("price-list.created", priceList.id)
+      ).toBe(true);
+      expect(await ingestion.waitForIdle()).toBe(true);
       return priceList;
     };
 
@@ -115,12 +118,16 @@ medusaIntegrationTestRunner({
     });
 
     beforeAll(async () => {
+      expect(describeRuntimeProviders(getContainer()).eventBus.service).toBe(
+        process.env.REDIS_URL ? "RedisEventBusService" : "LocalEventBusService"
+      );
       expect(await waitForSearchIndexReady(getContainer(), "product")).toEqual(
         "ready"
       );
     });
 
     beforeEach(async () => {
+      ingestion = trackSearchIngestion(getContainer());
       await createAdminUser(adminHeaders, getContainer(), api);
 
       const salesChannel = await salesChannelSeeder({
@@ -159,6 +166,13 @@ medusaIntegrationTestRunner({
       expect(
         await waitForValue(readHit, (hit) => hit?.min_price_usd === ORIGINAL_USD)
       ).toEqual(originalPrice);
+      // The product, variant and option events of the setup can still be in
+      // progress after the first hit appears.
+      expect(await ingestion.waitForIdle()).toBe(true);
+    });
+
+    afterEach(() => {
+      ingestion.restore();
     });
 
     it("shows the sale price after the start date passes, in the first pass", async () => {
@@ -231,17 +245,12 @@ medusaIntegrationTestRunner({
       });
       await waitUntilDatabaseTimePasses(startsAt);
 
-      const searchModule = getContainer().resolve<ISearchModuleService>(
-        Modules.SEARCH
+      // Only the pass re-indexes with `product.updated` here.
+      ingestion.failNext(
+        (event) => event.name === "product.updated",
+        new Error("search provider unavailable")
       );
-      const ingest = jest
-        .spyOn(searchModule, "ingest")
-        .mockRejectedValueOnce(new Error("search provider unavailable"));
-      try {
-        await expect(runPass()).rejects.toThrow("search provider unavailable");
-      } finally {
-        ingest.mockRestore();
-      }
+      await expect(runPass()).rejects.toThrow("search provider unavailable");
 
       expect(await checkedUntil()).toEqual(first.until);
       expect(await readHit()).toEqual(originalPrice);

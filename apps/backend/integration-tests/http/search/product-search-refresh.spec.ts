@@ -1,5 +1,6 @@
 import { upsertVariantPricesWorkflow } from "@medusajs/medusa/core-flows";
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils";
+import { describeRuntimeProviders } from "../../../src/utils/runtime-providers";
 import { adminHeaders, createAdminUser } from "../../utils/admin";
 import {
   findProductHit,
@@ -19,6 +20,9 @@ jest.setTimeout(120 * 1000);
   Each test changes the catalog through the route or workflow that a merchant
   or an integration uses. Then it searches through `POST /store/search`, the
   route that the storefront calls, until the product hit shows the change.
+
+  The suite runs with the local event bus, and with the Redis event bus when
+  REDIS_URL is set. Reading the search result works with both.
 */
 
 const PRODUCT_TITLE = "Quartz Desk Lamp";
@@ -75,6 +79,9 @@ medusaIntegrationTestRunner({
       ).data.price_list;
 
     beforeAll(async () => {
+      expect(describeRuntimeProviders(getContainer()).eventBus.service).toBe(
+        process.env.REDIS_URL ? "RedisEventBusService" : "LocalEventBusService"
+      );
       expect(await waitForSearchIndexReady(getContainer(), "product")).toEqual(
         "ready"
       );
