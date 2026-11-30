@@ -19,10 +19,187 @@ Backend owns the open retention period with infrastructure and the team. Record 
 
 | ID · owner | Depends on | Task and acceptance evidence |
 | --- | --- | --- |
-| Q1 · Backend | A3, A4, E2 | Define which status transitions allow a send. Save the snapshot and publication intent consistently. Treat a repeated request for the same send as the same revision. Test a changed quantity/price and a retry. Compare the frozen fields with the merchant-visible preview. |
+| Q1 · Backend | A3, A4, E2 | Define which status transitions allow a send. Save the snapshot and publication intent consistently. Treat a repeated request for the same send as the same revision. Test a changed quantity/price and a retry. Compare the frozen fields with the merchant-visible preview. Implemented locally on 30 November 2026, as [Merchant send revisions (Q1)](#merchant-send-revisions-q1) records. |
 | Q2 · Backend | Q1, E4 | Implement the second-generation PDF function and create the private object once per revision. Use object-generation preconditions and validate metadata on replay. Parse the resulting PDF. Assert quote reference, currency, line quantities and total match the fixture. An older replay cannot overwrite a newer revision. |
 | Q3 · Backend | Q1, Q2 | Add owner-scoped Store and merchant-authorized Admin document handlers. Use the recorded revision to select the object. Define pending, ready and failed states. Persist a terminal generation failure through a private status object observable by the API. Verify valid access, missing documents, wrong buyer and anonymous access, including direct object access. |
 | Q4 · Frontend | Q3 | Add document state and download to buyer quote details and merchant quote details. Poll pending state with a bound. Test pending → ready, failure, and a reopened earlier revision. Compare the downloaded file with the fixture after the live draft changes. |
 | Q5 · Infrastructure | G3, Q2, Q3, K3 | Deploy the quote-documents topic trigger and PDF function with a dedicated identity, zero minimum and two maximum instances. Use an authorized merchant send. Verify one private PDF per revision, parsed contents and authorized buyer download. Record function and object metadata against the event ID. |
 
 **Handoff.** Record request and response examples for pending, ready, denied and failed cases. Document the private object key convention, permitted identities, versioning rule, size limit and retention. Give 09 timestamps for the original send and first authorized successful download. [Quote model](../../../apps/backend/src/modules/quote/models/quote.ts) · [Quote workflow](../../../apps/backend/src/workflows/quote/workflows/merchant-send-quote.ts) · [Storage preconditions](https://cloud.google.com/storage/docs/request-preconditions)
+
+## Merchant send revisions (Q1)
+
+**Observed in source, 30 November 2026.** The inspected base is `bc24526` with the Q1 changes.
+The installed Medusa packages are version `2.22.7`.
+A merchant send records an immutable revision of the quote and the `quote.document.requested` intent of that revision.
+The quote module writes the status, the revision, the frozen snapshot and the intent in one transaction.
+[Quote module](../../../apps/backend/src/modules/quote/service.ts) · [Revision model](../../../apps/backend/src/modules/quote/models/quote-revision.ts) · [Snapshot](../../../apps/backend/src/modules/quote/snapshot.ts) · [Send workflow](../../../apps/backend/src/workflows/quote/workflows/merchant-send-quote.ts) · [Preview workflow](../../../apps/backend/src/workflows/quote/workflows/preview-merchant-quote.ts) · [Migration](../../../apps/backend/src/modules/quote/migrations/Migration20261130103004.ts)
+
+**API.** The merchant reviews the quote and then sends the reviewed edit version.
+
+| Request | Response |
+| --- | --- |
+| `GET /admin/quotes/:id/preview` | 200 with `order`, the order change preview of the draft order, and `edit_version`. The `order` body is the body of `GET /admin/orders/:id/preview`. |
+| `POST /admin/quotes/:id/send` with `{"edit_version": <n>}` | 200 with `quote` and `revision`: `id`, `quote_id`, `revision`, `event_id`, `edit_version`, `from_status`, `snapshot`, `snapshot_hash` and `sent_at`. |
+| The same send with a stale `edit_version` | 409 with `{"type":"conflict","code":"invalid_state_error","message":"The quote changed after you reviewed it. Review the quote again."}`. Nothing is written. |
+| The same send while an edit holds the draft for more than 5 s | 409 with the message `Another change to this quote is in progress. Review the quote again.` |
+| A send that the transition table refuses | 400 `not_allowed`, for example `Cannot send quote when quote status is accepted`. |
+| A send whose message is larger than 128 KiB | 400 `invalid_data`: `The quote is too large to send. Its document request is <bytes> bytes, and the limit is 131072 bytes. Remove lines and send the quote again.` Nothing is written. |
+
+Medusa's error handler replaces the message of every `CONFLICT` error with a generic text about idempotency keys, so both routes write the 409 body themselves.
+The `edit_version` field is required, and the Admin quote page sends the version of the preview that it shows.
+The page keeps the send disabled while the preview reloads, and a 409 reloads the preview.
+
+**Transition table.** The send runs under the draft order lock and locks the quote row in the module transaction.
+
+| Quote status | Request | Result |
+| --- | --- | --- |
+| `pending_merchant` or `customer_rejected` | The current edit version, and the draft still has the reviewed snapshot | A new revision with the next number, status `pending_customer` |
+| `pending_merchant` or `customer_rejected` | Another edit version, or the draft changed after the review | 409, nothing written |
+| `pending_customer` | The edit version of the last revision | 200 with the last revision, nothing written |
+| `pending_customer` | Another edit version | 400 `not_allowed` |
+| `accepted` or `merchant_rejected` | Any | 400 `not_allowed`, before the lock |
+
+A buyer can reject only a `pending_customer` quote ([#143](https://github.com/yegeb/b2b-starter/issues/143)).
+Each successful send from `pending_merchant` or `customer_rejected` allocates one revision.
+A repeated request for a send that committed is recognized by the edit version of the last revision.
+Concurrent requests for one send serialize on the quote row and return the same revision.
+
+**Revision record.** The quote module table `quote_revision` holds one row per revision.
+
+| Column | Content |
+| --- | --- |
+| `quote_id`, `revision` | The quote and the revision number from 1. A unique index allows one row per revision. |
+| `from_status` | `pending_merchant` or `customer_rejected`, the status that the send changed. |
+| `edit_version` | The edit version that the merchant reviewed. |
+| `snapshot`, `snapshot_hash` | The frozen snapshot and the SHA-256 hex digest of its canonical JSON. |
+| `event_id`, `topic`, `kind`, `envelope` | The version 1 intent: `quote-<quote_id>-sent-r<revision>`, `quote-documents`, `quote.document.requested`. A unique index on `event_id` has no `deleted_at` scope. `envelope.occurred_at` is `created_at`. |
+| `status`, `attempts`, `next_attempt_at`, `last_attempt_at`, `claimed_by`, `claim_expires_at`, `last_error`, `message_id`, `published_at`, `failed_at` | The outbox state, as in `publication_intent`. |
+
+A database trigger refuses an update of any frozen column, so only the outbox state, `updated_at` and `deleted_at` can change.
+The canonical JSON sorts the keys of every object and has no white space.
+PostgreSQL `jsonb` reorders keys, so the hash uses this form and not the stored text.
+
+**Snapshot schema.** The envelope carries this version 1 snapshot, and Q2 renders it.
+
+| Field | Content |
+| --- | --- |
+| `currency_code` | The currency of the quote's draft order in lower case, for example `eur`. The preview has no currency code. |
+| `display_id` | The draft order number, which the buyer sees as the quote number. |
+| `lines[]` | `line_id`, `title`, `subtitle`, `product_title`, `variant_title`, `variant_sku`, `quantity`, `unit_price`, `is_tax_inclusive`, `subtotal`, `discount_total`, `tax_total`, `total`, `tax_lines[]` with `code`, `description`, `rate`, `total`, and `adjustments[]` with `code`, `description`, `amount`. |
+| `shipping_methods[]` | `shipping_method_id`, `name`, `amount`, `is_tax_inclusive`, `subtotal`, `discount_total`, `tax_total`, `total`, `tax_lines[]` and `adjustments[]`. |
+| `totals` | `item_subtotal`, `item_tax_total`, `item_total`, `shipping_subtotal`, `shipping_tax_total`, `shipping_total`, `discount_total`, `credit_line_total`, `subtotal`, `tax_total` and `total`. `total` is the authoritative total. |
+
+Lines are sorted by `line_id`, shipping methods by `shipping_method_id`, and tax lines and adjustments by their canonical JSON.
+The same draft therefore always gives the same snapshot and hash.
+A line that the merchant set to quantity 0 stays in the snapshot with quantity `"0"`, as the preview shows it.
+The snapshot has no customer details, addresses, internal notes, order change actions, metadata or image URLs.
+The [version 1 fixture](../../../apps/functions/fixtures/v1/messages.json) carries the A3 reference snapshot for Q2.
+
+**Money rules.**
+
+- Each amount, quantity and rate is a decimal string in plain notation, for example `"24"`, `"19.99"` or `"14.9925"`.
+- The value is the `raw_*` decimal that Medusa stores or computes, so no binary floating point rounding occurs.
+- Money is in the major units of the draft order currency. `"24"` is 24.00 EUR.
+- The snapshot does not round. A computed tax such as `"14.9925"` keeps its digits. A renderer rounds an amount to the decimal digits of the currency when it shows the amount.
+- A missing amount fails the send. The builder never freezes a default of zero.
+
+**Lock and version contract.**
+
+1. Every core order edit and draft order workflow of Medusa 2.22.7 takes a lock on the order ID. The lock has a 2 s wait and a 10 s lifetime. This includes the Admin order edit routes that the quote manage page uses.
+2. The merchant preview and the send take the same key, with a 5 s wait and a 30 s lifetime. No edit of the draft runs while they read the snapshot and commit.
+3. The preview builds the snapshot of the draft and computes its hash. When the hash differs from the hash stored on the quote, the preview adds one to `edit_version` and stores the new hash. The version therefore names one reviewed content, and it never decreases.
+4. The send builds the snapshot under the lock. In the module transaction it requires the named version to equal the stored version and the snapshot hash to equal the stored hash. Otherwise it returns 409 and writes nothing.
+5. The envelope size is checked after the revision number is known and before the first write.
+
+An edit through a path that does not take the lock still changes the hash, because the send hashes the draft that it freezes.
+A send after such an edit gets 409, so the frozen snapshot always equals the acknowledged preview.
+An edit and its reversal between one review and the send leave the hash unchanged, and the send freezes the reviewed content.
+
+**Commit and compensation.** The send writes the status first and then the revision row.
+A failure inside the transaction rolls back both.
+A failure of a later workflow step deletes the revision and restores the earlier status in one transaction.
+The compensation does this only while no publisher holds or held a claim on the revision.
+A claimed intent can already be on its topic, so a claimed send stays committed, and the compensation logs a warning.
+The send keeps emitting `quote.quote.updated` after the commit, in the workflow event group.
+
+**Publication.** The quote module hosts a second worker publisher for `quote_revision`, beside the publisher of `publication_intent` ([DV1](10-integration.md#deviations-from-the-architecture-pdf)).
+Both run the same outbox statements ([outbox-store.ts](../../../apps/backend/src/modules/publication/outbox-store.ts)) and the same publish, retry and terminal failure rules.
+A `worker` or `shared` process with a Pub/Sub project starts both, and their log lines name the table with `store=<table>`.
+The replay script sends each `quote-` event ID to `quote_revision` and replays the failed rows of both tables with `all-failed`.
+
+**Rejected alternatives.**
+
+- An edit counter that each edit route raises. The core edit workflows have no hooks, so a route middleware would raise the counter outside their lock. The preview could then return a new version with an old preview. An edit path without the middleware would not raise it at all.
+- A version check without the snapshot hash. An edit that no route reports would then pass a stale version.
+- The intent in `publication_intent`. The quote module transaction cannot write a table of another module, so the status and the intent would commit separately.
+- A compensation that always deletes the revision. A publisher can claim the row right after the commit, and the topic would then hold a request for a deleted revision.
+- Rounding the amounts to two decimals. Some currencies have other decimal digits, and a computed tax would no longer add up to the stored total.
+
+**Bugs found and fixed.** A buyer could reject a quote that the merchant had not sent, and a quote that the buyer had already accepted ([#143](https://github.com/yegeb/b2b-starter/issues/143)).
+Both became `customer_rejected`, and the merchant could then send revision 2 of a quote whose order was already placed.
+Before the fix, both requests returned 200, and the regression tests failed.
+After the fix, both return 400 `not_allowed` and keep the quote unchanged.
+[Regression tests](../../../apps/backend/integration-tests/http/quotes/quotes.spec.ts)
+
+Five custom Admin pages rendered their own `Toaster` beside the `Toaster` of the Medusa dashboard ([#144](https://github.com/yegeb/b2b-starter/issues/144)).
+Each toast on these pages existed twice, and a screen reader could announce it twice.
+Before the fix, the browser test of the send found the conflict message in two elements.
+After the fix, the pages use the dashboard `Toaster` only, and the message is in one element.
+[Browser test](../../../apps/e2e/tests/admin-quotes.spec.ts)
+
+**Open points.** The Admin quote page offers **Manage** only before a send and after a rejection.
+The order edit routes still accept an edit of a sent quote's draft.
+The buyer's live preview then shows the edit, and an acceptance applies the edited draft, while the sent revision keeps the reviewed content.
+The plan expects the draft to change after a send and the document to keep the sent revision.
+Q3 and Q4 decide whether the buyer accepts only the content of the last sent revision.
+
+**Observed at runtime, 30 November 2026.** The [send spec](../../../apps/backend/integration-tests/http/quote-revisions/quote-revisions.spec.ts) uses the seeded demo store and disposable PostgreSQL, with the local providers and with password-protected Redis providers.
+The [publisher spec](../../../apps/backend/integration-tests/http/quote-revisions/quote-revision-publisher.spec.ts) also uses the Pub/Sub emulator in its own project ID and topics.
+
+| Case | Observed result |
+| --- | --- |
+| The A3 merchant edit: quantity 2 at 24 EUR | Revision 1 from `pending_merchant`. The line has quantity `"2"`, unit price `"24"` and total `"48"`, the order total is `"48"`, and the currency is `eur`. Each frozen field equals the `raw_*` value and the number of the merchant preview and of the buyer preview. The row is `pending` with 0 attempts, and `occurred_at` equals `created_at`. No row holds the internal note of the edit or the buyer's e-mail address. |
+| 3 x 19.99 EUR with a 25% tax rate and 10 EUR shipping | The line has tax `"14.9925"` and total `"74.9625"`, the shipping has tax `"2.5"` and total `"12.5"`, and the order has tax `"17.4925"` and total `"87.4625"`. Each frozen field equals the preview. |
+| Every status | `pending_merchant` gave revision 1. In `pending_customer`, a new edit version got 400. `customer_rejected` gave revision 2 of the edited draft. `accepted` and `merchant_rejected` got 400. |
+| Three concurrent requests and a late retry of one send | All got 200 with one revision ID, and one row exists. |
+| An edit and a new send after a rejection | Revision 2 has quantity `"5"`, unit price `"21.5"` and total `"107.5"`. Revision 1 equals its earlier row. |
+| A stale and an unknown edit version | 409 with the change message. No row, and the status and version stay unchanged. A new preview gave the next version, and its send froze the edited price. |
+| A second preview, and an edit and its reversal with no review | The second preview kept the version. The send froze the reviewed snapshot. |
+| A price update that races the send, 10 rounds | 5 sends froze the acknowledged price, and 5 sends got 409 and wrote nothing, with the local and with the Redis providers. |
+| A database failure of the revision insert | A test trigger read `pending_customer` inside the send transaction and then failed. The send got 500, no row exists, and the quote is `pending_merchant`. The same send then gave revision 1. |
+| A workflow step that fails after the send | Without a claim, the revision is gone and the quote is `pending_merchant`. With a claim, the revision and `pending_customer` stay, a retry returns the revision, and the compensation logs a warning. |
+| An update of a sent revision | An SQL update of the snapshot and `updateQuoteRevisions` both fail. An update of `attempts` succeeds. |
+| A line title of 22,000 three-byte characters | 400 with the size message. No row, and the quote stays `pending_merchant`. |
+| The quote module publisher | The revision reached `quote-documents` once. The data equals the stored envelope, and the attributes carry the event ID, kind and version. The row is `published` after 1 attempt, and `notifications` got nothing. The start line names `store=quote_revision`. |
+| A missing topic and an operator replay | The row is `failed` with `NOT_FOUND` after 1 attempt. The replay script in a new process reported the row for `quote_revision`. After the replay the row reached the topic once and is `published`. |
+
+The [multi-process check](../../../scripts/check-multiprocess.mjs) starts two APIs and one worker with Redis and the emulator.
+The worker started one publisher for `publication_intent` and one for `quote_revision`, and both APIs logged that the server role does not publish either table.
+The merchant read the preview through API A and sent edit version 1 through API B.
+The worker published `quote-<quote_id>-sent-r1` once, after 1 attempt.
+
+The [browser test](../../../apps/e2e/tests/admin-quotes.spec.ts) opens the Admin quote page, and another session then changes the draft.
+**Send Quote** showed the change message once and reloaded the preview with quantity 2 and total EUR 118.00.
+The next **Send Quote** showed the success message, the status `Pending Customer` and no send button.
+A repeated send through the API then returned revision 1.
+
+**Local verification.** On 30 November 2026 the Q1 branch ran with Node 22.23.4, pnpm 9.15.0, PostgreSQL 16, Redis 7 and the emulator `google-cloud-cli:592.0.0-emulators`.
+
+- The backend typecheck passed, and backend lint found no issue.
+- The backend unit suite passed 159 tests across 8 suites, with 6 new snapshot tests.
+- The function typecheck passed, the function unit suite passed 80 tests, and the emulator suite passed 9 tests with the new quote fixture.
+- The Admin UI tests passed 6 tests, with 2 new tests, and the storefront tests passed 25 tests.
+- The full backend HTTP suite passed 139 tests across 16 suites with the local providers and the emulator.
+- With password-protected Redis, the Redis provider suite passed 6 tests and the event boundary spec 3 tests.
+- With Redis, the publication intent, repeated request, step compensation and send specs passed 43 tests.
+- With Redis and the emulator, the publisher, failure and quote publisher specs passed 13 tests.
+- The multi-process check passed 36 checks, and the migration replay check passed.
+- The new migration rolled back and applied again on a scratch database. The rollback deleted the table, the trigger function and both quote columns.
+- The browser tests passed 9 tests. Before the toast fix, the new test failed with 2 elements for the change message.
+
+Run the specs with `pnpm --filter @b2b-starter/backend test:integration:http --runTestsByPath integration-tests/http/quote-revisions/quote-revisions.spec.ts` and disposable `DB_*` settings.
+Set `REDIS_URL` to a disposable password-protected Redis to select Redis providers.
+The publisher spec also needs `PUBSUB_EMULATOR_HOST`.
+The local provider CI job runs every HTTP spec, and the Redis CI job runs both Q1 specs.
+CI results must be recorded from the final pull request run.
