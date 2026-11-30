@@ -48,10 +48,20 @@ The write is one request with the `ifGenerationMatch: 0` precondition, so it nev
 The API counts the bytes while they stream and stops at 5 MiB plus one byte with 413.
 After the bucket stores the object, the `complete-product-image-upload` workflow makes the row `pending` with the object generation, the size and `stored_at`.
 The response is then 201 with `product_image_upload`.
-When the stream fails, the client stops or the completion fails, the API deletes the object at the reserved key, if the bucket has one.
-A failed write can still store the object, for example when Cloud Storage commits it and the response is lost, so the API checks the key after each failure.
-The `discard-product-image-upload` workflow then deletes the row.
-When the object delete fails, the row stays `uploading` with the object key.
+When the file fails the size check or the client stops sending, the `discard-product-image-upload` workflow deletes the row at once.
+In these cases no object can appear: the installed client reads the whole body before it sends the write, so no write reached Cloud Storage.
+Any other write error can follow a write that Cloud Storage stores, also after the client stopped waiting, for example after a timeout or a lost response ([#148](https://github.com/yegeb/b2b-starter/issues/148)).
+The `mark-product-image-upload-failed` workflow then keeps the row `uploading` and sets `failed_at` and `failure`, and the response is 500.
+When the completion fails, the original exists, so the API keeps the row with `failed_at` in the same way.
+The scheduled job `reconcile-product-image-uploads` settles the rows that stay `uploading` ([#149](https://github.com/yegeb/b2b-starter/issues/149)).
+Medusa runs it every minute, only in the `worker` and `shared` processes, and one lock lets only one pass run at a time.
+A row qualifies when its `failed_at` is at least 2 minutes old, twice the 60 s storage request timeout.
+A row without `failed_at` qualifies when it is at least 1 hour old, for example after a failed discard or a stopped API process.
+No upload request runs that long: Node ends a request whose body takes longer than 300 s, and the storage client stops a write after its 600 s total retry timeout.
+The pass reads the object key of each qualifying row.
+When the object exists, the `complete-product-image-upload` workflow makes the row `pending` with the object generation and size. Otherwise the `discard-product-image-upload` workflow deletes the row.
+A failed request can therefore produce a pending upload, as when Cloud Storage stored its original.
+`PRODUCT_IMAGE_UPLOAD_RECONCILIATION_JOB=off` stops the scheduled pass in one process, and the integration suites set it.
 `GET /admin/products/:id/image-uploads/:upload_id` returns the row of an upload of that product.
 The product images and thumbnail stay unchanged until the worker publishes a result (I4).
 The route never calls the File Module.

@@ -22,6 +22,7 @@ import {
 import {
   completeProductImageUploadWorkflow,
   discardProductImageUploadWorkflow,
+  markProductImageUploadFailedWorkflow,
   reserveProductImageUploadWorkflow,
 } from "../../../../../workflows/product-media";
 
@@ -65,10 +66,13 @@ const reject = (
  * Only then does it reserve the upload with the next media version of the
  * product and stream the original into the private originals bucket. It
  * counts the bytes while they stream and stops at 5 MiB plus one byte with
- * 413. A failed upload leaves no object and no upload row, also when the
- * bucket stored the original but the response was lost. The product
- * images and thumbnail stay unchanged: the worker publishes the processed
- * image later (I4).
+ * 413. A rejected or interrupted upload leaves no object and no upload
+ * row. When the write or the completion fails in another way, the original
+ * can exist or can still appear, for example after a write timeout. The row
+ * then stays `uploading` with `failed_at`, and the worker settles it: see
+ * `src/workflows/product-media/reconcile-uploads.ts`. The product images
+ * and thumbnail stay unchanged: the worker publishes the processed image
+ * later (I4).
  */
 export const POST = async (
   req: AuthenticatedMedusaRequest,
@@ -163,36 +167,42 @@ export const POST = async (
     throw error;
   }
 
-  /**
-   * Delete the original of this upload, if the bucket has one, and then the
-   * upload row. A failed write can store the original, for example when
-   * Cloud Storage commits it and the response is lost. So after each failure
-   * the route checks the reserved key, which belongs only to this upload.
-   * When the original stays, the row stays `uploading` with its key.
-   */
+  /** Delete the row of an upload that left no original. */
   const discard = async () => {
-    try {
-      const original = await originals.getObject(upload.object_key);
-      if (original) {
-        await originals.deleteObject(original.key, original.generation);
-      }
-    } catch (error) {
-      logger.error(
-        `Product image upload ${upload.id} stays uploading: original ${
-          upload.object_key
-        } was not deleted: ${(error as Error).message}`
-      );
-      return;
-    }
     try {
       await discardProductImageUploadWorkflow(req.scope).run({
         input: { id: upload.id },
       });
     } catch (error) {
       logger.error(
-        `Product image upload ${upload.id} stays uploading: ${
-          (error as Error).message
-        }`
+        `Product image upload ${upload.id} was not discarded, so the worker ` +
+          `settles it after the abandon delay: ${(error as Error).message}`
+      );
+    }
+  };
+
+  /**
+   * Keep the row of an upload whose original can exist or can still appear,
+   * and record `failure`. The worker settles the row after the settle delay.
+   */
+  const keepForWorker = async (failure: unknown) => {
+    // A failed workflow throws a plain object with a message, not an Error.
+    const reason = (failure as { message?: unknown } | undefined)?.message;
+    const message = typeof reason === "string" ? reason : String(failure);
+    try {
+      await markProductImageUploadFailedWorkflow(req.scope).run({
+        input: { id: upload.id, failure: message },
+      });
+      logger.warn(
+        `Product image upload ${upload.id} stays uploading until the worker ` +
+          `settles it: ${message}`
+      );
+    } catch (error) {
+      logger.error(
+        `Product image upload ${upload.id} was not marked failed, so the ` +
+          `worker settles it after the abandon delay: ${
+            (error as Error).message
+          }`
       );
     }
   };
@@ -209,17 +219,24 @@ export const POST = async (
     });
   } catch (error) {
     releaseBody(req, guard);
-    await discard();
+    // The storage client reads the whole body before it sends the write. So
+    // when the body fails, no write reached Cloud Storage and no original
+    // can appear.
     if (error instanceof ProductImageRejection) {
+      await discard();
       reject(req, res, error);
       return;
     }
     if (error === closedByClient) {
+      await discard();
       logger.info(
         `Product image upload ${upload.id} discarded: ${closedByClient.message}`
       );
       return;
     }
+    // Any other error can follow a write that Cloud Storage stores, also
+    // after the client stopped waiting for it.
+    await keepForWorker(error);
     throw error;
   }
 
@@ -238,7 +255,9 @@ export const POST = async (
     );
     res.status(201).json({ product_image_upload: result });
   } catch (error) {
-    await discard();
+    // The original exists, and the row can already be `pending` when only
+    // the reply of the database failed. The worker stores the upload.
+    await keepForWorker(error);
     throw error;
   }
 };

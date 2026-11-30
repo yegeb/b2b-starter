@@ -68,7 +68,7 @@ Run from the repo root unless noted. Root scripts fan out through Turborepo.
 │   │   └── src/
 │   │       ├── admin/              # Admin extensions: routes/ (approvals, companies, quotes), components/, hooks/api/
 │   │       ├── api/                # admin/ and store/ routes, middlewares.ts, middlewares/ (ownership, company access)
-│   │       ├── jobs/               # Scheduled jobs (publication intent reconciliation)
+│   │       ├── jobs/               # Scheduled jobs (publication intent and product image upload reconciliation)
 │   │       ├── links/              # Module links (company, employee, cart, order, quote, approval)
 │   │       ├── migration-scripts/  # initial-data-seed.ts, runs on db:migrate
 │   │       ├── modules/            # Custom modules: approval/, company/, product-media/, publication/, quote/

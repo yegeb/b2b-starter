@@ -11,6 +11,8 @@ export const PRODUCT_IMAGE_UPLOAD_FIELDS = [
   "object_generation",
   "created_by",
   "stored_at",
+  "failed_at",
+  "failure",
   "created_at",
   "updated_at",
 ];

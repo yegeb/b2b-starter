@@ -17,10 +17,17 @@ export type ProductImageUploadStatus =
  * The API reserves the row before it writes the original, with status
  * `uploading`, the next `expected_media_version` of the product and the
  * object key. After the bucket stores the original, the row becomes
- * `pending` with the object generation, the size and `stored_at`. When the
- * upload fails before that, the API deletes the original at the object key,
- * if the bucket has one, and then the row. When the original cannot be
- * deleted, the row stays `uploading` with the object key.
+ * `pending` with the object generation, the size and `stored_at`.
+ *
+ * When the file is rejected or the client stops sending, no original can
+ * exist, and the API deletes the row at once. When the write or the
+ * completion fails in another way, the original can exist or can still
+ * appear, for example when Cloud Storage commits a write after the client
+ * timed out. The API then keeps the row `uploading` and sets `failed_at` and
+ * `failure`. The worker settles each `uploading` row that has `failed_at`
+ * older than the settle delay, or `created_at` older than the abandon delay:
+ * it marks the upload stored when the object exists and deletes the row
+ * when no object exists. See `src/workflows/product-media/reconcile-uploads.ts`.
  *
  * `expected_media_version` is the media version that the product gets when
  * the worker publishes this upload (I4). It is one more than the highest
@@ -50,6 +57,13 @@ export const ProductImageUpload = model
     /** The authenticated Admin actor that started the upload. */
     created_by: model.text(),
     stored_at: model.dateTime().nullable(),
+    /**
+     * When the write or the completion failed in a way that can leave the
+     * original. The worker settles the row after the settle delay.
+     */
+    failed_at: model.dateTime().nullable(),
+    /** The error message of that failure. */
+    failure: model.text().nullable(),
   })
   .indexes([
     {
@@ -63,5 +77,11 @@ export const ProductImageUpload = model
       on: ["object_key"],
       unique: true,
       where: null,
+    },
+    {
+      // The worker pages through the `uploading` rows in `id` order.
+      name: "IDX_product_image_upload_uploading_id",
+      on: ["id"],
+      where: { status: ProductImageUploadStatus.UPLOADING },
     },
   ]);

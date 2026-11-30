@@ -37,6 +37,9 @@ export type ProductImageUploadRecord = {
   size: number | null;
   created_by: string;
   stored_at: Date | null;
+  /** Set when the write or the completion failed and the original can exist. */
+  failed_at: Date | null;
+  failure: string | null;
   created_at: Date;
   updated_at: Date;
 };
@@ -54,6 +57,25 @@ export type MarkProductImageUploadStoredInput = {
   size: number;
 };
 
+export type MarkProductImageUploadFailedInput = {
+  id: string;
+  /** The error message. The row keeps its first 1,000 characters. */
+  failure: string;
+};
+
+export type ListUnsettledProductImageUploadsInput = {
+  /** Rows whose `failed_at` is at least this old qualify. */
+  settle_after_ms: number;
+  /** Rows whose `created_at` is at least this old qualify. */
+  abandon_after_ms: number;
+  /** Return only rows with a greater `id`, for the next page. */
+  after_id?: string;
+  take: number;
+};
+
+/** The longest `failure` that a row keeps. */
+export const PRODUCT_IMAGE_UPLOAD_FAILURE_MAX_LENGTH = 1_000;
+
 type UploadLogger = {
   info: (message: string) => void;
   warn: (message: string) => void;
@@ -61,13 +83,15 @@ type UploadLogger = {
 
 const COLUMNS = `"id", "product_id", "expected_media_version", "status",
   "content_type", "object_bucket", "object_key", "object_generation", "size",
-  "created_by", "stored_at", "created_at", "updated_at"`;
+  "created_by", "stored_at", "failed_at", "failure", "created_at",
+  "updated_at"`;
 
 type Row = Omit<
   ProductImageUploadRecord,
-  "stored_at" | "created_at" | "updated_at"
+  "stored_at" | "failed_at" | "created_at" | "updated_at"
 > & {
   stored_at: Date | string | null;
+  failed_at: Date | string | null;
   created_at: Date | string;
   updated_at: Date | string;
 };
@@ -80,6 +104,7 @@ const record = (row: Row): ProductImageUploadRecord => ({
   expected_media_version: Number(row.expected_media_version),
   size: row.size === null ? null : Number(row.size),
   stored_at: row.stored_at === null ? null : toDate(row.stored_at),
+  failed_at: row.failed_at === null ? null : toDate(row.failed_at),
   created_at: toDate(row.created_at),
   updated_at: toDate(row.updated_at),
 });
@@ -269,6 +294,90 @@ class ProductMediaModuleService extends MedusaService({
       );
     }
     return record(row);
+  }
+
+  /**
+   * Record that the write or the completion of an `uploading` row failed in
+   * a way that can leave the original. The row stays `uploading` with
+   * `failed_at` and `failure`, and the worker settles it later. Throws when
+   * the row is not `uploading`.
+   */
+  @InjectManager()
+  async markProductImageUploadFailed(
+    input: MarkProductImageUploadFailedInput,
+    @MedusaContext() sharedContext: Context<EntityManager> = {}
+  ): Promise<ProductImageUploadRecord> {
+    return this.markProductImageUploadFailed_(input, sharedContext);
+  }
+
+  @InjectTransactionManager()
+  protected async markProductImageUploadFailed_(
+    input: MarkProductImageUploadFailedInput,
+    @MedusaContext() sharedContext: Context<EntityManager> = {}
+  ): Promise<ProductImageUploadRecord> {
+    const failure = (input.failure?.trim() || "Unknown error").slice(
+      0,
+      PRODUCT_IMAGE_UPLOAD_FAILURE_MAX_LENGTH
+    );
+    const [row]: Row[] = await sharedContext.transactionManager!.execute(
+      `UPDATE "product_image_upload" SET
+         "failed_at" = now(),
+         "failure" = ?,
+         "updated_at" = now()
+       WHERE "id" = ? AND "status" = ? AND "deleted_at" IS NULL
+       RETURNING ${COLUMNS}`,
+      [failure, input.id, ProductImageUploadStatus.UPLOADING]
+    );
+    if (!row) {
+      throw new MedusaError(
+        MedusaError.Types.NOT_ALLOWED,
+        `Product image upload ${input.id} is not uploading`
+      );
+    }
+    return record(row);
+  }
+
+  /**
+   * The `uploading` rows that the worker settles, in `id` order: each row
+   * whose `failed_at` is at least `settle_after_ms` old, and each row created
+   * at least `abandon_after_ms` ago. The database clock measures both ages.
+   */
+  @InjectManager()
+  async listUnsettledProductImageUploads(
+    input: ListUnsettledProductImageUploadsInput,
+    @MedusaContext() sharedContext: Context<EntityManager> = {}
+  ): Promise<ProductImageUploadRecord[]> {
+    for (const name of ["settle_after_ms", "abandon_after_ms"] as const) {
+      if (!Number.isSafeInteger(input[name]) || input[name] < 0) {
+        throw new MedusaError(
+          MedusaError.Types.INVALID_DATA,
+          `${name} must be a non-negative integer`
+        );
+      }
+    }
+    if (!Number.isSafeInteger(input.take) || input.take < 1) {
+      throw new MedusaError(
+        MedusaError.Types.INVALID_DATA,
+        "take must be a positive integer"
+      );
+    }
+    const rows: Row[] = await sharedContext.manager!.execute(
+      `SELECT ${COLUMNS} FROM "product_image_upload"
+       WHERE "status" = ? AND "deleted_at" IS NULL
+         AND ("failed_at" <= now() - CAST(? AS double precision) * interval '1 millisecond'
+           OR "created_at" <= now() - CAST(? AS double precision) * interval '1 millisecond')
+         AND "id" > ?
+       ORDER BY "id"
+       LIMIT ?`,
+      [
+        ProductImageUploadStatus.UPLOADING,
+        input.settle_after_ms,
+        input.abandon_after_ms,
+        input.after_id ?? "",
+        input.take,
+      ]
+    );
+    return rows.map(record);
   }
 
   /**

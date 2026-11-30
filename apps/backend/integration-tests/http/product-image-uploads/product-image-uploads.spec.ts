@@ -12,6 +12,11 @@ import {
 } from "../../../src/modules/product-media";
 import { CLOUD_STORAGE_ORIGINALS_BUCKET_ENV } from "../../../src/utils/cloud-storage";
 import {
+  reconcileProductImageUploads,
+  reserveProductImageUploadWorkflow,
+  type ProductImageUploadReconciliationOptions,
+} from "../../../src/workflows/product-media";
+import {
   DemoStore,
   generateDemoPasswords,
   seedDemoStore,
@@ -105,6 +110,13 @@ medusaIntegrationTestRunner({
         }))
         .sort((a, b) => a.id.localeCompare(b.id));
     };
+
+    const productMedia = () =>
+      getContainer().resolve<ProductMediaModuleService>(PRODUCT_MEDIA_MODULE);
+
+    /** Runs one worker pass that settles the upload rows. */
+    const reconcile = (options?: ProductImageUploadReconciliationOptions) =>
+      reconcileProductImageUploads(getContainer(), options);
 
     const uploadRows = async () =>
       (
@@ -226,6 +238,8 @@ medusaIntegrationTestRunner({
           object_generation: expect.stringMatching(/^[1-9][0-9]*$/),
           created_by: store.fixtures.merchant.user_id,
           stored_at: expect.any(String),
+          failed_at: null,
+          failure: null,
           created_at: expect.any(String),
           updated_at: expect.any(String),
         });
@@ -268,6 +282,8 @@ medusaIntegrationTestRunner({
             object_key: created.object_key,
             object_generation: created.object_generation,
             size: JPEG_IMAGE.length,
+            failed_at: null,
+            failure: null,
             deleted_at: null,
           })
         );
@@ -497,19 +513,72 @@ medusaIntegrationTestRunner({
         });
       });
 
-      it("deletes a stored original when the storage response is lost", async () => {
-        const bucket = getContainer().resolve<ProductMediaModuleService>(
-          PRODUCT_MEDIA_MODULE
-        ).originals!;
-        const createObject = bucket.createObject;
-        // Cloud Storage stores the object, but the API gets an error instead
-        // of the response, for example after a timeout.
-        const lostResponse = jest
-          .spyOn(bucket, "createObject")
-          .mockImplementationOnce(async (...args) => {
-            await createObject.apply(bucket, args);
-            throw new Error("socket hang up");
-          });
+      it("keeps an upload whose write timed out, and the worker stores the original of a late commit", async () => {
+        const write = jest
+          .spyOn(productMedia().originals!, "createObject")
+          .mockRejectedValueOnce(new Error("network timeout"));
+        const objectsBefore = await originals.listObjects();
+        const filesBefore = listFiles(staticDir);
+        const response = await upload(productId, JPEG_IMAGE, {
+          token: merchantToken,
+          contentType: "image/jpeg",
+        });
+        write.mockRestore();
+        expect(response.status).toBe(500);
+
+        // The row stays with the failure, because the write can still land.
+        const [kept, ...others] = await uploadRows();
+        expect(others).toEqual([]);
+        expect(kept).toEqual(
+          expect.objectContaining({
+            status: "uploading",
+            failed_at: expect.any(Date),
+            failure: "network timeout",
+            object_generation: null,
+          })
+        );
+        expect(await originals.listObjects()).toEqual(objectsBefore);
+
+        // Cloud Storage commits the write after the client gave up.
+        const late = await originals.bucket.createObject(
+          kept.object_key,
+          Readable.from([JPEG_IMAGE]),
+          { contentType: "image/jpeg" }
+        );
+
+        // Within the settle delay the worker leaves the row.
+        expect(await reconcile()).toEqual({
+          uploads: 0,
+          stored: 0,
+          discarded: 0,
+          failed: 0,
+        });
+        expect(await uploadRows()).toEqual([kept]);
+
+        expect(await reconcile({ settleAfterMs: 0 })).toEqual({
+          uploads: 1,
+          stored: 1,
+          discarded: 0,
+          failed: 0,
+        });
+        expect(await uploadRows()).toEqual([
+          expect.objectContaining({
+            id: kept.id,
+            status: "pending",
+            object_generation: late.generation,
+            size: JPEG_IMAGE.length,
+            stored_at: expect.any(Date),
+            failure: "network timeout",
+          }),
+        ]);
+        expect(listFiles(staticDir)).toEqual(filesBefore);
+        expect(await catalog()).toEqual(seededCatalog);
+      });
+
+      it("keeps an upload whose write failed, and the worker deletes it when no original appeared", async () => {
+        const write = jest
+          .spyOn(productMedia().originals!, "createObject")
+          .mockRejectedValueOnce(new Error("socket hang up"));
         try {
           await expectNoUploadTrace(async () => {
             const response = await upload(productId, JPEG_IMAGE, {
@@ -517,11 +586,103 @@ medusaIntegrationTestRunner({
               contentType: "image/jpeg",
             });
             expect(response.status).toBe(500);
+            expect(await uploadRows()).toEqual([
+              expect.objectContaining({
+                status: "uploading",
+                failed_at: expect.any(Date),
+                failure: "socket hang up",
+              }),
+            ]);
+            expect((await reconcile()).uploads).toBe(0);
+            expect(await reconcile({ settleAfterMs: 0 })).toEqual({
+              uploads: 1,
+              stored: 0,
+              discarded: 1,
+              failed: 0,
+            });
           });
-          expect(lostResponse).toHaveBeenCalledTimes(1);
         } finally {
-          lostResponse.mockRestore();
+          write.mockRestore();
         }
+      });
+
+      it("keeps an upload whose completion failed, and the worker stores it", async () => {
+        const complete = jest
+          .spyOn(productMedia(), "markProductImageUploadStored")
+          .mockRejectedValueOnce(new Error("database unavailable"));
+        const response = await upload(productId, JPEG_IMAGE, {
+          token: merchantToken,
+          contentType: "image/jpeg",
+        });
+        complete.mockRestore();
+        expect(response.status).toBe(500);
+
+        const [kept] = await uploadRows();
+        expect(kept).toEqual(
+          expect.objectContaining({
+            status: "uploading",
+            failure: "database unavailable",
+          })
+        );
+        const original = (await originals.listObjects()).find(
+          ({ key }) => key === kept.object_key
+        )!;
+        expect(original.size).toBe(JPEG_IMAGE.length);
+
+        expect(await reconcile({ settleAfterMs: 0 })).toMatchObject({
+          stored: 1,
+        });
+        expect(await uploadRows()).toEqual([
+          expect.objectContaining({
+            id: kept.id,
+            status: "pending",
+            object_generation: original.generation,
+          }),
+        ]);
+      });
+
+      it("settles uploads that a stopped request left uploading, after the abandon delay", async () => {
+        // Two requests reserved an upload and stopped before they ended it,
+        // for example in an API process that stopped. One original was
+        // stored before the stop.
+        const reserve = () =>
+          reserveProductImageUploadWorkflow(getContainer()).run({
+            input: {
+              product_id: productId,
+              content_type: "image/jpeg",
+              object_bucket: bucketName,
+              created_by: store.fixtures.merchant.user_id,
+            },
+          });
+        const { result: withOriginal } = await reserve();
+        const { result: withoutOriginal } = await reserve();
+        const stored = await originals.bucket.createObject(
+          withOriginal.object_key,
+          Readable.from([JPEG_IMAGE]),
+          { contentType: "image/jpeg" }
+        );
+
+        // A request can still run within the abandon delay.
+        expect((await reconcile({ settleAfterMs: 0 })).uploads).toBe(0);
+        expect(await reconcile({ abandonAfterMs: 0 })).toEqual({
+          uploads: 2,
+          stored: 1,
+          discarded: 1,
+          failed: 0,
+        });
+        expect(await uploadRows()).toEqual([
+          expect.objectContaining({
+            id: withOriginal.id,
+            status: "pending",
+            object_generation: stored.generation,
+            failed_at: null,
+          }),
+        ]);
+        expect(
+          (await originals.listObjects()).some(
+            ({ key }) => key === withoutOriginal.object_key
+          )
+        ).toBe(false);
       });
     });
 

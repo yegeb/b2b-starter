@@ -9,8 +9,13 @@ export default Module(PRODUCT_MEDIA_MODULE, {
 
 export * from "./originals";
 export { ProductImageUploadStatus } from "./models";
-export { productMediaLockKey } from "./service";
+export {
+  PRODUCT_IMAGE_UPLOAD_FAILURE_MAX_LENGTH,
+  productMediaLockKey,
+} from "./service";
 export type {
+  ListUnsettledProductImageUploadsInput,
+  MarkProductImageUploadFailedInput,
   MarkProductImageUploadStoredInput,
   ProductImageUploadRecord,
   ProductMediaModuleOptions,
