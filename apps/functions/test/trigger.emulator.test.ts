@@ -385,10 +385,12 @@ describe("shared trigger behind an emulator push subscription", () => {
           reason: "MESSAGE_TOO_LARGE: the message data is 131073 bytes. The limit is 131072 bytes.",
         }),
       ]);
+      // The probe writes the effect before the trigger logs the delivery,
+      // so the log line can reach the test a little later.
+      expect(quotes.deliveriesOf(largestId!)[0]).toEqual(
+        expect.objectContaining({ outcome: "processed", bytes: 131_072 })
+      );
     });
-    expect(quotes.deliveriesOf(largestId!)[0]).toEqual(
-      expect.objectContaining({ outcome: "processed", bytes: 131_072 })
-    );
     const pushBytes = quotes.tagged<{ bytes: number }>("E4_REQUEST").map((entry) => entry.bytes);
     const largestPush = Math.max(...pushBytes);
     expect(largestPush).toBeGreaterThan(4 * Math.ceil(131_072 / 3));
@@ -415,9 +417,11 @@ describe("shared trigger behind an emulator push subscription", () => {
 
   it("processes a message once after two transient handler failures", async () => {
     const [id] = await project.publish(topics.notifications, [messageOf(retried)]);
-    await eventually(async () =>
-      expect(await notifications.effectsOf(retried.event_id)).toHaveLength(1)
-    );
+    await eventually(async () => {
+      expect(await notifications.effectsOf(retried.event_id)).toHaveLength(1);
+      // The trigger logs the delivery after the effect, so wait for the line.
+      expect(notifications.deliveriesOf(id!).at(-1)?.outcome).toBe("processed");
+    });
     const outcomes = notifications.deliveriesOf(id!);
     expect(outcomes.map((entry) => entry.outcome)).toEqual(["retry", "retry", "processed"]);
     expect(outcomes[0]).toEqual(
@@ -440,6 +444,8 @@ describe("shared trigger behind an emulator push subscription", () => {
       expect(found).toEqual(
         expect.objectContaining({ event_id: alwaysFails.event_id, code: "EXPIRED" })
       );
+      // The trigger logs the terminal line only after the record is stored.
+      expect(notifications.deliveriesOf(id!).at(-1)?.outcome).toBe("rejected");
       return found!;
     }, 60_000);
     const terminalAt = Date.now();
