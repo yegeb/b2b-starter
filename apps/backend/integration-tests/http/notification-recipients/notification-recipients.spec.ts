@@ -35,6 +35,7 @@ import { createCompaniesWorkflow } from "../../../src/workflows/company/workflow
 import { createEmployeesWorkflow } from "../../../src/workflows/employee/workflows";
 import {
   ApprovalRoutingDetail,
+  RECONCILIATION_OVERLAP_MS,
   reconcilePublicationIntentWorkflow,
   reconcilePublicationSources,
 } from "../../../src/workflows/publication";
@@ -883,8 +884,10 @@ medusaIntegrationTestRunner({
 
       // Replace them with the single rows of a release before N1: the event
       // ID is the business event ID and the envelope has no recipient,
-      // template or content. The publisher failed the order row. Since the
-      // second request, an admin approved it.
+      // template or content. A catch-up pass staged them longer than the
+      // overlap after their commit markers. The publisher failed the order
+      // row. Since the second request, an admin approved it.
+      const stagedAt = new Date(Date.now() + 2 * RECONCILIATION_OVERLAP_MS);
       const legacy = [
         {
           business: approvalRequestedEventId(pending.id),
@@ -939,7 +942,7 @@ medusaIntegrationTestRunner({
             status,
             last_error,
             status === "failed" ? new Date() : null,
-            (first as Row & { created_at: Date }).created_at.toISOString(),
+            stagedAt.toISOString(),
           ]
         );
       }
@@ -951,7 +954,7 @@ medusaIntegrationTestRunner({
         },
       ]);
       // Earlier passes decided every commit marker.
-      const later = new Date(Date.now() + 60 * 60 * 1000);
+      const later = new Date(Date.now() + 3 * RECONCILIATION_OVERLAP_MS);
       for (const kind of [
         PublicationKind.APPROVAL_REQUESTED,
         PublicationKind.ORDER_PLACED,

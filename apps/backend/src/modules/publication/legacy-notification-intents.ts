@@ -5,7 +5,10 @@
  * Such a row has no recipient, template or content, so the publisher fails
  * it with `INVALID_ENVELOPE`, and a replay fails it again. The migration
  * removes each unpublished one and moves the reconciliation checkpoint of
- * its kind back to the row's creation time. The next reconciliation pass
+ * its kind back to the earlier of the row's creation time and the envelope's
+ * `occurred_at`. A catch-up pass can stage a row long after its commit
+ * marker, but `occurred_at` is the creation time of the approval or order,
+ * which comes before its marker. The next reconciliation pass
  * reads the commit marker again and resolves the business event like a new
  * one: one envelope per recipient, one `unrouted` record, or nothing when
  * the subject is no longer eligible (for example, an approval that was
@@ -23,9 +26,9 @@ with "legacy" as (
     and "deleted_at" is null
     and "business_event_id" = "event_id"
     and "envelope" -> 'recipient' is null
-  returning "kind", "created_at"
+  returning "kind", "created_at", ("envelope" ->> 'occurred_at')::timestamptz as "occurred_at"
 ), "earliest" as (
-  select "kind", min("created_at") as "created_at"
+  select "kind", least(min("created_at"), min("occurred_at")) as "created_at"
   from "legacy"
   group by "kind"
 )
