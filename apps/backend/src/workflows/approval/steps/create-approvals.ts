@@ -41,6 +41,32 @@ export const createApprovalStep = createStep(
       }
     );
 
+    // Company membership can change after the cart is linked, so the request
+    // checks the requester's current employee record again. A request for
+    // another company's cart would reach that company's approvers and admins
+    // (#142).
+    const requesterIds = [
+      ...new Set(approvalData.map((data) => data.created_by)),
+    ];
+    const { data: requesters } = await query.graph({
+      entity: "customer",
+      fields: ["id", "employee.company_id"],
+      filters: { id: requesterIds },
+    });
+    const companyId = cart.company?.id;
+    if (
+      !companyId ||
+      requesters.length !== requesterIds.length ||
+      requesters.some(
+        (requester) => requester.employee?.company_id !== companyId
+      )
+    ) {
+      throw new MedusaError(
+        MedusaError.Types.NOT_ALLOWED,
+        "Only an employee of the cart's company can request its approval"
+      );
+    }
+
     if (
       (cart.approval_status?.status as unknown as ApprovalStatusType) ===
       ApprovalStatusType.PENDING

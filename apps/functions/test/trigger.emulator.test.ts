@@ -15,6 +15,7 @@ import {
   contract,
   dataOf,
   messages,
+  orderPlacedFor,
   paddedQuoteEnvelope,
   validFixture,
 } from "./fixtures.ts";
@@ -176,14 +177,7 @@ class Probe {
   }
 }
 
-const orderEnvelope = (name: string): Envelope => ({
-  version: 1,
-  event_id: `order-order_e4${name}-placed`,
-  kind: "order.placed",
-  order_id: `order_e4${name}`,
-  cart_id: `cart_e4${name}`,
-  occurred_at: "2026-11-30T09:10:00.000Z",
-});
+const orderEnvelope = (name: string): Envelope => orderPlacedFor(`order_e4${name}`);
 
 const messageOf = (envelope: Envelope) => ({
   data: Buffer.from(JSON.stringify(envelope), "utf8"),

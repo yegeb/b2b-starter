@@ -112,8 +112,9 @@ Each approval request creates new approval records, and an order is placed once,
 A quote can be sent again after a rejection, so its event ID carries the revision.
 Every path builds the envelope from committed record fields only, and `occurred_at` is the record's creation time.
 The subscriber, the workflow step and the reconciliation pass therefore stage the same bytes for one business key.
-The envelope holds business IDs and a time, and no customer details.
-N1 resolves the recipients, and N3 derives one send key from the event ID and each recipient.
+The E2 envelope held business IDs and a time, and no customer details.
+N1 replaced each notification row with one row per resolved recipient, and the recipient's envelope holds the address.
+The [N1 evidence](04-notifications.md#recipients-and-templates-n1) records the fields, and N3 derives one send key from each per-recipient event ID.
 
 **Commit boundaries.** Each module call commits its own transaction.
 The table lists the writes of each transition in order.
@@ -175,7 +176,7 @@ The [Q1 record](05-documents.md#merchant-send-revisions-q1) has the transition t
 - Staging in the `complete-cart` `orderCreated` hook. The hook runs in the API before the workflow completes, and the worker would still need the pass for a stopped process.
 - Scanning orders instead of their cart links. An order commits before its cart link, so a scan cannot tell an unfinished completion from a quote draft. The cart ID for the lock is also on the link.
 - Offset paging. A compensated transition deletes its link during a pass, and the offsets then skip a later link.
-- One intent per recipient. N1 owns the recipient rules, so E2 stages one intent per business effect, and N3 derives the per-recipient key.
+- One intent per recipient. N1 owns the recipient rules, so E2 stages one intent per business effect, and N3 derives the per-recipient key. N1 later adopted one row per recipient, as its [evidence](04-notifications.md#recipients-and-templates-n1) records.
 - Reconciling all history on the first pass. The first deployment would publish notifications for every old order and approval.
 
 **Bugs found and fixed.** Concurrent requests for one cart created duplicate pending approvals ([#133](https://github.com/yegeb/b2b-starter/issues/133)).
@@ -382,7 +383,7 @@ The size, version, kind and event ID rules are the same as on the publisher.
 | Outcome | When | Answer |
 | --- | --- | --- |
 | `processed` | The handler returned and the receipt is stored. | 204, acknowledged |
-| `duplicate` | A receipt exists for the business event ID. | 204, acknowledged |
+| `duplicate` | A receipt exists for the event ID. | 204, acknowledged |
 | `rejected` | The message breaks the contract, it is older than the age bound, or the handler throws `PermanentEventError`. | 204, acknowledged |
 | retry | The handler throws another error, another delivery holds the claim, or a store call fails. | 500, redelivered |
 
@@ -395,7 +396,8 @@ No log line or record holds the message data.
 An event ID that does not have the shape of a business event ID is not logged.
 The error that reaches the Functions Framework holds only the redacted reason, because the framework logs its stack and, outside production, returns its message.
 
-The duplicate guard keys each logical effect by the business event ID, so a republish with a new Pub/Sub message ID is still a duplicate.
+The duplicate guard keys each logical effect by the envelope's `event_id`, so a republish with a new Pub/Sub message ID is still a duplicate.
+Since N1 a notification has one `event_id` for each recipient, so the guard keys each recipient's effect separately.
 A delivery claims the event for a lease of 10 minutes, runs the handler and then stores the receipt.
 A delivery that fails releases the claim.
 A delivery that stops keeps the claim until the lease ends.
@@ -409,7 +411,8 @@ A delivery whose publish time is more than 23 hours old, and that has no receipt
 The bound is below the 24-hour retention that Eventarc documents, so the terminal record comes before the platform can drop the message.
 A republish from the worker has a new publish time.
 
-**Fixtures.** [`apps/functions/fixtures/v1`](../../../apps/functions/fixtures/v1/messages.json) holds the contract, three valid messages, eleven rejected messages with their codes, the oversize rule and the redaction cases.
+**Fixtures.** [`apps/functions/fixtures/v1`](../../../apps/functions/fixtures/v1/messages.json) holds the contract, the valid messages, the rejected messages with their codes, the oversize rule and the redaction cases.
+E4 added three valid and eleven rejected messages, and N1 added the rest.
 The worker tests check that the publisher sends each valid fixture byte for byte.
 The function tests check that the trigger accepts the valid fixtures and records each rejected fixture with its code.
 The largest accepted and the first rejected payloads pad the quote fixture with a three-byte character, so a check of string length instead of bytes fails the tests.

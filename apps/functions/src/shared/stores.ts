@@ -6,11 +6,12 @@ import { dirname, join } from "node:path";
  * Stores of the Pub/Sub trigger (CMPE 48A task E4).
  *
  * `ProcessedEventStore` is the duplicate guard. It keys each logical effect
- * by the business event ID, so a republished message with a new Pub/Sub
- * message ID is still a duplicate. A delivery first claims the event for a
- * lease, runs the handler and then completes the event. A delivery that
- * fails releases the claim, so a retry can run. A delivery that stops keeps
- * the claim until the lease ends.
+ * by the envelope's event ID, so a republished message with a new Pub/Sub
+ * message ID is still a duplicate. A notification has one event ID for each
+ * recipient (N1), so each recipient's effect has its own key. A delivery
+ * first claims the event for a lease, runs the handler and then completes
+ * the event. A delivery that fails releases the claim, so a retry can run.
+ * A delivery that stops keeps the claim until the lease ends.
  *
  * `RejectionStore` keeps one record of each terminal outcome, so a reviewer
  * can tell a terminal failure from a retry without the logs.
@@ -56,7 +57,7 @@ export interface ProcessedEventStore {
 
 export type RejectionRecord = {
   function: string;
-  /** The business event ID, when the message has a valid one. */
+  /** The event ID, when the message has a valid one. */
   event_id?: string;
   message_id?: string;
   code: string;

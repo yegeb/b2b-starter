@@ -17,5 +17,19 @@
     "padding_character": "€",
     "largest_accepted_bytes": 131072,
     "first_rejected_bytes": 131073
+  },
+  "notifications": {
+    "description": "Notification fan-out (N1). One envelope per recipient. The function checks the recipient role and the template type of each kind.",
+    "event_id": "<business_event_id>-to-<recipient.id>",
+    "routes": {
+      "approval.requested": {
+        "recipient_role": "company_admin",
+        "template_type": "approval_request"
+      },
+      "order.placed": {
+        "recipient_role": "buyer",
+        "template_type": "order_confirmation"
+      }
+    }
   }
 }

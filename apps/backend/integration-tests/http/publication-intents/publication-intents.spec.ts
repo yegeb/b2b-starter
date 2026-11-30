@@ -24,7 +24,6 @@ import { APPROVAL_MODULE } from "../../../src/modules/approval";
 import {
   approvalRequestedEventId,
   orderPlacedEventId,
-  orderPlacedIntent,
   PUBLICATION_MODULE,
   PublicationKind,
   PublicationModuleService,
@@ -43,6 +42,7 @@ import {
   reconcilePublicationIntentWorkflow,
   reconcilePublicationSources,
 } from "../../../src/workflows/publication";
+import { orderPlacedIntent } from "../../../src/workflows/publication/__tests__/notification-fixtures";
 import {
   DemoStore,
   generateDemoPasswords,
@@ -179,9 +179,10 @@ medusaIntegrationTestRunner({
       ? EVENT_BUS_JOB_OPTIONS.attempts
       : 1;
 
-    const intents = async (eventIds: string[]) =>
+    /** The rows of the business events, which N1 stages per recipient. */
+    const intents = async (businessEventIds: string[]) =>
       publication.listPublicationIntents(
-        { event_id: eventIds },
+        { business_event_id: businessEventIds },
         { order: { created_at: "ASC" } }
       );
     const allIntents = () =>
@@ -351,23 +352,33 @@ medusaIntegrationTestRunner({
         (approval) => approval.type === ApprovalType.ADMIN
       )!;
       const [stored] = await approvals.listApprovals({ id: admin.id });
+      // Company A has one admin, Approver A, so the request has one row.
+      const approver = store.fixtures.employees.approver_a.customer_id;
+      const eventId = `${approvalRequestedEventId(admin.id)}-to-${approver}`;
       expect(await allIntents()).toEqual([
         expect.objectContaining({
-          event_id: approvalRequestedEventId(admin.id),
+          event_id: eventId,
+          business_event_id: approvalRequestedEventId(admin.id),
           topic: "notifications",
           kind: PublicationKind.APPROVAL_REQUESTED,
           status: "pending",
           published_at: null,
-          envelope: {
+          envelope: expect.objectContaining({
             version: 1,
-            event_id: approvalRequestedEventId(admin.id),
+            event_id: eventId,
             kind: PublicationKind.APPROVAL_REQUESTED,
+            business_event_id: approvalRequestedEventId(admin.id),
             approval_id: admin.id,
             cart_id: stageCart.id,
+            company_id: companies.company_a.id,
+            recipient: expect.objectContaining({
+              id: approver,
+              role: "company_admin",
+            }),
             occurred_at: new Date(
               (stored as unknown as { created_at: Date }).created_at
             ).toISOString(),
-          },
+          }),
         }),
       ]);
 
@@ -408,17 +419,20 @@ medusaIntegrationTestRunner({
         expect(rows).toHaveLength(2);
         return rows;
       });
+      const buyerB = store.fixtures.employees.buyer_b.customer_id;
       expect(staged.find((row) => row.kind === "order.placed")).toEqual(
         expect.objectContaining({
           status: "pending",
-          envelope: {
+          envelope: expect.objectContaining({
             version: 1,
-            event_id: orderPlacedEventId(order.id),
+            event_id: `${orderPlacedEventId(order.id)}-to-${buyerB}`,
             kind: PublicationKind.ORDER_PLACED,
+            business_event_id: orderPlacedEventId(order.id),
             order_id: order.id,
             cart_id: checkoutCart.id,
+            recipient: expect.objectContaining({ id: buyerB, role: "buyer" }),
             occurred_at: new Date(order.created_at).toISOString(),
-          },
+          }),
         })
       );
 
@@ -432,9 +446,10 @@ medusaIntegrationTestRunner({
         decodeURIComponent(redisPassword),
       ]);
       expect(inspected.pid).not.toBe(process.pid);
+      const stagedIds = staged.map((row) => row.event_id);
       expect(
         inspected.intents
-          .filter((intent) => eventIds.includes(intent.event_id))
+          .filter((intent) => stagedIds.includes(intent.event_id))
           .map(({ event_id, status, envelope }) => ({
             event_id,
             status,
@@ -471,17 +486,21 @@ medusaIntegrationTestRunner({
       );
       const committed = await readOrder(order.id);
       const [recovered] = await intents([eventId]);
+      const buyerB = store.fixtures.employees.buyer_b.customer_id;
       expect(recovered).toEqual(
         expect.objectContaining({
           status: "pending",
-          envelope: {
+          event_id: `${eventId}-to-${buyerB}`,
+          envelope: expect.objectContaining({
             version: 1,
-            event_id: eventId,
+            event_id: `${eventId}-to-${buyerB}`,
             kind: PublicationKind.ORDER_PLACED,
+            business_event_id: eventId,
             order_id: order.id,
             cart_id: cartId,
+            recipient: expect.objectContaining({ id: buyerB }),
             occurred_at: new Date(committed.created_at).toISOString(),
-          },
+          }),
         })
       );
       expect(
@@ -508,7 +527,7 @@ medusaIntegrationTestRunner({
         await settled(staging, 1);
         await expect(staging.mock.results[0].value).resolves.toEqual({
           staged: [],
-          existing: [eventId],
+          existing: [recovered.event_id],
         });
       } finally {
         staging.mockRestore();
@@ -562,7 +581,7 @@ medusaIntegrationTestRunner({
       expect(direct.flatMap((result) => result.existing)).toEqual(
         Array(4).fill(synthetic.event_id)
       );
-      expect(await intents([synthetic.event_id])).toHaveLength(1);
+      expect(await intents([synthetic.business_event_id])).toHaveLength(1);
     });
 
     it("stages no intent when cart completion compensates after the order write", async () => {
@@ -691,7 +710,7 @@ medusaIntegrationTestRunner({
         (await allIntents()).filter(
           (intent) => intent.kind === PublicationKind.ORDER_PLACED
         )
-      ).toEqual([expect.objectContaining({ event_id: eventId })]);
+      ).toEqual([expect.objectContaining({ business_event_id: eventId })]);
     });
 
     it("stages one approval intent after a request stops between the link commit and staging", async () => {
@@ -722,6 +741,9 @@ medusaIntegrationTestRunner({
           envelope: expect.objectContaining({
             approval_id: approval.id,
             cart_id: cart.id,
+            recipient: expect.objectContaining({
+              id: store.fixtures.employees.approver_a.customer_id,
+            }),
           }),
         }),
       ]);

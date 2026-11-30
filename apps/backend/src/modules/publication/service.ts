@@ -10,12 +10,15 @@ import {
 } from "@medusajs/framework/utils";
 import {
   assertPublicationEnvelopeFits,
+  isUnroutedNotificationInput,
   PUBLICATION_ENVELOPE_VERSION,
   PUBLICATION_KIND_TOPICS,
   PUBLICATION_MODULE_KINDS,
-  PublicationIntentInput,
+  PublicationEnvelope,
   PublicationModuleKind,
+  PublicationStageInput,
 } from "./envelopes";
+import { PublicationFailureCode } from "./failures";
 import { PublicationIntent, ReconciliationCheckpoint } from "./models";
 import {
   claimOutboxRows,
@@ -42,8 +45,16 @@ export type {
 
 export type StagedPublicationIntents = {
   /** Rows that this call inserted, in input order. */
-  staged: { id: string; event_id: string }[];
-  /** Event IDs that already had a row. Their rows are unchanged. */
+  staged: {
+    id: string;
+    event_id: string;
+    business_event_id: string;
+    status: "pending" | "unrouted";
+  }[];
+  /**
+   * Input event IDs that this call did not insert, because their business
+   * event already had rows. The stored rows are unchanged.
+   */
   existing: string[];
 };
 
@@ -52,8 +63,13 @@ export type PublicationIntentModuleOptions = {
   publisher?: PublicationPublisherConfig;
 };
 
-const assertIntent = (input: PublicationIntentInput) => {
+const assertIntent = (input: PublicationStageInput) => {
   const { envelope } = input;
+  const unrouted = isUnroutedNotificationInput(input);
+  // A notification row names its business event in the envelope. Any other
+  // row is its own business event.
+  const envelopeBusinessEventId = (envelope as { business_event_id?: unknown })
+    ?.business_event_id;
   const problem = !PUBLICATION_MODULE_KINDS.includes(
     input.kind as PublicationModuleKind
   )
@@ -68,11 +84,27 @@ const assertIntent = (input: PublicationIntentInput) => {
     ? `kind ${input.kind} belongs to topic ${
         PUBLICATION_KIND_TOPICS[input.kind]
       }`
+    : typeof input.business_event_id !== "string" ||
+      !input.business_event_id ||
+      input.business_event_id !==
+        (envelopeBusinessEventId === undefined
+          ? input.event_id
+          : envelopeBusinessEventId)
+    ? "envelope business_event_id must equal the intent business_event_id"
+    : unrouted &&
+      (input.event_id !== input.business_event_id ||
+        "recipient" in envelope ||
+        !input.unrouted_reason.startsWith(
+          `${PublicationFailureCode.NO_RECIPIENT}: `
+        ))
+    ? "an unrouted record needs the business event ID, no recipient and a NO_RECIPIENT reason"
     : undefined;
   if (problem) {
     throw new MedusaError(MedusaError.Types.INVALID_DATA, problem);
   }
-  assertPublicationEnvelopeFits(envelope);
+  if (!unrouted) {
+    assertPublicationEnvelopeFits(envelope as PublicationEnvelope);
+  }
 };
 
 /**
@@ -84,6 +116,7 @@ class PublicationModuleService extends MedusaService({
   PublicationIntent,
   ReconciliationCheckpoint,
 }) {
+  protected readonly logger_: PublisherLogger;
   protected readonly publisherHost_: PublicationPublisherHost;
   /** Medusa calls these hooks when the application starts and stops. */
   readonly __hooks: NonNullable<IModuleService["__hooks"]>;
@@ -93,10 +126,11 @@ class PublicationModuleService extends MedusaService({
     options: PublicationIntentModuleOptions = {}
   ) {
     super(...arguments);
+    this.logger_ = container.logger as PublisherLogger;
     this.publisherHost_ = new PublicationPublisherHost({
       table: "publication_intent",
       store: this,
-      logger: container.logger as PublisherLogger,
+      logger: this.logger_,
       config: options.publisher,
     });
     this.__hooks = {
@@ -112,21 +146,42 @@ class PublicationModuleService extends MedusaService({
   }
 
   /**
-   * Insert one pending row for each new `event_id` in one transaction. A row
-   * that exists is left unchanged, so every staging path and every retry can
-   * call this method for the same effect.
+   * Stage the rows of each business event in one transaction. The first call
+   * for a business event inserts all of its rows: a `pending` row for each
+   * envelope, or the `unrouted` record of a notification effect with no
+   * recipient. A later call for the same `business_event_id` inserts nothing,
+   * also when it resolves other recipients, so every staging path and every
+   * retry can call this method for the same effect.
+   *
+   * A transaction lock on each business event ID serializes concurrent calls
+   * for one effect. The unique `event_id` index stays the last guard.
    */
   @InjectManager()
   async stagePublicationIntents(
-    inputs: PublicationIntentInput[],
+    inputs: PublicationStageInput[],
     @MedusaContext() sharedContext: Context<EntityManager> = {}
   ): Promise<StagedPublicationIntents> {
-    return this.stagePublicationIntents_(inputs, sharedContext);
+    const result = await this.stagePublicationIntents_(inputs, sharedContext);
+    const reasons = new Map(
+      inputs
+        .filter(isUnroutedNotificationInput)
+        .map((input) => [input.event_id, input.unrouted_reason])
+    );
+    for (const row of result.staged) {
+      if (row.status === "unrouted") {
+        // The reason names the rule only, never a customer detail.
+        this.logger_.error(
+          `Publication routing failed event_id=${row.event_id} ` +
+            `reason=${reasons.get(row.event_id)}`
+        );
+      }
+    }
+    return result;
   }
 
   @InjectTransactionManager()
   protected async stagePublicationIntents_(
-    inputs: PublicationIntentInput[],
+    inputs: PublicationStageInput[],
     @MedusaContext() sharedContext: Context<EntityManager> = {}
   ): Promise<StagedPublicationIntents> {
     inputs.forEach(assertIntent);
@@ -136,25 +191,70 @@ class PublicationModuleService extends MedusaService({
     if (!unique.length) {
       return { staged: [], existing: [] };
     }
+    const manager = sharedContext.transactionManager!;
 
-    const values = unique.map(
-      () => "(?, ?, ?, ?, CAST(? AS jsonb), 'pending')"
-    );
-    const params = unique.flatMap((input) => [
-      generateEntityId(undefined, "pubint"),
-      input.event_id,
-      input.topic,
-      input.kind,
-      JSON.stringify(input.envelope),
-    ]);
-    const rows: { id: string; event_id: string }[] =
-      await sharedContext.transactionManager!.execute(
-        `INSERT INTO "publication_intent" ("id", "event_id", "topic", "kind", "envelope", "status")
-         VALUES ${values.join(", ")}
-         ON CONFLICT ("event_id") DO NOTHING
-         RETURNING "id", "event_id"`,
-        params
+    // A business event has recipient envelopes or one unrouted record.
+    const routed = new Map<string, boolean>();
+    for (const input of unique) {
+      const unrouted = isUnroutedNotificationInput(input);
+      if (routed.get(input.business_event_id) === unrouted) {
+        throw new MedusaError(
+          MedusaError.Types.INVALID_DATA,
+          `business event ${input.business_event_id} has both recipients and an unrouted record`
+        );
+      }
+      routed.set(input.business_event_id, !unrouted);
+    }
+
+    // Lock the business events in one order, so two calls cannot deadlock.
+    const businessEventIds = [
+      ...new Set(unique.map((input) => input.business_event_id)),
+    ].sort();
+    for (const businessEventId of businessEventIds) {
+      await manager.execute(
+        `SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`,
+        [`publication_intent:${businessEventId}`]
       );
+    }
+    // A soft-deleted row also decides its business event, as the unique
+    // event ID index has no deleted_at scope.
+    const decided: { business_event_id: string }[] = await manager.execute(
+      `SELECT DISTINCT "business_event_id" FROM "publication_intent"
+       WHERE "business_event_id" IN (SELECT jsonb_array_elements_text(?::jsonb))`,
+      [JSON.stringify(businessEventIds)]
+    );
+    const decidedIds = new Set(decided.map((row) => row.business_event_id));
+    const fresh = unique.filter(
+      (input) => !decidedIds.has(input.business_event_id)
+    );
+
+    const rows: { id: string; event_id: string }[] = fresh.length
+      ? await manager.execute(
+          `INSERT INTO "publication_intent" ("id", "event_id", "business_event_id", "topic", "kind", "envelope", "status", "last_error", "failed_at")
+           VALUES ${fresh
+             .map(
+               () =>
+                 "(?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, CASE WHEN ?::boolean THEN now() END)"
+             )
+             .join(", ")}
+           ON CONFLICT ("event_id") DO NOTHING
+           RETURNING "id", "event_id"`,
+          fresh.flatMap((input) => {
+            const unrouted = isUnroutedNotificationInput(input);
+            return [
+              generateEntityId(undefined, "pubint"),
+              input.event_id,
+              input.business_event_id,
+              input.topic,
+              input.kind,
+              JSON.stringify(input.envelope),
+              unrouted ? "unrouted" : "pending",
+              unrouted ? input.unrouted_reason : null,
+              unrouted,
+            ];
+          })
+        )
+      : [];
 
     const inserted = new Map(rows.map((row) => [row.event_id, row.id]));
     return {
@@ -163,6 +263,10 @@ class PublicationModuleService extends MedusaService({
         .map((input) => ({
           id: inserted.get(input.event_id)!,
           event_id: input.event_id,
+          business_event_id: input.business_event_id,
+          status: isUnroutedNotificationInput(input)
+            ? ("unrouted" as const)
+            : ("pending" as const),
         })),
       existing: unique
         .filter((input) => !inserted.has(input.event_id))

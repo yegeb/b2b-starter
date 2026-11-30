@@ -4,8 +4,8 @@ import { medusaIntegrationTestRunner } from "@medusajs/test-utils";
 import { MedusaError } from "@medusajs/framework/utils";
 import {
   approvalRequestedEventId,
+  notificationRecipientEventId,
   orderPlacedEventId,
-  orderPlacedIntent,
   PUBLICATION_MODULE,
   PublicationKind,
   PublicationModuleService,
@@ -24,6 +24,7 @@ import {
 } from "../../../src/utils/pubsub-config";
 import { describeRuntimeProviders } from "../../../src/utils/runtime-providers";
 import { PUBLICATION_RECONCILIATION_JOB_ENV } from "../../../src/jobs/reconcile-publication-intents";
+import { orderPlacedIntent } from "../../../src/workflows/publication/__tests__/notification-fixtures";
 import {
   DemoStore,
   generateDemoPasswords,
@@ -232,7 +233,11 @@ medusaIntegrationTestRunner({
       const cart = await store.createCart("buyer_b", buyer);
       const completed = await store.completeCart(cart.id, buyer);
       expect(completed.type).toBe("order");
-      const eventId = orderPlacedEventId(completed.order.id);
+      // Buyer B receives the order confirmation.
+      const eventId = notificationRecipientEventId(
+        orderPlacedEventId(completed.order.id),
+        store.fixtures.employees.buyer_b.customer_id
+      );
       return {
         order: completed.order,
         cartId: cart.id,
@@ -321,7 +326,11 @@ medusaIntegrationTestRunner({
           store.headers(buyer)
         )
       ).data.approvals;
-      const approvalEventId = approvalRequestedEventId(approval.id);
+      // Approver A, the only admin of Company A, receives the request.
+      const approvalEventId = notificationRecipientEventId(
+        approvalRequestedEventId(approval.id),
+        store.fixtures.employees.approver_a.customer_id
+      );
       const approvalRow = await stagedRow(approvalEventId);
       const { eventId: orderEventId, intent: orderRow } = await placeOrder();
       expect([approvalRow.status, orderRow.status]).toEqual([
@@ -402,7 +411,12 @@ medusaIntegrationTestRunner({
 
         // The order commits while the endpoint is down.
         const { eventId } = await placeOrder();
+        const attemptStarted = Date.now();
         const first = await worker.publishOnce();
+        // The row records the claim time as its last attempt and schedules the
+        // retry when the failed publish returns, so the gap also holds the
+        // duration of that attempt.
+        const attemptDuration = Date.now() - attemptStarted;
         expect(first).toEqual(
           expect.objectContaining({ claimed: 1, retried: 1, published: 0 })
         );
@@ -420,7 +434,9 @@ medusaIntegrationTestRunner({
           new Date(failed.next_attempt_at!).getTime() -
           new Date(failed.last_attempt_at!).getTime();
         expect(delay).toBeGreaterThanOrEqual(retry.initialDelayMs / 2);
-        expect(delay).toBeLessThanOrEqual(retry.initialDelayMs + 50);
+        expect(delay).toBeLessThanOrEqual(
+          retry.initialDelayMs + attemptDuration + 50
+        );
         // The row waits for its retry time.
         await expect(worker.publishOnce()).resolves.toEqual(
           expect.objectContaining({ claimed: 0 })
@@ -535,7 +551,10 @@ medusaIntegrationTestRunner({
           store.headers(buyer)
         )
       ).data.approvals;
-      const eventId = approvalRequestedEventId(approval.id);
+      const eventId = notificationRecipientEventId(
+        approvalRequestedEventId(approval.id),
+        store.fixtures.employees.approver_a.customer_id
+      );
       await stagedRow(eventId);
 
       const retry: RetryPolicy = {
