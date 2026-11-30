@@ -57,6 +57,7 @@ type IntentRow = {
   message_id: string | null;
   published_at: Date | null;
   failed_at: Date | null;
+  updated_at: Date;
 };
 
 type ScriptResult = {
@@ -421,12 +422,15 @@ medusaIntegrationTestRunner({
       for (const attempt of [2, 3]) {
         const waiting = await row(rows.flaky.event_id);
         expect(waiting.status).toBe("pending");
+        // The retry update writes next_attempt_at and updated_at from one
+        // now(). last_attempt_at is the claim time, before the publish, so
+        // it would add the publish time of the whole batch to the delay.
         const delay =
           new Date(waiting.next_attempt_at!).getTime() -
-          new Date(waiting.last_attempt_at!).getTime();
-        expect(delay).toBeLessThanOrEqual(
-          retryDelayCeilingMs(attempt - 1, retry) + 50
-        );
+          new Date(waiting.updated_at).getTime();
+        const ceiling = retryDelayCeilingMs(attempt - 1, retry);
+        expect(delay).toBeGreaterThanOrEqual(ceiling / 2 - 1);
+        expect(delay).toBeLessThanOrEqual(ceiling + 1);
         await sleep(
           new Date(waiting.next_attempt_at!).getTime() - Date.now() + 100
         );
