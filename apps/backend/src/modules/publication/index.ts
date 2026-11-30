@@ -9,17 +9,14 @@ export default Module(PUBLICATION_MODULE, {
 
 export * from "./envelopes";
 export * from "./failures";
+export * from "./outbox-store";
 export * from "./publisher";
+export * from "./publisher-host";
 export * from "./retry";
 export * from "./transport";
 export { PublicationIntentStatus } from "./models";
 export type {
-  ClaimedPublicationIntent,
-  ClaimPublicationIntentsInput,
   PublicationIntentModuleOptions,
-  ReplayedPublicationIntent,
-  ReplayedPublicationIntents,
-  ReplayPublicationIntentsInput,
   StagedPublicationIntents,
 } from "./service";
 export type { PublicationModuleService };

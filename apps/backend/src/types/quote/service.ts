@@ -4,6 +4,13 @@ import {
   FindConfig,
   IModuleService,
 } from "@medusajs/framework/types";
+import type { QuoteDocumentSnapshot } from "../../modules/publication/envelopes";
+import type {
+  ObservedQuoteEdit,
+  RevertQuoteRevisionInput,
+  SendQuoteRevisionInput,
+  SendQuoteRevisionResult,
+} from "../../modules/quote/service";
 import {
   ModuleCreateQuote,
   ModuleCreateQuoteMessage,
@@ -50,6 +57,30 @@ export interface IQuoteModuleService extends IModuleService {
   ): Promise<ModuleQuote[]>;
 
   deleteQuotes(ids: string[], sharedContext?: Context): Promise<void>;
+
+  /* Merchant send (task Q1) */
+
+  observeQuoteEdit(
+    quoteId: string,
+    snapshot: QuoteDocumentSnapshot,
+    sharedContext?: Context
+  ): Promise<ObservedQuoteEdit>;
+
+  sendQuoteRevision(
+    input: SendQuoteRevisionInput,
+    sharedContext?: Context
+  ): Promise<SendQuoteRevisionResult>;
+
+  revertQuoteRevision(
+    input: RevertQuoteRevisionInput,
+    sharedContext?: Context
+  ): Promise<boolean>;
+
+  assertQuoteSentSnapshot(
+    quoteId: string,
+    snapshot: QuoteDocumentSnapshot,
+    sharedContext?: Context
+  ): Promise<void>;
 
   /* Entity: Message */
 

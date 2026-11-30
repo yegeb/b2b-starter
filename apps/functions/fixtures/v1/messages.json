@@ -45,15 +45,41 @@
         "quote_id": "quo_e4fixture01",
         "revision": 1,
         "snapshot": {
-          "currency": "EUR",
+          "currency_code": "eur",
+          "display_id": 1,
           "lines": [
             {
-              "label": "Sample",
-              "quantity": 2,
-              "amount": "24.00"
+              "line_id": "ordli_e4fixture01",
+              "title": "1080p HD Pro Webcam",
+              "subtitle": "Webcam Black",
+              "product_title": "1080p HD Pro Webcam",
+              "variant_title": "Webcam Black",
+              "variant_sku": "WEBCAM-BLACK",
+              "quantity": "2",
+              "unit_price": "24",
+              "is_tax_inclusive": false,
+              "subtotal": "48",
+              "discount_total": "0",
+              "tax_total": "0",
+              "total": "48",
+              "tax_lines": [],
+              "adjustments": []
             }
           ],
-          "total": "24.00"
+          "shipping_methods": [],
+          "totals": {
+            "item_subtotal": "48",
+            "item_tax_total": "0",
+            "item_total": "48",
+            "shipping_subtotal": "0",
+            "shipping_tax_total": "0",
+            "shipping_total": "0",
+            "discount_total": "0",
+            "credit_line_total": "0",
+            "subtotal": "48",
+            "tax_total": "0",
+            "total": "48"
+          }
         },
         "occurred_at": "2026-11-30T09:02:00.000Z"
       },

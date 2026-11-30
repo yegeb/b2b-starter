@@ -6,15 +6,14 @@ import {
   Heading,
   Text,
   toast,
-  Toaster,
   usePrompt,
 } from "@medusajs/ui";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { useOrderPreview } from "../../../hooks/api";
 import {
   useQuote,
+  useQuotePreview,
   useRejectQuote,
   useSendQuote,
 } from "../../../hooks/api/quotes";
@@ -38,11 +37,14 @@ const QuoteDetails = () => {
     fields: "*customer.employee,*customer.employee.company",
   });
 
-  const { order: preview, isLoading: isPreviewLoading } = useOrderPreview(
-    quote?.draft_order_id!,
-    {},
-    { enabled: !!quote?.draft_order_id }
-  );
+  // The preview and the edit version come from one read of the draft. The
+  // send names that version, so it sends exactly what the merchant sees here.
+  const {
+    order: preview,
+    edit_version: editVersion,
+    isLoading: isPreviewLoading,
+    isFetching: isPreviewFetching,
+  } = useQuotePreview(quoteId!, { enabled: !!quote?.draft_order_id });
 
   const { mutateAsync: sendQuote, isPending: isSendingQuote } = useSendQuote(
     quoteId!
@@ -79,14 +81,14 @@ const QuoteDetails = () => {
       variant: "confirmation",
     });
 
-    if (res) {
+    if (res && editVersion !== undefined) {
       await sendQuote(
-        {},
+        { edit_version: editVersion },
         {
           onSuccess: () => toast.success("Successfully sent quote to customer"),
           onError: (e) => toast.error(e.message),
         }
-      );
+      ).catch(() => undefined);
     }
   };
 
@@ -170,7 +172,7 @@ const QuoteDetails = () => {
                     size="small"
                     variant="secondary"
                     onClick={() => handleSendQuote()}
-                    disabled={isSendingQuote}
+                    disabled={isSendingQuote || isPreviewFetching}
                   >
                     Send Quote
                   </Button>
@@ -257,8 +259,6 @@ const QuoteDetails = () => {
           </Container>
         </div>
       </div>
-
-      <Toaster />
     </div>
   );
 };

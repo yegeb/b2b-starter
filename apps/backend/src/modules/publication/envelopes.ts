@@ -23,7 +23,8 @@ import { PublicationFailureCode, failureReason } from "./failures";
  * The envelope is the JSON that the worker publishes as the Pub/Sub message
  * data. It holds business IDs and the commit time only. The notification
  * tasks (N1-N3) resolve recipients and derive one send key per event ID and
- * recipient. Task Q1 freezes the quote snapshot schema.
+ * recipient. Task Q1 defines the quote snapshot (`QuoteDocumentSnapshot`).
+ * The quote module, not the publication module, stores quote intents.
  *
  * Size cap (task E4). The message data, the UTF-8 JSON of the envelope with
  * the quote snapshot, is at most `PUBLICATION_MESSAGE_MAX_BYTES` (128 KiB).
@@ -99,11 +100,97 @@ export type OrderPlacedEnvelope = EnvelopeBase<
 };
 
 /**
- * The frozen, buyer-visible preview of one sent revision. Task Q1 defines its
- * fields (currency, lines, amounts, tax, shipping and total) before version 1
- * is frozen.
+ * An exact decimal number as a string in plain notation, for example `"24"`,
+ * `"19.99"` or `"14.9925"`. It is the value that Medusa stores and computes,
+ * without rounding. A money amount is in the major units of the snapshot
+ * currency, so `"24"` is 24.00 EUR. A renderer rounds for display.
  */
-export type QuoteDocumentSnapshot = Record<string, unknown>;
+export type QuoteDocumentDecimal = string;
+
+/** One tax line of a quote line or a shipping method. */
+export type QuoteDocumentTaxLine = {
+  code: string | null;
+  description: string | null;
+  /** The rate in percent, for example `"25"`. */
+  rate: QuoteDocumentDecimal;
+  /** The tax amount of this line. */
+  total: QuoteDocumentDecimal;
+};
+
+/** One discount adjustment of a quote line or a shipping method. */
+export type QuoteDocumentAdjustment = {
+  code: string | null;
+  description: string | null;
+  amount: QuoteDocumentDecimal;
+};
+
+/** One line of the reviewed draft order, as the buyer sees it. */
+export type QuoteDocumentLine = {
+  line_id: string;
+  title: string;
+  subtitle: string | null;
+  product_title: string | null;
+  variant_title: string | null;
+  variant_sku: string | null;
+  quantity: QuoteDocumentDecimal;
+  unit_price: QuoteDocumentDecimal;
+  is_tax_inclusive: boolean;
+  subtotal: QuoteDocumentDecimal;
+  discount_total: QuoteDocumentDecimal;
+  tax_total: QuoteDocumentDecimal;
+  total: QuoteDocumentDecimal;
+  tax_lines: QuoteDocumentTaxLine[];
+  adjustments: QuoteDocumentAdjustment[];
+};
+
+/** One shipping method of the reviewed draft order. */
+export type QuoteDocumentShippingMethod = {
+  shipping_method_id: string;
+  name: string;
+  amount: QuoteDocumentDecimal;
+  is_tax_inclusive: boolean;
+  subtotal: QuoteDocumentDecimal;
+  discount_total: QuoteDocumentDecimal;
+  tax_total: QuoteDocumentDecimal;
+  total: QuoteDocumentDecimal;
+  tax_lines: QuoteDocumentTaxLine[];
+  adjustments: QuoteDocumentAdjustment[];
+};
+
+/** The order totals of the reviewed draft order. `total` is authoritative. */
+export type QuoteDocumentTotals = {
+  item_subtotal: QuoteDocumentDecimal;
+  item_tax_total: QuoteDocumentDecimal;
+  item_total: QuoteDocumentDecimal;
+  shipping_subtotal: QuoteDocumentDecimal;
+  shipping_tax_total: QuoteDocumentDecimal;
+  shipping_total: QuoteDocumentDecimal;
+  discount_total: QuoteDocumentDecimal;
+  credit_line_total: QuoteDocumentDecimal;
+  subtotal: QuoteDocumentDecimal;
+  tax_total: QuoteDocumentDecimal;
+  total: QuoteDocumentDecimal;
+};
+
+/**
+ * The frozen, buyer-visible preview of one sent revision (task Q1).
+ *
+ * The merchant send builds it from the same order change preview that the
+ * merchant reviewed, and the currency and display ID of the quote's draft
+ * order. It holds no customer details, internal notes or metadata. Lines are
+ * sorted by `line_id` and shipping methods by `shipping_method_id`, so the
+ * same draft always gives the same snapshot. A line that the merchant set to
+ * quantity 0 stays in the snapshot with quantity `"0"`.
+ */
+export type QuoteDocumentSnapshot = {
+  /** The ISO 4217 code of the draft order currency, in lower case. */
+  currency_code: string;
+  /** The draft order number that the buyer sees as the quote number. */
+  display_id: number;
+  lines: QuoteDocumentLine[];
+  shipping_methods: QuoteDocumentShippingMethod[];
+  totals: QuoteDocumentTotals;
+};
 
 export type QuoteDocumentRequestedEnvelope = EnvelopeBase<
   typeof PublicationKind.QUOTE_DOCUMENT_REQUESTED
@@ -320,9 +407,10 @@ export const orderPlacedIntent = (order: {
   });
 
 /**
- * The intent for one sent quote revision. Task Q1 writes it in the quote
- * module transaction that stores the revision, the snapshot and the status.
- * It throws `INVALID_DATA` when the message is larger than 128 KiB.
+ * The intent for one sent quote revision. The quote module (task Q1) builds
+ * it in the transaction that stores the revision, the snapshot and the status,
+ * before any of those writes. It throws `INVALID_DATA` when the message is
+ * larger than 128 KiB.
  */
 export const quoteDocumentRequestedIntent = (sent: {
   quote_id: string;

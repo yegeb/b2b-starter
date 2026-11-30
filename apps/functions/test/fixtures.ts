@@ -70,28 +70,28 @@ export const dataOf = (
       : Buffer.from(fixture.data_base64 ?? "", "base64");
 
 /**
- * The quote fixture with its first line label padded until the message data
+ * The quote fixture with its first line title padded until the message data
  * has `bytes` bytes, as `contract.json` describes.
  */
 export const paddedQuoteEnvelope = (bytes: number): Envelope => {
   const base = validFixture(contract.oversize.fixture).envelope as Envelope & {
-    snapshot: { lines: { label: string }[] };
+    snapshot: { lines: { title: string }[] };
   };
-  const withLabel = (label: string) => ({
+  const withTitle = (title: string) => ({
     ...base,
     snapshot: {
       ...base.snapshot,
       lines: [
-        { ...base.snapshot.lines[0], label },
+        { ...base.snapshot.lines[0], title },
         ...base.snapshot.lines.slice(1),
       ],
     },
   });
-  const empty = Buffer.byteLength(JSON.stringify(withLabel("")), "utf8");
+  const empty = Buffer.byteLength(JSON.stringify(withTitle("")), "utf8");
   const missing = bytes - empty;
   const wide = contract.oversize.padding_character;
   const wideBytes = Buffer.byteLength(wide, "utf8");
-  const envelope = withLabel(
+  const envelope = withTitle(
     "a".repeat(missing % wideBytes) + wide.repeat(Math.floor(missing / wideBytes))
   );
   if (Buffer.byteLength(JSON.stringify(envelope), "utf8") !== bytes) {

@@ -48,6 +48,7 @@ import {
   generateDemoPasswords,
   seedDemoStore,
 } from "../../utils/demo-store";
+import { sendQuote } from "../../utils/quotes";
 
 jest.setTimeout(180_000);
 
@@ -672,11 +673,7 @@ medusaIntegrationTestRunner({
           store.headers(buyer)
         )
       ).data.quote;
-      await api.post(
-        `/admin/quotes/${quote.id}/send`,
-        {},
-        store.adminHeaders(merchant)
-      );
+      await sendQuote(api, quote.id, store.adminHeaders(merchant));
       const accepted = (
         await api.post(
           `/store/quotes/${quote.id}/accept?fields=+draft_order.is_draft_order`,

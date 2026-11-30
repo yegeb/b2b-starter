@@ -1,17 +1,18 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useOrderPreview } from "../../../../hooks/api";
 import {
   useQuote,
+  useQuotePreview,
   useRejectQuote,
   useSendQuote,
 } from "../../../../hooks/api/quotes";
 import QuoteDetails from "../page";
 
-vi.mock("../../../../hooks/api", () => ({ useOrderPreview: vi.fn() }));
 vi.mock("../../../../hooks/api/quotes", () => ({
   useQuote: vi.fn(),
+  useQuotePreview: vi.fn(),
   useRejectQuote: vi.fn(),
   useSendQuote: vi.fn(),
 }));
@@ -108,13 +109,18 @@ const renderPage = () =>
 const fieldValue = (label: string) =>
   screen.getByText(label).parentElement?.lastElementChild;
 
+let sendQuote: ReturnType<typeof vi.fn>;
+
 beforeEach(() => {
-  vi.mocked(useOrderPreview).mockReturnValue({
+  vi.mocked(useQuotePreview).mockReturnValue({
     order: { id: "order_1" },
+    edit_version: 3,
     isLoading: false,
-  } as unknown as ReturnType<typeof useOrderPreview>);
+    isFetching: false,
+  } as unknown as ReturnType<typeof useQuotePreview>);
+  sendQuote = vi.fn().mockResolvedValue({});
   vi.mocked(useSendQuote).mockReturnValue({
-    mutateAsync: vi.fn(),
+    mutateAsync: sendQuote,
     isPending: false,
   } as unknown as ReturnType<typeof useSendQuote>);
   vi.mocked(useRejectQuote).mockReturnValue({
@@ -147,5 +153,37 @@ describe("Admin quote details", () => {
         .queryAllByRole("link")
         .some((link) => link.getAttribute("href")?.includes("/companies/"))
     ).toBe(false);
+  });
+
+  it("sends the edit version of the preview that the page shows", async () => {
+    mockQuoteApi();
+    const user = userEvent.setup();
+
+    renderPage();
+
+    expect(useQuotePreview).toHaveBeenCalledWith("quo_1", { enabled: true });
+    await user.click(screen.getByRole("button", { name: "Send Quote" }));
+    await user.click(
+      await screen.findByRole("button", { name: "actions.continue" })
+    );
+
+    await waitFor(() => expect(sendQuote).toHaveBeenCalledTimes(1));
+    expect(sendQuote.mock.calls[0][0]).toEqual({ edit_version: 3 });
+  });
+
+  it("does not send while the preview reloads", () => {
+    mockQuoteApi();
+    vi.mocked(useQuotePreview).mockReturnValue({
+      order: { id: "order_1" },
+      edit_version: 3,
+      isLoading: false,
+      isFetching: true,
+    } as unknown as ReturnType<typeof useQuotePreview>);
+
+    renderPage();
+
+    expect(
+      screen.getByRole("button", { name: "Send Quote" }).hasAttribute("disabled")
+    ).toBe(true);
   });
 });

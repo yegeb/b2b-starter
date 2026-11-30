@@ -4,6 +4,7 @@ import type {
 } from "@medusajs/framework";
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
 import { customerAcceptQuoteWorkflow } from "../../../../../workflows/quote/workflows";
+import { respondToQuoteConflict } from "../../../../utils/quote-conflict";
 import { AcceptQuoteType } from "../../validators";
 
 export const POST = async (
@@ -13,13 +14,21 @@ export const POST = async (
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY);
   const { id } = req.params;
 
-  await customerAcceptQuoteWorkflow(req.scope).run({
-    input: {
-      ...req.validatedBody,
-      quote_id: id,
-      customer_id: req.auth_context.actor_id,
-    },
-  });
+  try {
+    await customerAcceptQuoteWorkflow(req.scope).run({
+      input: {
+        ...req.validatedBody,
+        quote_id: id,
+        customer_id: req.auth_context.actor_id,
+      },
+    });
+  } catch (error) {
+    // A draft that changed after the send (issue #147) or a busy draft.
+    if (respondToQuoteConflict(error, res)) {
+      return;
+    }
+    throw error;
+  }
 
   const {
     data: [quote],

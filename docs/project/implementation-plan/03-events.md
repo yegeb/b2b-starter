@@ -7,7 +7,7 @@
 | `notifications` | A committed pending approval or placed non-draft order. Resolve recipients from authoritative records. | Notification function. Example: `{"version":1,"event_id":"approval-ap1-requested-r1","kind":"approval.requested","approval_id":"ap1","recipient":"approver@example.invalid"}` |
 | `quote-documents` | An authorized merchant sends a reviewed revision. Capture the preview with that revision. | PDF function. Example: `{"version":1,"event_id":"quote-q1-sent-r1","kind":"quote.document.requested","quote_id":"q1","revision":1,"snapshot":{"currency":"EUR","lines":[{"label":"Sample","quantity":2,"amount":"24.00"}],"total":"24.00"}}` |
 
-These examples are proposed contracts. Define money units, rounding, line amounts, tax and shipping consistently with the Medusa preview before freezing version 1. Define notification fan-out per recipient. Keep customer details out of resource names and logs. [Approval creation](../../../apps/backend/src/workflows/approval/workflows/create-approvals.ts) · [Merchant send](../../../apps/backend/src/workflows/quote/workflows/merchant-send-quote.ts) · [Pub/Sub delivery](https://docs.cloud.google.com/pubsub/docs/subscription-overview)
+These examples are proposed contracts. Define money units, rounding, line amounts, tax and shipping consistently with the Medusa preview before freezing version 1. Q1 defines the snapshot and its money rules in the [Q1 record](05-documents.md#merchant-send-revisions-q1). Define notification fan-out per recipient. Keep customer details out of resource names and logs. [Approval creation](../../../apps/backend/src/workflows/approval/workflows/create-approvals.ts) · [Merchant send](../../../apps/backend/src/workflows/quote/workflows/merchant-send-quote.ts) · [Pub/Sub delivery](https://docs.cloud.google.com/pubsub/docs/subscription-overview)
 
 | ID | Depends on | Backend task and verification |
 | --- | --- | --- |
@@ -78,15 +78,15 @@ The CI job generates and masks its Redis password at runtime.
 **Decisions for E1–E3.** Use a completed-cart order for the first confirmation fixture. Qualify it by its committed cart/order link. Treat accepted quotes as a separate team decision on confirmation coverage. Use committed Admin-type pending approvals for company-approver notifications. Stage each eligible recipient once. For resend, the Admin UI offers send from `pending_merchant` or `customer_rejected`. Enforce the selected transitions in the backend. Allocate one revision per successful transition and return the same revision on a retry of that send. [Admin quote detail](../../../apps/backend/src/admin/routes/quotes/%5BquoteId%5D/page.tsx)
 
 **Proposed persistence.** The E2 entries below record which parts are implemented.
-Own the revision, frozen payload and outbox row in the quote module (proposed for Q1).
-Write them and the status update in one module transaction (proposed for Q1).
-A unique constraint on quote and revision prevents duplicate intent (proposed for Q1).
+Own the revision, frozen payload and outbox row in the quote module (implemented in Q1).
+Write them and the status update in one module transaction (implemented in Q1).
+A unique constraint on quote and revision prevents duplicate intent (implemented in Q1).
 For core cart completion, reconcile committed order links using a stable order ID (implemented in E2).
 Persist approval intent only for committed, linked records (implemented in E2).
 Run reconciliation in the worker as well as on event receipt (implemented in E2).
 Page the scan with an overlapping cursor and a unique business key (implemented in E2).
 A new worker can resume after the last acknowledged page (implemented in E2).
-Exercise compensation and the crash windows below before freezing the interface (done for approvals and orders in E2, open for the Q1 send).
+Exercise compensation and the crash windows below before freezing the interface (done for approvals and orders in E2, and for the send in Q1).
 
 ### Publication intent (E2)
 
@@ -122,7 +122,7 @@ The table lists the writes of each transition in order.
 | --- | --- | --- | --- |
 | Admin approval request | Cart lock. Approvals (approval module). Approval status (approval module). Cart links (link module). Intent (publication module). Lock release. | After the cart links, in the same workflow. Compensation of an earlier write runs before any intent exists. | The process stops after the cart links commit. The reconciliation pass finds the committed link and stages the intent after the lock is released or expires (120 s). |
 | Cart completion (core `complete-cart`) | Cart lock. Order. Cart link, completed cart, reservations and the grouped `order.placed` event. Payment authorization. Order transactions. Lock release. Event release. | The `order.placed` subscriber in the worker stages it after the workflow completes. | The subscriber fails on every attempt or never runs, for example after a local bus release failure. The reconciliation pass finds the committed order link and stages the intent. |
-| Merchant send (Q1) | One quote module transaction: status, revision, frozen snapshot and intent. | In that transaction. | None inside the transaction. E3 reconciles pending rows after a restart. |
+| Merchant send (Q1) | Draft order lock. One quote module transaction: quote row lock, status, then the revision row with the frozen snapshot and the intent. Lock release. | In that transaction. | None inside the transaction. The quote module publisher sends the pending rows after a restart. A later workflow failure deletes an unclaimed revision and restores the status. |
 
 No transaction spans the approval write and the cart links, because they belong to different modules.
 The custom approval workflow therefore cannot write the intent in the approval transaction without staging intents that compensation later deletes.
@@ -160,14 +160,13 @@ A pass never starts before it, also inside the overlap, so records committed bef
 `PUBLICATION_RECONCILIATION_JOB=off` stops the scheduled pass in one process, and the integration suites set it.
 
 **Merchant send interface for Q1.** Q1 owns the revision allocation and the frozen snapshot, and E2 builds neither.
-Q1 adds a quote module record with `quote_id`, `revision`, `snapshot`, `event_id`, `envelope`, `status` and `published_at`.
+Q1 adds the quote module table `quote_revision` with `quote_id`, `revision`, `snapshot`, `event_id`, `envelope`, `status`, `published_at` and the other outbox columns of `publication_intent`.
 A unique constraint on `quote_id` and `revision` and a unique `event_id` prevent a duplicate intent.
 One quote module method decorated with `@InjectTransactionManager()` writes the status, that record and its envelope.
 `quoteDocumentRequestedIntent` builds the event ID, the topic and the envelope from the sent revision.
 A retry of the same send returns the existing revision and writes nothing.
-E3 reads `pending` rows from the publication module.
-Q1 connects this record to the same publisher through the store interface under the worker publisher heading below (proposed for Q1).
-Q1 runs the crash-gap cases of this section against the send.
+The quote module hosts its own publisher for these rows, as the worker publisher heading below records (implemented in Q1).
+The [Q1 record](05-documents.md#merchant-send-revisions-q1) has the transition table, the snapshot schema, the lock and version contract and the crash-gap results of the send.
 
 **Rejected alternatives.**
 
@@ -273,8 +272,10 @@ E4 adds the terminal state for errors that are not transient, the attempt limit,
 
 **Quote document requests.** The publisher takes a store with three methods: claim, mark and schedule a retry.
 The publication module implements them for `publication_intent`.
-Q1 can implement the same three methods for its quote module record and start a second publisher with that store and the same transport (proposed for Q1).
 A unit test sends a `quote.document.requested` envelope to the `quote-documents` topic through the message builder.
+Q1 moved the statements of the store into [outbox-store.ts](../../../apps/backend/src/modules/publication/outbox-store.ts), with the outbox table as an argument.
+The quote module implements the store with the same statements on `quote_revision` and hosts a second publisher with its own Pub/Sub client ([publisher host](../../../apps/backend/src/modules/publication/publisher-host.ts)).
+A `worker` or `shared` process therefore runs one publisher for each table, and the start and stop lines name the table with `store=<table>` (implemented in Q1).
 
 **Rejected alternatives.**
 
@@ -343,7 +344,7 @@ Base64 in the push body makes the largest accepted data at most 174,764 bytes, i
 
 Every intent builder checks the same cap, so staging an oversized envelope throws `INVALID_DATA` before its transaction commits.
 `quoteDocumentRequestedIntent` therefore fails a merchant send whose snapshot is too large.
-Q1 calls it in the send transaction, or calls `measurePublicationEnvelope` or `assertPublicationEnvelopeFits` first to show the merchant the size (proposed for Q1).
+Q1 calls it in the send transaction before the first write, and answers 400 with the measured size and the limit (implemented in Q1).
 
 The publisher sorts each publish error into one of three categories:
 
@@ -433,7 +434,8 @@ Eventarc and the Functions v2 API disagree on the window and the backoff.
 N4 and Q5 read the deployed trigger subscription, record its retention, backoff, acknowledgment deadline and dead-letter policy, and set the deadline to 600 s.
 Whether a function deployment resets manual changes to that subscription is not documented, so N4 checks it after a redeploy.
 
-The [replay script](../../../apps/backend/src/scripts/replay-publication-intents.ts) replays rows from the `publication_intent` table.
+The [replay script](../../../apps/backend/src/scripts/replay-publication-intents.ts) replays rows from the `publication_intent` table, and since Q1 the quote document requests from `quote_revision`.
+It sends each `quote-` event ID to `quote_revision`, and `all-failed` replays the failed rows of both tables.
 `medusa exec` refuses options, so the first argument is a mode word.
 
 1. List the terminal rows: `SELECT event_id, topic, attempts, failed_at, last_error FROM publication_intent WHERE status = 'failed' ORDER BY failed_at;`
@@ -511,14 +513,14 @@ CI results must be recorded from the final pull request run.
 - The data is the version 1 envelope JSON, and the trigger decodes `data.message.data` (implemented in E2 to E4).
 - A republish keeps the event ID, and the duplicate guard drops it (implemented in E3 and E4).
 - The cap is 131,072 bytes of UTF-8 data. The largest push body was 175,101 bytes, below the 512 KB Eventarc limit (implemented and tested in E4).
-- The intent builders refuse an oversized envelope before commit, and `quoteDocumentRequestedIntent` gives Q1 that check for the merchant send (implemented in E4, wiring open for Q1).
+- The intent builders refuse an oversized envelope before commit, and `quoteDocumentRequestedIntent` gives Q1 that check for the merchant send (implemented in E4, wired in Q1).
 - Terminal failures are stored on the worker and recorded by the trigger (implemented in E4).
 - The retry setting of the deployed trigger remains open for N4 and Q5.
-- The handling of an oversized quote for the merchant remains open for Q1.
+- An oversized quote gets 400 with its size before the send writes anything (implemented in Q1).
 
 | Failure point | Expected outcome to demonstrate | Status on 30 November 2026 |
 | --- | --- | --- |
-| Commerce write rolls back | No notification or PDF for the failed transition. | E2 shows no intent for compensated approvals and orders. Q1 covers the send. |
+| Commerce write rolls back | No notification or PDF for the failed transition. | E2 shows no intent for compensated approvals and orders. Q1 shows no status change, revision or intent after a database failure of the revision insert. A later workflow failure removes a revision that no publisher claimed. |
 | Commerce commits while publisher is unavailable | An identifiable pending intent survives. The recovered worker publishes it. | E2 shows the pending intent in a new process. E3 shows a stored retry time after an unreachable endpoint and one publish after recovery. A restarted worker publishes an approval committed while it was stopped. |
 | Publish succeeds, worker stops before marking the row | The worker can republish. Consumers deduplicate using the business ID. | E3 shows two deliveries with the same event ID and data after a SIGKILL between the acknowledgement and the mark. Consumer deduplication is open for N3 and Q2. |
 | A consumer succeeds before delivery acknowledgement | Replay produces one logical document or one accepted delivery per recipient. | E4 shows a function that stops after its receipt and before the acknowledgment. The redelivery is a duplicate, and the event has one effect. N3 and Q2 own the durable receipt and the idempotent effect. |

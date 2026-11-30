@@ -2,7 +2,10 @@ import { HttpTypes } from "@medusajs/framework/types";
 import { ClientHeaders, FetchError } from "@medusajs/js-sdk";
 import {
   AdminCreateQuoteMessage,
+  AdminQuotePreviewResponse,
   AdminQuoteResponse,
+  AdminSendQuote,
+  AdminSendQuoteResponse,
   QuoteFilterParams,
   StoreQuoteResponse,
   StoreQuotesResponse,
@@ -20,6 +23,33 @@ import { sdk } from "../../lib/client";
 import { orderPreviewQueryKey } from "./order-preview";
 
 export const quoteQueryKey = queryKeysFactory("quote");
+
+/** The merchant preview of a quote with its edit version (task Q1). */
+export const quotePreviewQueryKey = queryKeysFactory("quote_preview");
+
+export const useQuotePreview = (
+  id: string,
+  options?: Omit<
+    UseQueryOptions<
+      AdminQuotePreviewResponse,
+      FetchError,
+      AdminQuotePreviewResponse,
+      QueryKey
+    >,
+    "queryFn" | "queryKey"
+  >
+) => {
+  const { data, ...rest } = useQuery({
+    queryFn: () =>
+      sdk.client.fetch<AdminQuotePreviewResponse>(
+        `/admin/quotes/${id}/preview`
+      ),
+    queryKey: quotePreviewQueryKey.detail(id),
+    ...options,
+  });
+
+  return { ...data, ...rest };
+};
 
 export const useQuotes = (
   query: QuoteFilterParams,
@@ -91,6 +121,9 @@ export const useAddItemsToQuote = (
       queryClient.invalidateQueries({
         queryKey: orderPreviewQueryKey.detail(id),
       });
+      queryClient.invalidateQueries({
+        queryKey: quotePreviewQueryKey.all,
+      });
 
       options?.onSuccess?.(data, variables, context);
     },
@@ -119,6 +152,9 @@ export const useUpdateQuoteItem = (
       queryClient.invalidateQueries({
         queryKey: orderPreviewQueryKey.detail(id),
       });
+      queryClient.invalidateQueries({
+        queryKey: quotePreviewQueryKey.all,
+      });
 
       options?.onSuccess?.(data, variables, context);
     },
@@ -142,6 +178,9 @@ export const useRemoveQuoteItem = (
     onSuccess: (data: any, variables: any, context: any) => {
       queryClient.invalidateQueries({
         queryKey: orderPreviewQueryKey.detail(id),
+      });
+      queryClient.invalidateQueries({
+        queryKey: quotePreviewQueryKey.all,
       });
       options?.onSuccess?.(data, variables, context);
     },
@@ -170,6 +209,9 @@ export const useUpdateAddedQuoteItem = (
       queryClient.invalidateQueries({
         queryKey: orderPreviewQueryKey.detail(id),
       });
+      queryClient.invalidateQueries({
+        queryKey: quotePreviewQueryKey.all,
+      });
 
       options?.onSuccess?.(data, variables, context);
     },
@@ -193,6 +235,9 @@ export const useConfirmQuote = (
       queryClient.invalidateQueries({
         queryKey: orderPreviewQueryKey.details(),
       });
+      queryClient.invalidateQueries({
+        queryKey: quotePreviewQueryKey.all,
+      });
 
       options?.onSuccess?.(data, variables, context);
     },
@@ -200,22 +245,37 @@ export const useConfirmQuote = (
   });
 };
 
+/**
+ * Send the quote with the edit version of the reviewed merchant preview
+ * (task Q1). A 409 means that the quote changed after the review, so the
+ * hook reloads the preview in both cases.
+ */
 export const useSendQuote = (
   id: string,
-  options?: UseMutationOptions<AdminQuoteResponse, FetchError, void>
+  options?: UseMutationOptions<
+    AdminSendQuoteResponse,
+    FetchError,
+    AdminSendQuote
+  >
 ) => {
   const queryClient = useQueryClient();
 
-  const sendQuote = async (id: string) =>
-    sdk.client.fetch<AdminQuoteResponse>(`/admin/quotes/${id}/send`, {
+  const sendQuote = async (id: string, body: AdminSendQuote) =>
+    sdk.client.fetch<AdminSendQuoteResponse>(`/admin/quotes/${id}/send`, {
       method: "POST",
+      body,
     });
 
   return useMutation({
-    mutationFn: () => sendQuote(id),
-    onSuccess: (data: any, variables: any, context: any) => {
+    ...options,
+    mutationFn: (body: AdminSendQuote) => sendQuote(id, body),
+    onSuccess: (data, variables, context) => {
       queryClient.invalidateQueries({
         queryKey: orderPreviewQueryKey.details(),
+      });
+
+      queryClient.invalidateQueries({
+        queryKey: quotePreviewQueryKey.detail(id),
       });
 
       queryClient.invalidateQueries({
@@ -228,7 +288,13 @@ export const useSendQuote = (
 
       options?.onSuccess?.(data, variables, context);
     },
-    ...options,
+    onError: (error, variables, context) => {
+      queryClient.invalidateQueries({
+        queryKey: quotePreviewQueryKey.detail(id),
+      });
+
+      options?.onError?.(error, variables, context);
+    },
   });
 };
 

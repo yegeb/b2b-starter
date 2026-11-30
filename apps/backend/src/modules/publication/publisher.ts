@@ -13,7 +13,7 @@ import {
 import type {
   ClaimedPublicationIntent,
   ClaimPublicationIntentsInput,
-} from "./service";
+} from "./outbox-store";
 import { publicationMessage, type PublicationTransport } from "./transport";
 
 /**
@@ -70,6 +70,8 @@ export type PublisherLogger = {
 export type PublicationPublisherOptions = {
   /** A unique name of this publisher. Default: host, process and a random part. */
   owner?: string;
+  /** The outbox table of the store, for the start and stop log lines. */
+  store?: string;
   batchSize: number;
   leaseMs: number;
   pollIntervalMs: number;
@@ -126,8 +128,9 @@ export const defaultPublisherOwner = () =>
 export class PublicationPublisher {
   readonly owner: string;
   private readonly options: Required<
-    Omit<PublicationPublisherOptions, "owner">
+    Omit<PublicationPublisherOptions, "owner" | "store">
   >;
+  private readonly storeLabel: string;
   private timer: NodeJS.Timeout | undefined;
   private running: Promise<PublishCycleResult> | undefined;
   private started = false;
@@ -156,6 +159,7 @@ export class PublicationPublisher {
       }
     }
     this.owner = options.owner ?? defaultPublisherOwner();
+    this.storeLabel = options.store ? ` store=${options.store}` : "";
     this.options = {
       batchSize: options.batchSize,
       leaseMs: options.leaseMs,
@@ -235,7 +239,7 @@ export class PublicationPublisher {
     this.deps.logger.info(
       `Publication publisher started owner=${this.owner} batch=${this.options.batchSize} ` +
         `lease_ms=${this.options.leaseMs} poll_ms=${this.options.pollIntervalMs} ` +
-        `max_attempts=${this.options.maxAttempts}`
+        `max_attempts=${this.options.maxAttempts}${this.storeLabel}`
     );
     this.tick(loop);
   }
@@ -253,7 +257,9 @@ export class PublicationPublisher {
     clearTimeout(this.timer);
     this.timer = undefined;
     await this.running?.catch(() => undefined);
-    this.deps.logger.info(`Publication publisher stopped owner=${this.owner}`);
+    this.deps.logger.info(
+      `Publication publisher stopped owner=${this.owner}${this.storeLabel}`
+    );
   }
 
   private tick(loop: number) {

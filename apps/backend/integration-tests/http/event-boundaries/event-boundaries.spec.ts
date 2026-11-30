@@ -30,6 +30,7 @@ import { APPROVAL_MODULE } from "../../../src/modules/approval";
 import { ApprovalType, IApprovalModuleService } from "../../../src/types";
 import { merchantSendQuoteWorkflow } from "../../../src/workflows/quote/workflows";
 import { describeRuntimeProviders } from "../../../src/utils/runtime-providers";
+import { previewQuote } from "../../utils/quotes";
 
 jest.setTimeout(120_000);
 
@@ -63,7 +64,7 @@ const failAfterTransition = createStep(
 
 const failSendWorkflow = createWorkflow(
   "e1-fail-send",
-  (input: { quote_id: string }) => {
+  (input: { quote_id: string; edit_version: number }) => {
     const sent = merchantSendQuoteWorkflow.runAsStep({ input });
     const marker = transform(
       { sent, quote_id: input.quote_id },
@@ -389,9 +390,15 @@ medusaIntegrationTestRunner({
       expect(events.map((event) => event.name)).toEqual(
         expect.arrayContaining(["order.order.created", "quote.quote.created"])
       );
+      const { edit_version } = await previewQuote(
+        api,
+        requested.id,
+        adminHeaders(merchant)
+      );
+      await barrier();
       events.length = 0;
       const failedSend = await failSendWorkflow(getContainer()).run({
-        input: { quote_id: requested.id },
+        input: { quote_id: requested.id, edit_version },
         throwOnError: false,
       });
       expect(failedSend.errors[0].error.message).toBe("E1 deliberate failure");
@@ -414,7 +421,7 @@ medusaIntegrationTestRunner({
       const sent = (
         await api.post(
           `/admin/quotes/${requested.id}/send`,
-          {},
+          { edit_version },
           adminHeaders(merchant)
         )
       ).data.quote;

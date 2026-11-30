@@ -12,6 +12,7 @@ import {
   regionSeeder,
   salesChannelSeeder,
 } from "../../utils/seeder";
+import { sendQuote } from "../../utils/quotes";
 import {
   generatePublishableKey,
   generateStoreHeaders,
@@ -197,7 +198,7 @@ medusaIntegrationTestRunner({
 
     describe("POST /store/quotes/:id/accept", () => {
       beforeEach(async () => {
-        await api.post(`/admin/quotes/${quote.id}/send`, {}, adminHeaders);
+        await sendQuote(api, quote.id, adminHeaders);
       });
 
       it("rejects another company's buyer and keeps the quote and draft order unchanged", async () => {
@@ -234,7 +235,7 @@ medusaIntegrationTestRunner({
 
     describe("POST /store/quotes/:id/reject", () => {
       beforeEach(async () => {
-        await api.post(`/admin/quotes/${quote.id}/send`, {}, adminHeaders);
+        await sendQuote(api, quote.id, adminHeaders);
       });
 
       it("rejects another company's buyer and keeps the quote unchanged", async () => {

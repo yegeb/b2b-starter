@@ -23,7 +23,7 @@ import {
   retryDelayMs,
   TRANSIENT_GRPC_CODES,
 } from "../../../modules/publication";
-import { EVENT_FIXTURES_DIR } from "./event-fixtures";
+import { EVENT_FIXTURES_DIR, quoteFixtureSnapshot } from "./event-fixtures";
 
 const silentLogger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
 
@@ -242,7 +242,7 @@ describe("publication message", () => {
     const intent = quoteDocumentRequestedIntent({
       quote_id: "quo_1",
       revision: 2,
-      snapshot: { total: "24.00" },
+      snapshot: quoteFixtureSnapshot(),
       sent_at: "2026-11-29T10:00:00.000Z",
     });
     expect(publicationMessage(intent)).toEqual(
