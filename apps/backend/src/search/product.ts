@@ -130,13 +130,15 @@ const source = {
  *
  * - The price list workflows emit the `price-list.*` events below, for a
  *   create, update or delete and for prices added, updated or removed.
+ * - A price list that reaches its `starts_at` or passes its `ends_at` changes
+ *   prices without an event. The worker job in
+ *   `src/jobs/refresh-price-list-schedule-search.ts` re-indexes the products
+ *   of those price lists.
  * - `linkProductsToSalesChannelWorkflow` and
  *   `batchLinkProductsToCategoryWorkflow` emit `product.updated`, and
  *   `upsertVariantPricesWorkflow` emits `product-variant.updated`.
  *
  * `integration-tests/http/search/` checks each case through `/store/search`.
- *
- * TODO: price lists crossing their start or end date change prices silently.
  */
 const PRODUCT_EVENTS = [
   'product.created',

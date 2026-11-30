@@ -136,6 +136,7 @@ Run `medusa build` once, with `MEDUSA_WORKER_MODE` unset, so the one image holds
 - The event bus keeps its queue under the prefix `RedisEventBusService:events-queue:`. A job that waits for a worker sits in the `prioritized` set. The R1 queue name `events-queue` is the part after the prefix.
 - A worker does not need a Service. It needs a liveness probe on its `/health` port.
 - The worker seeds the search index when it starts. Plan for that start-up time in its readiness probe.
+- Every minute, the worker re-indexes the products of each price list that started or ended since its previous pass. A lock lets one worker run the pass at a time. `PRICE_LIST_SCHEDULE_SEARCH_JOB=off` stops the pass in one process.
 - Run the migration job before the first API or worker starts. The check runs `db:migrate` and the demo fixtures without `REDIS_URL`, so events from setup stay in memory and no stale event waits in Redis.
 
 **Check.** `node scripts/check-multiprocess.mjs` runs the matrix. It needs `MULTIPROCESS_CHECK_DATABASE_URL` (a PostgreSQL connection that can create databases) and `MULTIPROCESS_CHECK_REDIS_URL` (a disposable, password-protected Redis).
