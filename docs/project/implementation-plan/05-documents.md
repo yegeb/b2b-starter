@@ -58,7 +58,7 @@ The page keeps the send disabled while the preview reloads, and a 409 reloads th
 | `pending_merchant` or `customer_rejected` | Another edit version, or the draft changed after the review | 409, nothing written |
 | `pending_customer` | The edit version of the last revision | 200 with the last revision, nothing written |
 | `pending_customer` | Another edit version | 400 `not_allowed` |
-| `accepted` or `merchant_rejected` | Any | 400 `not_allowed`, before the lock |
+| `accepted` or `merchant_rejected` | Any | 400 `not_allowed` from the module transaction, nothing written |
 
 A buyer can reject only a `pending_customer` quote ([#143](https://github.com/yegeb/b2b-starter/issues/143)).
 Each successful send from `pending_merchant` or `customer_rejected` allocates one revision.
