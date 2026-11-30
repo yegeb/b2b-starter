@@ -256,20 +256,3 @@ export const originalObjectKey = ({
   assertIdSegment("upload_id", upload_id);
   return `products/${product_id}/uploads/${upload_id}.${EXTENSIONS[content_type]}`;
 };
-
-const KEY_PATTERN =
-  /^products\/([A-Za-z0-9]+_[A-Za-z0-9]+)\/uploads\/([A-Za-z0-9]+_[A-Za-z0-9]+)\.(jpg|png)$/;
-
-/** The parts of an original object key, or undefined for another key. */
-export const parseOriginalObjectKey = (
-  key: string
-): OriginalObjectKey | undefined => {
-  const match = KEY_PATTERN.exec(key);
-  if (!match) {
-    return undefined;
-  }
-  const content_type = (
-    Object.entries(EXTENSIONS) as [ProductImageType, string][]
-  ).find(([, extension]) => extension === match[3])![0];
-  return { product_id: match[1], upload_id: match[2], content_type };
-};

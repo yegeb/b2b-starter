@@ -2,7 +2,6 @@ import { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
   originalObjectKey,
-  parseOriginalObjectKey,
   parseProductImageType,
   PRODUCT_IMAGE_MAX_BYTES,
   ProductImageGuard,
@@ -200,21 +199,6 @@ describe("originalObjectKey", () => {
     expect(
       originalObjectKey({ ...parts, content_type: ProductImageType.PNG })
     ).toMatch(/\.png$/);
-  });
-
-  it("parses its own keys and no other key", () => {
-    for (const content_type of Object.values(ProductImageType)) {
-      const key = originalObjectKey({ ...parts, content_type });
-      expect(parseOriginalObjectKey(key)).toEqual({ ...parts, content_type });
-    }
-    expect(
-      parseOriginalObjectKey(`uploads/${parts.upload_id}.jpg`)
-    ).toBeUndefined();
-    expect(
-      parseOriginalObjectKey(
-        `products/${parts.product_id}/uploads/${parts.upload_id}.gif`
-      )
-    ).toBeUndefined();
   });
 
   it.each(["../prod_1", "prod_1/x", "prod", "", "prod_1 "])(
