@@ -1,15 +1,10 @@
 import { model } from "@medusajs/framework/utils";
 import { PUBLICATION_MODULE_KINDS, PUBLICATION_TOPICS } from "../envelopes";
+import { PublicationOutboxStatus } from "../outbox-store";
 
-export const PublicationIntentStatus = {
-  PENDING: "pending",
-  PUBLISHED: "published",
-  /** Terminal: no publisher claims the row again until an operator replays it. */
-  FAILED: "failed",
-} as const;
+export const PublicationIntentStatus = PublicationOutboxStatus;
 
-export type PublicationIntentStatus =
-  (typeof PublicationIntentStatus)[keyof typeof PublicationIntentStatus];
+export type PublicationIntentStatus = PublicationOutboxStatus;
 
 /**
  * One durable publication intent: the envelope that one committed business
