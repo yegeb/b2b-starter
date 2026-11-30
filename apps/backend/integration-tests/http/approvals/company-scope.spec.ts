@@ -180,6 +180,28 @@ medusaIntegrationTestRunner({
           (await listApprovals(approverHeaders)).carts_with_approvals
         ).toEqual([]);
       });
+
+      it("rejects a cart that another company's buyer linked to the company and creates no approval", async () => {
+        // The other buyer owns the cart and names Company A in its metadata.
+        const linkedCart = await seedCart(otherBuyerHeaders, companyA.id);
+        const response = await api
+          .post(
+            `/store/carts/${linkedCart.id}/approvals`,
+            {},
+            otherBuyerHeaders
+          )
+          .catch((e) => e.response);
+
+        expect(response.status).toEqual(400);
+        expect(response.data).toEqual({
+          code: "INVALID_DATA",
+          message:
+            "Only an employee of the cart's company can request its approval",
+        });
+        expect(
+          (await listApprovals(approverHeaders)).carts_with_approvals
+        ).toEqual([]);
+      });
     });
 
     describe("approval moderation", () => {
