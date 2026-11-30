@@ -643,12 +643,14 @@ async function requestApproval(api, token) {
   if (!approval) throw new Error(`The request created no Admin approval: ${JSON.stringify(approvals)}.`)
   // The request stages one envelope per company admin (N1). Company A has one
   // admin, so the business event has one row, and its event ID names the admin.
+  // A running worker can publish the row before this read, so the status is
+  // not checked here. The worker-stopped check asserts that the row is pending.
   const businessEventId = `approval-${approval.id}-requested`
   const { rows } = await withDatabase(databaseUrl, (client) =>
-    client.query(`SELECT event_id, status FROM publication_intent WHERE business_event_id = $1`, [businessEventId])
+    client.query(`SELECT event_id FROM publication_intent WHERE business_event_id = $1`, [businessEventId])
   )
-  if (rows.length !== 1 || rows[0].status !== "pending") {
-    throw new Error(`${businessEventId} has ${rows.length} rows, expected one pending row.`)
+  if (rows.length !== 1) {
+    throw new Error(`${businessEventId} has ${rows.length} rows, expected one row.`)
   }
   return { approvalId: approval.id, cartId: cart.id, eventId: rows[0].event_id }
 }
