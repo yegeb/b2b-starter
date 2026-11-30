@@ -49,14 +49,17 @@ import {
  * | `failed`    | The original fails a check, or its generation is gone.       | A failed result only           |
  * | `duplicate` | A result of the generation exists.                           | None                           |
  * | `ignored`   | The event is not an original of this bucket.                 | None, logged                   |
- * | retry       | A Cloud Storage request fails.                               | Throws, so the event returns   |
+ * | retry       | A Cloud Storage request fails, or the decoder runs out of    | Throws, so the event returns   |
+ * |             | memory or threads.                                           |                                |
  *
  * Each outcome except retry acknowledges the event. A replay of a generation
  * finds its result and writes nothing. A replay after a partial write, for
  * example after the first derivative, converts the same bytes again with the
  * same encoder and finds the same derivative: the write of an existing key
- * keeps the stored object when its MD5 digest is the expected one. The
- * function never replaces an object, so a public derivative never changes.
+ * keeps the stored object when its MD5 digest is the expected one, or when
+ * its metadata names this generation (an earlier attempt with another libvips
+ * build). The function never replaces an object, so a public derivative never
+ * changes.
  *
  * The age bound ends the retries of one event. Eventarc retries a failed
  * event for up to 24 hours, so an event older than the bound gets a failed
