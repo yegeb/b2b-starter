@@ -140,7 +140,18 @@ Before the fix, the approval scope regression failed with HTTP 200 instead of 40
 Before the cart creation fix, the three refused carts were created with HTTP 200, and after it each returned HTTP 400 with no company link ([#150](https://github.com/yegeb/b2b-starter/issues/150)).
 Before the re-queue migration, the rows without a recipient stayed after the migration and the pass, and after it the pass staged the expected envelopes ([#151](https://github.com/yegeb/b2b-starter/issues/151)).
 The function unit suite passed 100 tests across 6 files.
-The functions typecheck and build, the emulator suite (9 tests), the migration replay check and the multi-process check (35 checks with no failure) passed on the N1 branch before the guest-order and shared-address change, and were not run again after it.
+The backend unit, function unit, N1 fixture, Redis and full HTTP results above were measured on the branch before its last documentation-only and comment-only commit and before the multi-process check fix below.
+Neither of those changes touches backend or function code.
+The functions typecheck and build, the emulator suite (9 tests) and the migration replay check passed on the N1 branch before the guest-order and shared-address change, and were not run again after it.
+The multi-process check was run again after the guest-order and shared-address change.
+A review of the pull request found a race that this branch introduced in `scripts/check-multiprocess.mjs`.
+After an approval request, the per-recipient row lookup required the row to be `pending`, but in the publication check the running worker can publish the row before that read.
+No recorded run failed from it: the earlier local runs and the CI run passed, so the failure was intermittent and review found it.
+With the fix, the per-recipient row lookup checks only that one row exists and no longer asserts `pending`.
+The worker-stopped check still asserts that the row stays `pending` and unpublished.
+With the fix, the multi-process check passed all 36 checks in 3 consecutive local runs.
+Each run used its own empty database in disposable password-protected Redis 7 and PostgreSQL 16 containers and the Pub/Sub emulator.
+The node unit test of the check (`tests/check-multiprocess.test.mjs`) passed.
 In the multi-process check, the approval of each request reached `notifications` once under its per-recipient event ID.
 Run the fixture with `pnpm --filter @b2b-starter/backend test:integration:http --runTestsByPath integration-tests/http/notification-recipients/notification-recipients.spec.ts` and disposable `DB_*` settings.
 Set `REDIS_URL` to a disposable password-protected Redis to select Redis providers.
