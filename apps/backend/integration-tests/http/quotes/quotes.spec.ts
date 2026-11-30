@@ -10,6 +10,7 @@ import {
   regionSeeder,
   salesChannelSeeder,
 } from "../../utils/seeder";
+import { sendQuote } from "../../utils/quotes";
 import {
   generatePublishableKey,
   generateStoreHeaders,
@@ -213,7 +214,7 @@ medusaIntegrationTestRunner({
       });
 
       it("successfully accepts a quote", async () => {
-        await api.post(`/admin/quotes/${quote1.id}/send`, {}, adminHeaders);
+        await sendQuote(api, quote1.id, adminHeaders);
 
         const {
           data: { quote },
@@ -244,7 +245,7 @@ medusaIntegrationTestRunner({
       });
 
       it("should throw an error when quote is already accepted", async () => {
-        await api.post(`/admin/quotes/${quote1.id}/send`, {}, adminHeaders);
+        await sendQuote(api, quote1.id, adminHeaders);
 
         await api.post(`/store/quotes/${quote1.id}/accept`, {}, storeHeaders);
 
@@ -271,7 +272,7 @@ medusaIntegrationTestRunner({
       });
 
       it("successfully rejects a quote", async () => {
-        await api.post(`/admin/quotes/${quote1.id}/send`, {}, adminHeaders);
+        await sendQuote(api, quote1.id, adminHeaders);
 
         const {
           data: { quote },
@@ -306,7 +307,7 @@ medusaIntegrationTestRunner({
       });
 
       it("refuses to reject an accepted quote and keeps its order", async () => {
-        await api.post(`/admin/quotes/${quote1.id}/send`, {}, adminHeaders);
+        await sendQuote(api, quote1.id, adminHeaders);
         await api.post(`/store/quotes/${quote1.id}/accept`, {}, storeHeaders);
 
         const { response } = await api

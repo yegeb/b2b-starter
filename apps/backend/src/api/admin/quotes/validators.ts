@@ -28,7 +28,12 @@ export const AdminGetQuoteParams = createFindParams({
   .strict();
 
 export type AdminSendQuoteType = z.infer<typeof AdminSendQuote>;
-export const AdminSendQuote = z.object({}).strict();
+/** The edit version comes from `GET /admin/quotes/:id/preview` (task Q1). */
+export const AdminSendQuote = z
+  .object({
+    edit_version: z.number().int().min(0),
+  })
+  .strict();
 
 export type AdminRejectQuoteType = z.infer<typeof AdminRejectQuote>;
 export const AdminRejectQuote = z.object({}).strict();

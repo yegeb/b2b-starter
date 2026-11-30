@@ -19,8 +19,9 @@ const redis = buildRedisConfig();
 const role = resolveRuntimeRole();
 
 // The worker publishes pending publication intents to Pub/Sub when
-// PUBSUB_PROJECT_ID is set. The server role never publishes. See
-// src/utils/pubsub-config.ts.
+// PUBSUB_PROJECT_ID is set. The server role never publishes. The publication
+// module and the quote module each run one publisher for their own outbox
+// table. See src/utils/pubsub-config.ts.
 const publisher = buildPublicationPublisherConfig();
 
 module.exports = defineConfig({
@@ -42,8 +43,11 @@ module.exports = defineConfig({
     [COMPANY_MODULE]: {
       resolve: "./modules/company",
     },
+    // Quotes and their sent revisions. Each revision is the outbox row of a
+    // quote document request. See src/modules/quote/service.ts.
     [QUOTE_MODULE]: {
       resolve: "./modules/quote",
+      options: { publisher },
     },
     [APPROVAL_MODULE]: {
       resolve: "./modules/approval",

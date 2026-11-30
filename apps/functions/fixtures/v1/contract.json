@@ -12,7 +12,7 @@
     "version"
   ],
   "oversize": {
-    "description": "Pad snapshot.lines[0].label of the quote fixture with the three-byte character and ASCII 'a' until the message data has the target byte length.",
+    "description": "Pad snapshot.lines[0].title of the quote fixture with the three-byte character and ASCII 'a' until the message data has the target byte length.",
     "fixture": "quote-document-requested",
     "padding_character": "€",
     "largest_accepted_bytes": 131072,

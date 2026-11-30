@@ -16,7 +16,7 @@ import {
   type QuoteDocumentRequestedEnvelope,
 } from "../../../modules/publication/envelopes";
 import { publicationMessage } from "../../../modules/publication/transport";
-import { readEventFixture } from "./event-fixtures";
+import { quoteFixtureSnapshot, readEventFixture } from "./event-fixtures";
 
 type Contract = {
   version: number;
@@ -44,7 +44,7 @@ const fixture = (name: string) =>
   fixtures.valid.find((entry) => entry.name === name)!;
 
 /**
- * The quote fixture with its first line label padded until the message data
+ * The quote fixture with its first line title padded until the message data
  * has `bytes` bytes, as `contract.json` describes. The padding uses a
  * three-byte character, so a check of string length instead of UTF-8 bytes
  * accepts the first rejected size.
@@ -52,13 +52,13 @@ const fixture = (name: string) =>
 const paddedQuoteInput = (bytes: number) => {
   const base = fixture(contract.oversize.fixture)
     .envelope as unknown as QuoteDocumentRequestedEnvelope;
-  const lines = base.snapshot.lines as { label: string }[];
-  const input = (label: string) => ({
+  const lines = base.snapshot.lines;
+  const input = (title: string) => ({
     quote_id: base.quote_id,
     revision: base.revision,
     snapshot: {
       ...base.snapshot,
-      lines: [{ ...lines[0], label }, ...lines.slice(1)],
+      lines: [{ ...lines[0], title }, ...lines.slice(1)],
     },
     sent_at: base.occurred_at,
   });
@@ -69,10 +69,10 @@ const paddedQuoteInput = (bytes: number) => {
   const missing = bytes - empty;
   const wide = contract.oversize.padding_character;
   const wideBytes = Buffer.byteLength(wide, "utf8");
-  const label =
+  const title =
     "a".repeat(missing % wideBytes) +
     wide.repeat(Math.floor(missing / wideBytes));
-  return input(label);
+  return input(title);
 };
 
 describe("publication event IDs", () => {
@@ -151,10 +151,11 @@ describe("publication intents", () => {
   });
 
   it("routes a sent quote revision to the quote-documents topic", () => {
+    const snapshot = quoteFixtureSnapshot();
     const intent = quoteDocumentRequestedIntent({
       quote_id: "quo_1",
       revision: 3,
-      snapshot: { total: "48.00" },
+      snapshot,
       sent_at: "2026-11-29T10:00:00.000Z",
     });
     expect(intent.topic).toBe(PublicationTopic.QUOTE_DOCUMENTS);
@@ -164,7 +165,7 @@ describe("publication intents", () => {
       kind: "quote.document.requested",
       quote_id: "quo_1",
       revision: 3,
-      snapshot: { total: "48.00" },
+      snapshot,
       occurred_at: "2026-11-29T10:00:00.000Z",
     });
   });
@@ -228,7 +229,7 @@ describe("transport contract fixtures (E4)", () => {
         quoteDocumentRequestedIntent({
           quote_id: envelope.quote_id as string,
           revision: envelope.revision as number,
-          snapshot: envelope.snapshot as Record<string, unknown>,
+          snapshot: envelope.snapshot as QuoteDocumentRequestedEnvelope["snapshot"],
           sent_at: envelope.occurred_at as string,
         }),
     ],
@@ -268,10 +269,14 @@ describe("message size cap (E4)", () => {
   });
 
   it("measures UTF-8 bytes, not characters", () => {
+    const snapshot = quoteFixtureSnapshot();
     const envelope = quoteDocumentRequestedIntent({
       quote_id: "quo_1",
       revision: 1,
-      snapshot: { label: "€" },
+      snapshot: {
+        ...snapshot,
+        lines: [{ ...snapshot.lines[0], title: "€" }],
+      },
       sent_at: "2026-11-30T09:00:00.000Z",
     }).envelope;
     const size = measurePublicationEnvelope(envelope);
