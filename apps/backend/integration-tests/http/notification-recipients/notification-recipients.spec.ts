@@ -460,22 +460,22 @@ medusaIntegrationTestRunner({
       ).toEqual([]);
     });
 
-    it("refuses an approval request for a cart linked to another company, so that company's admins receive nothing", async () => {
+    it("refuses a cart that names another company, so that company's admins receive nothing", async () => {
       const { companies: demo } = store.fixtures;
       const buyerC = await token("buyer_c", N1_EMAILS.buyer_c);
-      // Buyer C belongs to Company C and links the cart to Company A.
-      const cart = await createCart(N1_EMAILS.buyer_c, demo.company_a.id, buyerC);
-      const response = await api
-        .post(`/store/carts/${cart.id}/approvals`, {}, store.headers(buyerC))
-        .catch((error) => error.response);
+      const before = (await allRows()).map((row) => row.id);
+      // Buyer C belongs to Company C and names Company A (#142, #150).
+      const response = await createCart(
+        N1_EMAILS.buyer_c,
+        demo.company_a.id,
+        buyerC
+      ).catch((error) => error.response);
       expect(response.status).toBe(400);
-      expect(response.data.message).toBe(
-        "Only an employee of the cart's company can request its approval"
-      );
-      expect(await approvals.listApprovals({ cart_id: cart.id })).toEqual([]);
-      expect(
-        (await allRows()).filter((row) => row.envelope.cart_id === cart.id)
-      ).toEqual([]);
+      expect(response.data).toEqual({
+        type: "not_allowed",
+        message: "Only an employee of the company can create a cart for it",
+      });
+      expect((await allRows()).map((row) => row.id)).toEqual(before);
     });
 
     it("records a redacted routing failure when the company has no eligible admin", async () => {
