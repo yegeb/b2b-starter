@@ -534,7 +534,7 @@ medusaIntegrationTestRunner({
           })
         );
 
-        // accepted: refused before any lock or write.
+        // accepted: refused, with no write.
         await api.post(
           `/store/quotes/${quote.id}/accept`,
           {},
@@ -596,6 +596,52 @@ medusaIntegrationTestRunner({
         const rows = await revisions(quote.id);
         expect(rows).toHaveLength(1);
         expectIntentRow(rows[0], quote.id, 1, retry.data.revision.snapshot);
+      });
+    });
+
+    describe("buyer access", () => {
+      it("gives a buyer no revision, outbox or edit version data of a sent quote", async () => {
+        const quote = await requestQuote();
+        const preview = await previewQuote(api, quote.id, merchant);
+        expect((await send(quote.id, preview.edit_version)).status).toBe(200);
+        const [row] = await revisions(quote.id);
+
+        const buyerGet = (path: string) =>
+          api.get(path, store.headers(buyer)).catch((error) => error.response);
+
+        for (const fields of [
+          "*revisions",
+          "+revisions.claimed_by",
+          "+edit_version",
+          "+edit_fingerprint",
+        ]) {
+          for (const path of [
+            `/store/quotes/${quote.id}?fields=${fields}`,
+            `/store/quotes?fields=${fields}`,
+          ]) {
+            const response = await buyerGet(path);
+            expect({ path, status: response.status }).toEqual({
+              path,
+              status: 400,
+            });
+            const body = JSON.stringify(response.data);
+            expect(body).not.toContain(row.id);
+            expect(body).not.toContain(row.snapshot_hash);
+          }
+        }
+
+        const own = (await buyerGet(`/store/quotes/${quote.id}`)).data.quote;
+        expect(own.id).toBe(quote.id);
+        expect(own.status).toBe("pending_customer");
+        expect(own).not.toHaveProperty("revisions");
+        expect(own).not.toHaveProperty("edit_version");
+        expect(own).not.toHaveProperty("edit_fingerprint");
+        const listed = (await buyerGet("/store/quotes")).data.quotes;
+        expect(listed.map((entry: any) => entry.id)).toContain(quote.id);
+        for (const entry of listed) {
+          expect(entry).not.toHaveProperty("revisions");
+          expect(entry).not.toHaveProperty("edit_version");
+        }
       });
     });
 

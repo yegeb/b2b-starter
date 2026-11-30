@@ -46,12 +46,33 @@ export const quoteFields = [
   "*order_change.actions",
 ];
 
+/**
+ * The quote fields and relations that a buyer may request. The quote
+ * revisions and the merchant edit version stay internal.
+ */
+export const allowedQuoteFields = [
+  "customer_id",
+  "draft_order_id",
+  "order_change_id",
+  "cart_id",
+  "created_at",
+  "updated_at",
+  ...new Set(
+    quoteFields.flatMap((field) => {
+      const path = field.replace(/^\*/, "").split(".");
+      return path.map((_, index) => path.slice(0, index + 1).join("."));
+    })
+  ),
+];
+
 export const retrieveQuoteTransformQueryConfig = {
   defaults: quoteFields,
+  allowed: allowedQuoteFields,
   isList: false,
 };
 
 export const listQuotesTransformQueryConfig = {
   defaults: quoteFields,
+  allowed: allowedQuoteFields,
   isList: true,
 };
