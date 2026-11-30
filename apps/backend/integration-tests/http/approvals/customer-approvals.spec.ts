@@ -1,5 +1,6 @@
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils";
 import { adminHeaders, createAdminUser } from "../../utils/admin";
+import { generateTestPassword } from "../../utils/passwords";
 import {
   productSeeder,
   regionSeeder,
@@ -71,10 +72,11 @@ medusaIntegrationTestRunner({
       email: string,
       isAdmin = false
     ) => {
+      const password = generateTestPassword();
       const registerToken = (
         await api.post("/auth/customer/emailpass/register", {
           email,
-          password: "password",
+          password,
         })
       ).data.token;
 
@@ -91,7 +93,7 @@ medusaIntegrationTestRunner({
       const token = (
         await api.post("/auth/customer/emailpass", {
           email,
-          password: "password",
+          password,
         })
       ).data.token;
 

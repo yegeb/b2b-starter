@@ -3,6 +3,7 @@ import { APPROVAL_MODULE } from "./src/modules/approval";
 import { COMPANY_MODULE } from "./src/modules/company";
 import { PUBLICATION_MODULE } from "./src/modules/publication";
 import { PRODUCT_MEDIA_MODULE } from "./src/modules/product-media";
+import { SEARCH_REFRESH_MODULE } from "./src/modules/search-refresh";
 import { buildCloudStorageConfig } from "./src/utils/cloud-storage";
 import { buildPublicationPublisherConfig } from "./src/utils/pubsub-config";
 import { buildRedisConfig } from "./src/utils/redis-config";
@@ -71,6 +72,12 @@ module.exports = defineConfig({
     [PRODUCT_MEDIA_MODULE]: {
       resolve: "./modules/product-media",
       options: { storage: cloudStorage },
+    },
+    // Checkpoints of the worker pass that refreshes product search documents
+    // after a price list starts or ends. See
+    // src/workflows/search/price-list-schedule-pass.ts.
+    [SEARCH_REFRESH_MODULE]: {
+      resolve: "./modules/search-refresh",
     },
   },
 });

@@ -90,7 +90,8 @@ Both engines use the class name `WorkflowsModuleService`, so the report reads th
 - The `Inspect providers with REDIS_URL set` step migrates a disposable database and runs `inspect-runtime-providers.ts`.
   It fails unless the single `RUNTIME_PROVIDERS` line names the Redis session store, event bus, workflow engine storage and locking provider.
 - The `Inspect providers with REDIS_URL unset` step does the same and fails unless every provider is the in-process default.
-- The `Start a password-protected Redis` step generates the Redis password with `openssl rand`, masks it with `::add-mask::` and passes it to later steps only inside `REDIS_URL`. No file holds it.
+- The `Start a password-protected Redis` step generates the Redis password with `openssl rand` and masks it with `::add-mask::`.
+  It passes the password to later steps through the GitHub Actions environment file as `REDIS_PASSWORD` and inside `REDIS_URL`.
 - The `Reject a REDIS_URL without the password` step runs the provider report with the password removed. It fails unless the command exits non-zero with `NOAUTH` and prints no `RUNTIME_PROVIDERS` line.
 - The `Check the logs for the Redis password` step fails if the raw output of the test, migration and provider commands holds the password.
 - The job uses a trust-auth PostgreSQL, so no database password is committed.
@@ -136,6 +137,10 @@ Run `medusa build` once, with `MEDUSA_WORKER_MODE` unset, so the one image holds
 - The event bus keeps its queue under the prefix `RedisEventBusService:events-queue:`. A job that waits for a worker sits in the `prioritized` set. The R1 queue name `events-queue` is the part after the prefix.
 - A worker does not need a Service. It needs a liveness probe on its `/health` port.
 - The worker seeds the search index when it starts. Plan for that start-up time in its readiness probe.
+- Every minute, the worker re-indexes products of active price lists that started or ended since its previous pass.
+  The first pass also processes earlier boundaries.
+  A lock lets one worker run the pass at a time.
+  `PRICE_LIST_SCHEDULE_SEARCH_JOB=off` stops the pass in one process.
 - Run the migration job before the first API or worker starts. The check runs `db:migrate` and the demo fixtures without `REDIS_URL`, so events from setup stay in memory and no stale event waits in Redis.
 
 **Check.** `node scripts/check-multiprocess.mjs` runs the matrix. It needs `MULTIPROCESS_CHECK_DATABASE_URL` (a PostgreSQL connection that can create databases) and `MULTIPROCESS_CHECK_REDIS_URL` (a disposable, password-protected Redis).

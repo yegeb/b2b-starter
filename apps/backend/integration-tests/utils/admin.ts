@@ -3,6 +3,7 @@ import {
   IUserModuleService,
 } from "@medusajs/framework/types";
 import { Modules } from "@medusajs/framework/utils";
+import { generateTestPassword } from "./passwords";
 
 export const adminHeaders = {
   headers: {},
@@ -28,7 +29,8 @@ export const createAdminUser = async (adminHeaders, appContainer, api) => {
     };
   };
   const hashConfig = { logN: 15, r: 8, p: 1 };
-  const passwordHash = await Scrypt.kdf("somepassword", hashConfig);
+  const password = generateTestPassword();
+  const passwordHash = await Scrypt.kdf(password, hashConfig);
 
   const authIdentity = await authModule.createAuthIdentities({
     provider_identities: [
@@ -47,7 +49,7 @@ export const createAdminUser = async (adminHeaders, appContainer, api) => {
 
   const { data: { token } } = await api.post("/auth/user/emailpass", {
     email: "admin@medusa.js",
-    password: "somepassword",
+    password,
   });
 
   adminHeaders.headers["authorization"] = `Bearer ${token}`;
@@ -60,10 +62,11 @@ export const createStoreUser = async ({
   storeHeaders,
   email = "test@email.com",
 }) => {
+  const password = generateTestPassword();
   const registerToken = (
     await api.post("/auth/customer/emailpass/register", {
       email,
-      password: "password",
+      password,
     })
   ).data.token;
 
@@ -85,7 +88,7 @@ export const createStoreUser = async ({
   const token = (
     await api.post("/auth/customer/emailpass", {
       email,
-      password: "password",
+      password,
     })
   ).data.token;
 

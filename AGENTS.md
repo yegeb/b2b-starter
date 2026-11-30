@@ -46,7 +46,7 @@ Run from the repo root unless noted. Root scripts fan out through Turborepo.
 | Backend HTTP integration tests | `pnpm test:integration:http` |
 | Run a script in one app | `pnpm --filter @b2b-starter/backend <script>` (or `@b2b-starter/storefront`) |
 | Run migrations | `cd apps/backend && pnpm medusa db:migrate` |
-| Generate migrations for a module | `cd apps/backend && pnpm medusa db:generate <module>` (`company`, `quote`, `approval`, `publication`, `product_media`) |
+| Generate migrations for a module | `cd apps/backend && pnpm medusa db:generate <module>` (`company`, `quote`, `approval`, `publication`, `product_media`, `search_refresh`) |
 | Create admin user | `cd apps/backend && pnpm medusa user -e <email> -p <password>` |
 
 - Node `>=22.23.4` is enforced (`engine-strict=true` in `.npmrc`).
@@ -61,22 +61,22 @@ Run from the repo root unless noted. Root scripts fan out through Turborepo.
 .
 ├── apps/
 │   ├── backend/                    # Medusa v2 app (@b2b-starter/backend)
-│   │   ├── medusa-config.ts        # Registers company, quote, approval, publication, product_media modules
+│   │   ├── medusa-config.ts        # Registers company, quote, approval, publication, product_media, search_refresh modules
 │   │   ├── integration-tests/
 │   │   │   ├── http/               # *.spec.ts HTTP tests (admin/, approvals/, companies/, demo-fixtures/, event-boundaries/, notification-recipients/, publication-failures/, product-image-uploads/, publication-intents/, publication-publisher/, quote-revisions/, quotes/, workflows/)
 │   │   │   └── utils/              # Seeders and auth helpers for tests
 │   │   └── src/
 │   │       ├── admin/              # Admin extensions: routes/ (approvals, companies, quotes), components/, hooks/api/
 │   │       ├── api/                # admin/ and store/ routes, middlewares.ts, middlewares/ (ownership, company access)
-│   │       ├── jobs/               # Scheduled jobs (publication intent and product image upload reconciliation)
+│   │       ├── jobs/               # Scheduled jobs (publication intent and product image upload reconciliation, price list schedule search refresh)
 │   │       ├── links/              # Module links (company, employee, cart, order, quote, approval)
 │   │       ├── migration-scripts/  # initial-data-seed.ts, runs on db:migrate
-│   │       ├── modules/            # Custom modules: approval/, company/, product-media/, publication/, quote/
+│   │       ├── modules/            # Custom modules: approval/, company/, product-media/, publication/, quote/, search-refresh/
 │   │       ├── search/             # Product search indexing helpers
-│   │       ├── subscribers/        # Event subscribers (order.placed publication intent, test-only multiprocess-check)
+│   │       ├── subscribers/        # Event subscribers (order.placed publication intent, product search ingestion, test-only multiprocess-check)
 │   │       ├── types/              # Shared types per domain
 │   │       ├── utils/
-│   │       └── workflows/          # approval/, company/, employee/, order/, product-media/, publication/, quote/, hooks/ (core-flow hooks)
+│   │       └── workflows/          # approval/, company/, employee/, order/, product-media/, publication/, quote/, search/, hooks/ (core-flow hooks)
 │   └── storefront/                 # Next.js App Router (@b2b-starter/storefront)
 │       └── src/
 │           ├── app/[countryCode]/  # (main) and (checkout) route groups
