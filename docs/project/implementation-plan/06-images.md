@@ -55,11 +55,14 @@ The `mark-product-image-upload-failed` workflow then keeps the row `uploading` a
 When the completion fails, the original exists, so the API keeps the row with `failed_at` in the same way.
 The scheduled job `reconcile-product-image-uploads` settles the rows that stay `uploading` ([#149](https://github.com/yegeb/b2b-starter/issues/149)).
 Medusa runs it every minute, only in the `worker` and `shared` processes, and one lock lets only one pass run at a time.
+The worker process therefore needs `CLOUD_STORAGE_ORIGINALS_BUCKET` and read access to the objects of that bucket.
+I2 must grant that access to the runtime identity of the worker.
 A row qualifies when its `failed_at` is at least 2 minutes old, twice the 60 s storage request timeout.
 A row without `failed_at` qualifies when it is at least 1 hour old, for example after a failed discard or a stopped API process.
 No upload request runs that long: Node ends a request whose body takes longer than 300 s, and the storage client stops a write after its 600 s total retry timeout.
 The pass reads the object key of each qualifying row.
-When the object exists, the `complete-product-image-upload` workflow makes the row `pending` with the object generation and size. Otherwise the `discard-product-image-upload` workflow deletes the row.
+When the object exists, the `complete-product-image-upload` workflow makes the row `pending` with the object generation and size.
+Otherwise the `discard-product-image-upload` workflow deletes the row.
 A failed request can therefore produce a pending upload, as when Cloud Storage stored its original.
 `PRODUCT_IMAGE_UPLOAD_RECONCILIATION_JOB=off` stops the scheduled pass in one process, and the integration suites set it.
 `GET /admin/products/:id/image-uploads/:upload_id` returns the row of an upload of that product.
@@ -75,9 +78,9 @@ The client reads `STORAGE_EMULATOR_HOST` without the `/storage/v1` path, so the 
 **I1 evidence, observed at runtime on 30 November 2026.**
 The local runs used Node 22.23.4, pnpm 9.15.0, PostgreSQL 16.10 and fake-gcs-server 1.56.1 in disposable containers.
 `pnpm --filter @b2b-starter/backend test:unit` passed 9 suites with 196 tests, including the adapter configuration and the signature, size and object key tests.
-`pnpm test:integration:http` with `CLOUD_STORAGE_EMULATOR_HOST` passed 15 suites with 139 tests.
-That count includes the 16 tests of `apps/backend/integration-tests/http/product-image-uploads/product-image-uploads.spec.ts`.
-In that run, upload `imgup_01M8P8N2P9VPFVDAPPDBEDYJJY` stored the 691-byte synthetic JPEG as generation `1796043606736769` at 13:00:06 UTC, with media version 1.
+`pnpm test:integration:http` with `CLOUD_STORAGE_EMULATOR_HOST` passed 15 suites with 142 tests.
+That count includes the 19 tests of `apps/backend/integration-tests/http/product-image-uploads/product-image-uploads.spec.ts`.
+In that run, upload `imgup_01M8PAB180H03X0PATNPGZS5PZ` stored the 691-byte synthetic JPEG as generation `1796045374729072` at 13:29:34 UTC, with media version 1.
 After the first accepted upload, the suite compares the object, the row, the product images and thumbnails and the `static` directory with their expected state.
 The suite also sends these rejected requests, and each one leaves no object and no row:
 
@@ -87,10 +90,19 @@ The suite also sends these rejected requests, and each one leaves no object and 
 - an empty body (400),
 - 5 MiB plus one byte (413).
 
-The 5 MiB plus one byte case passes with `Content-Length` and with a chunked body, and an interrupted upload also leaves no row.
+The 5 MiB plus one byte case passes with `Content-Length` and with a chunked body, and an interrupted upload also leaves no row, without a worker pass.
 Three mutations each made the named tests fail: no `Content-Length` check, no discard after a failed stream and no advisory lock.
-A test also lets the bucket store the object and then fails the write call, as when the response is lost, and expects no object and no row.
-Before the API checked the reserved key after a failed write, that test failed with the object left in the bucket.
+
+Four tests cover the uploads that the worker settles, and each test runs the passes itself:
+
+- a write that times out, and a late commit of the object afterwards: the row stays, and the pass makes it `pending` with the generation of the late object,
+- a write that fails with no object: the row stays, and the pass deletes it,
+- a completion that fails: the row stays, and the pass makes it `pending`,
+- two rows of a request that stopped, one with an original: the pass stores one and deletes the other.
+
+In each test, a pass within the settle or abandon delay leaves the rows unchanged.
+On commit 2e4338d, a reproduction showed both defects: the original of a late commit stayed with no row, and a failed discard left an `uploading` row that no process read.
+Four more mutations each made the named tests fail: a discard after every write error, no abandon delay, a discard after a failed completion, and a failure message read only from `Error` instances.
 The `integration` job of the pull request checks starts the same emulator with `.github/actions/start-storage-emulator` and runs the same suite.
 [Upload suite](../../../apps/backend/integration-tests/http/product-image-uploads/product-image-uploads.spec.ts) · [Upload route](../../../apps/backend/src/api/admin/products/%5Bid%5D/image-uploads/route.ts) · [Storage adapter](../../../apps/backend/src/utils/cloud-storage.ts)
 
@@ -115,7 +127,7 @@ Stock uploads skip image processing, as [deviation DV2](10-integration.md#deviat
 | ID · owner | Depends on | Task and acceptance evidence |
 | --- | --- | --- |
 | I1 · Backend | A2 | Trace the actual Medusa Admin upload and product attachment calls. Design the file-provider adapter or upload route around that entry point. Record merchant authorization, product association, size/type limits and a pending upload ID. Complete a synthetic upload without depending on the serving pod's filesystem. Implemented on 30 November 2026. The Admin upload trace, the I1 upload contract and the I1 evidence above record the result. |
-| I2 · Infrastructure | I1, G2, G3 | Assign separate access-controlled buckets. Place the original bucket, trigger and function in compatible locations. Scope finalization to originals. Set zero minimum and two maximum function instances. Grant trigger delivery and runtime roles independently. Verify a new original triggers exactly one logical job and a derivative creates no new job. |
+| I2 · Infrastructure | I1, G2, G3 | Assign separate access-controlled buckets. Place the original bucket, trigger and function in compatible locations. Scope finalization to originals. Set zero minimum and two maximum function instances. Grant trigger delivery and runtime roles independently. Grant the worker read access to the originals, for the I1 upload reconciliation. Verify a new original triggers exactly one logical job and a derivative creates no new job. |
 | I3 · Backend | I1 for local development, I2 for deployed verification | Validate media contents, decoded dimensions and output limits. Generate catalog sizes and a private success/failure result keyed by original object and generation. Replay the same generation and inject invalid media. Verify stable derivatives or a bounded failure with no published image. |
 | I4 · Backend + frontend | Local I3 and R2 for implementation, deployed I2–I3 and K3 for cloud verification | Reconcile private results from the worker. Publish only the current upload's output through the product workflow. Check the storefront hostname rules. Replace an image, deliver its older result late and inspect the product thumbnail. The newer product image remains visible after refresh and worker restart. |
 | I5 · Backend + infrastructure ([#124](https://github.com/yegeb/b2b-starter/issues/124)) | I1 and the upload provider decision for local work, G2, G3 and K3 for deployed verification | Replace the default `file-local` provider with the selected Cloud Storage provider for every File Module operation. Write stock Admin uploads under the catalog upload prefix and keep product import and export files private. Check the storefront image host rules. Verify locally against a storage emulator that the provider's client supports. In the cluster, run two API replicas and upload an image through the Admin product create and media dialogs. Open the product through each replica and the storefront, then again after a restart of the receiving pod. The image loads from its Cloud Storage URL each time. Check that the pod's local `static` directory stays empty and that an anonymous read of an export file fails. |
