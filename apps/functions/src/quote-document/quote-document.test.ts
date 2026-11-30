@@ -312,6 +312,24 @@ describe("quote document trigger", () => {
     );
   });
 
+  it("does not render a revision again after a terminal render failure", async () => {
+    const { bucket, deliver } = setup();
+    renderer.fail = true;
+    try {
+      await deliver(A3_FIXTURE, { messageId: "failed" });
+    } finally {
+      renderer.fail = false;
+    }
+    const status = await readStatus(bucket, "quo_e4fixture01", 1);
+    const calls = renderer.calls;
+    expect(await deliver(A3_FIXTURE, { messageId: "replay" })).toEqual(
+      expect.objectContaining({ outcome: "rejected", code: "RENDER_FAILED" })
+    );
+    expect(renderer.calls).toBe(calls);
+    expect(await bucket.stat("quotes/quo_e4fixture01/r1.pdf")).toBeUndefined();
+    expect(await readStatus(bucket, "quo_e4fixture01", 1)).toEqual(status);
+  });
+
   it("rejects an invalid snapshot whose stored PDF has another snapshot hash", async () => {
     const { bucket, deliver } = setup();
     await deliver(A3_FIXTURE, { messageId: "first" });

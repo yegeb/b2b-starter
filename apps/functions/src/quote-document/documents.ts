@@ -128,10 +128,14 @@ const parseStatus = (data: Buffer): DocumentStatus | undefined => {
 /** The code of a request that no delivery finished within the age bound. */
 export const EXPIRED_CODE = "EXPIRED";
 
+/** Whether no later write replaces `status`. */
+export const isTerminal = (status: DocumentStatus | undefined): status is FailedStatus =>
+  status?.state === "failed" && status.code !== EXPIRED_CODE;
+
 /** Whether `next` may replace `current`. The module comment has the rules. */
 export const replaces = (current: DocumentStatus, next: DocumentStatus): boolean => {
-  if (current.state === "failed") return current.code === EXPIRED_CODE;
-  return next.state === "failed" && next.code !== EXPIRED_CODE;
+  if (current.state === "failed") return !isTerminal(current);
+  return isTerminal(next);
 };
 
 const sha256 = (data: Buffer) => createHash("sha256").update(data).digest("hex");

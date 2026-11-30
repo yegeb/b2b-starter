@@ -268,11 +268,12 @@ No status holds customer details or snapshot text.
 
 1. The trigger checks the envelope, its event ID and the age bound.
 2. The handler computes the snapshot hash with the canonical JSON of Q1. A unit test in each package asserts the same digest for the A3 fixture.
-3. When the PDF object exists, the handler reads it. It accepts the object only when the metadata matches the request and the bytes match `pdf_sha256`, and then goes to step 7 without a new render.
-4. The handler checks the snapshot fields that the PDF shows. An invalid snapshot gets the terminal `INVALID_SNAPSHOT` status.
-5. When the object of step 3 did not match, the revision gets the terminal `DOCUMENT_MISMATCH` status, and the object stays for review.
-6. The handler renders the PDF and creates the PDF object with `ifGenerationMatch=0`. When a concurrent delivery created the object first, the handler checks it as in steps 3 and 5.
-7. The handler writes the `ready` status with the generation of the PDF.
+3. When the PDF object exists, the handler reads it. It accepts the object only when the metadata matches the request and the bytes match `pdf_sha256`, and then goes to step 8 without a new render.
+4. When the revision has a terminal `failed` status, the handler rejects the delivery with that code. It does not render the PDF or create the object.
+5. The handler checks the snapshot fields that the PDF shows. An invalid snapshot gets the terminal `INVALID_SNAPSHOT` status.
+6. When the object of step 3 did not match, the revision gets the terminal `DOCUMENT_MISMATCH` status, and the object stays for review.
+7. The handler renders the PDF and creates the PDF object with `ifGenerationMatch=0`. When a concurrent delivery created the object first, the handler checks it as in steps 3 and 6.
+8. The handler writes the `ready` status with the generation of the PDF.
 
 Each status write names the generation that it replaces, so two deliveries cannot overwrite each other without notice.
 A storage error is not terminal: the trigger answers with a retry, and Pub/Sub delivers the message again.
@@ -283,7 +284,7 @@ A storage error is not terminal: the trigger answers with a retry, and Pub/Sub d
 - Each delivery first checks the stored PDF of its revision. When the object exists and its metadata and bytes match the request, the delivery records `ready` and logs `processed`. It does not check or render the snapshot again, and it writes no object.
 - So a duplicate or a replay of a ready revision stays ready, also after a renderer or validator change or a renderer failure.
 - The first `ready` status stays.
-- A content failure, such as `DOCUMENT_MISMATCH` or `INVALID_SNAPSHOT`, replaces `ready` and is terminal. It replaces `ready` only when the stored PDF does not match the request, for example because the snapshot hash or the bytes differ.
+- A content failure, such as `DOCUMENT_MISMATCH` or `INVALID_SNAPSHOT`, replaces `ready` and is terminal. A terminal revision is not rendered again, so a replay of it creates no PDF object. A content failure replaces `ready` only when the stored PDF does not match the request, for example because the snapshot hash or the bytes differ.
 - An `EXPIRED` rejection of the trigger writes a `failed` status with the code `EXPIRED` when the revision has no status. It never replaces `ready`. A later delivery of the same request, such as an operator replay of the intent, replaces it.
 - An older revision has other keys, so its replay leaves a newer revision intact.
 

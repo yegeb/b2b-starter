@@ -3,6 +3,7 @@ import { reasonOf } from "../shared/redact.ts";
 import { PermanentEventError, type EventHandler } from "../shared/trigger.ts";
 import {
   documentKey,
+  isTerminal,
   STATUS_VERSION,
   type DocumentRevision,
   type FailedStatus,
@@ -20,13 +21,15 @@ import { invalidSnapshotFields, snapshotHash, type DocumentSnapshot } from "./sn
  *    `quotes/<quote_id>/r<revision>.pdf` exists and its metadata and bytes
  *    match the request, record `ready` without a new render. A replay of a
  *    ready revision thus stays ready.
- * 2. Check the snapshot fields that the PDF shows. An invalid snapshot is a
+ * 2. If the revision has a terminal failure status, reject the delivery
+ *    without a render, so a failed revision never gets a PDF object.
+ * 3. Check the snapshot fields that the PDF shows. An invalid snapshot is a
  *    terminal `INVALID_SNAPSHOT` failure.
- * 3. If the object exists and does not match the request, the revision gets
+ * 4. If the object exists and does not match the request, the revision gets
  *    the terminal `DOCUMENT_MISMATCH` failure, and the object stays.
- * 4. Render the PDF and create the object with `ifGenerationMatch: 0`. If a
- *    concurrent delivery created it first, check that object as in step 3.
- * 5. Record the `ready` status with the object generation.
+ * 5. Render the PDF and create the object with `ifGenerationMatch: 0`. If a
+ *    concurrent delivery created it first, check that object as in step 4.
+ * 6. Record the `ready` status with the object generation.
  *
  * A storage error is not terminal: the trigger answers with a retry. A
  * terminal failure records the `failed` status before the trigger records
@@ -93,6 +96,11 @@ export const createQuoteDocumentHandler =
 
     const existing = await store.findPdf(revision, request);
     if (existing?.ok) return markReady(existing);
+
+    const current = await store.readStatus(revision);
+    if (isTerminal(current)) {
+      throw new PermanentEventError(current.code, "the revision has a terminal failure status");
+    }
 
     const invalid = invalidSnapshotFields(envelope.snapshot);
     if (invalid.length) {
