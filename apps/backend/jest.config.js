@@ -1,3 +1,5 @@
+const { testDatabasePortProblem } = require("./integration-tests/database-port");
+
 if (process.env.TEST_TYPE === "integration:http" || process.env.TEST_TYPE === "integration:redis") {
   // The Redis suite may run against a trust-auth disposable PostgreSQL with no password.
   const required = ["DB_HOST", "DB_PORT", "DB_USERNAME"];
@@ -7,6 +9,11 @@ if (process.env.TEST_TYPE === "integration:http" || process.env.TEST_TYPE === "i
     // Jest configuration errors do not map to HTTP responses.
     // eslint-disable-next-line @medusajs/use-medusa-error-not-generic-error
     throw new Error(`Integration tests require explicit disposable database settings: ${missing.join(", ")}`);
+  }
+  const portProblem = testDatabasePortProblem({ host: process.env.DB_HOST, port: process.env.DB_PORT });
+  if (portProblem) {
+    // eslint-disable-next-line @medusajs/use-medusa-error-not-generic-error
+    throw new Error(portProblem);
   }
 }
 

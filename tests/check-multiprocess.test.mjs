@@ -5,6 +5,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
   countKeyFamilies,
+  describeEmulatorHost,
   describeRedisUrl,
   LineSplitter,
   logMessage,
@@ -82,6 +83,17 @@ test("the Redis URL gives the database number and the decoded password", () => {
   assert.equal(target.password, "p@ss")
   assert.equal(target.rawPassword, "p%40ss")
   assert.equal(describeRedisUrl("redis://:pw@localhost:6379").database, 0)
+})
+
+test("the Pub/Sub emulator must be a loopback host and port", () => {
+  assert.equal(describeEmulatorHost(" 127.0.0.1:8085 "), "127.0.0.1:8085")
+  assert.equal(describeEmulatorHost("localhost:58085"), "localhost:58085")
+  assert.equal(describeEmulatorHost("[::1]:8085"), "[::1]:8085")
+  assert.throws(() => describeEmulatorHost(undefined), /MULTIPROCESS_CHECK_PUBSUB_EMULATOR_HOST/)
+  assert.throws(() => describeEmulatorHost("pubsub.googleapis.com:443"), /loopback/)
+  assert.throws(() => describeEmulatorHost("10.0.0.5:8085"), /loopback/)
+  assert.throws(() => describeEmulatorHost("127.0.0.1"), /loopback/)
+  assert.throws(() => describeEmulatorHost("127.0.0.1:70000"), /loopback/)
 })
 
 test("Redis keys are counted by family", () => {

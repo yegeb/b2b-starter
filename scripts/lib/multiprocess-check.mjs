@@ -112,6 +112,28 @@ export function describeRedisUrl(value) {
   }
 }
 
+const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "::1", "[::1]"]
+
+/**
+ * Validates the Pub/Sub emulator address and returns it as `host:port`. Only a
+ * loopback emulator is allowed, so the check can never reach Google Cloud.
+ */
+export function describeEmulatorHost(value) {
+  const host = value?.trim()
+  if (!host) {
+    throw new Error(
+      "Set MULTIPROCESS_CHECK_PUBSUB_EMULATOR_HOST to the host:port of a local Pub/Sub emulator."
+    )
+  }
+  const match = /^(localhost|127\.0\.0\.1|\[::1\]):(\d{1,5})$/.exec(host)
+  if (!match || !LOOPBACK_HOSTS.includes(match[1]) || Number(match[2]) < 1 || Number(match[2]) > 65535) {
+    throw new Error(
+      "MULTIPROCESS_CHECK_PUBSUB_EMULATOR_HOST must be a loopback host:port, for example 127.0.0.1:8085."
+    )
+  }
+  return host
+}
+
 /** The part of a Redis key before its first colon, or the whole key. */
 export const keyFamily = (key) => key.split(":")[0]
 

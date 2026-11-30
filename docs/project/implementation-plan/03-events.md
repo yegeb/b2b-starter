@@ -13,7 +13,7 @@ These examples are proposed contracts. Define money units, rounding, line amount
 | --- | --- | --- |
 | E1 | A3, R1 | Backend: trace approval, cart completion and merchant send using the [HTTP fixture](../../../apps/backend/integration-tests/http/event-boundaries/event-boundaries.spec.ts). The fixture checks compensation and draft-order event boundaries with both local and Redis providers. Local results and the CI job are recorded below. |
 | E2 | E1 | Design durable publication intent and stable business IDs. For custom transitions, persist the intent with the business change where a shared transaction is available. For framework-owned transitions, specify a recovery scan over committed records with a persisted unique key. Record the commit boundary and demonstrate recovery across each crash gap. The [publication module](../../../apps/backend/src/modules/publication/envelopes.ts), the [reconciliation pass](../../../apps/backend/src/workflows/publication/reconciliation-pass.ts) and the [HTTP fixture](../../../apps/backend/integration-tests/http/publication-intents/publication-intents.spec.ts) are recorded under the publication intent heading below. |
-| E3 | E2, R2 | Implement the worker publisher. Retry transient GCP errors with bounded backoff. Mark progress after publish acknowledgement. Reconcile pending records on restart. Replay an interrupted publish and verify both deliveries retain the same business ID. |
+| E3 | E2, R2 | Implement the worker publisher. Retry transient GCP errors with bounded backoff. Mark progress after publish acknowledgement. Reconcile pending records on restart. Replay an interrupted publish and verify both deliveries retain the same business ID. The [publisher](../../../apps/backend/src/modules/publication/publisher.ts), the [HTTP fixture](../../../apps/backend/integration-tests/http/publication-publisher/publication-publisher.spec.ts) and the multi-process check are recorded under the worker publisher heading below. |
 | E4 | E3 | Implement version and size validation, retry policy and terminal failure handling for each trigger. Record the supported retention/replay procedure for the chosen trigger type. Send malformed, duplicate and valid fixtures. Verify bounded failures and recovery of valid work. |
 
 ## Transition decisions
@@ -99,6 +99,7 @@ A unique index on `event_id` has no `deleted_at` scope, so a business key can be
 The module stages rows with `INSERT ... ON CONFLICT ("event_id") DO NOTHING` in one transaction and reports which event IDs already existed.
 The worker publisher (E3) reads the `pending` rows and marks them `published` after acknowledgement.
 E2 implements no publisher, no retry and no acknowledgement.
+E3 adds them, as the worker publisher heading below records.
 [Envelopes and IDs](../../../apps/backend/src/modules/publication/envelopes.ts) · [Module service](../../../apps/backend/src/modules/publication/service.ts) · [Migrations](../../../apps/backend/src/modules/publication/migrations/Migration20261129174944.ts) · [Coverage start](../../../apps/backend/src/modules/publication/migrations/Migration20261129190925.ts)
 
 | Kind | Topic | Event ID | Version 1 envelope fields |
@@ -164,7 +165,8 @@ A unique constraint on `quote_id` and `revision` and a unique `event_id` prevent
 One quote module method decorated with `@InjectTransactionManager()` writes the status, that record and its envelope.
 `quoteDocumentRequestedIntent` builds the event ID, the topic and the envelope from the sent revision.
 A retry of the same send returns the existing revision and writes nothing.
-E3 reads `pending` rows from the publication module and from this quote module record, and marks them the same way.
+E3 reads `pending` rows from the publication module.
+Q1 connects this record to the same publisher through the store interface under the worker publisher heading below (proposed for Q1).
 Q1 runs the crash-gap cases of this section against the send.
 
 **Rejected alternatives.**
@@ -218,13 +220,121 @@ Set `REDIS_URL` to a disposable password-protected Redis to select Redis provide
 The local provider CI job runs every HTTP spec, and the Redis CI job runs the three new specs.
 CI results must be recorded from the final pull request run.
 
+### Worker publisher (E3)
+
+**Observed in source, 29 November 2026.** The inspected base is `f4490ca` with the E3 changes.
+The installed Medusa packages are version `2.22.7`, and the Pub/Sub client is `@google-cloud/pubsub` `6.4.1`.
+
+The [publisher](../../../apps/backend/src/modules/publication/publisher.ts) belongs to the publication module.
+The module starts it in its application start hook and stops it in the shutdown hooks.
+[The configuration](../../../apps/backend/src/utils/pubsub-config.ts) enables it only in a `worker` or `shared` process with `PUBSUB_PROJECT_ID` set.
+A `server` process, the API, never publishes, also with a full Pub/Sub configuration.
+A worker without `PUBSUB_PROJECT_ID` logs a warning and leaves its intents `pending`.
+`PUBLICATION_PUBLISHER=off` stops the publisher in one process, and the integration suites set it.
+The [transport](../../../apps/backend/src/modules/publication/transport.ts) wraps the official client behind two methods, `publish` and `close`.
+The client reads `PUBSUB_EMULATOR_HOST` itself.
+Without an emulator it uses Application Default Credentials, for example Workload Identity, so no key file exists.
+`PUBSUB_TOPIC_NOTIFICATIONS` and `PUBSUB_TOPIC_QUOTE_DOCUMENTS` name the topics, and empty values keep the logical names.
+In emulator mode the transport sets the default universe domain, so the auth library does not probe the Compute Engine metadata server.
+
+A [migration](../../../apps/backend/src/modules/publication/migrations/Migration20261129200346.ts) adds the publish state to `publication_intent`.
+`attempts` counts the started publish attempts.
+`next_attempt_at` holds the retry time, and null means that the row is due.
+`claimed_by` and `claim_expires_at` hold the current claim.
+`last_attempt_at`, `last_error` and `message_id` record the last attempt, its error and the acknowledged Pub/Sub message.
+The status values stay `pending` and `published`, so E4 can add a terminal failure state without a data change.
+
+**Sequence of commits and acknowledgements.** One claim cycle of one publisher does these steps:
+
+1. One transaction claims up to 50 due `pending` rows, oldest first, with `FOR UPDATE SKIP LOCKED`.
+   It sets the claim owner, a 60 s lease and one more attempt on each row, and commits.
+2. The publisher sends each envelope to its topic: `notifications` for approvals and orders, `quote-documents` for quote document requests.
+   The message data is the envelope JSON.
+   The attributes `event_id`, `kind` and `version` repeat the business key, so a consumer can deduplicate without the data.
+   One publish call has a 10 s deadline and no retry inside the call.
+3. After the acknowledgement returns, a second transaction sets `published`, `published_at` and `message_id` and ends the claim.
+   Any publisher can mark a `pending` row, because the topic has the message.
+4. After a failed publish, a second transaction stores the error and the retry time and ends the claim.
+   It changes the row only while the same owner holds the claim.
+
+A row is due when its retry time has passed and no live claim holds it.
+All times are database times, so the clocks of the workers do not matter.
+A publisher that stops after step 1 or step 2 leaves its claim.
+When the lease ends, any publisher claims the row again and sends the same envelope with the same event ID.
+The publisher drains the due rows at application start, then once every 2 s.
+Cycles of one publisher never overlap, and a graceful stop waits for the running cycle.
+
+**Retry bounds.** After `n` attempts the delay ceiling is `min(60 s, 1 s × 2^(n-1))`.
+The delay is between half the ceiling and the ceiling: 0.5 to 1 s, 1 to 2 s, 2 to 4 s, and up to 30 to 60 s.
+The publisher treats `UNAVAILABLE`, `DEADLINE_EXCEEDED`, `RESOURCE_EXHAUSTED`, `ABORTED` and `INTERNAL` as transient, and also socket and DNS errors such as `ECONNREFUSED`.
+E3 retries every error with the same backoff, and logs and stores the error code.
+E4 adds the terminal state for errors that are not transient, the attempt limit, and the version and size checks.
+
+**Quote document requests.** The publisher takes a store with three methods: claim, mark and schedule a retry.
+The publication module implements them for `publication_intent`.
+Q1 can implement the same three methods for its quote module record and start a second publisher with that store and the same transport (proposed for Q1).
+A unit test sends a `quote.document.requested` envelope to the `quote-documents` topic through the message builder.
+
+**Rejected alternatives.**
+
+- A publish in the API request after the commit. The process can stop between the commit and the publish, and the request waits for Pub/Sub (DV1).
+- A row lock for the whole publish. The transaction then stays open for a network call, and a stopped worker holds the lock until its connection ends.
+- Retries inside the client call. The client defaults retry for up to 600 s, which exceeds the lease and hides the attempt count.
+- A scheduled job for the publisher. Medusa jobs have a one-minute schedule and run on one worker per tick. A start hook and a poll publish at once and let every worker claim rows.
+
+**Observed at runtime, 29 November 2026.** The [fixture](../../../apps/backend/integration-tests/http/publication-publisher/publication-publisher.spec.ts) uses the seeded demo store and disposable PostgreSQL, with the local providers and with password-protected Redis providers.
+It sends to a Pub/Sub emulator (`google-cloud-cli:592.0.0-emulators`, emulator 0.8.37) in its own project ID and topics.
+An observer subscription on each topic acknowledges every message, so each publish is one delivery.
+
+| Case | Observed result |
+| --- | --- |
+| A committed Admin approval and a placed order | Each reaches `notifications` once. The data equals the stored envelope, and the attributes carry the event ID, kind and version. `quote-documents` gets nothing. Each row is `published` after 1 attempt with the delivered message ID. A later cycle claims nothing. |
+| The order commits while the endpoint is unreachable | A TCP proxy to the emulator is closed. The cycle stores `UNAVAILABLE`, 1 attempt and a retry time 0.5 to 1 s later. A cycle before that time claims nothing. After the proxy opens, the running publisher publishes the row once. |
+| A worker process stops between the acknowledgement and the mark | A `medusa exec` process claims the row, publishes it and stops with SIGKILL after the acknowledgement. The row stays `pending` with the claim of that process. A publisher that runs inside the lease claims nothing. A new process republishes the row after the lease. The subscriber sees two deliveries with different message IDs and the same event ID and data. The row is `published` after 2 attempts. |
+| Five injected transient errors | The transport fails with `UNAVAILABLE`, `DEADLINE_EXCEEDED`, `RESOURCE_EXHAUSTED`, `ABORTED` and `INTERNAL`. Each stored delay is between half the ceiling and the ceiling, with ceilings of 400, 800, 1000, 1000 and 1000 ms for a 400 ms base and a 1000 ms bound. No cycle claims the row before its retry time. The sixth attempt publishes it once. |
+| Concurrent claims and two workers | Six concurrent claims of 60 rows take disjoint rows, 60 in total, and a seventh claim gets none inside the lease. After the leases end, two workers with batches of 10 drain the rows in parallel. Each publishes some rows, and each row has exactly one publish and one delivery. |
+| A `server` process with the full Pub/Sub settings | The application starts no publisher. |
+
+The [multi-process check](../../../scripts/check-multiprocess.mjs) builds the backend and starts two APIs and one worker with Redis.
+Every process gets the same emulator settings.
+Only the worker logs a publisher start, and both APIs log that the server role does not publish.
+An approval requested through API A reaches `notifications` once, published by the worker.
+An approval requested through API B while the worker is stopped stays `pending` with no attempt.
+The restarted worker publishes it when it starts, after a graceful stop and after SIGKILL.
+No API logs a publish.
+
+**Local verification.** On 29 November 2026 the E3 branch ran with Node 22.23.4, pnpm 9.15.0, disposable PostgreSQL 16 and Redis 7 containers and the emulator container.
+The backend typecheck passed, and backend lint passed without warnings.
+The backend unit suite passed 95 tests across six suites.
+The full backend HTTP suite passed 118 tests across 13 suites with the local providers and the emulator.
+An earlier full run failed the publisher spec in its setup, when a Medusa module migration timed out acquiring a database connection before any test ran.
+A loop of 15 setups reproduced it once, in another module.
+The local PostgreSQL container listened on `127.0.0.1:55432` only, and that port is in the macOS ephemeral range.
+For `DB_HOST=localhost` the client tries `::1` first, and one probe connection in 20000 connected to itself (`::1:55432` to `::1:55432`) and never answered.
+The module pools in the test runner have no connect timeout, so the pool reported the hang after its 30 s create timeout.
+The same probe on port 15432 had no such connection, and the [HTTP test notes](../../../apps/backend/integration-tests/http/README.md) now name the port rule.
+The Jest configuration now rejects `DB_HOST=localhost` with a port from 32768 to 65535, and a unit test covers the rule ([#137](https://github.com/yegeb/b2b-starter/issues/137)).
+CI publishes PostgreSQL on port 5432, which is outside the ephemeral range, and no CI run has shown the failure.
+With password-protected Redis, the Redis provider suite passed 6 tests.
+The E1, E2, approval request, step compensation and publisher specs passed 40 tests with Redis.
+The migration replay check passed.
+The multi-process check passed 35 checks with no failure.
+Before the universe domain setting, the emulator runs logged a metadata server probe from the auth library.
+The check now fails when a process logs that probe ([#138](https://github.com/yegeb/b2b-starter/issues/138)).
+A unit test points the metadata server host at a local listener and shows that an emulator client resolves its universe domain without a request to it, while a client without the emulator sends one.
+Start the emulator with `docker run --publish 127.0.0.1:8085:8085 gcr.io/google.com/cloudsdktool/google-cloud-cli:592.0.0-emulators gcloud beta emulators pubsub start --host-port=0.0.0.0:8085`.
+Run the spec with `PUBSUB_EMULATOR_HOST=127.0.0.1:8085 pnpm --filter @b2b-starter/backend test:integration:http --runTestsByPath integration-tests/http/publication-publisher/publication-publisher.spec.ts` and disposable `DB_*` settings.
+The suite refuses an emulator host that is not a loopback address.
+The local provider CI job runs every HTTP spec with the emulator, the Redis CI job runs the publisher spec with Redis, and the multi-process CI job runs the check with the emulator.
+CI results must be recorded from the final pull request run.
+
 **Transport contract.** Use a versioned JSON envelope in Pub/Sub data. Decode `data.message.data` from the trigger's CloudEvent. Preserve the commerce event ID across republishes. Set an initial 128 KiB UTF-8 cap for the raw message, including the snapshot. Check encoded envelope size against Eventarc Standard's 512 KB maximum. Validate the size before completing merchant send. Persist failures and enable retries explicitly on the second-generation function trigger. Test the largest accepted payload and the first rejected payload. Record handling of oversized quotes in Q1. [Eventarc limits](https://docs.cloud.google.com/eventarc/docs/quotas) · [Function retry configuration](https://docs.cloud.google.com/run/docs/tips/function-retries)
 
 | Failure point | Expected outcome to demonstrate | Status on 29 November 2026 |
 | --- | --- | --- |
 | Commerce write rolls back | No notification or PDF for the failed transition. | E2 shows no intent for compensated approvals and orders. Q1 covers the send. |
-| Commerce commits while publisher is unavailable | An identifiable pending intent survives. The recovered worker publishes it. | E2 shows the pending intent in a new process. E3 publishes it. |
-| Publish succeeds, worker stops before marking the row | The worker can republish. Consumers deduplicate using the business ID. | Open for E3. |
+| Commerce commits while publisher is unavailable | An identifiable pending intent survives. The recovered worker publishes it. | E2 shows the pending intent in a new process. E3 shows a stored retry time after an unreachable endpoint and one publish after recovery. A restarted worker publishes an approval committed while it was stopped. |
+| Publish succeeds, worker stops before marking the row | The worker can republish. Consumers deduplicate using the business ID. | E3 shows two deliveries with the same event ID and data after a SIGKILL between the acknowledgement and the mark. Consumer deduplication is open for N3 and Q2. |
 | A consumer succeeds before delivery acknowledgement | Replay produces one logical document or one accepted delivery per recipient. | Open for E4, N3 and Q2. |
 | Permanent payload or provider error | Record a redacted reason and event ID. A reviewer can distinguish terminal failure from a retry. | Open for E4. |
 

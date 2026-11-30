@@ -8,6 +8,14 @@ export default Module(PUBLICATION_MODULE, {
 });
 
 export * from "./envelopes";
+export * from "./publisher";
+export * from "./retry";
+export * from "./transport";
 export { PublicationIntentStatus } from "./models";
-export type { StagedPublicationIntents } from "./service";
+export type {
+  ClaimedPublicationIntent,
+  ClaimPublicationIntentsInput,
+  PublicationIntentModuleOptions,
+  StagedPublicationIntents,
+} from "./service";
 export type { PublicationModuleService };
