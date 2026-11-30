@@ -334,6 +334,7 @@ medusaIntegrationTestRunner({
         claimed: 2,
         published: 2,
         retried: 0,
+        unscheduled: 0,
         unmarked: 0,
       });
 

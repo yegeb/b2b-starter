@@ -197,6 +197,7 @@ describe("PublicationPublisher", () => {
       claimed: 1,
       published: 1,
       retried: 0,
+      unscheduled: 0,
       unmarked: 0,
     });
     expect(store.markPublicationIntentPublished).toHaveBeenCalledWith(
@@ -250,6 +251,38 @@ describe("PublicationPublisher", () => {
     ]);
   });
 
+  it("counts a failed publish whose retry time was not stored as unscheduled", async () => {
+    const lost = claimed("order_lost");
+    const broken = claimed("order_broken");
+    const store = storeWith([lost, broken]);
+    store.schedulePublicationIntentRetry
+      .mockResolvedValueOnce(false)
+      .mockRejectedValueOnce(new Error("connection lost"));
+    const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    const transport: PublicationTransport = {
+      publish: jest.fn(async () => {
+        throw Object.assign(new Error("14 UNAVAILABLE: down"), { code: 14 });
+      }),
+      close: jest.fn(async () => undefined),
+    };
+    const publisher = new PublicationPublisher(
+      { store, transport, logger },
+      options
+    );
+
+    await expect(publisher.publishOnce()).resolves.toEqual({
+      claimed: 2,
+      published: 0,
+      retried: 0,
+      unscheduled: 2,
+      unmarked: 0,
+    });
+    const logged = [...logger.warn.mock.calls, ...logger.error.mock.calls]
+      .map(([message]) => message)
+      .join("\n");
+    expect(logged).not.toContain("retry_in_ms");
+  });
+
   it("leaves the claim of an acknowledged row whose mark fails", async () => {
     const row = claimed("order_unmarked");
     const store = storeWith([row]);
@@ -287,6 +320,7 @@ describe("PublicationPublisher", () => {
       claimed: 3,
       published: 3,
       retried: 0,
+      unscheduled: 0,
       unmarked: 0,
     });
     expect(store.claimPublicationIntents).toHaveBeenCalledTimes(2);

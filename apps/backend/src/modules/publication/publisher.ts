@@ -71,6 +71,11 @@ export type PublishCycleResult = {
   published: number;
   /** Failed publishes that got a retry time. */
   retried: number;
+  /**
+   * Failed publishes whose retry time was not stored. The row is due again
+   * when the lease ends, or another publisher holds it.
+   */
+  unscheduled: number;
   /** Acknowledged publishes whose mark failed. The lease end republishes them. */
   unmarked: number;
 };
@@ -79,6 +84,7 @@ const EMPTY_CYCLE: PublishCycleResult = {
   claimed: 0,
   published: 0,
   retried: 0,
+  unscheduled: 0,
   unmarked: 0,
 };
 
@@ -89,6 +95,7 @@ const addCycles = (
   claimed: a.claimed + b.claimed,
   published: a.published + b.published,
   retried: a.retried + b.retried,
+  unscheduled: a.unscheduled + b.unscheduled,
   unmarked: a.unmarked + b.unmarked,
 });
 
@@ -151,6 +158,8 @@ export class PublicationPublisher {
       claimed: rows.length,
       published: outcomes.filter((outcome) => outcome === "published").length,
       retried: outcomes.filter((outcome) => outcome === "retried").length,
+      unscheduled: outcomes.filter((outcome) => outcome === "unscheduled")
+        .length,
       unmarked: outcomes.filter((outcome) => outcome === "unmarked").length,
     };
   }
@@ -240,7 +249,7 @@ export class PublicationPublisher {
 
   private async settle(
     row: ClaimedPublicationIntent
-  ): Promise<"published" | "retried" | "unmarked"> {
+  ): Promise<"published" | "retried" | "unscheduled" | "unmarked"> {
     const { logger, store, transport } = this.deps;
     const at = `event_id=${row.event_id} topic=${row.topic} attempts=${row.attempts}`;
 
@@ -254,8 +263,10 @@ export class PublicationPublisher {
         this.options.retry,
         this.options.random
       );
+      const failed = `Publication publish failed ${at} code=${code} transient=${transient}`;
+      let scheduled: boolean;
       try {
-        await store.schedulePublicationIntentRetry(row.id, {
+        scheduled = await store.schedulePublicationIntentRetry(row.id, {
           owner: this.owner,
           delayMs,
           error: describePublishError(error),
@@ -263,15 +274,16 @@ export class PublicationPublisher {
       } catch (storeError) {
         // The claim stays until the lease ends. Then the row is due again.
         logger.error(
-          `Publication retry not stored ${at}: ${describePublishError(
-            storeError
-          )}`,
+          `${failed} retry_not_stored: ${describePublishError(storeError)}`,
           storeError
         );
+        return "unscheduled";
       }
-      logger.warn(
-        `Publication publish failed ${at} code=${code} transient=${transient} retry_in_ms=${delayMs}`
-      );
+      if (!scheduled) {
+        logger.warn(`${failed} retry_not_stored: claim lost`);
+        return "unscheduled";
+      }
+      logger.warn(`${failed} retry_in_ms=${delayMs}`);
       return "retried";
     }
 
