@@ -106,8 +106,8 @@ The approval step check stays for a requester who left the company after the car
 [Scope regressions](../../../apps/backend/integration-tests/http/approvals/company-scope.spec.ts) · [Cart creation hook](../../../apps/backend/src/workflows/hooks/cart-created.ts) · [Approval step](../../../apps/backend/src/workflows/approval/steps/create-approvals.ts)
 
 **Observed at runtime, 30 November 2026.** The [fixture](../../../apps/backend/integration-tests/http/notification-recipients/notification-recipients.spec.ts) uses the seeded demo store and disposable PostgreSQL, with the local providers and with password-protected Redis providers.
-It adds N1 Admin A2 and N1 Admin A3 (no address) to Company A, and creates Company C with one buyer and one admin and Company D with one buyer and no admin.
-Companies C and D require Admin approval.
+It adds N1 Admin A2 and N1 Admin A3 (no address) to Company A, and creates Company C with one buyer and one admin, Company D with one buyer and no admin, and Company E with two admins that share one address.
+Companies C, D and E require Admin approval.
 Each request goes through the store API.
 
 | Synthetic case | Expected recipients | Template type | Observed result |
@@ -123,19 +123,24 @@ Each request goes through the store API.
 | Eight concurrent stagings of one business event with four different recipient sets | One set | `approval_request` | One call staged its rows and the other seven staged nothing. A soft-deleted row still decides the business event. |
 | The staging write fails in the approval request | 0 | None | Compensation leaves no approval and no row. |
 | Rows of an earlier release without a recipient, staged more than the overlap after their commit markers: a pending approval request, an approval request that was approved since, and a failed order | 2 admins, 0 and the buyer | As above | Before the migration a pass leaves the rows as they are. After it, the pass stages the same envelopes as a new request for the pending approval and the order, and nothing for the approved one. A second migration and pass change nothing. |
+| Approval request in Company E, where two admins are distinct customers (one with an account, one without) that share one address | 2 | `approval_request` | Two `pending` rows, one for each admin customer ID, each with the per-recipient event ID `<business event ID>-to-<customer ID>` and the shared address in the envelope. |
+| A guest places an order through the store API with an e-mail address and no account | 1 | `order_confirmation` | One `pending` row with no error at the address that the order committed, with the order display ID and total. Medusa linked the order to a customer without an account, so the recipient ID is that customer ID and the event ID holds no address. |
 
-**Local verification.** On 30 November 2026 the N1 branch ran with Node 22.23.4, pnpm 9.15.0, disposable PostgreSQL 16 and Redis 7 containers and the emulator container.
-The backend typecheck passed, and backend lint passed without warnings.
-The backend unit suite passed 175 tests across eight suites.
-The N1 fixture passed 9 tests with the local providers and 9 with password-protected Redis.
-The full backend HTTP suite passed 137 tests across 15 suites with the local providers and the emulator.
-With Redis, the E1, E2, N1, approval request, approval scope and step compensation specs passed 54 tests, and the publisher and publisher failure specs passed 11 tests.
+The recipient ID `guest_<order id>` applies only to an order without a linked customer; the backend unit suite covers that case.
+
+**Local verification.** On 30 November 2026 the N1 branch at `0659a48` ran in a clean checkout with Node 22.23.4, pnpm 9.15.0, disposable PostgreSQL 16 and Redis 7 containers and the emulator container.
+The backend typecheck passed, and backend lint passed with "No lint issues found".
+The backend unit suite passed 182 tests across 9 suites.
+The N1 fixture passed 11 tests with the local providers and 11 tests with password-protected Redis.
+The full backend HTTP suite passed 159 tests across 17 suites with the local providers and the emulator.
+With Redis, the E1, E2, N1, approval request, approval scope and step compensation specs passed 56 tests across 6 suites.
+The publisher and publisher failure specs passed 11 tests across 2 suites.
 Before the fix, the approval scope regression failed with HTTP 200 instead of 400, and after it the regression passed ([#142](https://github.com/yegeb/b2b-starter/issues/142)).
 Before the cart creation fix, the three refused carts were created with HTTP 200, and after it each returned HTTP 400 with no company link ([#150](https://github.com/yegeb/b2b-starter/issues/150)).
 Before the re-queue migration, the rows without a recipient stayed after the migration and the pass, and after it the pass staged the expected envelopes ([#151](https://github.com/yegeb/b2b-starter/issues/151)).
-The functions typecheck and build passed, the function unit suite passed 100 tests across six files, and the emulator suite passed 9 tests.
-The migration replay check passed, and the multi-process check passed 35 checks with no failure.
-In that check, the approval of each request reached `notifications` once under its per-recipient event ID.
+The function unit suite passed 100 tests across 6 files.
+The functions typecheck and build, the emulator suite (9 tests), the migration replay check and the multi-process check (35 checks with no failure) passed on the earlier N1 head, before the guest-order and shared-address change, and were not run again on this head.
+In the multi-process check, the approval of each request reached `notifications` once under its per-recipient event ID.
 Run the fixture with `pnpm --filter @b2b-starter/backend test:integration:http --runTestsByPath integration-tests/http/notification-recipients/notification-recipients.spec.ts` and disposable `DB_*` settings.
 Set `REDIS_URL` to a disposable password-protected Redis to select Redis providers.
 The local provider CI job runs the fixture with every HTTP spec, and the Redis CI job runs it with the E2 specs.
