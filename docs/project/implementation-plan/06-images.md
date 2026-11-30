@@ -62,7 +62,7 @@ The client reads `STORAGE_EMULATOR_HOST` without the `/storage/v1` path, so the 
 
 **I1 evidence, observed at runtime on 30 November 2026.**
 The local runs used Node 22.23.4, pnpm 9.15.0, PostgreSQL 16.10 and fake-gcs-server 1.56.1 in disposable containers.
-`pnpm --filter @b2b-starter/backend test:unit` passed 9 suites with 197 tests, including the adapter configuration and the signature, size and object key tests.
+`pnpm --filter @b2b-starter/backend test:unit` passed 9 suites with 196 tests, including the adapter configuration and the signature, size and object key tests.
 `pnpm test:integration:http` with `CLOUD_STORAGE_EMULATOR_HOST` passed 15 suites with 138 tests.
 That count includes the 15 tests of `apps/backend/integration-tests/http/product-image-uploads/product-image-uploads.spec.ts`.
 In that run, upload `imgup_01M8P2F3WBZ8JDQKNP4EHKZ76N` stored the 691-byte synthetic JPEG as generation `1796037119903036` at 11:11:59 UTC, with media version 1.
