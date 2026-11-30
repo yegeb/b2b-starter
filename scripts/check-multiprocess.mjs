@@ -22,7 +22,10 @@
 //      settings. An approval requested through an API reaches the
 //      notifications topic once, published by the worker and by no API. An
 //      approval requested while the worker is stopped or killed stays pending
-//      and the restarted worker publishes it when it starts.
+//      and the restarted worker publishes it when it starts. A quote that the
+//      merchant previews through one API and sends through the other (task
+//      Q1) reaches the quote-documents topic once, published by the worker
+//      from the quote module's own outbox table.
 //
 // Every process log line is tagged with its process name. The check writes the
 // tagged logs, per-process logs and a summary to the output directory.
@@ -465,11 +468,16 @@ async function observeTopics() {
 
 const deliveriesOf = (eventId) => deliveries.filter((delivery) => delivery.eventId === eventId)
 
-async function intentRow(eventId) {
+// Approval and order intents are rows of publication_intent. Quote document
+// requests are rows of quote_revision in the quote module (task Q1).
+const OUTBOX_TABLES = ["publication_intent", "quote_revision"]
+
+async function intentRow(eventId, table = "publication_intent") {
+  if (!OUTBOX_TABLES.includes(table)) throw new Error(`${table} is not an outbox table.`)
   const { rows } = await withDatabase(databaseUrl, (client) =>
     client.query(
       `SELECT event_id, topic, status, envelope, attempts, message_id, claimed_by
-       FROM publication_intent WHERE event_id = $1`,
+       FROM ${table} WHERE event_id = $1`,
       [eventId]
     )
   )
@@ -574,7 +582,7 @@ const me = (api, headers) => http(api.url, "/store/customers/me", { store: true,
 // The approval workflow runs in the API process and commits the pending
 // publication intent there.
 let storefront = null
-async function requestApproval(api, token) {
+async function createDemoCart(api, token) {
   const auth = { authorization: `Bearer ${token}` }
   if (!storefront) {
     const { regions } = expectStatus(await http(api.url, "/store/regions", { store: true }), 200, "regions").json
@@ -620,6 +628,12 @@ async function requestApproval(api, token) {
     200,
     "create cart"
   ).json
+  return cart
+}
+
+async function requestApproval(api, token) {
+  const auth = { authorization: `Bearer ${token}` }
+  const cart = await createDemoCart(api, token)
   const { approvals } = expectStatus(
     await http(api.url, `/store/carts/${cart.id}/approvals`, { method: "POST", store: true, headers: auth, body: {} }),
     200,
@@ -630,8 +644,50 @@ async function requestApproval(api, token) {
   return { approvalId: approval.id, cartId: cart.id, eventId: `approval-${approval.id}-requested` }
 }
 
+// The demo buyer requests a quote through API A. The merchant reads the
+// preview and its edit version through API A and sends that version through
+// API B. The send commits the revision and its intent in the API process.
+async function sendDemoQuote(buyerToken) {
+  const buyerAuth = { authorization: `Bearer ${buyerToken}` }
+  const cart = await createDemoCart(api.a, buyerToken)
+  const { quote } = expectStatus(
+    await http(api.a.url, "/store/quotes", { method: "POST", store: true, headers: buyerAuth, body: { cart_id: cart.id } }),
+    200,
+    "request quote"
+  ).json
+  const login = expectStatus(
+    await http(api.b.url, "/auth/user/emailpass", {
+      method: "POST",
+      body: { email: "merchant@example.test", password: demoPasswords.DEMO_MERCHANT_PASSWORD },
+    }),
+    200,
+    "merchant sign in"
+  )
+  secrets.push(login.json.token)
+  const merchantAuth = { authorization: `Bearer ${login.json.token}` }
+  const preview = expectStatus(
+    await http(api.a.url, `/admin/quotes/${quote.id}/preview`, { headers: merchantAuth }),
+    200,
+    "merchant preview"
+  ).json
+  const sent = expectStatus(
+    await http(api.b.url, `/admin/quotes/${quote.id}/send`, {
+      method: "POST",
+      headers: merchantAuth,
+      body: { edit_version: preview.edit_version },
+    }),
+    200,
+    "merchant send"
+  ).json
+  const eventId = `quote-${quote.id}-sent-r1`
+  if (sent.revision?.event_id !== eventId || sent.quote?.status !== "pending_customer") {
+    throw new Error(`The send returned ${JSON.stringify({ revision: sent.revision?.event_id, status: sent.quote?.status })}.`)
+  }
+  return { quoteId: quote.id, eventId, editVersion: preview.edit_version }
+}
+
 // Waits for the delivery of one event and checks it against the stored intent.
-async function expectPublishedOnce(eventId, what) {
+async function expectPublishedOnce(eventId, what, { table = "publication_intent", topic = "notifications" } = {}) {
   await waitUntil(() => deliveriesOf(eventId).length > 0, `the delivery of ${eventId} ${what}`, { timeout: 60_000 })
   await sleep(2000)
   const received = deliveriesOf(eventId)
@@ -639,13 +695,13 @@ async function expectPublishedOnce(eventId, what) {
   const [delivery] = received
   const row = await waitUntil(
     async () => {
-      const current = await intentRow(eventId)
+      const current = await intentRow(eventId, table)
       return current?.status === "published" ? current : null
     },
     `the intent ${eventId} to be marked published`,
     { timeout: 30_000 }
   )
-  if (delivery.topic !== "notifications" || row.topic !== "notifications") {
+  if (delivery.topic !== topic || row.topic !== topic) {
     throw new Error(`${eventId} went to ${delivery.topic}, stored for ${row.topic}.`)
   }
   if (!isDeepStrictEqual(JSON.parse(delivery.data), row.envelope)) {
@@ -964,16 +1020,32 @@ async function main() {
   // Publication -----------------------------------------------------------------
   phase("publication")
   let buyerToken
-  await check("Only the worker starts the publisher, with the same Pub/Sub settings on every process", async () => {
-    const started = (tag) => logLines.some((line) => line.tag === tag && line.text.includes("Publication publisher started"))
-    const refused = (tag) =>
-      logLines.some((line) => line.tag === tag && line.text.includes("Publication publisher disabled: the server role does not publish"))
-    if (!started("worker")) throw new Error("The worker logged no publisher start.")
+  await check("Only the worker starts the publishers, with the same Pub/Sub settings on every process", async () => {
+    // One publisher for each outbox table: publication_intent and quote_revision.
+    const started = (tag, table) =>
+      logLines.some(
+        (line) =>
+          line.tag === tag &&
+          line.text.includes("Publication publisher started") &&
+          (!table || line.text.includes(`store=${table}`))
+      )
+    const refused = (tag, table) =>
+      logLines.some(
+        (line) =>
+          line.tag === tag &&
+          line.text.includes("Publication publisher disabled: the server role does not publish") &&
+          line.text.includes(`store=${table}`)
+      )
+    for (const table of OUTBOX_TABLES) {
+      if (!started("worker", table)) throw new Error(`The worker logged no publisher start for ${table}.`)
+    }
     for (const tag of ["api-a", "api-b"]) {
       if (started(tag)) throw new Error(`${tag} started a publisher.`)
-      if (!refused(tag)) throw new Error(`${tag} did not log that the server role does not publish.`)
+      for (const table of OUTBOX_TABLES) {
+        if (!refused(tag, table)) throw new Error(`${tag} did not log that the server role does not publish ${table}.`)
+      }
     }
-    return "worker started, api-a and api-b disabled by role"
+    return `worker started ${OUTBOX_TABLES.join(" and ")}, api-a and api-b disabled by role`
   })
   await check("An approval requested through API A reaches the notifications topic once, published by the worker", async () => {
     buyerToken = await buyerLogin()
@@ -981,6 +1053,16 @@ async function main() {
     const { delivery, row } = await expectPublishedOnce(eventId, "after the request")
     summary.publication = { firstEventId: eventId }
     return `${eventId} message ${delivery.messageId}, attempts ${row.attempts}`
+  })
+  await check("A quote previewed through API A and sent through API B reaches the quote-documents topic once, published by the worker", async () => {
+    const { eventId, editVersion } = await sendDemoQuote(buyerToken)
+    const { delivery, row } = await expectPublishedOnce(eventId, "after the merchant send", {
+      table: "quote_revision",
+      topic: "quote-documents",
+    })
+    if (row.envelope.revision !== 1) throw new Error(`The first send stored revision ${row.envelope.revision}.`)
+    summary.publication = { ...summary.publication, quoteEventId: eventId }
+    return `${eventId} edit version ${editVersion}, message ${delivery.messageId}, attempts ${row.attempts}`
   })
 
   // Rolling restarts: one process at a time ---------------------------------------
