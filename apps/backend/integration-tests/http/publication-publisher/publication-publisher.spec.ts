@@ -411,7 +411,12 @@ medusaIntegrationTestRunner({
 
         // The order commits while the endpoint is down.
         const { eventId } = await placeOrder();
+        const attemptStarted = Date.now();
         const first = await worker.publishOnce();
+        // The row records the claim time as its last attempt and schedules the
+        // retry when the failed publish returns, so the gap also holds the
+        // duration of that attempt.
+        const attemptDuration = Date.now() - attemptStarted;
         expect(first).toEqual(
           expect.objectContaining({ claimed: 1, retried: 1, published: 0 })
         );
@@ -429,7 +434,9 @@ medusaIntegrationTestRunner({
           new Date(failed.next_attempt_at!).getTime() -
           new Date(failed.last_attempt_at!).getTime();
         expect(delay).toBeGreaterThanOrEqual(retry.initialDelayMs / 2);
-        expect(delay).toBeLessThanOrEqual(retry.initialDelayMs + 50);
+        expect(delay).toBeLessThanOrEqual(
+          retry.initialDelayMs + attemptDuration + 50
+        );
         // The row waits for its retry time.
         await expect(worker.publishOnce()).resolves.toEqual(
           expect.objectContaining({ claimed: 0 })
