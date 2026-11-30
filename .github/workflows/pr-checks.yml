@@ -246,6 +246,7 @@ jobs:
             integration-tests/http/publication-intents/publication-intents.spec.ts \
             integration-tests/http/approvals/repeated-requests.spec.ts \
             integration-tests/http/workflows/step-compensation.spec.ts \
+            integration-tests/http/quote-revisions/quote-revisions.spec.ts \
             2>&1 | tee "$RUNNER_TEMP/redis-publication-intents.log"
       - name: Publish pending intents to the Pub/Sub emulator with Redis
         env:
@@ -257,6 +258,7 @@ jobs:
           DB_PASSWORD="$REDIS_PASSWORD" pnpm --filter @b2b-starter/backend test:integration:http --runTestsByPath \
             integration-tests/http/publication-publisher/publication-publisher.spec.ts \
             integration-tests/http/publication-failures/publication-failures.spec.ts \
+            integration-tests/http/quote-revisions/quote-revision-publisher.spec.ts \
             2>&1 | tee "$RUNNER_TEMP/redis-publication-publisher.log"
       - name: Inspect providers with REDIS_URL set
         working-directory: apps/backend
