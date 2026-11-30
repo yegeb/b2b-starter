@@ -206,7 +206,7 @@ jobs:
         uses: ./.github/actions/start-pubsub-emulator
       - name: Start a password-protected Redis
         # The password exists only in this job. It is generated here, masked before
-        # any other command runs, and reaches later steps only inside REDIS_URL.
+        # any other command runs, and reaches later steps through the environment.
         run: |
           password="$(openssl rand -hex 24)"
           echo "::add-mask::$password"
