@@ -42,7 +42,8 @@ export const PRODUCT_IMAGE_UPLOAD_SETTLE_AFTER_MS =
  * The abandon delay of a row without `failed_at`, for example after a failed
  * discard or a stopped API process. No upload request runs this long: Node
  * ends a request whose body takes longer than its 300 s `requestTimeout`,
- * and the storage client stops a write after its 600 s total retry timeout.
+ * and the storage client sends a write once and stops it after its 60 s
+ * request timeout.
  */
 export const PRODUCT_IMAGE_UPLOAD_ABANDON_AFTER_MS = 60 * 60 * 1000;
 

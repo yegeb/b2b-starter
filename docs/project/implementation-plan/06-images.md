@@ -59,7 +59,7 @@ The worker process therefore needs `CLOUD_STORAGE_ORIGINALS_BUCKET` and read acc
 I2 must grant that access to the runtime identity of the worker.
 A row qualifies when its `failed_at` is at least 2 minutes old, twice the 60 s storage request timeout.
 A row without `failed_at` qualifies when it is at least 1 hour old, for example after a failed discard or a stopped API process.
-No upload request runs that long: Node ends a request whose body takes longer than 300 s, and the storage client stops a write after its 600 s total retry timeout.
+No upload request runs that long: Node ends a request whose body takes longer than 300 s, and the storage client sends a write once, without a retry, and stops it after its 60 s request timeout.
 The pass reads the object key of each qualifying row.
 When the object exists, the `complete-product-image-upload` workflow makes the row `pending` with the object generation and size.
 Otherwise the `discard-product-image-upload` workflow deletes the row.
