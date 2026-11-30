@@ -132,10 +132,11 @@ const errorText = (error: unknown) =>
 /**
  * The libvips errors of the instance, not of the input: an allocation that
  * fails (`vips_tracked`, `vips_malloc`, `ENOMEM`), a thread that does not
- * start (`vips_g_thread_new`) and a failed memory map.
+ * start (`vips_g_thread_new`) and a failed memory map. The JPEG and PNG
+ * decoders report their own failed allocations as "Insufficient memory".
  */
 const RESOURCE_ERROR =
-  /out of memory|cannot allocate memory|unable to allocate|unable to create thread|unable to mmap/i;
+  /out of memory|insufficient memory|cannot allocate memory|unable to allocate|unable to create thread|unable to mmap/i;
 
 /**
  * An `INVALID_IMAGE` rejection for a decoder error, or the error itself when

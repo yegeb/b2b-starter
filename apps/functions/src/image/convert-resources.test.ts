@@ -13,7 +13,9 @@ import { createImageFunction, RetryableImageError, type ImageLogEntry } from "./
  * libvips reports an instance that runs out of a resource as an error of the
  * operation. The messages are the libvips texts of `vips_tracked_malloc`
  * (`libvips/iofuncs/memory.c`) and `vips_g_thread_new`
- * (`libvips/iofuncs/thread.c`). No test machine can make libvips fail its
+ * (`libvips/iofuncs/thread.c`), the libjpeg-turbo text of `JERR_OUT_OF_MEMORY`
+ * (`jerror.h`), which libvips prefixes with `VipsJpeg`, and the libpng text of
+ * a failed allocation (`pngmem.c`). No test machine can make libvips fail its
  * allocations on demand, so the sharp boundary throws them.
  */
 const failure = vi.hoisted(() => ({
@@ -42,6 +44,8 @@ const resourceErrors = [
     "a thread that does not start",
     "vips_g_thread_new: unable to create thread sink: Resource temporarily unavailable",
   ],
+  ["out of JPEG decoder memory", "VipsJpeg: Insufficient memory (case 4)"],
+  ["out of PNG decoder memory", "Insufficient memory"],
 ] as const;
 
 const steps = ["metadata", "toBuffer"] as const;

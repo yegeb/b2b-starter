@@ -163,7 +163,7 @@ When the stored object has the type, the `product_id`, `upload_id` and `original
 Only an object of another original at a derivative key gets `DERIVATIVE_CONFLICT`, and that failure can follow the write of the other derivative.
 When a second delivery of the same generation finds the result already written, it acknowledges the event as a duplicate.
 A failed Cloud Storage request throws, so the trigger delivers the event again.
-A decoder error is `INVALID_IMAGE`, except when libvips cannot allocate memory, start a thread or map memory.
+A decoder error is `INVALID_IMAGE`, except when libvips or its JPEG or PNG decoder cannot allocate memory, or libvips cannot start a thread or map memory.
 Such an error is a property of the instance, not of the bytes, so it also throws with `CONVERSION_ERROR` and the trigger delivers the event again.
 I2 must therefore enable retries on the trigger.
 A retry can still fail until the age bound, so I4 must also handle an upload without a result.
@@ -174,12 +174,12 @@ The memory and time pilot of the 16-megapixel cap belongs to P3.
 
 **I3 evidence, observed at runtime on 30 November 2026.**
 The local runs used Node 22.23.4, pnpm 9.15.0, sharp 0.35.5 and fake-gcs-server 1.56.1 in a disposable container.
-`pnpm --filter @b2b-starter/functions test:unit` passed 12 files with 180 tests in a later run on the same day, with Node 22.17.0.
+`pnpm --filter @b2b-starter/functions test:unit` passed 12 files with 184 tests in a later run on the same day, with Node 22.17.0.
 The unit tests generate every image, so no test reads a photo or a customer file.
 They cover the sizes, the aspect ratio, no upscaling, the alpha channel, the EXIF orientation, the removed metadata and identical bytes for the same input.
 They also cover each failure code, the exact pixel cap, a real 4001 x 4000 PNG, a forged PNG header of 60,000 x 60,000 pixels, and truncated JPEG and PNG files.
 An in-memory store with create-only semantics covers the write order, replays, a lost response after a derivative or a result write, two concurrent deliveries, a new generation of the same key and a retry after each failed storage request.
-A sharp boundary that throws the libvips out-of-memory and thread-creation errors covers the `CONVERSION_ERROR` retry: the function writes no result and no catalog object, and the redelivery succeeds.
+A sharp boundary that throws the libvips out-of-memory and thread-creation errors and the JPEG and PNG decoder "Insufficient memory" errors covers the `CONVERSION_ERROR` retry: the function writes no result and no catalog object, and the redelivery succeeds.
 `pnpm --filter @b2b-starter/functions test:emulator` with `CLOUD_STORAGE_EMULATOR_HOST` and `PUBSUB_EMULATOR_HOST` passed 2 files with 20 tests, 11 of them in `test/image.emulator.test.ts`.
 That suite sends the binary CloudEvent of a storage trigger to the registered function behind the Functions Framework server.
 In that run, upload `imgup_i3mx3l3v8sb0b91e1` stored a 52,227-byte synthetic 2000 x 1500 JPEG as generation `1796062278272069`.
