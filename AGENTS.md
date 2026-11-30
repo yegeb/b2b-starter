@@ -46,13 +46,13 @@ Run from the repo root unless noted. Root scripts fan out through Turborepo.
 | Backend HTTP integration tests | `pnpm test:integration:http` |
 | Run a script in one app | `pnpm --filter @b2b-starter/backend <script>` (or `@b2b-starter/storefront`) |
 | Run migrations | `cd apps/backend && pnpm medusa db:migrate` |
-| Generate migrations for a module | `cd apps/backend && pnpm medusa db:generate <module>` (`company`, `quote`, `approval`, `publication`) |
+| Generate migrations for a module | `cd apps/backend && pnpm medusa db:generate <module>` (`company`, `quote`, `approval`, `publication`, `product_media`) |
 | Create admin user | `cd apps/backend && pnpm medusa user -e <email> -p <password>` |
 
 - Node `>=22.23.4` is enforced (`engine-strict=true` in `.npmrc`).
-- HTTP integration tests need a reachable PostgreSQL; `@medusajs/test-utils` creates a temporary database per run. The publisher, publication failure and quote revision publisher suites also need `PUBSUB_EMULATOR_HOST` set to a local Pub/Sub emulator.
+- HTTP integration tests need a reachable PostgreSQL; `@medusajs/test-utils` creates a temporary database per run. The publisher, publication failure and quote revision publisher suites also need `PUBSUB_EMULATOR_HOST` set to a local Pub/Sub emulator. The product image upload suite also needs `CLOUD_STORAGE_EMULATOR_HOST` set to a local Cloud Storage emulator.
 - `pnpm test` runs the Vitest UI tests: `apps/storefront/src/**/*.test.tsx` and `apps/backend/src/admin/**/*.test.tsx`. It does not run the HTTP integration suites.
-- `pnpm test:unit` runs `apps/backend/src/**/__tests__/*.unit.spec.ts` (the Redis config, runtime role, Pub/Sub config, test database port, publication envelope, publisher, reconciliation pass and quote snapshot tests) and the `apps/functions/src/**/*.test.ts` trigger tests. Do not rely on `pnpm test:integration:modules`: there are no `src/modules/*/__tests__` files, so it exits with "No tests found".
+- `pnpm test:unit` runs `apps/backend/src/**/__tests__/*.unit.spec.ts` (the Redis config, runtime role, Pub/Sub config, Cloud Storage config, test database port, publication envelope, publisher, reconciliation pass, quote snapshot and product image original tests) and the `apps/functions/src/**/*.test.ts` trigger tests. Do not rely on `pnpm test:integration:modules`: there are no `src/modules/*/__tests__` files, so it exits with "No tests found".
 - `pnpm test:integration:redis` needs `DB_*` variables (use `DB_HOST=localhost`, because the test runner enables TLS for any other host) and a `REDIS_URL` that carries the password of a disposable password-protected Redis. CI runs it in the `Backend Redis provider tests` job.
 
 ## Directory Structure
@@ -61,9 +61,9 @@ Run from the repo root unless noted. Root scripts fan out through Turborepo.
 .
 ├── apps/
 │   ├── backend/                    # Medusa v2 app (@b2b-starter/backend)
-│   │   ├── medusa-config.ts        # Registers company, quote, approval, publication modules
+│   │   ├── medusa-config.ts        # Registers company, quote, approval, publication, product_media modules
 │   │   ├── integration-tests/
-│   │   │   ├── http/               # *.spec.ts HTTP tests (admin/, approvals/, companies/, demo-fixtures/, event-boundaries/, publication-failures/, publication-intents/, publication-publisher/, quote-revisions/, quotes/, workflows/)
+│   │   │   ├── http/               # *.spec.ts HTTP tests (admin/, approvals/, companies/, demo-fixtures/, event-boundaries/, publication-failures/, product-image-uploads/, publication-intents/, publication-publisher/, quote-revisions/, quotes/, workflows/)
 │   │   │   └── utils/              # Seeders and auth helpers for tests
 │   │   └── src/
 │   │       ├── admin/              # Admin extensions: routes/ (approvals, companies, quotes), components/, hooks/api/
@@ -71,12 +71,12 @@ Run from the repo root unless noted. Root scripts fan out through Turborepo.
 │   │       ├── jobs/               # Scheduled jobs (publication intent reconciliation)
 │   │       ├── links/              # Module links (company, employee, cart, order, quote, approval)
 │   │       ├── migration-scripts/  # initial-data-seed.ts, runs on db:migrate
-│   │       ├── modules/            # Custom modules: approval/, company/, publication/, quote/
+│   │       ├── modules/            # Custom modules: approval/, company/, product-media/, publication/, quote/
 │   │       ├── search/             # Product search indexing helpers
 │   │       ├── subscribers/        # Event subscribers (order.placed publication intent, test-only multiprocess-check)
 │   │       ├── types/              # Shared types per domain
 │   │       ├── utils/
-│   │       └── workflows/          # approval/, company/, employee/, order/, publication/, quote/, hooks/ (core-flow hooks)
+│   │       └── workflows/          # approval/, company/, employee/, order/, product-media/, publication/, quote/, hooks/ (core-flow hooks)
 │   └── storefront/                 # Next.js App Router (@b2b-starter/storefront)
 │       └── src/
 │           ├── app/[countryCode]/  # (main) and (checkout) route groups

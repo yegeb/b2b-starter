@@ -60,6 +60,18 @@ docker run --detach --name pubsub-emulator --publish 127.0.0.1:8085:8085 \
 export PUBSUB_EMULATOR_HOST=127.0.0.1:8085
 ```
 
+The product image upload suite (`product-image-uploads/`) also needs a local Cloud Storage emulator.
+Set `CLOUD_STORAGE_EMULATOR_HOST` to its `host:port` on a loopback address.
+The suite refuses any other host and creates its own bucket on the emulator.
+For example, start fake-gcs-server with Docker:
+
+```sh
+docker run --detach --name storage-emulator --publish 127.0.0.1:4443:4443 \
+  fsouza/fake-gcs-server:1.56.1 \
+  -scheme http -port 4443 -backend memory -external-url http://127.0.0.1:4443
+export CLOUD_STORAGE_EMULATOR_HOST=127.0.0.1:4443
+```
+
 ## A1 recorded run
 
 The A1 run used Node 22.23.4, pnpm 9.15.0, a frozen lockfile, and a dedicated PostgreSQL 16 instance.
