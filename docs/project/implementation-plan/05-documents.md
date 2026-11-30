@@ -167,7 +167,7 @@ The [publisher spec](../../../apps/backend/integration-tests/http/quote-revision
 | A stale and an unknown edit version | 409 with the change message. No row, and the status and version stay unchanged. A new preview gave the next version, and its send froze the edited price. |
 | A second preview, and an edit and its reversal with no review | The second preview kept the version. The send froze the reviewed snapshot. |
 | An edit that holds the draft order lock | A send waited 5 s, got 409 with the busy message and wrote nothing. A send that started during the edit committed revision 1 after the edit released the lock. |
-| A price update that races the send, 10 rounds | 5 sends froze the acknowledged price, and 5 sends got 409 and wrote nothing, with the local and with the Redis providers. |
+| A price update that races the send, 10 rounds | 5 sends froze the acknowledged price, and 5 sends got 409 and wrote nothing, with the local and with the Redis providers. The spec logs the split as `Q1_RACE_OUTCOMES` and does not assert it, because timing decides each round. |
 | A database failure of the revision insert | A test trigger read `pending_customer` inside the send transaction and then failed. The send got 500, no row exists, and the quote is `pending_merchant`. The same send then gave revision 1. |
 | A workflow step that fails after the send | Without a claim, the revision is gone and the quote is `pending_merchant`. With a claim, the revision and `pending_customer` stay, a retry returns the revision, and the compensation logs a warning. |
 | An update of a sent revision | An SQL update of the snapshot and `updateQuoteRevisions` both fail. An update of `attempts` succeeds. |
@@ -198,6 +198,14 @@ A repeated send through the API then returned revision 1.
 - The multi-process check passed 36 checks, and the migration replay check passed.
 - The new migration rolled back and applied again on a scratch database. The rollback deleted the table, the trigger function and both quote columns.
 - The browser tests passed 9 tests. Before the toast fix, the new test failed with 2 elements for the change message.
+
+**Changes after this run.** The review of the Q1 branch made three changes that the results above do not include.
+The store quote routes now accept only an allowed list of fields, without `revisions`, `edit_version` and `edit_fingerprint`.
+The new send spec test `gives a buyer no revision, outbox or edit version data of a sent quote` expects 400 for these fields on `GET /store/quotes/:id` and `GET /store/quotes`.
+The merchant send workflow no longer checks the quote status before the lock, so the module transaction alone refuses an `accepted` or `merchant_rejected` quote.
+The race test no longer requires at least one send and one conflict.
+These changes are source changes only until the suites run again on the final head.
+Record the new counts here from that run and from the final pull request run.
 
 Run the specs with `pnpm --filter @b2b-starter/backend test:integration:http --runTestsByPath integration-tests/http/quote-revisions/quote-revisions.spec.ts` and disposable `DB_*` settings.
 Set `REDIS_URL` to a disposable password-protected Redis to select Redis providers.
