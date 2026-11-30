@@ -130,7 +130,12 @@ const source = {
  * variant, option, tag, category or price list means the product has to be
  * re-read.
  *
- * - The price list workflows emit the `price-list.*` events below, for a
+ * The events are listed in `./product-events.ts`. The subscriber in
+ * `src/subscribers/product-search-ingestion.ts` ingests them one at a time
+ * under a lock, renamed with `PRODUCT_SEARCH_EVENT_PREFIX`, so this index
+ * declares and consumes only the prefixed names.
+ *
+ * - The price list workflows emit the `price-list.*` events, for a
  *   create, update or delete and for prices added, updated or removed.
  * - A price list that reaches its `starts_at` or passes its `ends_at` changes
  *   prices without an event. The worker job in
