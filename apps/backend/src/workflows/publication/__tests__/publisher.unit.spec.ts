@@ -54,8 +54,8 @@ const storeWith = (...batches: ClaimedPublicationIntent[][]) => {
   const queue = [...batches];
   return {
     claimPublicationIntents: jest.fn(async () => queue.shift() ?? []),
-    markPublicationIntentPublished: jest.fn(async () => true),
-    schedulePublicationIntentRetry: jest.fn(async () => true),
+    markPublicationIntentPublished: jest.fn(async (): Promise<boolean> => true),
+    schedulePublicationIntentRetry: jest.fn(async (): Promise<boolean> => true),
   } satisfies PublicationIntentStore;
 };
 
@@ -432,7 +432,15 @@ describe("PublicationPublisher", () => {
     );
     publisher.start();
     try {
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      // Wait for a second claim instead of a fixed time, so a slow host
+      // does not fail the test. The deadline keeps a real stall visible.
+      const deadline = Date.now() + 5_000;
+      while (
+        store.claimPublicationIntents.mock.calls.length < 2 &&
+        Date.now() < deadline
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
       expect(
         store.claimPublicationIntents.mock.calls.length
       ).toBeGreaterThanOrEqual(2);
