@@ -21,11 +21,17 @@ export const storeCompanyFields = [
   Any employee of a company can read the company. The routes return the
   default fields and the extra fields that the storefront requests, and drop
   each other requested field, for example the carts of the company or the
-  addresses of its employees.
+  addresses of its employees. A colleague's customer record returns only the
+  fields that the store employee routes return, so internal metadata and the
+  other customer fields stay hidden.
 */
 const storeCompanyAllowedFields = buildAllowedFields(storeCompanyFields, [
   "spending_limit_reset_frequency",
-  "employees.customer",
+  "employees.customer.id",
+  "employees.customer.email",
+  "employees.customer.first_name",
+  "employees.customer.last_name",
+  "employees.customer.phone",
 ]);
 
 export const storeCompanyQueryConfig = {

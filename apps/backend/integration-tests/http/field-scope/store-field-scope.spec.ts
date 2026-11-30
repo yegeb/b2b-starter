@@ -30,6 +30,27 @@ jest.setTimeout(120 * 1000);
 */
 
 const PRIVATE_ADDRESS = "1 Private Street";
+const PRIVATE_NOTE = "not for colleagues";
+
+/** The fields that the storefront requests for the company pages. */
+const STOREFRONT_COMPANY_FIELDS = [
+  "+spending_limit_reset_frequency",
+  "+employees.customer.id",
+  "+employees.customer.email",
+  "+employees.customer.first_name",
+  "+employees.customer.last_name",
+  "+employees.customer.phone",
+  "*approval_settings",
+].join(",");
+
+/** The customer fields of a colleague that a company response may return. */
+const COLLEAGUE_CUSTOMER_FIELDS = [
+  "email",
+  "first_name",
+  "id",
+  "last_name",
+  "phone",
+];
 
 type StoreHeaders = { headers: Record<string, string> };
 
@@ -77,8 +98,13 @@ medusaIntegrationTestRunner({
       expect(company).not.toHaveProperty("carts");
       for (const employee of company.employees ?? []) {
         expect(employee.customer ?? {}).not.toHaveProperty("addresses");
+        expect(employee.customer ?? {}).not.toHaveProperty("metadata");
+        for (const field of Object.keys(employee.customer ?? {})) {
+          expect(COLLEAGUE_CUSTOMER_FIELDS).toContain(field);
+        }
       }
       expect(JSON.stringify(company)).not.toContain(PRIVATE_ADDRESS);
+      expect(JSON.stringify(company)).not.toContain(PRIVATE_NOTE);
     };
 
     beforeEach(async () => {
@@ -133,20 +159,27 @@ medusaIntegrationTestRunner({
         },
         admin.headers
       );
+      await api.post(
+        "/store/customers/me",
+        { metadata: { internal_note: PRIVATE_NOTE } },
+        admin.headers
+      );
       await createCompanyCart(colleague);
     });
 
     describe("company routes", () => {
       const companyPivotFields = [
         "*carts",
+        "*employees.customer",
         "+employees.customer.addresses.address_1",
+        "+employees.customer.metadata",
       ].join(",");
 
       it("returns the fields that the storefront reads", async () => {
         const {
           data: { company },
         } = await api.get(
-          `/store/companies/${companyA.id}?fields=+spending_limit_reset_frequency,*employees.customer,*approval_settings`,
+          `/store/companies/${companyA.id}?fields=${STOREFRONT_COMPANY_FIELDS}`,
           buyer.headers
         );
 
@@ -163,6 +196,11 @@ medusaIntegrationTestRunner({
         expect(
           company.employees.map(({ customer }) => customer.email).sort()
         ).toEqual([admin.email, buyer.email, colleague.email].sort());
+        for (const { customer } of company.employees) {
+          expect(Object.keys(customer).sort()).toEqual(
+            COLLEAGUE_CUSTOMER_FIELDS
+          );
+        }
         expectNoCompanyPivot(company);
       });
 

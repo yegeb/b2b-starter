@@ -39,6 +39,17 @@ const unexpectedEmployeeFields = [
   "+company.employees.customer.email",
 ].join(",");
 
+/** The fields that the storefront requests for the company pages. */
+const storefrontCompanyFields = [
+  "+spending_limit_reset_frequency",
+  "+employees.customer.id",
+  "+employees.customer.email",
+  "+employees.customer.first_name",
+  "+employees.customer.last_name",
+  "+employees.customer.phone",
+  "*approval_settings",
+].join(",");
+
 const expectOnlyAllowedEmployeeFields = (employee: Record<string, any>) => {
   expect(employee.customer).not.toHaveProperty("addresses");
   expect(employee.customer).not.toHaveProperty("metadata");
@@ -251,7 +262,7 @@ medusaIntegrationTestRunner({
         const {
           data: { company },
         } = await api.get(
-          `/store/companies/${companyA.id}?fields=+spending_limit_reset_frequency,*employees.customer,*approval_settings`,
+          `/store/companies/${companyA.id}?fields=${storefrontCompanyFields}`,
           adminA.headers
         );
         expect(company.approval_settings).toBeDefined();
