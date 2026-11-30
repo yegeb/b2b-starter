@@ -70,3 +70,19 @@ export const sendQuoteRevisionStep = createStep(
     }
   }
 );
+
+/**
+ * Refuse a buyer accept when the draft differs from the last sent revision
+ * (issue #147). Run it under the draft order lock, before any write.
+ */
+export const assertQuoteSentSnapshotStep = createStep(
+  "assert-quote-sent-snapshot",
+  async (
+    input: { quote_id: string; snapshot: QuoteDocumentSnapshot },
+    { container }
+  ) => {
+    const quoteModule = container.resolve<IQuoteModuleService>(QUOTE_MODULE);
+    await quoteModule.assertQuoteSentSnapshot(input.quote_id, input.snapshot);
+    return new StepResponse(void 0);
+  }
+);

@@ -151,6 +151,10 @@ const quoteUpdated = moduleEventBuilderFactory({
 export const QUOTE_CHANGED_MESSAGE =
   "The quote changed after you reviewed it. Review the quote again.";
 
+/** The message of a buyer accept whose draft changed after the last send. */
+export const QUOTE_CHANGED_AFTER_SEND_MESSAGE =
+  "The quote changed after it was sent. Ask the merchant to send it again.";
+
 /**
  * Quotes, their messages and their sent revisions (CMPE 48A task Q1 adds the
  * revisions).
@@ -374,6 +378,35 @@ class QuoteModuleService extends MedusaService({
     );
     quoteUpdated({ data: { id: quoteId }, sharedContext });
     return { ...toRevision(row), created: true };
+  }
+
+  /**
+   * Check that the draft of a quote still has the content of its last sent
+   * revision (issue #147). The buyer accept calls it under the draft order
+   * lock, before any write, so a buyer confirms only the content that the
+   * merchant sent. A changed draft fails with `CONFLICT`. A quote with no
+   * revision (sent before task Q1) passes.
+   */
+  @InjectManager()
+  async assertQuoteSentSnapshot(
+    quoteId: string,
+    snapshot: QuoteDocumentSnapshot,
+    @MedusaContext() sharedContext: Context<EntityManager> = {}
+  ): Promise<void> {
+    const id = requireQuoteId(quoteId);
+    const hash = quoteSnapshotHash(assertQuoteDocumentSnapshot(snapshot));
+    const manager = sharedContext.manager!;
+    const [latest]: { snapshot_hash: string }[] = await manager.execute(
+      `SELECT "snapshot_hash" FROM "quote_revision"
+       WHERE "quote_id" = ? ORDER BY "revision" DESC LIMIT 1`,
+      [id]
+    );
+    if (latest && latest.snapshot_hash !== hash) {
+      throw new MedusaError(
+        MedusaError.Types.CONFLICT,
+        QUOTE_CHANGED_AFTER_SEND_MESSAGE
+      );
+    }
   }
 
   /**

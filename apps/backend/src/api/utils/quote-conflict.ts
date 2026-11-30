@@ -5,9 +5,10 @@ import { MedusaError } from "@medusajs/framework/utils";
  * Answer a quote conflict with 409 and its own message (task Q1).
  *
  * Medusa's error handler replaces the message of every `CONFLICT` error with
- * a generic text about idempotency keys. The merchant must instead read that
- * the quote changed and that a new review is necessary. Any other error goes
- * to the error handler unchanged.
+ * a generic text about idempotency keys. The merchant send and preview and
+ * the buyer accept use it, so the merchant or the buyer reads that the quote
+ * changed and what to do next. Any other error goes to the error handler
+ * unchanged.
  */
 export const respondToQuoteConflict = (
   error: unknown,

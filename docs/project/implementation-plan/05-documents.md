@@ -65,6 +65,14 @@ Each successful send from `pending_merchant` or `customer_rejected` allocates on
 A repeated request for a send that committed is recognized by the edit version of the last revision.
 Concurrent requests for one send serialize on the quote row and return the same revision.
 
+**Buyer accept.** A buyer can accept only a `pending_customer` quote whose draft still has the content of the last sent revision ([#147](https://github.com/yegeb/b2b-starter/issues/147)).
+`POST /store/quotes/:id/accept` takes the draft order lock before any write and builds the snapshot of the draft under it, as the send does.
+When the snapshot hash differs from the `snapshot_hash` of the last revision, the accept gets 409 with `{"type":"conflict","code":"invalid_state_error","message":"The quote changed after it was sent. Ask the merchant to send it again."}` and writes nothing.
+The quote stays `pending_customer`, and the draft order stays a draft.
+The buyer can reject the quote, and the merchant can then send the edited draft as the next revision.
+The accept holds the lock until the draft becomes an order, so no order edit runs between the check and the order conversion.
+A quote with no revision, sent before Q1, is accepted as before.
+
 **Revision record.** The quote module table `quote_revision` holds one row per revision.
 
 | Column | Content |
@@ -148,11 +156,11 @@ Before the fix, the browser test of the send found the conflict message in two e
 After the fix, the pages use the dashboard `Toaster` only, and the message is in one element.
 [Browser test](../../../apps/e2e/tests/admin-quotes.spec.ts)
 
-**Open points.** The Admin quote page offers **Manage** only before a send and after a rejection.
-The order edit routes still accept an edit of a sent quote's draft.
-The buyer's live preview then shows the edit, and an acceptance applies the edited draft, while the sent revision keeps the reviewed content.
-The plan expects the draft to change after a send and the document to keep the sent revision.
-Q3 and Q4 decide whether the buyer accepts only the content of the last sent revision.
+A buyer could accept a quote whose draft order the merchant changed after the send ([#147](https://github.com/yegeb/b2b-starter/issues/147)).
+The order edit routes accept an edit of a sent quote's draft, and the accept then confirmed the edited draft, while the last sent revision kept the reviewed content.
+Before the fix, the accept of the edited draft returned 200, and the regression test failed with `Expected: 409, Received: 200`.
+After the fix, that accept returns 409 with the change message and writes nothing, and an accept after a new send of the edited draft returns 200 with the edited line in the order.
+[Regression tests](../../../apps/backend/integration-tests/http/quote-revisions/quote-revisions.spec.ts)
 
 **Observed at runtime, 30 November 2026.** The [send spec](../../../apps/backend/integration-tests/http/quote-revisions/quote-revisions.spec.ts) uses the seeded demo store and disposable PostgreSQL, with the local providers and with password-protected Redis providers.
 The [publisher spec](../../../apps/backend/integration-tests/http/quote-revisions/quote-revision-publisher.spec.ts) also uses the Pub/Sub emulator in its own project ID and topics.
@@ -172,6 +180,8 @@ The [publisher spec](../../../apps/backend/integration-tests/http/quote-revision
 | A workflow step that fails after the send | Without a claim, the revision is gone and the quote is `pending_merchant`. With a claim, the revision and `pending_customer` stay, a retry returns the revision, and the compensation logs a warning. |
 | An update of a sent revision | An SQL update of the snapshot and `updateQuoteRevisions` both fail. An update of `attempts` succeeds. |
 | A line title of 22,000 three-byte characters | 400 with the size message. No row, and the quote stays `pending_merchant`. |
+| A buyer request for internal quote fields | `?fields=*revisions`, `+revisions.claimed_by`, `+edit_version` and `+edit_fingerprint` got 400 on `GET /store/quotes/:id` and `GET /store/quotes`. No body held a revision ID or a snapshot hash. A plain request returned the quote with no `revisions`, `edit_version` or `edit_fingerprint`. |
+| A merchant edit of a sent draft, then a buyer accept | 409 with the change message. The quote stayed `pending_customer`, and the draft order stayed a draft with status `draft`. After a rejection and revision 2 of the edited draft, the accept got 200 and the order has quantity 3 at 30 EUR. An unchanged sent draft was accepted with quantity 2 at 24 EUR. |
 | The quote module publisher | The revision reached `quote-documents` once. The data equals the stored envelope, and the attributes carry the event ID, kind and version. The row is `published` after 1 attempt, and `notifications` got nothing. The start line names `store=quote_revision`. |
 | A missing topic and an operator replay | The row is `failed` with `NOT_FOUND` after 1 attempt. The replay script in a new process reported the row for `quote_revision`. After the replay the row reached the topic once and is `published`. |
 
@@ -199,14 +209,23 @@ A repeated send through the API then returned revision 1.
 - The new migration rolled back and applied again on a scratch database. The rollback deleted the table, the trigger function and both quote columns.
 - The browser tests passed 9 tests. Before the toast fix, the new test failed with 2 elements for the change message.
 
-**Changes after this run.** The review of the Q1 branch made three changes that the results above do not include.
-The store quote query validator now refuses a `fields` value that names `revisions`, `edit_version` or `edit_fingerprint`, or that selects every quote column with `*`.
+**Changes after this run.** The review of the Q1 branch then made these changes.
+The store quote query validator refuses a `fields` value that names `revisions`, `edit_version` or `edit_fingerprint`, or that selects every quote column with `*`.
 Other buyer field requests, such as `+draft_order.is_draft_order`, work as before.
-The new send spec test `gives a buyer no revision, outbox or edit version data of a sent quote` expects 400 for these fields on `GET /store/quotes/:id` and `GET /store/quotes`.
 The merchant send workflow no longer checks the quote status before the lock, so the module transaction alone refuses an `accepted` or `merchant_rejected` quote.
 The race test no longer requires at least one send and one conflict.
-These changes are source changes only until the suites run again on the final head.
-Record the new counts here from that run and from the final pull request run.
+The buyer accept refuses a draft that changed after the send ([#147](https://github.com/yegeb/b2b-starter/issues/147)).
+
+The targeted specs then ran again on 30 November 2026 with the same tools.
+These are targeted runs, not the full suites, so the counts above are from the earlier head.
+
+- With the local providers, the send, quote and ownership specs passed 36 tests across 3 suites.
+- With password-protected Redis, the send and quote specs passed 25 tests across 2 suites.
+- With the emulator, the quote publisher spec passed 2 tests.
+- The event boundary and publication intent specs, which also accept quotes, passed 12 tests.
+- Before the #147 fix, the new accept test failed with `Expected: 409, Received: 200`.
+
+The final pull request run gives the full suite counts.
 
 Run the specs with `pnpm --filter @b2b-starter/backend test:integration:http --runTestsByPath integration-tests/http/quote-revisions/quote-revisions.spec.ts` and disposable `DB_*` settings.
 Set `REDIS_URL` to a disposable password-protected Redis to select Redis providers.

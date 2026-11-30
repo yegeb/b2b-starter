@@ -15,7 +15,10 @@ import {
 } from "@medusajs/framework/workflows-sdk";
 import { QUOTE_MODULE } from "../../../src/modules/quote";
 import type QuoteModuleService from "../../../src/modules/quote/service";
-import { QUOTE_CHANGED_MESSAGE } from "../../../src/modules/quote/service";
+import {
+  QUOTE_CHANGED_AFTER_SEND_MESSAGE,
+  QUOTE_CHANGED_MESSAGE,
+} from "../../../src/modules/quote/service";
 import {
   QUOTE_DRAFT_BUSY_MESSAGE,
   QUOTE_DRAFT_LOCK,
@@ -642,6 +645,82 @@ medusaIntegrationTestRunner({
           expect(entry).not.toHaveProperty("revisions");
           expect(entry).not.toHaveProperty("edit_version");
         }
+      });
+    });
+
+    describe("buyer accept after a send (issue #147)", () => {
+      const accept = (quoteId: string) =>
+        api
+          .post(
+            `/store/quotes/${quoteId}/accept?fields=+draft_order.is_draft_order`,
+            {},
+            store.headers(buyer)
+          )
+          .catch((error) => error.response);
+
+      const lines = (order: any) =>
+        order.items.map((item: any) => [item.quantity, item.unit_price]);
+
+      it("refuses a draft that the merchant changed after the send, and accepts it after a new send", async () => {
+        const quote = await requestQuote();
+        await editLine(quote, { quantity: 2, unit_price: 24 });
+        const reviewed = await previewQuote(api, quote.id, merchant);
+        expect((await send(quote.id, reviewed.edit_version)).status).toBe(200);
+
+        // The merchant edits the sent draft through the Admin order edit.
+        expect(
+          (await editLine(quote, { quantity: 3, unit_price: 30 })).status
+        ).toBe(200);
+
+        const refused = await accept(quote.id);
+        expect(refused.status).toBe(409);
+        expect(refused.data).toEqual({
+          type: "conflict",
+          code: "invalid_state_error",
+          message: QUOTE_CHANGED_AFTER_SEND_MESSAGE,
+        });
+        expect((await quoteRow(quote.id)).status).toBe("pending_customer");
+        const draft = (
+          await api.get(
+            `/admin/orders/${quote.draft_order_id}?fields=id,is_draft_order,status`,
+            merchant
+          )
+        ).data.order;
+        expect(draft.is_draft_order).toBe(true);
+        expect(draft.status).toBe("draft");
+
+        // The buyer rejects, and the merchant sends the edited draft.
+        await api.post(
+          `/store/quotes/${quote.id}/reject`,
+          {},
+          store.headers(buyer)
+        );
+        const edited = await previewQuote(api, quote.id, merchant);
+        const resent = await send(quote.id, edited.edit_version);
+        expect(resent.status).toBe(200);
+        expect(resent.data.revision.revision).toBe(2);
+        expect(resent.data.revision.snapshot.lines).toEqual([
+          expect.objectContaining({ quantity: "3", unit_price: "30" }),
+        ]);
+
+        const accepted = await accept(quote.id);
+        expect(accepted.status).toBe(200);
+        expect(accepted.data.quote.status).toBe("accepted");
+        expect(accepted.data.quote.draft_order.is_draft_order).toBe(false);
+        expect(lines(accepted.data.quote.draft_order)).toEqual([[3, 30]]);
+      });
+
+      it("accepts a sent draft that did not change", async () => {
+        const quote = await requestQuote();
+        await editLine(quote, { quantity: 2, unit_price: 24 });
+        const reviewed = await previewQuote(api, quote.id, merchant);
+        expect((await send(quote.id, reviewed.edit_version)).status).toBe(200);
+
+        const accepted = await accept(quote.id);
+        expect(accepted.status).toBe(200);
+        expect(accepted.data.quote.status).toBe("accepted");
+        expect(accepted.data.quote.draft_order.is_draft_order).toBe(false);
+        expect(lines(accepted.data.quote.draft_order)).toEqual([[2, 24]]);
       });
     });
 

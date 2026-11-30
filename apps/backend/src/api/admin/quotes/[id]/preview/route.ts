@@ -3,7 +3,7 @@ import type {
   MedusaResponse,
 } from "@medusajs/framework";
 import { previewMerchantQuoteWorkflow } from "../../../../../workflows/quote/workflows";
-import { respondToQuoteConflict } from "../../conflict";
+import { respondToQuoteConflict } from "../../../../utils/quote-conflict";
 
 /**
  * The merchant preview of a quote (task Q1): the order change preview of its

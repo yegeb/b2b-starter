@@ -76,6 +76,12 @@ export interface IQuoteModuleService extends IModuleService {
     sharedContext?: Context
   ): Promise<boolean>;
 
+  assertQuoteSentSnapshot(
+    quoteId: string,
+    snapshot: QuoteDocumentSnapshot,
+    sharedContext?: Context
+  ): Promise<void>;
+
   /* Entity: Message */
 
   createMessages(

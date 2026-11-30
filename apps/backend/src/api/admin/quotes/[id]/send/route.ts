@@ -4,7 +4,7 @@ import type {
 } from "@medusajs/framework";
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
 import { merchantSendQuoteWorkflow } from "../../../../../workflows/quote/workflows";
-import { respondToQuoteConflict } from "../../conflict";
+import { respondToQuoteConflict } from "../../../../utils/quote-conflict";
 import { AdminSendQuoteType } from "../../validators";
 
 /**
