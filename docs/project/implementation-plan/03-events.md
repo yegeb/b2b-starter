@@ -112,8 +112,9 @@ Each approval request creates new approval records, and an order is placed once,
 A quote can be sent again after a rejection, so its event ID carries the revision.
 Every path builds the envelope from committed record fields only, and `occurred_at` is the record's creation time.
 The subscriber, the workflow step and the reconciliation pass therefore stage the same bytes for one business key.
-The envelope holds business IDs and a time, and no customer details.
-N1 resolves the recipients, and N3 derives one send key from the event ID and each recipient.
+The E2 envelope held business IDs and a time, and no customer details.
+N1 replaced each notification row with one row per resolved recipient, and the recipient's envelope holds the address.
+The [N1 evidence](04-notifications.md#recipients-and-templates-n1) records the fields, and N3 derives one send key from each per-recipient event ID.
 
 **Commit boundaries.** Each module call commits its own transaction.
 The table lists the writes of each transition in order.
@@ -175,7 +176,7 @@ The [Q1 record](05-documents.md#merchant-send-revisions-q1) has the transition t
 - Staging in the `complete-cart` `orderCreated` hook. The hook runs in the API before the workflow completes, and the worker would still need the pass for a stopped process.
 - Scanning orders instead of their cart links. An order commits before its cart link, so a scan cannot tell an unfinished completion from a quote draft. The cart ID for the lock is also on the link.
 - Offset paging. A compensated transition deletes its link during a pass, and the offsets then skip a later link.
-- One intent per recipient. N1 owns the recipient rules, so E2 stages one intent per business effect, and N3 derives the per-recipient key.
+- One intent per recipient. N1 owns the recipient rules, so E2 stages one intent per business effect, and N3 derives the per-recipient key. N1 later adopted one row per recipient, as its [evidence](04-notifications.md#recipients-and-templates-n1) records.
 - Reconciling all history on the first pass. The first deployment would publish notifications for every old order and approval.
 
 **Bugs found and fixed.** Concurrent requests for one cart created duplicate pending approvals ([#133](https://github.com/yegeb/b2b-starter/issues/133)).
