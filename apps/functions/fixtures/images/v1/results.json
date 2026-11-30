@@ -5,11 +5,11 @@
     "original": {
       "bucket": "b2b-product-originals",
       "key": "products/prod_01JTESTPRODUCT000000000000/uploads/imgup_01M8PCAGMRMYPMJXC09YTAZQP1.jpg",
-      "generation": "1796047454885990",
+      "generation": "1796062278272069",
       "product_id": "prod_01JTESTPRODUCT000000000000",
       "upload_id": "imgup_01M8PCAGMRMYPMJXC09YTAZQP1",
       "content_type": "image/jpeg",
-      "size": 691,
+      "size": 52227,
       "width": 2000,
       "height": 1500
     },
@@ -17,28 +17,28 @@
       {
         "max_dimension": 320,
         "bucket": "b2b-product-catalog",
-        "key": "products/prod_01JTESTPRODUCT000000000000/uploads/imgup_01M8PCAGMRMYPMJXC09YTAZQP1/1796047454885990/320.webp",
-        "generation": "1796047455102114",
+        "key": "products/prod_01JTESTPRODUCT000000000000/uploads/imgup_01M8PCAGMRMYPMJXC09YTAZQP1/1796062278272069/320.webp",
+        "generation": "1796062278377759",
         "content_type": "image/webp",
-        "size": 18558,
+        "size": 1080,
         "width": 320,
         "height": 240,
-        "md5_hash": "1B2M2Y8AsgTpgAmY7PhCfg=="
+        "md5_hash": "a/tWDzqjUhzO8RZ8TCOazA=="
       },
       {
         "max_dimension": 1024,
         "bucket": "b2b-product-catalog",
-        "key": "products/prod_01JTESTPRODUCT000000000000/uploads/imgup_01M8PCAGMRMYPMJXC09YTAZQP1/1796047454885990/1024.webp",
-        "generation": "1796047455216431",
+        "key": "products/prod_01JTESTPRODUCT000000000000/uploads/imgup_01M8PCAGMRMYPMJXC09YTAZQP1/1796062278272069/1024.webp",
+        "generation": "1796062278381744",
         "content_type": "image/webp",
-        "size": 384342,
+        "size": 7928,
         "width": 1024,
         "height": 768,
-        "md5_hash": "1B2M2Y8AsgTpgAmY7PhCfg=="
+        "md5_hash": "fo34OlzuS8s5ywyYBe4EaQ=="
       }
     ],
     "event_id": "8212341795283120",
-    "processed_at": "2026-11-30T14:04:15.302Z"
+    "processed_at": "2026-11-30T18:11:18.390Z"
   },
   "failed": {
     "version": 1,

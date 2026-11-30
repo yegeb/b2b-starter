@@ -205,8 +205,8 @@ describe("the image function on the emulator", () => {
     const derivativeKeys = [320, 1024].map((size) =>
       derivativeKey(original.base, original.generation, size)
     );
-    expect(await listKeys(catalog, original.base)).toEqual([...derivativeKeys].sort());
-    expect(await listKeys(results, original.base)).toEqual([key]);
+    expect(await listKeys(catalog, `${original.base}/`)).toEqual([...derivativeKeys].sort());
+    expect(await listKeys(results, `${original.base}/`)).toEqual([key]);
     const stored = (await results.getObject(key))!;
     const result = await readJson(key, stored.generation);
     if (result.status !== "succeeded") throw new Error(JSON.stringify(result));
@@ -303,10 +303,10 @@ describe("the image function on the emulator", () => {
     const key = resultKey(original.base, original.generation);
     const result = await readJson(key, (await results.getObject(key))!.generation);
     expect(result).toMatchObject({ status: "failed", failure: { code } });
-    expect(await listKeys(catalog, original.base)).toEqual([]);
+    expect(await listKeys(catalog, `${original.base}/`)).toEqual([]);
     // A replay keeps the bounded failure.
     expect(await deliver(original, `${original.generation}-replay`)).toBe(204);
-    expect(await listKeys(results, original.base)).toEqual([key]);
+    expect(await listKeys(results, `${original.base}/`)).toEqual([key]);
     summary.push({
       case: name,
       upload_id: original.uploadId,
@@ -326,15 +326,15 @@ describe("the image function on the emulator", () => {
       status: "failed",
       failure: { code: "ORIGINAL_NOT_FOUND" },
     });
-    expect(await listKeys(catalog, first.base)).toEqual([]);
+    expect(await listKeys(catalog, `${first.base}/`)).toEqual([]);
   });
 
   it("ignores an object outside the originals layout", async () => {
     const stored = await originals.createObject(`stray/${run}.jpg`, await jpeg(16, 16), {
       contentType: "image/jpeg",
     });
+    const before = [await listKeys(results, ""), await listKeys(catalog, "")];
     expect(await deliver(stored)).toBe(204);
-    expect(await listKeys(results, "stray/")).toEqual([]);
-    expect(await listKeys(catalog, "stray/")).toEqual([]);
+    expect([await listKeys(results, ""), await listKeys(catalog, "")]).toEqual(before);
   });
 });
