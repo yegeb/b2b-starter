@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils";
+import type { ILockingModule } from "@medusajs/framework/types";
 import {
   ContainerRegistrationKeys,
   MedusaError,
+  Modules,
 } from "@medusajs/framework/utils";
 import {
   createStep,
@@ -14,6 +16,10 @@ import {
 import { QUOTE_MODULE } from "../../../src/modules/quote";
 import type QuoteModuleService from "../../../src/modules/quote/service";
 import { QUOTE_CHANGED_MESSAGE } from "../../../src/modules/quote/service";
+import {
+  QUOTE_DRAFT_BUSY_MESSAGE,
+  QUOTE_DRAFT_LOCK,
+} from "../../../src/workflows/quote/steps/quote-draft-lock";
 import { merchantSendQuoteWorkflow } from "../../../src/workflows/quote/workflows";
 import { describeRuntimeProviders } from "../../../src/utils/runtime-providers";
 import {
@@ -660,6 +666,36 @@ medusaIntegrationTestRunner({
         const sent = await send(quote.id, fresh.edit_version);
         expect(sent.status).toBe(200);
         expect(sent.data.revision.snapshot.lines[0].unit_price).toBe("30");
+      });
+
+      it("waits for an edit that holds the draft order lock, and gives up with 409 after the wait", async () => {
+        const quote = await requestQuote();
+        const preview = await previewQuote(api, quote.id, merchant);
+        const locking = getContainer().resolve<ILockingModule>(Modules.LOCKING);
+        // The key and the owner of a running core order edit workflow.
+        const edit = { ownerId: "q1-test-order-edit" };
+        await locking.acquire(quote.draft_order_id, { ...edit, expire: 30 });
+        try {
+          const started = Date.now();
+          const busy = await send(quote.id, preview.edit_version);
+          expect(busy.status).toBe(409);
+          expect(busy.data.message).toBe(QUOTE_DRAFT_BUSY_MESSAGE);
+          expect(Date.now() - started).toBeGreaterThanOrEqual(
+            QUOTE_DRAFT_LOCK.waitMs
+          );
+          expect(await revisions(quote.id)).toEqual([]);
+
+          // A send that starts during the edit commits after the edit ends.
+          const waiting = send(quote.id, preview.edit_version);
+          await new Promise((resolve) => setTimeout(resolve, 1_000));
+          expect(await revisions(quote.id)).toEqual([]);
+          await locking.release(quote.draft_order_id, edit);
+          const sent = await waiting;
+          expect(sent.status).toBe(200);
+          expect(sent.data.revision.revision).toBe(1);
+        } finally {
+          await locking.release(quote.draft_order_id, edit);
+        }
       });
 
       it("keeps the version for an unchanged draft and gives a reverted draft the acknowledged snapshot", async () => {
