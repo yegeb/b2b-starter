@@ -1,6 +1,7 @@
 import {
   buildPublicationPublisherConfig,
   PUBLISH_LEASE_MS,
+  PUBLISH_MAX_ATTEMPTS,
   PUBLISH_TIMEOUT_MS,
 } from "../pubsub-config";
 import { DEFAULT_RETRY_POLICY } from "../../modules/publication/retry";
@@ -40,6 +41,7 @@ describe("buildPublicationPublisherConfig", () => {
         leaseMs: PUBLISH_LEASE_MS,
         pollIntervalMs: 2_000,
         batchSize: 50,
+        maxAttempts: PUBLISH_MAX_ATTEMPTS,
         retry: DEFAULT_RETRY_POLICY,
       });
     }

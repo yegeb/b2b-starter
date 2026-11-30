@@ -45,6 +45,8 @@ export type Delivery = {
   attributes: Record<string, string>;
   /** The decoded JSON data. */
   data: unknown;
+  /** The byte length of the message data. */
+  bytes: number;
   /** Arrival time in milliseconds since the epoch. */
   receivedAt: number;
 };
@@ -55,6 +57,11 @@ export type EmulatorTopics = {
   /** Every delivery so far, in arrival order. */
   deliveries: Delivery[];
   deliveriesOf(eventId: string): Delivery[];
+  /**
+   * Creates the topic `name` and an observer for it later, for example after
+   * a test published to the topic while it did not exist.
+   */
+  addTopic(topic: PublicationTopic, name: string): Promise<void>;
   /** Waits until `eventId` has `count` deliveries, then a quiet period. */
   waitForDeliveries(
     eventId: string,
@@ -79,10 +86,10 @@ export async function createEmulatorTopics(): Promise<EmulatorTopics> {
   const deliveries: Delivery[] = [];
   const subscriptions: Subscription[] = [];
 
-  for (const topic of PUBLICATION_TOPICS) {
-    const [created] = await client.createTopic(topicNames[topic]);
+  const observe = async (topic: PublicationTopic, name: string) => {
+    const [created] = await client.createTopic(name);
     const [subscription] = await created.createSubscription(
-      `${topicNames[topic]}-observer`,
+      `${name}-observer`,
       { ackDeadlineSeconds: 10 }
     );
     subscription.on("message", (message) => {
@@ -91,12 +98,17 @@ export async function createEmulatorTopics(): Promise<EmulatorTopics> {
         messageId: message.id,
         attributes: { ...message.attributes },
         data: JSON.parse(message.data.toString("utf8")),
+        bytes: message.data.length,
         receivedAt: Date.now(),
       });
       message.ack();
     });
     subscription.on("error", () => undefined);
     subscriptions.push(subscription);
+  };
+
+  for (const topic of PUBLICATION_TOPICS) {
+    await observe(topic, topicNames[topic]);
   }
 
   const deliveriesOf = (eventId: string) =>
@@ -107,6 +119,7 @@ export async function createEmulatorTopics(): Promise<EmulatorTopics> {
     topicNames,
     deliveries,
     deliveriesOf,
+    addTopic: observe,
     async waitForDeliveries(eventId, count, options = {}) {
       const { timeoutMs = 20_000, quietMs = 1_000 } = options;
       const until = Date.now() + timeoutMs;

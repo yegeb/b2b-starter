@@ -1,4 +1,5 @@
 import { MedusaError } from "@medusajs/framework/utils";
+import { PublicationFailureCode, failureReason } from "./failures";
 
 /**
  * Publication contract, version 1 (CMPE 48A task E2).
@@ -23,9 +24,20 @@ import { MedusaError } from "@medusajs/framework/utils";
  * data. It holds business IDs and the commit time only. The notification
  * tasks (N1-N3) resolve recipients and derive one send key per event ID and
  * recipient. Task Q1 freezes the quote snapshot schema.
+ *
+ * Size cap (task E4). The message data, the UTF-8 JSON of the envelope with
+ * the quote snapshot, is at most `PUBLICATION_MESSAGE_MAX_BYTES` (128 KiB).
+ * Base64 in the push body makes that at most 174,764 bytes, inside the 512 KB
+ * event limit of Eventarc Standard. Every intent builder checks the cap, so
+ * the merchant send (Q1) fails before it commits an oversized request. The
+ * publisher checks the bytes that it sends again, and the functions check
+ * the bytes that they receive.
  */
 
 export const PUBLICATION_ENVELOPE_VERSION = 1 as const;
+
+/** The largest accepted message data in bytes: 128 KiB of UTF-8 JSON. */
+export const PUBLICATION_MESSAGE_MAX_BYTES = 128 * 1024;
 
 export const PublicationTopic = {
   NOTIFICATIONS: "notifications",
@@ -159,14 +171,123 @@ export const quoteDocumentRequestedEventId = (
 ) =>
   `quote-${requireId("quote_id", quoteId)}-sent-r${requireRevision(revision)}`;
 
+export type PublicationEnvelopeSize = {
+  /** UTF-8 bytes of the envelope JSON, which is the message data. */
+  bytes: number;
+  limit: typeof PUBLICATION_MESSAGE_MAX_BYTES;
+  fits: boolean;
+};
+
+/** The message data size of one envelope against the 128 KiB cap. */
+export const measurePublicationEnvelope = (
+  envelope: PublicationEnvelope
+): PublicationEnvelopeSize => {
+  const bytes = Buffer.byteLength(JSON.stringify(envelope), "utf8");
+  return {
+    bytes,
+    limit: PUBLICATION_MESSAGE_MAX_BYTES,
+    fits: bytes <= PUBLICATION_MESSAGE_MAX_BYTES,
+  };
+};
+
+/**
+ * Throw `INVALID_DATA` when the envelope is larger than the cap. The merchant
+ * send (Q1) calls this, through `quoteDocumentRequestedIntent`, before its
+ * transaction commits, so an oversized revision is never sent.
+ */
+export const assertPublicationEnvelopeFits = (
+  envelope: PublicationEnvelope
+): PublicationEnvelopeSize => {
+  const size = measurePublicationEnvelope(envelope);
+  if (!size.fits) {
+    throw new MedusaError(
+      MedusaError.Types.INVALID_DATA,
+      `The ${envelope.kind} message is ${size.bytes} bytes. The limit is ${size.limit} bytes.`
+    );
+  }
+  return size;
+};
+
+export type PublicationEnvelopeProblem = {
+  code: PublicationFailureCode;
+  /** `<CODE>: <detail>`. The detail holds no envelope content. */
+  reason: string;
+};
+
+const problem = (
+  code: PublicationFailureCode,
+  detail: string
+): PublicationEnvelopeProblem => ({ code, reason: failureReason(code, detail) });
+
+const describeValue = (value: unknown) =>
+  Number.isSafeInteger(value)
+    ? String(value)
+    : value === undefined
+    ? "missing"
+    : `of type ${value === null ? "null" : typeof value}`;
+
+/**
+ * Why one stored row must not be published, or undefined when it can be. The
+ * publisher calls this for each claimed row with the exact message data, so
+ * a row that an older or a newer release staged, or that another store (Q1)
+ * holds, still meets the version 1 contract and the size cap.
+ */
+export const publicationEnvelopeProblem = (
+  row: { event_id: string; topic: string; kind: string; envelope: unknown },
+  data: Buffer
+): PublicationEnvelopeProblem | undefined => {
+  const envelope = row.envelope as Partial<PublicationEnvelope> | null;
+  if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) {
+    return problem(
+      PublicationFailureCode.INVALID_ENVELOPE,
+      "the envelope is not a JSON object"
+    );
+  }
+  if (envelope.version !== PUBLICATION_ENVELOPE_VERSION) {
+    return problem(
+      PublicationFailureCode.UNSUPPORTED_VERSION,
+      `the envelope version is ${describeValue(
+        envelope.version
+      )}. This publisher sends version ${PUBLICATION_ENVELOPE_VERSION}.`
+    );
+  }
+  const topic = PUBLICATION_KIND_TOPICS[envelope.kind as PublicationKind];
+  if (!topic) {
+    return problem(
+      PublicationFailureCode.UNKNOWN_KIND,
+      "the envelope kind has no topic"
+    );
+  }
+  if (
+    envelope.kind !== row.kind ||
+    envelope.event_id !== row.event_id ||
+    topic !== row.topic
+  ) {
+    return problem(
+      PublicationFailureCode.INVALID_ENVELOPE,
+      "the envelope event ID, kind or topic differs from its row"
+    );
+  }
+  if (data.length > PUBLICATION_MESSAGE_MAX_BYTES) {
+    return problem(
+      PublicationFailureCode.MESSAGE_TOO_LARGE,
+      `the message data is ${data.length} bytes. The limit is ${PUBLICATION_MESSAGE_MAX_BYTES} bytes.`
+    );
+  }
+  return undefined;
+};
+
 const intent = <Envelope extends PublicationEnvelope>(
   envelope: Envelope
-): PublicationIntentInput<Envelope> => ({
-  event_id: envelope.event_id,
-  topic: PUBLICATION_KIND_TOPICS[envelope.kind],
-  kind: envelope.kind,
-  envelope,
-});
+): PublicationIntentInput<Envelope> => {
+  assertPublicationEnvelopeFits(envelope);
+  return {
+    event_id: envelope.event_id,
+    topic: PUBLICATION_KIND_TOPICS[envelope.kind],
+    kind: envelope.kind,
+    envelope,
+  };
+};
 
 /** The intent for one committed, linked, pending Admin approval. */
 export const approvalRequestedIntent = (approval: {
@@ -201,6 +322,7 @@ export const orderPlacedIntent = (order: {
 /**
  * The intent for one sent quote revision. Task Q1 writes it in the quote
  * module transaction that stores the revision, the snapshot and the status.
+ * It throws `INVALID_DATA` when the message is larger than 128 KiB.
  */
 export const quoteDocumentRequestedIntent = (sent: {
   quote_id: string;

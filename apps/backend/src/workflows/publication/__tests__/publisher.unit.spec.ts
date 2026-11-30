@@ -1,13 +1,16 @@
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   classifyPublishError,
   ClaimedPublicationIntent,
   DEFAULT_RETRY_POLICY,
   describePublishError,
+  failureReason,
+  MAX_FAILURE_REASON_LENGTH,
   orderPlacedIntent,
   PublicationIntentStore,
   PublicationPublisher,
@@ -15,9 +18,12 @@ import {
   publicationMessage,
   PubSubTransport,
   quoteDocumentRequestedIntent,
+  redactFailureText,
   retryDelayCeilingMs,
   retryDelayMs,
+  TRANSIENT_GRPC_CODES,
 } from "../../../modules/publication";
+import { EVENT_FIXTURES_DIR } from "./event-fixtures";
 
 const silentLogger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
 
@@ -56,6 +62,12 @@ const storeWith = (...batches: ClaimedPublicationIntent[][]) => {
     claimPublicationIntents: jest.fn(async () => queue.shift() ?? []),
     markPublicationIntentPublished: jest.fn(async (): Promise<boolean> => true),
     schedulePublicationIntentRetry: jest.fn(async (): Promise<boolean> => true),
+    failPublicationIntent: jest.fn(
+      async (
+        _id: string,
+        _input: { owner: string; reason: string }
+      ): Promise<boolean> => true
+    ),
   } satisfies PublicationIntentStore;
 };
 
@@ -65,6 +77,7 @@ const options = {
   leaseMs: 60_000,
   pollIntervalMs: 10,
   retry: { initialDelayMs: 100, multiplier: 2, maxDelayMs: 300 },
+  maxAttempts: 3,
 };
 
 describe("retry backoff", () => {
@@ -95,6 +108,8 @@ describe("retry backoff", () => {
 
 describe("publish error classes", () => {
   it.each([
+    [1, "CANCELLED"],
+    [2, "UNKNOWN"],
     [4, "DEADLINE_EXCEEDED"],
     [8, "RESOURCE_EXHAUSTED"],
     [10, "ABORTED"],
@@ -103,34 +118,106 @@ describe("publish error classes", () => {
   ])("treats gRPC code %i as the transient %s", (code, name) => {
     expect(classifyPublishError({ code })).toEqual({
       code: name,
-      transient: true,
+      category: "transient",
     });
+  });
+
+  it("treats every code that the client retries for Publish as transient (#140)", () => {
+    // The retry codes of the Publish method in the client that the
+    // transport uses, resolved from the client's own location.
+    const configPath = require.resolve(
+      "@google-cloud/pubsub-api/build/src/v1/publisher_client_config.json",
+      { paths: [dirname(require.resolve("@google-cloud/pubsub"))] }
+    );
+    const config = JSON.parse(readFileSync(configPath, "utf8"));
+    const publisher = config.interfaces["google.pubsub.v1.Publisher"];
+    const retried: string[] =
+      publisher.retry_codes[publisher.methods.Publish.retry_codes_name];
+    expect(retried.length).toBeGreaterThan(0);
+    expect(Object.values(TRANSIENT_GRPC_CODES).sort()).toEqual(
+      [...retried].sort()
+    );
   });
 
   it.each(["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EAI_AGAIN"])(
     "treats the network error %s as transient",
     (code) => {
-      expect(classifyPublishError({ code })).toEqual({ code, transient: true });
+      expect(classifyPublishError({ code })).toEqual({
+        code,
+        category: "transient",
+      });
     }
   );
 
   it.each([
-    [{ code: 3 }, "INVALID_ARGUMENT"],
-    [{ code: 5 }, "NOT_FOUND"],
-    [{ code: 7 }, "PERMISSION_DENIED"],
-    [{ code: "ENOENT" }, "ENOENT"],
-    [new Error("plain"), "UNKNOWN"],
-    [undefined, "UNKNOWN"],
-  ])("records %j as the non-transient %s", (error, code) => {
-    expect(classifyPublishError(error)).toEqual({ code, transient: false });
+    [3, "INVALID_ARGUMENT"],
+    [5, "NOT_FOUND"],
+    [7, "PERMISSION_DENIED"],
+    [9, "FAILED_PRECONDITION"],
+    [16, "UNAUTHENTICATED"],
+  ])("treats gRPC code %i as the permanent %s", (code, name) => {
+    expect(classifyPublishError({ code })).toEqual({
+      code: name,
+      category: "permanent",
+    });
   });
 
-  it("stores the code and the first line of the message only", () => {
+  it.each([
+    [{ code: 0 }, "OK"],
+    [{ code: 99 }, "GRPC_99"],
+    [{ code: "ENOENT" }, "ENOENT"],
+    [{ code: "a@b.example: no" }, "UNKNOWN"],
+    [new Error("plain"), "UNKNOWN"],
+    [undefined, "UNKNOWN"],
+  ])("leaves %j unclassified as %s", (error, code) => {
+    expect(classifyPublishError(error)).toEqual({
+      code,
+      category: "unclassified",
+    });
+  });
+
+  it("stores the code and the redacted first line of the message only", () => {
     const error = Object.assign(new Error("14 UNAVAILABLE: no\nstack"), {
       code: 14,
     });
     expect(describePublishError(error)).toBe("UNAVAILABLE: 14 UNAVAILABLE: no");
-    expect(describePublishError(new Error("x".repeat(900)))).toHaveLength(500);
+    expect(describePublishError(new Error("x".repeat(900)))).toHaveLength(
+      MAX_FAILURE_REASON_LENGTH
+    );
+    expect(
+      describePublishError(
+        Object.assign(
+          new Error(
+            "7 PERMISSION_DENIED: buyer@example.com at https://user:pw@pubsub.example/v1?sig=abc token=s3cr3t"
+          ),
+          { code: 7 }
+        )
+      )
+    ).toBe(
+      "PERMISSION_DENIED: 7 PERMISSION_DENIED: <email> at <url> token=<redacted>"
+    );
+  });
+});
+
+describe("failure reason redaction", () => {
+  const cases: { input: string; expected: string }[] = JSON.parse(
+    readFileSync(
+      join(EVENT_FIXTURES_DIR, "redaction-cases.json"),
+      "utf8"
+    )
+  ).cases;
+
+  it.each(cases)("redacts $input", ({ input, expected }) => {
+    expect(redactFailureText(input)).toBe(expected);
+  });
+
+  it("prefixes the code and bounds the length", () => {
+    expect(failureReason("NOT_FOUND", "topic missing\nsecond line")).toBe(
+      "NOT_FOUND: topic missing"
+    );
+    expect(failureReason("X", "y".repeat(1_000))).toHaveLength(
+      MAX_FAILURE_REASON_LENGTH
+    );
   });
 });
 
@@ -197,6 +284,7 @@ describe("PublicationPublisher", () => {
       claimed: 1,
       published: 1,
       retried: 0,
+      failed: 0,
       unscheduled: 0,
       unmarked: 0,
     });
@@ -223,7 +311,7 @@ describe("PublicationPublisher", () => {
     };
     const publisher = new PublicationPublisher(
       { store, transport, logger: silentLogger },
-      { ...options, random: () => 0.5 }
+      { ...options, maxAttempts: 5, random: () => 0.5 }
     );
 
     await expect(publisher.publishOnce()).resolves.toEqual(
@@ -274,6 +362,7 @@ describe("PublicationPublisher", () => {
       claimed: 2,
       published: 0,
       retried: 0,
+      failed: 0,
       unscheduled: 2,
       unmarked: 0,
     });
@@ -320,6 +409,7 @@ describe("PublicationPublisher", () => {
       claimed: 3,
       published: 3,
       retried: 0,
+      failed: 0,
       unscheduled: 0,
       unmarked: 0,
     });
@@ -453,7 +543,7 @@ describe("PublicationPublisher", () => {
     }
   });
 
-  it.each(["batchSize", "leaseMs", "pollIntervalMs"] as const)(
+  it.each(["batchSize", "leaseMs", "pollIntervalMs", "maxAttempts"] as const)(
     "rejects a %s that is not a positive integer",
     (name) => {
       expect(
@@ -469,6 +559,201 @@ describe("PublicationPublisher", () => {
       ).toThrow(`${name} must be a positive integer`);
     }
   );
+});
+
+describe("PublicationPublisher terminal failures (E4)", () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  const rejecting = (error: unknown): PublicationTransport => ({
+    publish: jest.fn(async () => {
+      throw error;
+    }),
+    close: jest.fn(async () => undefined),
+  });
+  const grpcError = (code: number, message: string) =>
+    Object.assign(new Error(message), { code });
+  const publisherFor = (
+    store: ReturnType<typeof storeWith>,
+    transport: PublicationTransport,
+    logger = silentLogger
+  ) =>
+    new PublicationPublisher(
+      { store, transport, logger },
+      { ...options, random: () => 0.5 }
+    );
+
+  it.each([
+    [3, "INVALID_ARGUMENT"],
+    [5, "NOT_FOUND"],
+    [7, "PERMISSION_DENIED"],
+  ])(
+    "fails a row on its first attempt after the permanent gRPC code %i",
+    async (code, name) => {
+      const row = claimed(`order_perm${code}`, 1);
+      const store = storeWith([row]);
+      const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+      const transport = rejecting(
+        grpcError(code, `${code} ${name}: rejected for buyer@example.com`)
+      );
+      await expect(
+        publisherFor(store, transport, logger).publishOnce()
+      ).resolves.toEqual(
+        expect.objectContaining({ claimed: 1, failed: 1, retried: 0 })
+      );
+      expect(store.schedulePublicationIntentRetry).not.toHaveBeenCalled();
+      expect(store.failPublicationIntent).toHaveBeenCalledWith(row.id, {
+        owner: "unit",
+        reason: `${name}: ${code} ${name}: rejected for <email>`,
+      });
+      const logged = logger.error.mock.calls.map(([line]) => line).join("\n");
+      expect(logged).toContain("Publication failed terminally");
+      expect(logged).toContain(`event_id=${row.event_id}`);
+      expect(logged).toContain(`code=${name}`);
+      expect(logged).not.toContain("buyer@example.com");
+    }
+  );
+
+  it("retries a transient error until the attempt budget and then fails the row", async () => {
+    const error = grpcError(14, "14 UNAVAILABLE: down");
+    const attempts = [1, 2, 3].map((attempt) =>
+      claimed("order_budget", attempt)
+    );
+    const store = storeWith(...attempts.map((row) => [row]));
+    const publisher = publisherFor(store, rejecting(error));
+
+    for (const expected of [
+      { retried: 1, failed: 0 },
+      { retried: 1, failed: 0 },
+      { retried: 0, failed: 1 },
+    ]) {
+      await expect(publisher.publishOnce()).resolves.toEqual(
+        expect.objectContaining({ claimed: 1, ...expected })
+      );
+    }
+    expect(store.schedulePublicationIntentRetry).toHaveBeenCalledTimes(2);
+    expect(store.failPublicationIntent).toHaveBeenCalledTimes(1);
+    expect(store.failPublicationIntent).toHaveBeenCalledWith(attempts[2].id, {
+      owner: "unit",
+      reason:
+        "ATTEMPTS_EXHAUSTED: attempt 3 of 3 failed with UNAVAILABLE: 14 UNAVAILABLE: down",
+    });
+  });
+
+  it("retries an unclassified error within the budget, also after expired leases", async () => {
+    const store = storeWith(
+      [claimed("order_unclassified", 1)],
+      // Two leases ended without a result, so the claim is attempt 5.
+      [claimed("order_unclassified", 5)]
+    );
+    const publisher = publisherFor(store, rejecting(new Error("socket hang up")));
+    await expect(publisher.publishOnce()).resolves.toEqual(
+      expect.objectContaining({ retried: 1, failed: 0 })
+    );
+    await expect(publisher.publishOnce()).resolves.toEqual(
+      expect.objectContaining({ retried: 0, failed: 1 })
+    );
+    expect(store.failPublicationIntent.mock.calls[0][1].reason).toBe(
+      "ATTEMPTS_EXHAUSTED: attempt 5 of 3 failed with UNKNOWN: socket hang up"
+    );
+  });
+
+  it("fails an invalid row before any publish and keeps publishing the valid rows", async () => {
+    const valid = claimed("order_valid");
+    const wrongVersion = {
+      ...claimed("order_v2"),
+      envelope: { ...claimed("order_v2").envelope, version: 2 },
+    } as unknown as ClaimedPublicationIntent;
+    const oversized = {
+      ...claimed("order_big"),
+      envelope: {
+        ...claimed("order_big").envelope,
+        padding: "€".repeat(43_691),
+      },
+    } as unknown as ClaimedPublicationIntent;
+    const empty = {
+      ...claimed("order_null"),
+      envelope: null,
+    } as unknown as ClaimedPublicationIntent;
+    const store = storeWith([wrongVersion, valid, oversized, empty]);
+    const transport: PublicationTransport = {
+      publish: jest.fn(async () => "message-valid"),
+      close: jest.fn(async () => undefined),
+    };
+    await expect(publisherFor(store, transport).publishOnce()).resolves.toEqual(
+      {
+        claimed: 4,
+        published: 1,
+        retried: 0,
+        failed: 3,
+        unscheduled: 0,
+        unmarked: 0,
+      }
+    );
+    expect(transport.publish).toHaveBeenCalledTimes(1);
+    expect(transport.publish).toHaveBeenCalledWith(publicationMessage(valid));
+    expect(store.markPublicationIntentPublished).toHaveBeenCalledWith(
+      valid.id,
+      "message-valid"
+    );
+    const reasons = Object.fromEntries(
+      store.failPublicationIntent.mock.calls.map(([id, input]) => [
+        id,
+        input.reason,
+      ])
+    );
+    expect(reasons).toEqual({
+      [wrongVersion.id]:
+        "UNSUPPORTED_VERSION: the envelope version is 2. This publisher sends version 1.",
+      [oversized.id]: expect.stringMatching(
+        /^MESSAGE_TOO_LARGE: the message data is \d+ bytes\. The limit is 131072 bytes\.$/
+      ),
+      [empty.id]: "INVALID_ENVELOPE: the envelope is not a JSON object",
+    });
+  });
+
+  it("counts a terminal status that was not stored as unscheduled", async () => {
+    const lost = claimed("order_fail_lost");
+    const broken = claimed("order_fail_broken");
+    const store = storeWith([lost, broken]);
+    store.failPublicationIntent
+      .mockResolvedValueOnce(false)
+      .mockRejectedValueOnce(new Error("connection lost"));
+    await expect(
+      publisherFor(store, rejecting(grpcError(3, "3 INVALID_ARGUMENT"))).publishOnce()
+    ).resolves.toEqual(
+      expect.objectContaining({ claimed: 2, failed: 0, unscheduled: 2 })
+    );
+    expect(store.schedulePublicationIntentRetry).not.toHaveBeenCalled();
+  });
+
+  it("keeps the other rows going when one row throws unexpectedly", async () => {
+    const valid = claimed("order_ok");
+    const throwing = {
+      ...claimed("order_throws"),
+      envelope: {
+        toJSON() {
+          throw new Error("cannot serialize");
+        },
+      },
+    } as unknown as ClaimedPublicationIntent;
+    const store = storeWith([throwing, valid]);
+    const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    const transport: PublicationTransport = {
+      publish: jest.fn(async () => "message-ok"),
+      close: jest.fn(async () => undefined),
+    };
+    await expect(
+      publisherFor(store, transport, logger).publishOnce()
+    ).resolves.toEqual(
+      expect.objectContaining({ claimed: 2, published: 1, unscheduled: 1 })
+    );
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining(
+        `Publication settle failed event_id=${throwing.event_id}`
+      ),
+      expect.any(Error)
+    );
+  });
 });
 
 describe("PubSubTransport", () => {

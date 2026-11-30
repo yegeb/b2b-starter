@@ -48,9 +48,9 @@ The Jest configuration therefore rejects `DB_HOST=localhost` with a `DB_PORT` fr
 Set `JWT_SECRET` and `COOKIE_SECRET` to test-only values if the suites need them.
 Never use production or demo credentials for this command.
 
-The publisher suite (`publication-publisher/`) also needs a local Pub/Sub emulator.
+The publisher suites (`publication-publisher/` and `publication-failures/`) also need a local Pub/Sub emulator.
 Set `PUBSUB_EMULATOR_HOST` to its `host:port` on a loopback address.
-The suite refuses any other host and creates its own project ID and topics on the emulator.
+Each suite refuses any other host and creates its own project ID and topics on the emulator.
 For example, start the emulator with Docker:
 
 ```sh
