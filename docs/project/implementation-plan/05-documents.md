@@ -166,6 +166,7 @@ The [publisher spec](../../../apps/backend/integration-tests/http/quote-revision
 | An edit and a new send after a rejection | Revision 2 has quantity `"5"`, unit price `"21.5"` and total `"107.5"`. Revision 1 equals its earlier row. |
 | A stale and an unknown edit version | 409 with the change message. No row, and the status and version stay unchanged. A new preview gave the next version, and its send froze the edited price. |
 | A second preview, and an edit and its reversal with no review | The second preview kept the version. The send froze the reviewed snapshot. |
+| An edit that holds the draft order lock | A send waited 5 s, got 409 with the busy message and wrote nothing. A send that started during the edit committed revision 1 after the edit released the lock. |
 | A price update that races the send, 10 rounds | 5 sends froze the acknowledged price, and 5 sends got 409 and wrote nothing, with the local and with the Redis providers. |
 | A database failure of the revision insert | A test trigger read `pending_customer` inside the send transaction and then failed. The send got 500, no row exists, and the quote is `pending_merchant`. The same send then gave revision 1. |
 | A workflow step that fails after the send | Without a claim, the revision is gone and the quote is `pending_merchant`. With a claim, the revision and `pending_customer` stay, a retry returns the revision, and the compensation logs a warning. |
@@ -190,9 +191,9 @@ A repeated send through the API then returned revision 1.
 - The backend unit suite passed 159 tests across 8 suites, with 6 new snapshot tests.
 - The function typecheck passed, the function unit suite passed 80 tests, and the emulator suite passed 9 tests with the new quote fixture.
 - The Admin UI tests passed 6 tests, with 2 new tests, and the storefront tests passed 25 tests.
-- The full backend HTTP suite passed 139 tests across 16 suites with the local providers and the emulator.
+- The full backend HTTP suite passed 140 tests across 16 suites with the local providers and the emulator.
 - With password-protected Redis, the Redis provider suite passed 6 tests and the event boundary spec 3 tests.
-- With Redis, the publication intent, repeated request, step compensation and send specs passed 43 tests.
+- With Redis, the publication intent, repeated request, step compensation and send specs passed 44 tests.
 - With Redis and the emulator, the publisher, failure and quote publisher specs passed 13 tests.
 - The multi-process check passed 36 checks, and the migration replay check passed.
 - The new migration rolled back and applied again on a scratch database. The rollback deleted the table, the trigger function and both quote columns.

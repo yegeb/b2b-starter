@@ -65,7 +65,12 @@ export type QuoteDocumentRequestedEnvelope = EnvelopeBase<
 > & {
   quote_id: string;
   revision: number;
-  /** The frozen, buyer-visible preview. Task Q1 defines its fields. */
+  /**
+   * The frozen, buyer-visible preview of the sent revision. Task Q1 defines
+   * its version 1 fields and money rules in
+   * docs/project/implementation-plan/05-documents.md. The quote fixture of
+   * `fixtures/v1/messages.json` is an example.
+   */
   snapshot: Record<string, unknown>;
 };
 
