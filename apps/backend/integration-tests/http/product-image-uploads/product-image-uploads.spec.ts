@@ -645,6 +645,7 @@ medusaIntegrationTestRunner({
                 object_generation: null,
               }),
             ]);
+            expect((await reconcile()).uploads).toBe(0);
             expect(await reconcile({ settleAfterMs: 0 })).toEqual({
               uploads: 1,
               stored: 0,
