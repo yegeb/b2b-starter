@@ -71,10 +71,13 @@ export const retryDelayMs = (
 };
 
 /**
- * gRPC status codes that the Pub/Sub publish API documents as retryable, and
- * that the publisher treats as transient.
+ * The gRPC status codes that the installed client retries for `Publish`
+ * (`@google-cloud/pubsub-api` `publisher_client_config.json`). The publisher
+ * treats them as transient (#140).
  */
 export const TRANSIENT_GRPC_CODES: Record<number, string> = {
+  1: "CANCELLED",
+  2: "UNKNOWN",
   4: "DEADLINE_EXCEEDED",
   8: "RESOURCE_EXHAUSTED",
   10: "ABORTED",
@@ -84,8 +87,6 @@ export const TRANSIENT_GRPC_CODES: Record<number, string> = {
 
 const GRPC_CODE_NAMES: Record<number, string> = {
   0: "OK",
-  1: "CANCELLED",
-  2: "UNKNOWN",
   3: "INVALID_ARGUMENT",
   5: "NOT_FOUND",
   6: "ALREADY_EXISTS",

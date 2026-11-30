@@ -1,8 +1,9 @@
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   classifyPublishError,
   ClaimedPublicationIntent,
@@ -17,6 +18,7 @@ import {
   quoteDocumentRequestedIntent,
   retryDelayCeilingMs,
   retryDelayMs,
+  TRANSIENT_GRPC_CODES,
 } from "../../../modules/publication";
 
 const silentLogger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
@@ -95,6 +97,8 @@ describe("retry backoff", () => {
 
 describe("publish error classes", () => {
   it.each([
+    [1, "CANCELLED"],
+    [2, "UNKNOWN"],
     [4, "DEADLINE_EXCEEDED"],
     [8, "RESOURCE_EXHAUSTED"],
     [10, "ABORTED"],
@@ -105,6 +109,23 @@ describe("publish error classes", () => {
       code: name,
       transient: true,
     });
+  });
+
+  it("treats every code that the client retries for Publish as transient (#140)", () => {
+    // The retry codes of the Publish method in the client that the
+    // transport uses, resolved from the client's own location.
+    const configPath = require.resolve(
+      "@google-cloud/pubsub-api/build/src/v1/publisher_client_config.json",
+      { paths: [dirname(require.resolve("@google-cloud/pubsub"))] }
+    );
+    const config = JSON.parse(readFileSync(configPath, "utf8"));
+    const publisher = config.interfaces["google.pubsub.v1.Publisher"];
+    const retried: string[] =
+      publisher.retry_codes[publisher.methods.Publish.retry_codes_name];
+    expect(retried.length).toBeGreaterThan(0);
+    expect(Object.values(TRANSIENT_GRPC_CODES).sort()).toEqual(
+      [...retried].sort()
+    );
   });
 
   it.each(["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EAI_AGAIN"])(
