@@ -63,7 +63,7 @@ Run from the repo root unless noted. Root scripts fan out through Turborepo.
 │   ├── backend/                    # Medusa v2 app (@b2b-starter/backend)
 │   │   ├── medusa-config.ts        # Registers company, quote, approval, publication, product_media modules
 │   │   ├── integration-tests/
-│   │   │   ├── http/               # *.spec.ts HTTP tests (admin/, approvals/, companies/, demo-fixtures/, event-boundaries/, publication-failures/, product-image-uploads/, publication-intents/, publication-publisher/, quote-revisions/, quotes/, workflows/)
+│   │   │   ├── http/               # *.spec.ts HTTP tests (admin/, approvals/, companies/, demo-fixtures/, event-boundaries/, field-scope/, publication-failures/, product-image-uploads/, publication-intents/, publication-publisher/, quote-revisions/, quotes/, workflows/)
 │   │   │   └── utils/              # Seeders and auth helpers for tests
 │   │   └── src/
 │   │       ├── admin/              # Admin extensions: routes/ (approvals, companies, quotes), components/, hooks/api/

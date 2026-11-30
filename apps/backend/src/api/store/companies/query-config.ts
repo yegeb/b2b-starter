@@ -1,3 +1,5 @@
+import { buildAllowedFields } from "@medusajs/medusa/api/store/utils/allowed-fields";
+
 /* Store Company Query Config */
 export const storeCompanyFields = [
   "id",
@@ -15,13 +17,26 @@ export const storeCompanyFields = [
   "*approval_settings",
 ];
 
+/*
+  Any employee of a company can read the company. The routes return the
+  default fields and the extra fields that the storefront requests, and drop
+  each other requested field, for example the carts of the company or the
+  addresses of its employees.
+*/
+const storeCompanyAllowedFields = buildAllowedFields(storeCompanyFields, [
+  "spending_limit_reset_frequency",
+  "employees.customer",
+]);
+
 export const storeCompanyQueryConfig = {
   list: {
     defaults: storeCompanyFields,
+    allowed: storeCompanyAllowedFields,
     isList: true,
   },
   retrieve: {
     defaults: storeCompanyFields,
+    allowed: storeCompanyAllowedFields,
     isList: false,
   },
 };
