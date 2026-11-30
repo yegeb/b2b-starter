@@ -7,14 +7,8 @@ import {
 } from "@medusajs/medusa/core-flows";
 import { createWorkflow, WorkflowResponse } from "@medusajs/framework/workflows-sdk";
 import { APPROVAL_MODULE } from "../../../modules/approval";
-import { approvalRequestedIntent } from "../../../modules/publication";
-import {
-  ApprovalStatusType,
-  ApprovalType,
-  ModuleApproval,
-  ModuleCreateApproval,
-} from "../../../types";
-import { stagePublicationIntentsStep } from "../../publication/steps/stage-publication-intents";
+import { ModuleCreateApproval } from "../../../types";
+import { stageApprovalNotificationsStep } from "../../publication/steps/stage-approval-notifications";
 import { createApprovalStep } from "../steps";
 import { createApprovalStatusStep } from "../steps/create-approval-status";
 
@@ -79,23 +73,9 @@ export const createApprovalsWorkflow = createWorkflow(
     createRemoteLinkStep(linkData);
 
     // The cart links are the last business write, so each staged intent
-    // belongs to a committed, linked approval. Company approvers receive
-    // notifications for Admin-type approvals only.
-    const intents = transform(result, (approvals) =>
-      (Array.isArray(approvals) ? approvals : [approvals])
-        .filter(
-          (approval: ModuleApproval) =>
-            approval.type === ApprovalType.ADMIN &&
-            approval.status === ApprovalStatusType.PENDING
-        )
-        .map((approval) =>
-          approvalRequestedIntent(
-            approval as ModuleApproval & { created_at: Date }
-          )
-        )
-    );
-
-    stagePublicationIntentsStep(intents);
+    // belongs to a committed, linked approval. The cart lock is still held,
+    // so the recipients come from the records that the request committed.
+    stageApprovalNotificationsStep(result);
 
     releaseLockStep({ key: cartIds });
 

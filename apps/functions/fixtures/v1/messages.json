@@ -1,19 +1,70 @@
 {
-  "description": "Version 1 Pub/Sub messages between the worker publisher and the functions. A valid message has data = the UTF-8 JSON of `envelope` with its key order. A rejected message has `envelope`, `data_text` or `data_base64` and the terminal code that the trigger records.",
+  "description": "Version 1 Pub/Sub messages between the worker publisher and the functions. A valid message has data = the UTF-8 JSON of `envelope` with its key order. A rejected message has `envelope`, `data_text` or `data_base64` and the terminal code that the trigger records. A notification message is one recipient's envelope (N1): its event_id is <business_event_id>-to-<recipient.id>.",
   "valid": [
     {
       "name": "approval-requested",
       "topic": "notifications",
       "envelope": {
         "version": 1,
-        "event_id": "approval-appr_e4fixture01-requested",
+        "event_id": "approval-appr_e4fixture01-requested-to-cus_n1fixture01",
         "kind": "approval.requested",
+        "business_event_id": "approval-appr_e4fixture01-requested",
         "approval_id": "appr_e4fixture01",
         "cart_id": "cart_e4fixture01",
+        "company_id": "comp_n1fixture01",
+        "recipient": {
+          "id": "cus_n1fixture01",
+          "role": "company_admin",
+          "email": "approver-1@example.test"
+        },
+        "template": {
+          "type": "approval_request",
+          "version": 1
+        },
+        "content": {
+          "company_name": "Fixture Company",
+          "item_count": 2,
+          "total": "118",
+          "currency_code": "eur"
+        },
         "occurred_at": "2026-11-30T09:00:00.000Z"
       },
       "attributes": {
-        "event_id": "approval-appr_e4fixture01-requested",
+        "event_id": "approval-appr_e4fixture01-requested-to-cus_n1fixture01",
+        "kind": "approval.requested",
+        "version": "1"
+      }
+    },
+    {
+      "name": "approval-requested-second-admin",
+      "topic": "notifications",
+      "envelope": {
+        "version": 1,
+        "event_id": "approval-appr_e4fixture01-requested-to-cus_n1fixture02",
+        "kind": "approval.requested",
+        "business_event_id": "approval-appr_e4fixture01-requested",
+        "approval_id": "appr_e4fixture01",
+        "cart_id": "cart_e4fixture01",
+        "company_id": "comp_n1fixture01",
+        "recipient": {
+          "id": "cus_n1fixture02",
+          "role": "company_admin",
+          "email": "approver-2@example.test"
+        },
+        "template": {
+          "type": "approval_request",
+          "version": 1
+        },
+        "content": {
+          "company_name": "Fixture Company",
+          "item_count": 2,
+          "total": "118",
+          "currency_code": "eur"
+        },
+        "occurred_at": "2026-11-30T09:00:00.000Z"
+      },
+      "attributes": {
+        "event_id": "approval-appr_e4fixture01-requested-to-cus_n1fixture02",
         "kind": "approval.requested",
         "version": "1"
       }
@@ -23,14 +74,30 @@
       "topic": "notifications",
       "envelope": {
         "version": 1,
-        "event_id": "order-order_e4fixture01-placed",
+        "event_id": "order-order_e4fixture01-placed-to-cus_n1fixture03",
         "kind": "order.placed",
+        "business_event_id": "order-order_e4fixture01-placed",
         "order_id": "order_e4fixture01",
         "cart_id": "cart_e4fixture02",
+        "recipient": {
+          "id": "cus_n1fixture03",
+          "role": "buyer",
+          "email": "buyer@example.test"
+        },
+        "template": {
+          "type": "order_confirmation",
+          "version": 1
+        },
+        "content": {
+          "order_display_id": 1001,
+          "item_count": 2,
+          "total": "118",
+          "currency_code": "eur"
+        },
         "occurred_at": "2026-11-30T09:01:00.000Z"
       },
       "attributes": {
-        "event_id": "order-order_e4fixture01-placed",
+        "event_id": "order-order_e4fixture01-placed-to-cus_n1fixture03",
         "kind": "order.placed",
         "version": "1"
       }
@@ -221,16 +288,32 @@
       "name": "event-id-not-derived",
       "topic": "notifications",
       "attributes": {
-        "event_id": "order-order_other-placed",
+        "event_id": "order-order_other-placed-to-cus_n1fixture03",
         "kind": "order.placed",
         "version": "1"
       },
       "envelope": {
         "version": 1,
-        "event_id": "order-order_other-placed",
+        "event_id": "order-order_other-placed-to-cus_n1fixture03",
         "kind": "order.placed",
+        "business_event_id": "order-order_e4derived-placed",
         "order_id": "order_e4derived",
         "cart_id": "cart_e4fixture02",
+        "recipient": {
+          "id": "cus_n1fixture03",
+          "role": "buyer",
+          "email": "buyer@example.test"
+        },
+        "template": {
+          "type": "order_confirmation",
+          "version": 1
+        },
+        "content": {
+          "order_display_id": 1001,
+          "item_count": 2,
+          "total": "118",
+          "currency_code": "eur"
+        },
         "occurred_at": "2026-11-30T09:01:00.000Z"
       },
       "code": "INVALID_ENVELOPE"
@@ -247,8 +330,24 @@
         "version": 1,
         "event_id": "buyer@example.com",
         "kind": "order.placed",
+        "business_event_id": "order-order_e4email-placed",
         "order_id": "order_e4email",
         "cart_id": "cart_e4fixture02",
+        "recipient": {
+          "id": "cus_n1fixture03",
+          "role": "buyer",
+          "email": "buyer@example.com"
+        },
+        "template": {
+          "type": "order_confirmation",
+          "version": 1
+        },
+        "content": {
+          "order_display_id": 1001,
+          "item_count": 2,
+          "total": "118",
+          "currency_code": "eur"
+        },
         "occurred_at": "2026-11-30T09:01:00.000Z"
       },
       "code": "INVALID_ENVELOPE",
@@ -260,19 +359,159 @@
       "name": "attribute-event-id-mismatch",
       "topic": "notifications",
       "attributes": {
-        "event_id": "order-order_e4attr-placed",
+        "event_id": "order-order_e4attr-placed-to-cus_n1fixture03",
         "kind": "order.placed",
         "version": "1"
       },
       "envelope": {
         "version": 1,
-        "event_id": "order-order_e4attr2-placed",
+        "event_id": "order-order_e4attr2-placed-to-cus_n1fixture03",
         "kind": "order.placed",
+        "business_event_id": "order-order_e4attr2-placed",
         "order_id": "order_e4attr2",
         "cart_id": "cart_e4fixture02",
+        "recipient": {
+          "id": "cus_n1fixture03",
+          "role": "buyer",
+          "email": "buyer@example.test"
+        },
+        "template": {
+          "type": "order_confirmation",
+          "version": 1
+        },
+        "content": {
+          "order_display_id": 1001,
+          "item_count": 2,
+          "total": "118",
+          "currency_code": "eur"
+        },
         "occurred_at": "2026-11-30T09:01:00.000Z"
       },
       "code": "ATTRIBUTE_MISMATCH"
+    },
+    {
+      "name": "notification-without-recipient",
+      "topic": "notifications",
+      "attributes": {
+        "event_id": "order-order_n1legacy-placed",
+        "kind": "order.placed",
+        "version": "1"
+      },
+      "envelope": {
+        "version": 1,
+        "event_id": "order-order_n1legacy-placed",
+        "kind": "order.placed",
+        "order_id": "order_n1legacy",
+        "cart_id": "cart_e4fixture02",
+        "occurred_at": "2026-11-30T09:01:00.000Z"
+      },
+      "code": "INVALID_ENVELOPE"
+    },
+    {
+      "name": "business-event-id-without-recipient-id",
+      "topic": "notifications",
+      "attributes": {
+        "event_id": "approval-appr_e4fixture01-requested",
+        "kind": "approval.requested",
+        "version": "1"
+      },
+      "envelope": {
+        "version": 1,
+        "event_id": "approval-appr_e4fixture01-requested",
+        "kind": "approval.requested",
+        "business_event_id": "approval-appr_e4fixture01-requested",
+        "approval_id": "appr_e4fixture01",
+        "cart_id": "cart_e4fixture01",
+        "company_id": "comp_n1fixture01",
+        "recipient": {
+          "id": "cus_n1fixture01",
+          "role": "company_admin",
+          "email": "approver-1@example.test"
+        },
+        "template": {
+          "type": "approval_request",
+          "version": 1
+        },
+        "content": {
+          "company_name": "Fixture Company",
+          "item_count": 2,
+          "total": "118",
+          "currency_code": "eur"
+        },
+        "occurred_at": "2026-11-30T09:00:00.000Z"
+      },
+      "code": "INVALID_ENVELOPE"
+    },
+    {
+      "name": "wrong-recipient-role",
+      "topic": "notifications",
+      "attributes": {
+        "event_id": "order-order_n1role-placed-to-cus_n1fixture03",
+        "kind": "order.placed",
+        "version": "1"
+      },
+      "envelope": {
+        "version": 1,
+        "event_id": "order-order_n1role-placed-to-cus_n1fixture03",
+        "kind": "order.placed",
+        "business_event_id": "order-order_n1role-placed",
+        "order_id": "order_n1role",
+        "cart_id": "cart_e4fixture02",
+        "recipient": {
+          "id": "cus_n1fixture03",
+          "role": "company_admin",
+          "email": "buyer@example.test"
+        },
+        "template": {
+          "type": "order_confirmation",
+          "version": 1
+        },
+        "content": {
+          "order_display_id": 1001,
+          "item_count": 2,
+          "total": "118",
+          "currency_code": "eur"
+        },
+        "occurred_at": "2026-11-30T09:01:00.000Z"
+      },
+      "code": "INVALID_ENVELOPE"
+    },
+    {
+      "name": "undeliverable-recipient-email",
+      "topic": "notifications",
+      "attributes": {
+        "event_id": "order-order_n1email-placed-to-cus_n1fixture03",
+        "kind": "order.placed",
+        "version": "1"
+      },
+      "envelope": {
+        "version": 1,
+        "event_id": "order-order_n1email-placed-to-cus_n1fixture03",
+        "kind": "order.placed",
+        "business_event_id": "order-order_n1email-placed",
+        "order_id": "order_n1email",
+        "cart_id": "cart_e4fixture02",
+        "recipient": {
+          "id": "cus_n1fixture03",
+          "role": "buyer",
+          "email": "not an address"
+        },
+        "template": {
+          "type": "order_confirmation",
+          "version": 1
+        },
+        "content": {
+          "order_display_id": 1001,
+          "item_count": 2,
+          "total": "118",
+          "currency_code": "eur"
+        },
+        "occurred_at": "2026-11-30T09:01:00.000Z"
+      },
+      "code": "INVALID_ENVELOPE",
+      "must_not_log": [
+        "not an address"
+      ]
     }
   ]
 }

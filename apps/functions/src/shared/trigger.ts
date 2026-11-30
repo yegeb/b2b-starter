@@ -26,7 +26,7 @@ import type {
  * | Outcome     | When                                                     | Response           |
  * | ----------- | -------------------------------------------------------- | ------------------ |
  * | `processed` | The handler returned and the receipt is stored.          | 204, acknowledged  |
- * | `duplicate` | A receipt exists for the business event ID.              | 204, acknowledged  |
+ * | `duplicate` | A receipt exists for the event ID.                       | 204, acknowledged  |
  * | `rejected`  | The message breaks the contract, is older than the age   | 204, acknowledged  |
  * |             | bound, or the handler throws `PermanentEventError`.      |                    |
  * | retry       | The handler throws any other error, another delivery     | 500, redelivered   |

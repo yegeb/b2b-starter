@@ -18,6 +18,8 @@ class FakeSource {
   reconciled: string[] = [];
   reads: { from: Date | null; take: number }[] = [];
   inFlight = new Set<string>();
+  /** Markers whose recipient rule finds no recipient. */
+  unrouted = new Set<string>();
   failOn?: string;
   /** Runs after each read, to change the table during a pass. */
   afterRead?: (read: number) => void;
@@ -56,8 +58,8 @@ class FakeSource {
         this.afterRead?.(this.reads.length);
         return page;
       },
-      eventId: (marker) => `event-${marker.subject_id}`,
-      existingEventIds: async (ids) =>
+      businessEventId: (marker) => `event-${marker.subject_id}`,
+      existingBusinessEventIds: async (ids) =>
         new Set(ids.filter((id) => this.staged.has(id))),
       reconcile: async (marker): Promise<ReconcileOutcome> => {
         if (marker.id === this.failOn) {
@@ -72,7 +74,7 @@ class FakeSource {
           return "existing";
         }
         this.staged.add(eventId);
-        return "staged";
+        return this.unrouted.has(marker.id) ? "unrouted" : "staged";
       },
     };
   }
@@ -101,6 +103,26 @@ describe("runReconciliationPass", () => {
       expect.objectContaining({ markers: 8, staged: 8, in_flight: 0 })
     );
     expect(source.checkpoint).toEqual(new Date("2026-11-29T10:00:00.006Z"));
+  });
+
+  it("counts a routing failure as decided and skips it on the next pass (N1)", async () => {
+    const source = new FakeSource()
+      .add("link_a", at("2026-11-29T10:00:00.000Z"))
+      .add("link_b", at("2026-11-29T10:00:01.000Z"));
+    source.unrouted.add("link_a");
+
+    const first = await runReconciliationPass(source.ports());
+    expect(first).toEqual(
+      expect.objectContaining({ unrouted: 1, staged: 1, markers: 2 })
+    );
+    expect(source.checkpoint).toEqual(new Date("2026-11-29T10:00:01.000Z"));
+
+    source.reconciled = [];
+    const second = await runReconciliationPass(source.ports());
+    expect(source.reconciled).toEqual([]);
+    expect(second).toEqual(
+      expect.objectContaining({ existing: 2, unrouted: 0, staged: 0 })
+    );
   });
 
   it("starts at the checkpoint minus the overlap and skips staged markers", async () => {
@@ -232,6 +254,7 @@ describe("runReconciliationPass", () => {
     const stats = await runReconciliationPass(source.ports());
     expect(stats).toEqual({
       staged: 0,
+      unrouted: 0,
       existing: 0,
       ineligible: 0,
       in_flight: 0,

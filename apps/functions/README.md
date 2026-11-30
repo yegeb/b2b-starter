@@ -11,7 +11,7 @@ The trigger and the fixtures are documented in [Worker bridge and Pub/Sub](../..
 | `src/shared/cloud-event.ts` | Decoding of `data.message.data` from the Pub/Sub CloudEvent |
 | `src/shared/trigger.ts` | `createPubSubTrigger`: outcomes, retries, the age bound and the logs |
 | `src/shared/stores.ts` | The duplicate guard and the rejection record, with test adapters |
-| `fixtures/v1/` | Versioned message fixtures that the worker tests also read |
+| `fixtures/v1/` | Versioned message fixtures and the notification template catalog (N1), which the worker tests also read |
 | `test/` | The probe function and the Pub/Sub emulator suite |
 
 ## Checks
