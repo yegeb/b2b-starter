@@ -17,6 +17,6 @@ export async function ingestProductSearchEvent(
   await locking.execute(
     PRODUCT_SEARCH_LOCK_KEY,
     () => search.ingest({ ...event, name: PRODUCT_SEARCH_EVENT_PREFIX + event.name }),
-    { timeout: 30 }
+    { timeout: 60 * 60 }
   );
 }

@@ -58,3 +58,49 @@ it("propagates a lock provider failure", async () => {
   })).rejects.toThrow("Redis unavailable");
   expect(search.ingest).not.toHaveBeenCalled();
 });
+
+it("ingests queued events after a lock is held for over 30 seconds", async () => {
+  jest.useFakeTimers();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let queue = Promise.resolve();
+  const locking = {
+    execute: (_key: string, job: () => Promise<unknown>, options: { timeout: number }) => {
+      let timer: ReturnType<typeof setTimeout>;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Timed-out acquiring lock.")), options.timeout * 1000);
+      });
+      const result = Promise.race([queue, timeout]).then(() => {
+        clearTimeout(timer);
+        return job();
+      });
+      queue = result.then(() => undefined, () => undefined);
+      return result;
+    },
+  };
+  const search = {
+    ingest: jest.fn()
+      .mockImplementationOnce(async () => { await held; return []; })
+      .mockResolvedValue([]),
+  };
+  const container = {
+    resolve: (key: string) => key === Modules.SEARCH ? search : locking,
+  } as unknown as MedusaContainer;
+
+  try {
+    const results = Promise.allSettled([
+      ingestProductSearchEvent(container, { name: "product.updated", data: { id: "first" } }),
+      ingestProductSearchEvent(container, { name: "product.created", data: { id: "second" } }),
+      ingestProductSearchEvent(container, { name: "price-list.updated", data: { id: "third" } }),
+    ]);
+    await jest.advanceTimersByTimeAsync(31_000);
+    release();
+    expect((await results).map((result) => result.status)).toEqual([
+      "fulfilled", "fulfilled", "fulfilled",
+    ]);
+    expect(search.ingest).toHaveBeenCalledTimes(3);
+  } finally {
+    release();
+    jest.useRealTimers();
+  }
+});

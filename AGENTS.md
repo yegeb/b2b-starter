@@ -52,7 +52,7 @@ Run from the repo root unless noted. Root scripts fan out through Turborepo.
 - Node `>=22.23.4` is enforced (`engine-strict=true` in `.npmrc`).
 - HTTP integration tests need a reachable PostgreSQL; `@medusajs/test-utils` creates a temporary database per run. The publisher, publication failure and quote revision publisher suites also need `PUBSUB_EMULATOR_HOST` set to a local Pub/Sub emulator. The product image upload suite also needs `CLOUD_STORAGE_EMULATOR_HOST` set to a local Cloud Storage emulator.
 - `pnpm test` runs the Vitest UI tests: `apps/storefront/src/**/*.test.tsx` and `apps/backend/src/admin/**/*.test.tsx`. It does not run the HTTP integration suites.
-- `pnpm test:unit` runs `apps/backend/src/**/__tests__/*.unit.spec.ts` (the Redis config, runtime role, Pub/Sub config, Cloud Storage config, test database port, publication envelope, publisher, reconciliation pass, quote snapshot, product image original, and price list schedule pass and job tests) and the `apps/functions/src/**/*.test.ts` trigger tests. Do not rely on `pnpm test:integration:modules`: there are no `src/modules/*/__tests__` files, so it exits with "No tests found".
+- `pnpm test:unit` runs `apps/backend/src/**/__tests__/*.unit.spec.ts` (the Redis config, runtime role, Pub/Sub config, Cloud Storage config, test database port, publication envelope, publisher, reconciliation pass, quote snapshot, product image original, price list schedule pass and job, serialized ingestion, and test password tests) and the `apps/functions/src/**/*.test.ts` trigger tests. Do not rely on `pnpm test:integration:modules`: there are no `src/modules/*/__tests__` files, so it exits with "No tests found".
 - `pnpm test:integration:redis` needs `DB_*` variables (use `DB_HOST=localhost`, because the test runner enables TLS for any other host) and a `REDIS_URL` that carries the password of a disposable password-protected Redis. CI runs it in the `Backend Redis provider tests` job.
 
 ## Directory Structure
@@ -73,7 +73,7 @@ Run from the repo root unless noted. Root scripts fan out through Turborepo.
 │   │       ├── migration-scripts/  # initial-data-seed.ts, runs on db:migrate
 │   │       ├── modules/            # Custom modules: approval/, company/, product-media/, publication/, quote/, search-refresh/
 │   │       ├── search/             # Product search indexing helpers
-│   │       ├── subscribers/        # Event subscribers (order.placed publication intent, test-only multiprocess-check)
+│   │       ├── subscribers/        # Event subscribers (order.placed publication intent, product search ingestion, test-only multiprocess-check)
 │   │       ├── types/              # Shared types per domain
 │   │       ├── utils/
 │   │       └── workflows/          # approval/, company/, employee/, order/, product-media/, publication/, quote/, search/, hooks/ (core-flow hooks)
