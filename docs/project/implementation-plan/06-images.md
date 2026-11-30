@@ -162,7 +162,9 @@ An earlier attempt with another libvips build, for example before a redeployment
 When the stored object has the type, the `product_id`, `upload_id` and `original_generation` metadata of this generation and fits the byte cap, the function keeps it, names it in the result and logs `DERIVATIVE_KEPT`.
 Only an object of another original at a derivative key gets `DERIVATIVE_CONFLICT`, and that failure can follow the write of the other derivative.
 When a second delivery of the same generation finds the result already written, it acknowledges the event as a duplicate.
-A failed Cloud Storage request or an unexpected decoder error throws, so the trigger delivers the event again.
+A failed Cloud Storage request throws, so the trigger delivers the event again.
+A decoder error is `INVALID_IMAGE`, except when libvips cannot allocate memory, start a thread or map memory.
+Such an error is a property of the instance, not of the bytes, so it also throws with `CONVERSION_ERROR` and the trigger delivers the event again.
 I2 must therefore enable retries on the trigger.
 A retry can still fail until the age bound, so I4 must also handle an upload without a result.
 `apps/functions/fixtures/images/v1/results.json` holds one result of each status for the worker tests of I4.

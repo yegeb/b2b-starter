@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { originalKeys } from "../../test/images.ts";
 import {
   parseOriginalKey,
-  parseProductImageType,
   sniffProductImageType,
 } from "./originals.ts";
 import { derivativeKey, resultKey } from "./result.ts";
@@ -41,11 +40,5 @@ describe("the signature and type checks of the API", () => {
     expect(sniffProductImageType(Buffer.from("89504e470d0a1a0a", "hex"))).toBe("image/png");
     expect(sniffProductImageType(Buffer.from("ffd8ff", "hex"))).toBeUndefined();
     expect(sniffProductImageType(Buffer.from("GIF89a\0\0"))).toBeUndefined();
-  });
-
-  it("parses a Content-Type value", () => {
-    expect(parseProductImageType("Image/PNG; charset=binary")).toBe("image/png");
-    expect(parseProductImageType("image/gif")).toBeUndefined();
-    expect(parseProductImageType(undefined)).toBeUndefined();
   });
 });

@@ -129,15 +129,31 @@ sharp.cache(false);
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
-const invalidImage = (error: unknown) =>
-  new ImageRejection(
-    ImageFailureCode.INVALID_IMAGE,
-    `the image does not decode: ${errorText(error)}`
-  );
+/**
+ * The libvips errors of the instance, not of the input: an allocation that
+ * fails (`vips_tracked`, `vips_malloc`, `ENOMEM`), a thread that does not
+ * start (`vips_g_thread_new`) and a failed memory map.
+ */
+const RESOURCE_ERROR =
+  /out of memory|cannot allocate memory|unable to allocate|unable to create thread|unable to mmap/i;
+
+/**
+ * An `INVALID_IMAGE` rejection for a decoder error, or the error itself when
+ * the instance ran out of a resource. Such an error is not a property of the
+ * bytes, so the function retries it.
+ */
+const decodeFailure = (error: unknown) =>
+  RESOURCE_ERROR.test(errorText(error))
+    ? error
+    : new ImageRejection(
+        ImageFailureCode.INVALID_IMAGE,
+        `the image does not decode: ${errorText(error)}`
+      );
 
 /**
  * Validates `data` as `declaredType` and returns one WebP derivative for
- * each limit. Throws `ImageRejection` when the file fails a check.
+ * each limit. Throws `ImageRejection` when the file fails a check, and the
+ * decoder error when the instance runs out of memory or threads.
  */
 export const convertProductImage = async (
   data: Buffer,
@@ -168,7 +184,7 @@ export const convertProductImage = async (
   try {
     header = await sharp(data, { limitInputPixels: false, failOn: FAIL_ON }).metadata();
   } catch (error) {
-    throw invalidImage(error);
+    throw decodeFailure(error);
   }
   if (header.format !== SHARP_FORMATS[declaredType]) {
     throw new ImageRejection(
@@ -213,7 +229,7 @@ export const convertProductImage = async (
         .webp(WEBP_OPTIONS)
         .toBuffer({ resolveWithObject: true });
     } catch (error) {
-      throw invalidImage(error);
+      throw decodeFailure(error);
     }
     const { info } = output;
     if (

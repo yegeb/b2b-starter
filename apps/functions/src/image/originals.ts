@@ -26,9 +26,6 @@ export const ProductImageType = {
 export type ProductImageType =
   (typeof ProductImageType)[keyof typeof ProductImageType];
 
-export const PRODUCT_IMAGE_TYPES: readonly ProductImageType[] =
-  Object.values(ProductImageType);
-
 const EXTENSION_TYPES: Record<string, ProductImageType> = {
   jpg: ProductImageType.JPEG,
   png: ProductImageType.PNG,
@@ -60,17 +57,6 @@ export const sniffProductImageType = (
   return SIGNATURES.find(([, signature]) =>
     head.subarray(0, signature.length).equals(signature)
   )?.[0];
-};
-
-/**
- * The supported image type of a `Content-Type` value, or undefined. The
- * comparison ignores case and media type parameters.
- */
-export const parseProductImageType = (
-  value: string | undefined
-): ProductImageType | undefined => {
-  const type = value?.split(";")[0]?.trim().toLowerCase();
-  return PRODUCT_IMAGE_TYPES.find((supported) => supported === type);
 };
 
 /** The parts of an original object key. */

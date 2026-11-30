@@ -445,7 +445,7 @@ export const createImageFunction = (
       if (error instanceof ImageRejection) {
         return fail(error.code, error.message);
       }
-      // A decoder error that is not a rejection, for example no memory.
+      // The decoder ran out of memory or threads.
       return retry(known, "CONVERSION_ERROR", error);
     }
 
