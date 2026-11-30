@@ -2,7 +2,9 @@ name: Start the Pub/Sub emulator
 description: >-
   Start a local Pub/Sub emulator in a container on 127.0.0.1:8085 and wait
   until it answers. The tests and checks refuse any host that is not a
-  loopback address, and no job holds Google Cloud credentials.
+  loopback address, and no job holds Google Cloud credentials. The container
+  resolves host.docker.internal to the Docker bridge gateway, so a push
+  subscription can reach a test function on the runner.
 runs:
   using: composite
   steps:
@@ -10,6 +12,7 @@ runs:
       shell: bash
       run: |
         docker run --detach --name pubsub-emulator --publish 127.0.0.1:8085:8085 \
+          --add-host=host.docker.internal:host-gateway \
           gcr.io/google.com/cloudsdktool/google-cloud-cli:592.0.0-emulators \
           gcloud beta emulators pubsub start --host-port=0.0.0.0:8085 --project=ci-local-emulator > /dev/null
         for attempt in $(seq 1 60); do

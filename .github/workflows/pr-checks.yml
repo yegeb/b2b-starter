@@ -38,6 +38,12 @@ jobs:
         run: pnpm --filter @b2b-starter/backend test:unit
       - name: Build the backend
         run: pnpm --filter @b2b-starter/backend build
+      - name: Type-check the functions
+        run: pnpm --filter @b2b-starter/functions typecheck
+      - name: Run the function unit tests
+        run: pnpm --filter @b2b-starter/functions test:unit
+      - name: Build the functions
+        run: pnpm --filter @b2b-starter/functions build
       - name: Type-check the storefront
         run: pnpm --filter @b2b-starter/storefront exec tsc --noEmit
       - name: Run the storefront and Admin UI tests
@@ -250,6 +256,7 @@ jobs:
         run: |
           DB_PASSWORD="$REDIS_PASSWORD" pnpm --filter @b2b-starter/backend test:integration:http --runTestsByPath \
             integration-tests/http/publication-publisher/publication-publisher.spec.ts \
+            integration-tests/http/publication-failures/publication-failures.spec.ts \
             2>&1 | tee "$RUNNER_TEMP/redis-publication-publisher.log"
       - name: Inspect providers with REDIS_URL set
         working-directory: apps/backend
@@ -315,6 +322,44 @@ jobs:
       - name: Remove the Redis and emulator containers
         if: always()
         run: docker rm --force redis-auth pubsub-emulator > /dev/null 2>&1 || true
+
+  function-triggers:
+    name: Function trigger tests with the Pub/Sub emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.4'
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Start the Pub/Sub emulator
+        uses: ./.github/actions/start-pubsub-emulator
+      - name: Push the fixtures through emulator subscriptions to the local function
+        env:
+          PUBSUB_EMULATOR_HOST: 127.0.0.1:8085
+          FUNCTION_TEST_PUSH_HOST: host.docker.internal
+          FUNCTION_TEST_OUTPUT_DIR: ${{ runner.temp }}/function-triggers
+        run: |
+          # The emulator container reaches the runner through the bridge gateway,
+          # so the test function listens on that address only.
+          export FUNCTION_TEST_LISTEN_HOST="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')"
+          pnpm --filter @b2b-starter/functions test:emulator
+      - name: Upload the function trigger logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: function-triggers
+          path: ${{ runner.temp }}/function-triggers
+          if-no-files-found: ignore
+      - name: Remove the emulator container
+        if: always()
+        run: docker rm --force pubsub-emulator > /dev/null 2>&1 || true
 
   multiprocess-check:
     name: Two APIs and one worker with Redis
