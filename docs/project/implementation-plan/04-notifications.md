@@ -72,7 +72,8 @@ The recipient set is therefore the set that the first staging resolved, and an a
 The reconciliation pass skips a marker whose business event has rows.
 
 **Rows staged before N1.** A `pending` or `failed` notification row that an earlier release staged has no recipient, template or content, and the first migration gives it its own event ID as business event ID.
-A [second migration](../../../apps/backend/src/modules/publication/migrations/Migration20261130140000.ts) removes each such row and moves the reconciliation checkpoint of its kind back to the row's creation time ([#151](https://github.com/yegeb/b2b-starter/issues/151)).
+A [second migration](../../../apps/backend/src/modules/publication/migrations/Migration20261130140000.ts) removes each such row and moves the reconciliation checkpoint of its kind back to the earlier of the row's creation time and the envelope's `occurred_at` ([#151](https://github.com/yegeb/b2b-starter/issues/151)).
+A catch-up pass can stage a row more than the reconciliation overlap after its commit marker, but `occurred_at` is the creation time of the approval or order, which comes before the marker.
 The next pass reads the commit marker again and resolves the business event like a new one: one envelope per recipient, one `unrouted` record, or nothing when the approval was decided since.
 A published row of an earlier release stays as it is.
 
@@ -120,7 +121,7 @@ Each request goes through the store API.
 | A new admin joins Company C after a request, then the reconcile workflow, two concurrent passes and a redelivered `order.placed` run | Unchanged | Unchanged | The rerun resolved two admins and staged nothing. The rows are the rows of the first staging. |
 | Eight concurrent stagings of one business event with four different recipient sets | One set | `approval_request` | One call staged its rows and the other seven staged nothing. A soft-deleted row still decides the business event. |
 | The staging write fails in the approval request | 0 | None | Compensation leaves no approval and no row. |
-| Rows of an earlier release without a recipient: a pending approval request, an approval request that was approved since, and a failed order | 2 admins, 0 and the buyer | As above | Before the migration a pass leaves the rows as they are. After it, the pass stages the same envelopes as a new request for the pending approval and the order, and nothing for the approved one. A second migration and pass change nothing. |
+| Rows of an earlier release without a recipient, staged more than the overlap after their commit markers: a pending approval request, an approval request that was approved since, and a failed order | 2 admins, 0 and the buyer | As above | Before the migration a pass leaves the rows as they are. After it, the pass stages the same envelopes as a new request for the pending approval and the order, and nothing for the approved one. A second migration and pass change nothing. |
 
 **Local verification.** On 30 November 2026 the N1 branch ran with Node 22.23.4, pnpm 9.15.0, disposable PostgreSQL 16 and Redis 7 containers and the emulator container.
 The backend typecheck passed, and backend lint passed without warnings.
