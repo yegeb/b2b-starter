@@ -41,10 +41,10 @@ export const createApprovalStep = createStep(
       }
     );
 
-    // The cart creation hook links the company that the cart metadata names,
-    // so only the requester's employee record proves company membership.
-    // A request for another company's cart would reach that company's
-    // approvers and admins (#142).
+    // Company membership can change after the cart is linked, so the request
+    // checks the requester's current employee record again. A request for
+    // another company's cart would reach that company's approvers and admins
+    // (#142).
     const requesterIds = [
       ...new Set(approvalData.map((data) => data.created_by)),
     ];

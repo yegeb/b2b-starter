@@ -17,7 +17,7 @@
 
 ## Recipients and templates (N1)
 
-**Observed in source, 30 November 2026.** The inspected base is `bc24526` with the N1 changes.
+**Observed in source, 30 November 2026.** The inspected base is main at `a38365a` ([#145](https://github.com/yegeb/b2b-starter/pull/145)) with the N1 changes.
 The installed Medusa packages are version `2.22.7`.
 
 The worker resolves the recipients when it stages a notification effect, so the function needs no database.
@@ -128,22 +128,23 @@ Each request goes through the store API.
 
 The recipient ID `guest_<order id>` applies only to an order without a linked customer; the backend unit suite covers that case.
 
-**Local verification.** On 30 November 2026 the N1 branch at `0659a48` ran in a clean checkout with Node 22.23.4, pnpm 9.15.0, disposable PostgreSQL 16 and Redis 7 containers and the emulator container.
+**Local verification.** On 30 November 2026 the N1 branch, rebased onto main at `a38365a`, ran in a separate clean checkout with Node 22.23.4, pnpm 9.15.0, disposable PostgreSQL 16 and Redis 7 containers, the Pub/Sub emulator container and the Cloud Storage emulator container (fake-gcs-server 1.56.1, set with `CLOUD_STORAGE_EMULATOR_HOST`).
 The backend typecheck passed, and backend lint passed with "No lint issues found".
-The backend unit suite passed 182 tests across 9 suites.
+The backend unit suite passed 226 tests across 11 suites.
 The N1 fixture passed 11 tests with the local providers and 11 tests with password-protected Redis.
-The full backend HTTP suite passed 159 tests across 17 suites with the local providers and the emulator.
+The full backend HTTP suite passed 179 tests across 18 suites with the local providers, the Pub/Sub emulator and the Cloud Storage emulator.
+That count includes the product image upload spec of main.
 With Redis, the E1, E2, N1, approval request, approval scope and step compensation specs passed 56 tests across 6 suites.
 The publisher and publisher failure specs passed 11 tests across 2 suites.
 Before the fix, the approval scope regression failed with HTTP 200 instead of 400, and after it the regression passed ([#142](https://github.com/yegeb/b2b-starter/issues/142)).
 Before the cart creation fix, the three refused carts were created with HTTP 200, and after it each returned HTTP 400 with no company link ([#150](https://github.com/yegeb/b2b-starter/issues/150)).
 Before the re-queue migration, the rows without a recipient stayed after the migration and the pass, and after it the pass staged the expected envelopes ([#151](https://github.com/yegeb/b2b-starter/issues/151)).
 The function unit suite passed 100 tests across 6 files.
-The functions typecheck and build, the emulator suite (9 tests), the migration replay check and the multi-process check (35 checks with no failure) passed on the earlier N1 head, before the guest-order and shared-address change, and were not run again on this head.
+The functions typecheck and build, the emulator suite (9 tests), the migration replay check and the multi-process check (35 checks with no failure) passed on the N1 branch before the guest-order and shared-address change, and were not run again after it.
 In the multi-process check, the approval of each request reached `notifications` once under its per-recipient event ID.
 Run the fixture with `pnpm --filter @b2b-starter/backend test:integration:http --runTestsByPath integration-tests/http/notification-recipients/notification-recipients.spec.ts` and disposable `DB_*` settings.
 Set `REDIS_URL` to a disposable password-protected Redis to select Redis providers.
 The local provider CI job runs the fixture with every HTTP spec, and the Redis CI job runs it with the E2 specs.
-CI results must be recorded from the final pull request run.
+CI results must be recorded from the final pull request run, and the pull request and its CI run record the exact validated head.
 
 **Close the brief** with the selected provider, verified sender prerequisite, synthetic message examples, retry window, receipt location, and evidence that an unrelated company receives no notification. Give 09 a capture-mode fixture and a separate provider smoke-test count.
