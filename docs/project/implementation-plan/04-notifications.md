@@ -49,7 +49,7 @@ The fields below extend the E2 notification envelopes, and the quote document re
 | `content` | The template content fields of the kind |
 
 The [function contract](../../../apps/functions/src/shared/contract.ts) checks the business event ID, the recipient, the role and the template type of each kind, and derives the per-recipient event ID.
-The worker publisher checks the same fields before each publish, so a row that an earlier release staged without a recipient fails with `INVALID_ENVELOPE`.
+The worker publisher checks the same fields before each publish and fails an envelope without them with `INVALID_ENVELOPE`.
 The [shared fixtures](../../../apps/functions/fixtures/v1/messages.json) hold one envelope for each of two admins of one approval request, a buyer confirmation, and four new rejected messages.
 
 **Template catalog.** The [catalog](../../../apps/functions/fixtures/v1/notification-templates.json) is versioned data that the backend and the function share, and a unit test on each side keeps it equal to its copy.
@@ -71,6 +71,11 @@ It inserts every row of the first call and nothing for a later call, also when t
 The recipient set is therefore the set that the first staging resolved, and an admin who joins after a request gets no notification for it.
 The reconciliation pass skips a marker whose business event has rows.
 
+**Rows staged before N1.** A `pending` or `failed` notification row that an earlier release staged has no recipient, template or content, and the first migration gives it its own event ID as business event ID.
+A [second migration](../../../apps/backend/src/modules/publication/migrations/Migration20261130140000.ts) removes each such row and moves the reconciliation checkpoint of its kind back to the row's creation time ([#151](https://github.com/yegeb/b2b-starter/issues/151)).
+The next pass reads the commit marker again and resolves the business event like a new one: one envelope per recipient, one `unrouted` record, or nothing when the approval was decided since.
+A published row of an earlier release stays as it is.
+
 **Routing failure.** A rule that finds no recipient stages one row with the terminal `unrouted` status instead of an envelope.
 Its event ID is the business event ID, `last_error` holds `NO_RECIPIENT: <rule detail>` and `failed_at` holds the routing time.
 Its stored record has the business IDs and no recipient, template or content.
@@ -90,10 +95,13 @@ The down migration sets `unrouted` rows to `failed`, which the earlier release k
 
 N1 does not choose the delivery mode and builds no function, adapter or receipt. N2 and N3 own them.
 
-**Bug found and fixed.** A customer could request an approval for a cart that the customer had linked to another company through `metadata.company_id` ([#142](https://github.com/yegeb/b2b-starter/issues/142)).
+**Bugs found and fixed.** A customer could request an approval for a cart that the customer had linked to another company through `metadata.company_id` ([#142](https://github.com/yegeb/b2b-starter/issues/142)).
 The request created a pending Admin approval of that company, and with N1 it staged one envelope for each of that company's admins.
 The approval request now refuses a requester who is not an employee of the cart's company.
-[Approval regression](../../../apps/backend/integration-tests/http/approvals/company-scope.spec.ts) · [Approval step](../../../apps/backend/src/workflows/approval/steps/create-approvals.ts)
+The cause was the cart creation hook, which linked any company that the metadata named, also for a guest cart ([#150](https://github.com/yegeb/b2b-starter/issues/150)).
+The hook now links the company only when the cart's customer is an employee of it, and otherwise refuses the cart with HTTP 400 `not_allowed`.
+The approval step check stays for a requester who left the company after the cart was created.
+[Scope regressions](../../../apps/backend/integration-tests/http/approvals/company-scope.spec.ts) · [Cart creation hook](../../../apps/backend/src/workflows/hooks/cart-created.ts) · [Approval step](../../../apps/backend/src/workflows/approval/steps/create-approvals.ts)
 
 **Observed at runtime, 30 November 2026.** The [fixture](../../../apps/backend/integration-tests/http/notification-recipients/notification-recipients.spec.ts) uses the seeded demo store and disposable PostgreSQL, with the local providers and with password-protected Redis providers.
 It adds N1 Admin A2 and N1 Admin A3 (no address) to Company A, and creates Company C with one buyer and one admin and Company D with one buyer and no admin.
@@ -105,22 +113,25 @@ Each request goes through the store API.
 | Approval request in Company A: Approver A and N1 Admin A2 are admins, Buyer A is not, and N1 Admin A3 has no address | 2 | `approval_request` | Two `pending` rows with one business event ID, one for each admin. Each envelope holds the company, the content and the admin's address. No event ID holds an address. |
 | Approval request in Company C, one admin | 1 | `approval_request` | One `pending` row for the Company C admin. |
 | Company B, an unrelated company | 0 | None | No row names Company B or its admin. Neither request reached an admin of the other company. |
-| A Company C buyer links a cart to Company A and requests approval | 0 | None | HTTP 400 and no approval or row. Before the fix: HTTP 200 and two rows for the Company A admins. |
+| A Company C buyer creates a cart that names Company A | 0 | None | HTTP 400 and no cart link or row. Before the fixes: HTTP 200, and the approval request staged two rows for the Company A admins. |
 | Approval request in Company D, no eligible admin | 0, routing failure | None | One `unrouted` row with `NO_RECIPIENT`, one routing log line and no address in the row or the log. The approval stays pending. A claim and both replay forms skip the row, and a pass reads it as decided. |
 | Buyer B places an order | 1 | `order_confirmation` | One `pending` row for Buyer B's customer at the address that the order committed, with the order display ID. No admin gets a row. |
 | Quote draft order after the merchant send and the acceptance | 0 | None | The reconcile workflow reports `ineligible`, and no row names the draft order. |
 | A new admin joins Company C after a request, then the reconcile workflow, two concurrent passes and a redelivered `order.placed` run | Unchanged | Unchanged | The rerun resolved two admins and staged nothing. The rows are the rows of the first staging. |
 | Eight concurrent stagings of one business event with four different recipient sets | One set | `approval_request` | One call staged its rows and the other seven staged nothing. A soft-deleted row still decides the business event. |
 | The staging write fails in the approval request | 0 | None | Compensation leaves no approval and no row. |
+| Rows of an earlier release without a recipient: a pending approval request, an approval request that was approved since, and a failed order | 2 admins, 0 and the buyer | As above | Before the migration a pass leaves the rows as they are. After it, the pass stages the same envelopes as a new request for the pending approval and the order, and nothing for the approved one. A second migration and pass change nothing. |
 
 **Local verification.** On 30 November 2026 the N1 branch ran with Node 22.23.4, pnpm 9.15.0, disposable PostgreSQL 16 and Redis 7 containers and the emulator container.
 The backend typecheck passed, and backend lint passed without warnings.
 The backend unit suite passed 175 tests across eight suites.
-The N1 fixture passed 8 tests with the local providers and 8 with password-protected Redis.
-The full backend HTTP suite passed 132 tests across 15 suites with the local providers and the emulator.
-With Redis, the E1, E2, N1, approval request, approval scope and step compensation specs passed 49 tests, and the publisher and publisher failure specs passed 11 tests.
+The N1 fixture passed 9 tests with the local providers and 9 with password-protected Redis.
+The full backend HTTP suite passed 137 tests across 15 suites with the local providers and the emulator.
+With Redis, the E1, E2, N1, approval request, approval scope and step compensation specs passed 54 tests, and the publisher and publisher failure specs passed 11 tests.
 Before the fix, the approval scope regression failed with HTTP 200 instead of 400, and after it the regression passed ([#142](https://github.com/yegeb/b2b-starter/issues/142)).
-The functions typecheck and build passed, the function unit suite passed 99 tests across six files, and the emulator suite passed 9 tests.
+Before the cart creation fix, the three refused carts were created with HTTP 200, and after it each returned HTTP 400 with no company link ([#150](https://github.com/yegeb/b2b-starter/issues/150)).
+Before the re-queue migration, the rows without a recipient stayed after the migration and the pass, and after it the pass staged the expected envelopes ([#151](https://github.com/yegeb/b2b-starter/issues/151)).
+The functions typecheck and build passed, the function unit suite passed 100 tests across six files, and the emulator suite passed 9 tests.
 The migration replay check passed, and the multi-process check passed 35 checks with no failure.
 In that check, the approval of each request reached `notifications` once under its per-recipient event ID.
 Run the fixture with `pnpm --filter @b2b-starter/backend test:integration:http --runTestsByPath integration-tests/http/notification-recipients/notification-recipients.spec.ts` and disposable `DB_*` settings.

@@ -22,6 +22,7 @@ import {
   PublicationKind,
   PublicationModuleService,
 } from "../../../src/modules/publication";
+import { REQUEUE_LEGACY_NOTIFICATION_INTENTS_SQL } from "../../../src/modules/publication/legacy-notification-intents";
 import { DEMO_EMAILS } from "../../../src/scripts/demo-fixtures";
 import {
   ApprovalStatusType,
@@ -109,7 +110,7 @@ const settled = async (spy: jest.SpyInstance, count: number) => {
 };
 
 medusaIntegrationTestRunner({
-  testSuite: ({ api, getContainer }) => {
+  testSuite: ({ api, getContainer, dbConnection }) => {
     let store: DemoStore;
     let publication: PublicationModuleService;
     let approvals: IApprovalModuleService;
@@ -863,6 +864,140 @@ medusaIntegrationTestRunner({
       expect(
         (await allRows()).filter((row) => row.envelope.cart_id === cart.id)
       ).toEqual([]);
+    });
+
+    it("re-stages per recipient the notification rows that an earlier release staged without a recipient", async () => {
+      // Two approval requests and one placed order, staged by this release.
+      const buyerC = await token("buyer_c", N1_EMAILS.buyer_c);
+      const pendingCart = await createCart(N1_EMAILS.buyer_c, companies.c, buyerC);
+      const pending = await requestApproval(pendingCart.id, buyerC);
+      const decidedCart = await createCart(N1_EMAILS.buyer_c, companies.c, buyerC);
+      const decided = await requestApproval(decidedCart.id, buyerC);
+      const buyerB = await store.token("buyer_b");
+      const orderCart = await store.createCart("buyer_b", buyerB);
+      const completed = await store.completeCart(orderCart.id, buyerB);
+      const orderBusiness = orderPlacedEventId(completed.order.id);
+      await eventually(async () => {
+        expect(await rowsOf(orderBusiness)).toHaveLength(1);
+      });
+
+      // Replace them with the single rows of a release before N1: the event
+      // ID is the business event ID and the envelope has no recipient,
+      // template or content. The publisher failed the order row. Since the
+      // second request, an admin approved it.
+      const legacy = [
+        {
+          business: approvalRequestedEventId(pending.id),
+          status: "pending",
+          last_error: null,
+          restaged: true,
+        },
+        {
+          business: approvalRequestedEventId(decided.id),
+          status: "pending",
+          last_error: null,
+          restaged: false,
+        },
+        {
+          business: orderBusiness,
+          status: "failed",
+          last_error: "INVALID_ENVELOPE: missing recipient",
+          restaged: true,
+        },
+      ];
+      const current: Record<string, Row[]> = {};
+      for (const [index, { business, status, last_error }] of legacy.entries()) {
+        current[business] = await rowsOf(business);
+        expect(current[business].length).toBeGreaterThanOrEqual(1);
+        const [first] = current[business];
+        const { version, kind, cart_id, occurred_at } = first.envelope;
+        const subject =
+          kind === PublicationKind.APPROVAL_REQUESTED
+            ? { approval_id: first.envelope.approval_id }
+            : { order_id: first.envelope.order_id };
+        await dbConnection.raw(
+          `DELETE FROM "publication_intent" WHERE "business_event_id" = ?`,
+          [business]
+        );
+        await dbConnection.raw(
+          `INSERT INTO "publication_intent" ("id", "event_id", "business_event_id", "topic", "kind", "envelope", "status", "last_error", "failed_at", "created_at")
+           VALUES (?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, CAST(? AS timestamptz))`,
+          [
+            `pubint_n1legacy${index}`,
+            business,
+            business,
+            first.topic,
+            kind,
+            JSON.stringify({
+              version,
+              event_id: business,
+              kind,
+              ...subject,
+              cart_id,
+              occurred_at,
+            }),
+            status,
+            last_error,
+            status === "failed" ? new Date() : null,
+            (first as Row & { created_at: Date }).created_at.toISOString(),
+          ]
+        );
+      }
+      await approvals.updateApprovals([
+        {
+          id: decided.id,
+          status: ApprovalStatusType.APPROVED,
+          handled_by: customers.admin_c,
+        },
+      ]);
+      // Earlier passes decided every commit marker.
+      const later = new Date(Date.now() + 60 * 60 * 1000);
+      for (const kind of [
+        PublicationKind.APPROVAL_REQUESTED,
+        PublicationKind.ORDER_PLACED,
+      ]) {
+        await publication.advanceReconciliationCheckpoint(kind, later);
+      }
+      await reconcilePublicationSources(getContainer());
+      for (const { business, status } of legacy) {
+        expect((await rowsOf(business)).map((row) => row.status)).toEqual([
+          status,
+        ]);
+      }
+
+      // The migration removes the rows and the next pass resolves the
+      // recipients again. The decided approval needs no notification.
+      await dbConnection.raw(REQUEUE_LEGACY_NOTIFICATION_INTENTS_SQL);
+      for (const { business } of legacy) {
+        expect(await rowsOf(business)).toEqual([]);
+      }
+      const stats = await reconcilePublicationSources(getContainer(), {
+        lockTimeoutSeconds: 30,
+      });
+      expect(stats[PublicationKind.APPROVAL_REQUESTED]).toEqual(
+        expect.objectContaining({ staged: 1, unrouted: 0 })
+      );
+      expect(stats[PublicationKind.ORDER_PLACED]).toEqual(
+        expect.objectContaining({ staged: 1, unrouted: 0 })
+      );
+      for (const { business, restaged } of legacy) {
+        const rows = await rowsOf(business);
+        const expected = restaged ? current[business] : [];
+        expect(rows.map(routing)).toEqual(expected.map(routing));
+        expect(rows.map((row) => row.envelope)).toEqual(
+          expected.map((row) => row.envelope)
+        );
+      }
+
+      // A repeated migration and pass change nothing.
+      await dbConnection.raw(REQUEUE_LEGACY_NOTIFICATION_INTENTS_SQL);
+      const again = await reconcilePublicationSources(getContainer());
+      expect(again[PublicationKind.APPROVAL_REQUESTED]).toEqual(
+        expect.objectContaining({ staged: 0, unrouted: 0 })
+      );
+      expect(again[PublicationKind.ORDER_PLACED]).toEqual(
+        expect.objectContaining({ staged: 0, unrouted: 0 })
+      );
     });
   },
 });
