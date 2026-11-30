@@ -386,7 +386,8 @@ The size, version, kind and event ID rules are the same as on the publisher.
 | retry | The handler throws another error, another delivery holds the claim, or a store call fails. | 500, redelivered |
 
 A rejection is terminal.
-The trigger logs it with severity `ERROR` and `terminal: true`, and it records the function, the event ID, the message ID, the code and the reason in the rejection store.
+The trigger records the function, the event ID, the message ID, the code and the reason in the rejection store, and only then logs it with severity `ERROR` and `terminal: true`.
+If the record fails, the delivery is a retry and no terminal line is logged.
 A retry is logged with severity `WARNING` and `terminal: false`.
 The codes are `MALFORMED_EVENT`, `MESSAGE_TOO_LARGE`, `MALFORMED_JSON`, `INVALID_ENVELOPE`, `UNSUPPORTED_VERSION`, `UNKNOWN_KIND`, `WRONG_TOPIC`, `ATTRIBUTE_MISMATCH`, `EXPIRED` and the code of a `PermanentEventError`.
 No log line or record holds the message data.
