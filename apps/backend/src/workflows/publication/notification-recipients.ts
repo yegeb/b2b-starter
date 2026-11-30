@@ -118,16 +118,12 @@ export async function resolveApprovalRequested(
 
   const { data: admins } = await query(container).graph({
     entity: "employee",
-    fields: ["id", "is_admin", "customer.id", "customer.email"],
+    fields: ["id", "customer.id", "customer.email"],
     filters: { company_id: company.id, is_admin: true },
   });
   return approvalRequestedIntents({
     approval: { ...approval, company_id: company.id },
-    recipients: companyAdminRecipients(
-      (admins as (AdminCandidate & { is_admin?: boolean })[]).filter(
-        (employee) => employee.is_admin === true
-      )
-    ),
+    recipients: companyAdminRecipients(admins as AdminCandidate[]),
     content: {
       company_name: company.name,
       item_count: itemCount(cart.items),

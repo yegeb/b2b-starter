@@ -70,6 +70,9 @@ export const TemplateType = {
 
 export type TemplateType = (typeof TemplateType)[keyof typeof TemplateType];
 
+/** The template version that each notification envelope names. */
+export const TEMPLATE_VERSION = 1;
+
 /** The recipient role and the template type of each notification kind. */
 export const NOTIFICATION_ROUTES = {
   [EventKind.APPROVAL_REQUESTED]: {
@@ -267,8 +270,7 @@ const invalidNotificationFields = (
   const template = isPlainObject(envelope.template) ? envelope.template : {};
   if (
     template.type !== route.template ||
-    !Number.isSafeInteger(template.version) ||
-    (template.version as number) < 1
+    template.version !== TEMPLATE_VERSION
   ) {
     invalid.push("template");
   }

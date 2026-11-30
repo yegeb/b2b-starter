@@ -53,8 +53,8 @@ The worker publisher checks the same fields before each publish, so a row that a
 The [shared fixtures](../../../apps/functions/fixtures/v1/messages.json) hold one envelope for each of two admins of one approval request, a buyer confirmation, and four new rejected messages.
 
 **Template catalog.** The [catalog](../../../apps/functions/fixtures/v1/notification-templates.json) is versioned data that the backend and the function share, and a unit test on each side keeps it equal to its copy.
-Each entry is one frozen template version.
-A change to a subject, a text or the content fields adds a version, and an envelope keeps the version that it was staged with.
+Each kind has one template, version 1.
+The worker publisher and the function accept only that version.
 The function (N2) renders the plain text and the subject. N1 builds no renderer.
 
 | Template type | Version | Subject | Content fields |

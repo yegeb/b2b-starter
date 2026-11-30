@@ -16,10 +16,7 @@ import {
   quoteDocumentRequestedIntent,
   type QuoteDocumentRequestedEnvelope,
 } from "../../../modules/publication/envelopes";
-import {
-  NOTIFICATION_TEMPLATE_CATALOG,
-  NOTIFICATION_TEMPLATES,
-} from "../../../modules/publication/notifications";
+import { NOTIFICATION_TEMPLATES } from "../../../modules/publication/notifications";
 import { publicationMessage } from "../../../modules/publication/transport";
 import { quoteFixtureSnapshot, readEventFixture } from "./event-fixtures";
 import {
@@ -380,7 +377,7 @@ describe("transport contract fixtures (E4)", () => {
         ])
       )
     ).toEqual(contract.notifications.routes);
-    expect(NOTIFICATION_TEMPLATE_CATALOG).toEqual(
+    expect(Object.values(NOTIFICATION_TEMPLATES)).toEqual(
       readEventFixture<{ templates: unknown[] }>("notification-templates.json")
         .templates
     );
@@ -533,16 +530,6 @@ describe("publish-time envelope checks (E4)", () => {
     ).toBeUndefined();
   });
 
-  it("accepts a row that names another version of its template type", () => {
-    const envelope = {
-      ...order.envelope,
-      template: { type: "order_confirmation", version: 7 },
-    };
-    expect(
-      publicationEnvelopeProblem(row(envelope), bytes(envelope))
-    ).toBeUndefined();
-  });
-
   it.each([
     [
       "an envelope that an earlier release staged without a recipient",
@@ -585,6 +572,14 @@ describe("publish-time envelope checks (E4)", () => {
       {
         ...order.envelope,
         template: { type: "approval_request", version: 1 },
+      },
+      "INVALID_ENVELOPE: the notification envelope has missing or invalid fields: template",
+    ],
+    [
+      "another template version",
+      {
+        ...order.envelope,
+        template: { type: "order_confirmation", version: 2 },
       },
       "INVALID_ENVELOPE: the notification envelope has missing or invalid fields: template",
     ],

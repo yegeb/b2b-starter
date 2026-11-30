@@ -430,11 +430,7 @@ const notificationEnvelopeProblem = (
     !isId(recipient?.id) ? "recipient.id" : undefined,
     recipient?.role !== template.recipient_role ? "recipient.role" : undefined,
     !isNotificationEmail(recipient?.email) ? "recipient.email" : undefined,
-    // An envelope keeps the template version that it was staged with, so a
-    // row staged before a template change still publishes.
-    ref?.type !== template.type ||
-    !Number.isSafeInteger(ref?.version) ||
-    (ref!.version as number) < 1
+    ref?.type !== template.type || ref?.version !== template.version
       ? "template"
       : undefined,
     !isPlainObject(fields.content) ? "content" : undefined,

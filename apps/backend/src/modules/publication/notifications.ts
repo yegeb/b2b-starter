@@ -27,9 +27,9 @@
  * e-mail address appears only in the envelope, which no log line holds.
  *
  * `apps/functions/fixtures/v1/notification-templates.json` holds the same
- * catalog for the function, and a unit test keeps both equal. The recipient
- * role and the template type of a kind never change, because the function
- * checks them in each envelope.
+ * catalog for the function, and a unit test keeps both equal. Each kind has
+ * one template, version 1. The function checks the recipient role, the
+ * template type and the template version of each envelope.
  */
 
 export const NotificationRecipientRule = {
@@ -96,7 +96,7 @@ export type NotificationTemplate = {
   type: NotificationTemplateType;
   version: number;
   /** The publication kind whose envelopes use the template. */
-  kind: "approval.requested" | "order.placed";
+  kind: NotificationKind;
   recipient_rule: NotificationRecipientRule;
   recipient_role: NotificationRecipientRole;
   /** `{{field}}` placeholders name content fields. */
@@ -107,17 +107,16 @@ export type NotificationTemplate = {
   content_fields: readonly string[];
 };
 
-/**
- * The template catalog. Each entry is one frozen template version. A change
- * to a subject, a text or the content fields adds an entry with a new
- * version and keeps the earlier one, so a staged envelope always renders
- * with the template that it names. New envelopes use the latest version of
- * their kind.
- */
-export const NOTIFICATION_TEMPLATE_CATALOG = [
-  {
+export type NotificationKind = "approval.requested" | "order.placed";
+
+/** The template version that each envelope names. */
+export const NOTIFICATION_TEMPLATE_VERSION = 1;
+
+/** The template of each kind, which every envelope of the kind names. */
+export const NOTIFICATION_TEMPLATES = {
+  "approval.requested": {
     type: NotificationTemplateType.APPROVAL_REQUEST,
-    version: 1,
+    version: NOTIFICATION_TEMPLATE_VERSION,
     kind: "approval.requested",
     recipient_rule: NotificationRecipientRule.COMPANY_ADMINS,
     recipient_role: NotificationRecipientRole.COMPANY_ADMIN,
@@ -129,9 +128,9 @@ export const NOTIFICATION_TEMPLATE_CATALOG = [
       "Review the request in the approvals page of your account.",
     content_fields: ["company_name", "item_count", "total", "currency_code"],
   },
-  {
+  "order.placed": {
     type: NotificationTemplateType.ORDER_CONFIRMATION,
-    version: 1,
+    version: NOTIFICATION_TEMPLATE_VERSION,
     kind: "order.placed",
     recipient_rule: NotificationRecipientRule.ORDER_BUYER,
     recipient_role: NotificationRecipientRole.BUYER,
@@ -148,30 +147,11 @@ export const NOTIFICATION_TEMPLATE_CATALOG = [
       "currency_code",
     ],
   },
-] as const satisfies readonly NotificationTemplate[];
-
-export type NotificationKind =
-  (typeof NOTIFICATION_TEMPLATE_CATALOG)[number]["kind"];
-
-const latestTemplate = (kind: NotificationKind): NotificationTemplate =>
-  (NOTIFICATION_TEMPLATE_CATALOG as readonly NotificationTemplate[])
-    .filter((entry) => entry.kind === kind)
-    .reduce((latest, entry) => (entry.version > latest.version ? entry : latest));
-
-/** The latest template of each kind, which new envelopes use. */
-export const NOTIFICATION_TEMPLATES: Record<
-  NotificationKind,
-  NotificationTemplate
-> = {
-  "approval.requested": latestTemplate("approval.requested"),
-  "order.placed": latestTemplate("order.placed"),
+} as const satisfies {
+  [Kind in NotificationKind]: NotificationTemplate & { kind: Kind };
 };
 
-export const NOTIFICATION_KINDS = Object.keys(
-  NOTIFICATION_TEMPLATES
-) as NotificationKind[];
-
-/** The template reference that a new envelope of the kind carries. */
+/** The template reference that each envelope of the kind carries. */
 export const notificationTemplateRef = (
   kind: NotificationKind
 ): NotificationTemplateRef => ({
@@ -190,5 +170,4 @@ export const isNotificationEmail = (value: unknown): value is string =>
   typeof value === "string" && value.length <= 254 && EMAIL.test(value);
 
 /** The comparison key of one address, so each address gets one envelope. */
-export const notificationEmailKey = (email: string) =>
-  email.trim().toLowerCase();
+export const notificationEmailKey = (email: string) => email.toLowerCase();

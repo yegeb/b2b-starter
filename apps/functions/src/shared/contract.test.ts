@@ -15,6 +15,7 @@ import {
   NOTIFICATION_ROUTES,
   parseEnvelope,
   safeEventId,
+  TEMPLATE_VERSION,
   Topic,
 } from "./contract.ts";
 
@@ -153,6 +154,7 @@ describe("notification fan-out (N1)", () => {
     [{ recipient: undefined }, "recipient.id"],
     [{ template: { type: "order_confirmation", version: 1 } }, "template"],
     [{ template: { type: "approval_request", version: 0 } }, "template"],
+    [{ template: { type: "approval_request", version: 2 } }, "template"],
     [{ content: "text" }, "content"],
   ])("rejects the approval field change %j", (change, field) => {
     const { envelope } = validFixture("approval-requested");
@@ -169,7 +171,7 @@ describe("notification fan-out (N1)", () => {
     });
   });
 
-  it("names a frozen template version for each notification fixture, with every content field", () => {
+  it("names the template of its kind for each notification fixture, with every content field", () => {
     for (const fixture of messages.valid.filter(
       (entry) => entry.topic === Topic.NOTIFICATIONS
     )) {
@@ -196,12 +198,12 @@ describe("notification fan-out (N1)", () => {
     }
   });
 
-  it("uses only content fields in each template and keeps one route per kind", () => {
-    const versions = new Set<string>();
+  it("uses only content fields in each template and keeps one template per kind", () => {
+    expect(
+      notificationTemplates.templates.map((template) => template.kind).sort()
+    ).toEqual(Object.keys(NOTIFICATION_ROUTES).sort());
     for (const template of notificationTemplates.templates) {
-      const key = `${template.type}@${template.version}`;
-      expect(versions.has(key)).toBe(false);
-      versions.add(key);
+      expect(template.version).toBe(TEMPLATE_VERSION);
       const route =
         NOTIFICATION_ROUTES[template.kind as keyof typeof NOTIFICATION_ROUTES];
       expect(route).toEqual({

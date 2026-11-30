@@ -248,7 +248,7 @@ medusaIntegrationTestRunner({
       email: string,
       companyId: string,
       value: string
-    ): Promise<{ id: string }> => {
+    ): Promise<{ id: string; total: number }> => {
       const { storefront } = store.fixtures;
       return (
         await api.post(
@@ -358,6 +358,7 @@ medusaIntegrationTestRunner({
         demo.company_a.id,
         buyerA
       );
+      expect(cartA.total).toBeGreaterThan(0);
       const approvalA = await requestApproval(cartA.id, buyerA);
 
       const buyerC = await token("buyer_c", N1_EMAILS.buyer_c);
@@ -408,7 +409,7 @@ medusaIntegrationTestRunner({
           content: {
             company_name: demo.company_a.name,
             item_count: 2,
-            total: expect.stringMatching(/^\d+(\.\d+)?$/),
+            total: String(cartA.total),
             currency_code: "eur",
           },
           occurred_at: new Date(
@@ -571,6 +572,7 @@ medusaIntegrationTestRunner({
       const completed = await store.completeCart(cart.id, buyerB);
       expect(completed.type).toBe("order");
       const order = completed.order;
+      expect(order.total).toBeGreaterThan(0);
       const business = orderPlacedEventId(order.id);
       const rows = await eventually(async () => {
         const found = await rowsOf(business);
@@ -611,7 +613,7 @@ medusaIntegrationTestRunner({
         content: {
           order_display_id: committed.display_id,
           item_count: 1,
-          total: expect.stringMatching(/^\d+(\.\d+)?$/),
+          total: String(order.total),
           currency_code: "eur",
         },
         occurred_at: new Date(committed.created_at as Date).toISOString(),

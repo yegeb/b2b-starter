@@ -1,5 +1,5 @@
 {
-  "description": "Notification template catalog (N1). Each entry is one frozen template version. {{field}} placeholders name content fields of the envelope. The worker stages new envelopes with the latest version of their kind, and the notification function (N2) renders the version that an envelope names.",
+  "description": "Notification template catalog (N1). Each kind has one template, version 1. {{field}} placeholders name content fields of the envelope. The worker stages each envelope with the template of its kind, and the notification function (N2) renders it.",
   "templates": [
     {
       "type": "approval_request",
