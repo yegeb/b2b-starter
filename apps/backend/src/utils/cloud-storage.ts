@@ -240,23 +240,4 @@ export class CloudStorageBucket {
     }
     return storedObject(file);
   }
-
-  /**
-   * Deletes `generation` of `key`. Another generation of the same key stays.
-   * Resolves without an error when `generation` is not the live generation:
-   * HTTP 404 when no object exists, HTTP 412 when another generation exists.
-   */
-  async deleteObject(key: string, generation: string): Promise<void> {
-    try {
-      await this.storage
-        .bucket(this.name)
-        .file(key)
-        .delete({ ifGenerationMatch: generation });
-    } catch (error) {
-      if (isNotFound(error) || errorCode(error) === 412) {
-        return;
-      }
-      throw error;
-    }
-  }
 }
