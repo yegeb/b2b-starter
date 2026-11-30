@@ -403,7 +403,8 @@ A delivery that fails releases the claim.
 A delivery that stops keeps the claim until the lease ends.
 The store is injectable ([stores](../../../apps/functions/src/shared/stores.ts)).
 E4 has in-memory and file test adapters, and the file adapter is safe for one process only.
-N3 adds durable receipts, for example with Cloud Storage generation preconditions. Q2 uses its create-once PDF and conditional status object as the guard, as [Quote document function (Q2)](05-documents.md#quote-document-function-q2) records.
+N3 adds durable receipts, for example with Cloud Storage generation preconditions.
+Q2 uses its create-once PDF and conditional status object as the guard, as [Quote document function (Q2)](05-documents.md#quote-document-function-q2) records.
 A process can stop after its effect and before the receipt, so the effect itself must also be idempotent by event ID: the provider idempotency key in N3 and the create-once object in Q2.
 
 The age bound ends the retries of one publish.
