@@ -153,23 +153,26 @@ The function handles one event in this order:
 7. Each derivative is the upright image, scaled down without upscaling to fit a square box of 320 or 1024 pixels, as lossy WebP (quality 82, lossless alpha) without metadata.
    A derivative above 256 KiB (320 px) or 2 MiB (1024 px), or larger than its box, gets `OUTPUT_TOO_LARGE`.
 8. The function writes both derivatives, and then the `succeeded` result with the generation, size, dimensions and MD5 digest of each derivative.
-   A failed check writes only a `failed` result with the code and a redacted reason, so no catalog image exists for a rejected original.
+   A failed check of the original writes only a `failed` result with the code and a redacted reason, so no catalog image exists for a rejected original.
 
 Every write is create-only with `ifGenerationMatch: 0`, so the function never replaces an object and a public derivative never changes.
 A replay after a partial write converts the same bytes with the same encoder settings and the same libvips build.
 When a derivative key exists with the same MD5 digest and size, the function keeps the stored object.
-A key with other content gets `DERIVATIVE_CONFLICT`.
+An earlier attempt with another libvips build, for example before a redeployment, can leave other bytes at the key ([#163](https://github.com/yegeb/b2b-starter/issues/163)).
+When the stored object has the type, the `product_id`, `upload_id` and `original_generation` metadata of this generation and fits the byte cap, the function keeps it, names it in the result and logs `DERIVATIVE_KEPT`.
+Only an object of another original at a derivative key gets `DERIVATIVE_CONFLICT`, and that failure can follow the write of the other derivative.
 When a second delivery of the same generation finds the result already written, it acknowledges the event as a duplicate.
 A failed Cloud Storage request or an unexpected decoder error throws, so the trigger delivers the event again.
 I2 must therefore enable retries on the trigger.
 A retry can still fail until the age bound, so I4 must also handle an upload without a result.
 `apps/functions/fixtures/images/v1/results.json` holds one result of each status for the worker tests of I4.
+The derivative sizes and digests of its `succeeded` result come from the emulator run below.
 The memory and time pilot of the 16-megapixel cap belongs to P3.
 [Image function](../../../apps/functions/src/image/function.ts) · [Conversion](../../../apps/functions/src/image/convert.ts) · [Result keys](../../../apps/functions/src/image/result.ts)
 
 **I3 evidence, observed at runtime on 30 November 2026.**
 The local runs used Node 22.23.4, pnpm 9.15.0, sharp 0.35.5 and fake-gcs-server 1.56.1 in a disposable container.
-`pnpm --filter @b2b-starter/functions test:unit` passed 11 files with 174 tests.
+`pnpm --filter @b2b-starter/functions test:unit` passed 11 files with 175 tests.
 The unit tests generate every image, so no test reads a photo or a customer file.
 They cover the sizes, the aspect ratio, no upscaling, the alpha channel, the EXIF orientation, the removed metadata and identical bytes for the same input.
 They also cover each failure code, the exact pixel cap, a real 4001 x 4000 PNG, a forged PNG header of 60,000 x 60,000 pixels, and truncated JPEG and PNG files.
@@ -182,7 +185,7 @@ A replay wrote nothing.
 After the test deleted the result, another replay converted the original again, kept both derivative generations and wrote a result with the same derivatives.
 A PNG named `.jpg`, corrupt JPEG bytes, a GIF object type, a PNG above 16 megapixels and an object above 5 MiB each got a failed result and no catalog object, also after a replay.
 A deleted original got `ORIGINAL_NOT_FOUND`.
-Four mutations each made the named unit tests fail: no MD5 check of an existing derivative, no `withoutEnlargement`, no replay check before the read and no event size check.
+Five mutations each made the named unit tests fail: no MD5 check of an existing derivative, no `withoutEnlargement`, no replay check before the read, no event size check and a conflict for every derivative of an earlier attempt with other bytes.
 The `function-triggers` job of the pull request checks starts the same storage emulator with `.github/actions/start-storage-emulator` and runs the same suites.
 [Unit tests](../../../apps/functions/src/image/function.test.ts) · [Emulator suite](../../../apps/functions/test/image.emulator.test.ts)
 

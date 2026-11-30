@@ -145,7 +145,16 @@ describe("the image function", () => {
         };
       })
     );
-    // The worker (I4) reads results with the shape of the fixture.
+    // The worker (I4) reads results with the shape of the fixture, and the
+    // fixture keys follow the same layout.
+    const fixture = resultFixtures.succeeded as unknown as ImageResult;
+    if (fixture.status !== "succeeded") throw new Error("not succeeded");
+    const fixtureBase = fixture.original.key.replace(/\.(jpg|png)$/, "");
+    expect(fixture.derivatives.map((derivative) => derivative.key)).toEqual(
+      fixture.derivatives.map((derivative) =>
+        derivativeKey(fixtureBase, fixture.original.generation, derivative.max_dimension)
+      )
+    );
     expect(shapeOf(result)).toEqual(shapeOf(resultFixtures.succeeded));
     expect(catalog.objects.get(keys[0]!)).toMatchObject({
       contentType: "image/webp",
@@ -371,7 +380,35 @@ describe("the image function", () => {
       );
     });
 
-    it("rejects a derivative key that holds other content", async () => {
+    it("keeps a derivative with other bytes from an earlier attempt at the generation", async () => {
+      const original = upload(jpegKey, await jpeg(640, 480));
+      const key320 = derivativeKey(jpegKey.base, original.generation, 320);
+      // An earlier attempt with another libvips build wrote other bytes.
+      const earlier = catalog.put(key320, Buffer.from("RIFF-earlier-build-webp"), {
+        contentType: "image/webp",
+        metadata: {
+          product_id: jpegKey.product_id,
+          upload_id: jpegKey.upload_id,
+          original_generation: original.generation,
+        },
+      });
+      const outcome = await fn.handle(eventOf(original));
+      expect(outcome.outcome).toBe("succeeded");
+      const result = storedResult(resultKey(jpegKey.base, original.generation));
+      if (result.status !== "succeeded") throw new Error("not succeeded");
+      expect(result.derivatives[0]).toMatchObject({
+        key: key320,
+        generation: earlier.generation,
+        size: earlier.size,
+        md5_hash: earlier.md5Hash,
+      });
+      expect(catalog.content(key320)).toEqual(Buffer.from("RIFF-earlier-build-webp"));
+      expect(logs).toContainEqual(
+        expect.objectContaining({ severity: "WARNING", code: "DERIVATIVE_KEPT", key: original.key })
+      );
+    });
+
+    it("rejects a derivative key that holds an object of another original", async () => {
       const original = upload(jpegKey, await jpeg(640, 480));
       catalog.put(derivativeKey(jpegKey.base, original.generation, 320), Buffer.from("x"), {
         contentType: "image/webp",

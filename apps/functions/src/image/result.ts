@@ -17,9 +17,12 @@ import { DERIVATIVE_EXTENSION } from "./convert.ts";
  * generation stays, and a replay finds it.
  *
  * A `succeeded` result exists only after both derivatives exist, and it
- * names their generations. A `failed` result names a failure code, and no
- * derivative of that generation is written. The worker publishes a
- * derivative only from a `succeeded` result of the current upload.
+ * names their generations. A `failed` result names a failure code. The
+ * checks of the original run before any write, so a rejected original has
+ * no derivative. Only `DERIVATIVE_CONFLICT`, an object of another original
+ * at a derivative key, can follow the write of the other derivative. The
+ * worker publishes a derivative only from a `succeeded` result of the
+ * current upload.
  * `fixtures/images/v1/results.json` holds one result of each status.
  */
 

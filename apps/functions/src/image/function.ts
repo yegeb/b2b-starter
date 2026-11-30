@@ -75,7 +75,7 @@ export const ImageEventFailureCode = {
   METADATA_MISMATCH: "METADATA_MISMATCH",
   /** The event is older than the age bound. */
   EXPIRED: "EXPIRED",
-  /** A derivative key holds an object of other content. */
+  /** A derivative key holds an object that this generation did not write. */
   DERIVATIVE_CONFLICT: "DERIVATIVE_CONFLICT",
 } as const;
 
@@ -90,7 +90,8 @@ export type ImageLogEntry = {
   severity: LogSeverity;
   message: string;
   function: string;
-  outcome: "succeeded" | "failed" | "duplicate" | "ignored" | "retry";
+  /** The outcome of the event. A warning during the handling has none. */
+  outcome?: "succeeded" | "failed" | "duplicate" | "ignored" | "retry";
   event_id?: string;
   bucket?: string;
   key?: string;
@@ -163,6 +164,8 @@ export const createImageFunction = (
   const log = options.logger ?? imageJsonLineLogger;
   const now = options.now ?? Date.now;
   const limits = options.limits ?? PRODUCT_IMAGE_LIMITS;
+  const limitOf = (maxDimension: number): number =>
+    limits.derivatives.find((limit) => limit.maxDimension === maxDimension)!.maxBytes;
   const maxEventAgeMs = options.maxEventAgeMs ?? DEFAULT_MAX_IMAGE_EVENT_AGE_MS;
   if (!Number.isSafeInteger(maxEventAgeMs) || maxEventAgeMs < 1) {
     throw new RangeError("maxEventAgeMs must be a positive integer");
@@ -201,8 +204,15 @@ export const createImageFunction = (
   };
 
   /**
-   * Creates `key` with `data`, or keeps the stored object when it has the
-   * same content. Any other stored object is a conflict.
+   * Creates `key` with `data`, or keeps the stored object of an earlier
+   * attempt at the same original generation.
+   *
+   * The same bytes are the usual case: a replay after a partial write
+   * encodes the same input with the same settings. Other bytes with the
+   * metadata of this generation come from an earlier attempt with another
+   * libvips build, for example before a redeployment. The function keeps
+   * that object, because a public derivative never changes, and logs a
+   * warning. Any other stored object is a conflict.
    */
   const createOrKeep = async (
     store: ObjectStore,
@@ -210,7 +220,9 @@ export const createImageFunction = (
     data: Buffer,
     contentType: string,
     cacheControl: string,
-    metadata: Record<string, string>
+    metadata: Record<string, string>,
+    maxBytes: number,
+    fields: Fields
   ): Promise<StoredObject> => {
     try {
       return await store.createObject(key, data, {
@@ -224,13 +236,32 @@ export const createImageFunction = (
       }
     }
     const stored = await store.getObject(key);
-    const md5 = md5Base64(data);
-    if (!stored || stored.md5Hash !== md5 || stored.size !== data.length) {
+    if (stored && stored.md5Hash === md5Base64(data) && stored.size === data.length) {
+      return stored;
+    }
+    const earlierAttempt =
+      stored !== undefined &&
+      stored.contentType === contentType &&
+      stored.size > 0 &&
+      stored.size <= maxBytes &&
+      Object.entries(metadata).every(([name, value]) => stored.metadata[name] === value);
+    if (!earlierAttempt) {
       throw new TerminalFailure(
         ImageEventFailureCode.DERIVATIVE_CONFLICT,
-        `gs://${store.name}/${key} holds other content`
+        `gs://${store.name}/${key} holds an object of another original`
       );
     }
+    log({
+      severity: "WARNING",
+      message: "Kept a derivative of an earlier attempt with other bytes",
+      function: options.name,
+      ...fields,
+      code: "DERIVATIVE_KEPT",
+      reason: reasonOf(
+        "DERIVATIVE_KEPT",
+        `gs://${store.name}/${key} has ${stored.size} bytes. This attempt encoded ${data.length} bytes.`
+      ),
+    });
     return stored;
   };
 
@@ -422,7 +453,7 @@ export const createImageFunction = (
     try {
       for (const derivative of converted.derivatives) {
         derivatives.push(
-          await writeDerivative(original, event.generation, derivative)
+          await writeDerivative(original, event.generation, derivative, known)
         );
       }
     } catch (error) {
@@ -449,7 +480,8 @@ export const createImageFunction = (
   const writeDerivative = async (
     original: OriginalKey,
     generation: string,
-    derivative: Derivative
+    derivative: Derivative,
+    fields: Fields
   ): Promise<ResultDerivative> => {
     const key = derivativeKey(original.base, generation, derivative.maxDimension);
     const stored = await createOrKeep(
@@ -462,7 +494,9 @@ export const createImageFunction = (
         product_id: original.product_id,
         upload_id: original.upload_id,
         original_generation: generation,
-      }
+      },
+      limitOf(derivative.maxDimension),
+      fields
     );
     return {
       max_dimension: derivative.maxDimension,
