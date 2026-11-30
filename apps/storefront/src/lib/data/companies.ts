@@ -31,8 +31,15 @@ export const retrieveCompany = async (companyId: string) => {
     `/store/companies/${companyId}`,
     {
       query: {
-        fields:
-          "+spending_limit_reset_frequency,*employees.customer,*approval_settings",
+        fields: [
+          "+spending_limit_reset_frequency",
+          "+employees.customer.id",
+          "+employees.customer.email",
+          "+employees.customer.first_name",
+          "+employees.customer.last_name",
+          "+employees.customer.phone",
+          "*approval_settings",
+        ].join(","),
       },
       method: "GET",
       headers,

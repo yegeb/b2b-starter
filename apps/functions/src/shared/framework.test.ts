@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import * as functions from "@google-cloud/functions-framework";
 import { getTestServer } from "@google-cloud/functions-framework/testing";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { attributesOf, validFixture } from "../../test/fixtures.ts";
+import { attributesOf, orderPlacedFor, validFixture } from "../../test/fixtures.ts";
 import { Topic, type Envelope } from "./contract.ts";
 import { InMemoryProcessedEventStore, InMemoryRejectionStore } from "./stores.ts";
 import { createPubSubTrigger } from "./trigger.ts";
@@ -98,7 +98,7 @@ describe("trigger behind the Functions Framework", () => {
   });
 
   it("answers 500 with only the redacted reason when the handler fails, so the trigger retries", async () => {
-    const retried = { ...order, event_id: "order-order_e4fw-placed", order_id: "order_e4fw" };
+    const retried = orderPlacedFor("order_e4fw");
     failing.add(retried.event_id);
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {

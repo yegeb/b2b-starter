@@ -9,6 +9,7 @@ export default Module(PUBLICATION_MODULE, {
 
 export * from "./envelopes";
 export * from "./failures";
+export * from "./notifications";
 export * from "./outbox-store";
 export * from "./publisher";
 export * from "./publisher-host";

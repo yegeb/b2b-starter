@@ -53,15 +53,15 @@ export async function reconcilePublicationSource(
           reconciledUntil
         ),
       listMarkers: (from, take) => source.listMarkers(container, from, take),
-      eventId: (marker) => source.eventId(marker.subject_id),
-      existingEventIds: async (eventIds) =>
+      businessEventId: (marker) => source.businessEventId(marker.subject_id),
+      existingBusinessEventIds: async (businessEventIds) =>
         new Set(
           (
             await publication.listPublicationIntents(
-              { event_id: eventIds },
-              { select: ["event_id"] }
+              { business_event_id: businessEventIds },
+              { select: ["business_event_id"], withDeleted: true }
             )
-          ).map((intent) => intent.event_id)
+          ).map((intent) => intent.business_event_id)
         ),
       reconcile: async (marker) => {
         const { result } = await reconcilePublicationIntentWorkflow(
@@ -96,7 +96,8 @@ export async function reconcilePublicationSources(
     results[sourceName] = stats;
     logger.info(
       `Publication reconciliation source=${sourceName} markers=${stats.markers} ` +
-        `staged=${stats.staged} existing=${stats.existing} ineligible=${stats.ineligible} ` +
+        `staged=${stats.staged} unrouted=${stats.unrouted} existing=${stats.existing} ` +
+        `ineligible=${stats.ineligible} ` +
         `in_flight=${stats.in_flight} reconciled_until=${
           stats.reconciled_until?.toISOString() ?? "none"
         }`

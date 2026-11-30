@@ -1,3 +1,5 @@
+import { buildAllowedFields } from "@medusajs/medusa/api/store/utils/allowed-fields";
+
 export const quoteFields = [
   "id",
   "status",
@@ -46,12 +48,26 @@ export const quoteFields = [
   "*order_change.actions",
 ];
 
+/*
+  A quote reaches the company of the buyer through its cart and customer. The
+  routes return the default fields and drop each other requested field, for
+  example the carts and employees of the company. `created_at` lets the
+  storefront sort the list. `draft_order.is_draft_order` shows whether the
+  buyer's own draft order became an order.
+*/
+const quoteAllowedFields = buildAllowedFields(quoteFields, [
+  "created_at",
+  "draft_order.is_draft_order",
+]);
+
 export const retrieveQuoteTransformQueryConfig = {
   defaults: quoteFields,
+  allowed: quoteAllowedFields,
   isList: false,
 };
 
 export const listQuotesTransformQueryConfig = {
   defaults: quoteFields,
+  allowed: quoteAllowedFields,
   isList: true,
 };

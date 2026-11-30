@@ -1,5 +1,8 @@
 import { MedusaRequest, MedusaResponse } from "@medusajs/framework";
-import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
+import {
+  ContainerRegistrationKeys,
+  MedusaError,
+} from "@medusajs/framework/utils";
 import {
   deleteEmployeesWorkflow,
   updateEmployeesWorkflow,
@@ -9,27 +12,42 @@ import {
   StoreUpdateEmployeeType,
 } from "../../../validators";
 
-export const GET = async (
-  req: MedusaRequest<StoreGetEmployeeParamsType>,
-  res: MedusaResponse
+/*
+  The middleware lets only employees of the company in `:id` reach these
+  handlers, and requires the employee in `:employeeId` to belong to that
+  company. The handlers also read the employee only inside that company, so
+  an employee of another company is not found here either.
+*/
+const retrieveCompanyEmployee = async (
+  req: MedusaRequest,
+  fields: string[]
 ) => {
-  const { employeeId } = req.params;
+  const { id, employeeId } = req.params;
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY);
 
   const {
     data: [employee],
-  } = await query.graph(
-    {
-      entity: "employee",
-      // TODO: fix this
-      fields: req.queryConfig.fields,
-      filters: {
-        ...req.filterableFields,
-        id: employeeId,
-      },
-    },
-    { throwIfKeyNotFound: true }
-  );
+  } = await query.graph({
+    entity: "employee",
+    fields,
+    filters: { id: employeeId, company_id: id },
+  });
+
+  if (!employee) {
+    throw new MedusaError(
+      MedusaError.Types.NOT_FOUND,
+      `Employee id not found: ${employeeId}`
+    );
+  }
+
+  return employee;
+};
+
+export const GET = async (
+  req: MedusaRequest<StoreGetEmployeeParamsType>,
+  res: MedusaResponse
+) => {
+  const employee = await retrieveCompanyEmployee(req, req.queryConfig.fields);
 
   res.json({ employee });
 };
@@ -38,34 +56,23 @@ export const POST = async (
   req: MedusaRequest<StoreUpdateEmployeeType>,
   res: MedusaResponse
 ) => {
-  const { id, employeeId } = req.params;
+  const { employeeId } = req.params;
   const { spending_limit, is_admin } = req.validatedBody;
-  const query = req.scope.resolve(ContainerRegistrationKeys.QUERY);
 
+  await retrieveCompanyEmployee(req, ["id"]);
+
+  // The update does not set `company_id`, so it never moves an employee to
+  // another company.
   await updateEmployeesWorkflow.run({
     input: {
       id: employeeId,
-      company_id: id,
       spending_limit,
       is_admin,
     },
     container: req.scope,
   });
 
-  const {
-    data: [employee],
-  } = await query.graph(
-    {
-      entity: "employee",
-      // TODO: fix this
-      fields: req.queryConfig.fields,
-      filters: {
-        ...req.filterableFields,
-        id: employeeId,
-      },
-    },
-    { throwIfKeyNotFound: true }
-  );
+  const employee = await retrieveCompanyEmployee(req, req.queryConfig.fields);
 
   res.json({ employee });
 };

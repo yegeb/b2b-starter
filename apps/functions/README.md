@@ -17,10 +17,11 @@ The function is documented in [Originals, resized catalog images and processing 
 | `src/shared/storage-event.ts` | Decoding of the Cloud Storage object-finalized CloudEvent |
 | `src/shared/cloud-storage.ts` | The Cloud Storage client policy of the API adapter and create-only object operations |
 | `src/image/` | The image function: configuration, validation and resizing, result keys and the event handler |
-| `fixtures/v1/` | Versioned message fixtures that the worker tests also read |
+| `fixtures/v1/` | Versioned message fixtures and the notification template catalog (N1), which the worker tests also read |
 | `fixtures/images/v1/` | Original key cases and one result of each status, which the backend tests also read |
 | `fixtures/cloud-storage/v1/` | Cloud Storage configuration cases, which the backend adapter tests also read |
 | `test/` | The probe function, the Pub/Sub emulator suite and the Cloud Storage emulator suite |
+
 
 ## Checks
 

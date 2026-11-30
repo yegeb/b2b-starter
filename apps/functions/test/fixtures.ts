@@ -22,6 +22,21 @@ export type Contract = {
     largest_accepted_bytes: number;
     first_rejected_bytes: number;
   };
+  notifications: {
+    event_id: string;
+    routes: Record<string, { recipient_role: string; template_type: string }>;
+  };
+};
+
+export type NotificationTemplateFixture = {
+  type: string;
+  version: number;
+  kind: string;
+  recipient_rule: string;
+  recipient_role: string;
+  subject: string;
+  text: string;
+  content_fields: string[];
 };
 
 export type ValidFixture = {
@@ -49,6 +64,11 @@ export const messages = read<{
   rejected: RejectedFixture[];
 }>("messages.json");
 
+/** The notification template catalog of task N1, which N2 renders. */
+export const notificationTemplates = read<{
+  templates: NotificationTemplateFixture[];
+}>("notification-templates.json");
+
 export const redactionCases = read<{
   cases: { input: string; expected: string }[];
 }>("redaction-cases.json").cases;
@@ -57,6 +77,23 @@ export const validFixture = (name: string): ValidFixture => {
   const found = messages.valid.find((entry) => entry.name === name);
   if (!found) throw new Error(`No valid fixture ${name}`);
   return found;
+};
+
+/**
+ * The order-placed fixture for another order ID, with the business event ID
+ * and the per-recipient event ID derived as the worker derives them.
+ */
+export const orderPlacedFor = (orderId: string): Envelope => {
+  const base = validFixture("order-placed").envelope as Envelope & {
+    recipient: { id: string };
+  };
+  const business_event_id = `order-${orderId}-placed`;
+  return {
+    ...base,
+    event_id: `${business_event_id}-to-${base.recipient.id}`,
+    business_event_id,
+    order_id: orderId,
+  } as Envelope;
 };
 
 /** The message data of a fixture, as the worker publishes it. */

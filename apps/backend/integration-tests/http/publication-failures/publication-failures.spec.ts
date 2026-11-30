@@ -4,6 +4,8 @@ import { medusaIntegrationTestRunner } from "@medusajs/test-utils";
 import {
   approvalRequestedIntent,
   orderPlacedIntent,
+} from "../../../src/workflows/publication/__tests__/notification-fixtures";
+import {
   PUBLICATION_MESSAGE_MAX_BYTES,
   PUBLICATION_MODULE,
   PublicationModuleService,
@@ -183,9 +185,15 @@ medusaIntegrationTestRunner({
     ) => {
       rawRows += 1;
       await dbConnection.raw(
-        `INSERT INTO "publication_intent" ("id", "event_id", "topic", "kind", "envelope", "status")
-         VALUES (?, ?, 'notifications', ?, CAST(? AS jsonb), 'pending')`,
-        [`pubint_e4raw${rawRows}`, eventId, kind, JSON.stringify(envelope)]
+        `INSERT INTO "publication_intent" ("id", "event_id", "business_event_id", "topic", "kind", "envelope", "status")
+         VALUES (?, ?, ?, 'notifications', ?, CAST(? AS jsonb), 'pending')`,
+        [
+          `pubint_e4raw${rawRows}`,
+          eventId,
+          eventId,
+          kind,
+          JSON.stringify(envelope),
+        ]
       );
     };
 

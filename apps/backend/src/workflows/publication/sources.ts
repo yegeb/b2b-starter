@@ -4,18 +4,21 @@ import CartApprovalLink from "../../links/cart-approvals";
 import { APPROVAL_MODULE } from "../../modules/approval";
 import {
   approvalRequestedEventId,
-  approvalRequestedIntent,
   orderPlacedEventId,
-  orderPlacedIntent,
-  PublicationIntentInput,
   PublicationKind,
   PublicationModuleKind,
+  PublicationStageInput,
 } from "../../modules/publication";
 import {
   ApprovalStatusType,
   ApprovalType,
   IApprovalModuleService,
 } from "../../types";
+import {
+  ORDER_NOTIFICATION_FIELDS,
+  orderPlacedStageInputs,
+  resolveApprovalRequested,
+} from "./notification-recipients";
 import type { CommitMarker } from "./reconciliation-pass";
 
 export type { CommitMarker };
@@ -30,12 +33,16 @@ export type { CommitMarker };
  * its last commit. The workflow can still compensate while it holds the cart
  * lock, so a source reads the authoritative records only while it holds the
  * same lock.
+ *
+ * Each source stages notifications (N1): `qualify` resolves the recipients
+ * of one eligible subject and returns one envelope for each recipient, or one
+ * `unrouted` record.
  */
 
 export type ReconciliationSource = {
   name: PublicationModuleKind;
-  /** The event ID of one subject's intent. */
-  eventId(subjectId: string): string;
+  /** The business event ID of one subject's notification effect. */
+  businessEventId(subjectId: string): string;
   /** Markers created at or after `from` (all markers when null), oldest first. */
   listMarkers(
     container: MedusaContainer,
@@ -48,13 +55,14 @@ export type ReconciliationSource = {
     subjectId: string
   ): Promise<CommitMarker | null>;
   /**
-   * Read the committed records of the marker and build its intent, or return
-   * null when the transition is not eligible. The caller holds the cart lock.
+   * Read the committed records of the marker and build the stage inputs of
+   * its notification effect, or return null when the transition is not
+   * eligible. The caller holds the cart lock.
    */
   qualify(
     container: MedusaContainer,
     marker: CommitMarker
-  ): Promise<PublicationIntentInput | null>;
+  ): Promise<PublicationStageInput[] | null>;
 };
 
 type LinkRow = Record<string, unknown> & { id: string; created_at: unknown };
@@ -90,7 +98,7 @@ const since = (from: Date | null) =>
 /** The cart link marks the end of the approval workflow's business writes. */
 export const approvalRequestedSource: ReconciliationSource = {
   name: PublicationKind.APPROVAL_REQUESTED,
-  eventId: approvalRequestedEventId,
+  businessEventId: approvalRequestedEventId,
   listMarkers: (container, from, take) =>
     readLinks(
       container,
@@ -126,9 +134,12 @@ export const approvalRequestedSource: ReconciliationSource = {
     ) {
       return null;
     }
-    return approvalRequestedIntent(
-      approval as typeof approval & { created_at: Date }
-    );
+    return resolveApprovalRequested(container, {
+      id: approval.id,
+      cart_id: approval.cart_id,
+      created_at: (approval as typeof approval & { created_at: Date })
+        .created_at,
+    });
   },
 };
 
@@ -138,7 +149,7 @@ export const approvalRequestedSource: ReconciliationSource = {
  */
 export const orderPlacedSource: ReconciliationSource = {
   name: PublicationKind.ORDER_PLACED,
-  eventId: orderPlacedEventId,
+  businessEventId: orderPlacedEventId,
   listMarkers: (container, from, take) =>
     readLinks(container, "order_cart", "order_id", since(from), take),
   findMarker: async (container, orderId) =>
@@ -156,7 +167,7 @@ export const orderPlacedSource: ReconciliationSource = {
       data: [order],
     } = await query.graph({
       entity: "order",
-      fields: ["id", "created_at", "is_draft_order", "status"],
+      fields: ORDER_NOTIFICATION_FIELDS,
       filters: { id: marker.subject_id },
     });
     if (
@@ -168,10 +179,9 @@ export const orderPlacedSource: ReconciliationSource = {
     ) {
       return null;
     }
-    return orderPlacedIntent({
-      id: order.id,
+    return orderPlacedStageInputs({
+      ...(order as unknown as Parameters<typeof orderPlacedStageInputs>[0]),
       cart_id: marker.cart_id,
-      created_at: order.created_at as Date,
     });
   },
 };

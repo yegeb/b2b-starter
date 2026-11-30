@@ -1,5 +1,6 @@
 /**
- * Terminal failure reasons of the worker publisher (CMPE 48A task E4).
+ * Terminal failure reasons of the worker publisher (CMPE 48A task E4) and
+ * of notification routing (task N1).
  *
  * A reason is `<CODE>: <detail>`. The code is a gRPC status name or one of
  * the local codes below, so a reviewer can group failed rows by code. The
@@ -18,6 +19,11 @@ export const PublicationFailureCode = {
   MESSAGE_TOO_LARGE: "MESSAGE_TOO_LARGE",
   /** Every attempt of the attempt budget failed. */
   ATTEMPTS_EXHAUSTED: "ATTEMPTS_EXHAUSTED",
+  /**
+   * The recipient rule of a notification effect found no recipient (N1).
+   * The effect has an `unrouted` record and no envelope.
+   */
+  NO_RECIPIENT: "NO_RECIPIENT",
 } as const;
 
 export type PublicationFailureCode =

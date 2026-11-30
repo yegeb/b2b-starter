@@ -1,3 +1,4 @@
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils";
 import {
   adminHeaders,
@@ -22,7 +23,8 @@ jest.setTimeout(60 * 1000);
 medusaIntegrationTestRunner({
   env: {},
   testSuite: ({ api, getContainer }) => {
-    let buyerHeaders,
+    let publishableKey,
+      buyerHeaders,
       approverHeaders,
       otherApproverHeaders,
       otherBuyerHeaders,
@@ -61,7 +63,7 @@ medusaIntegrationTestRunner({
     beforeEach(async () => {
       const container = getContainer();
       await createAdminUser(adminHeaders, container, api);
-      const publishableKey = await generatePublishableKey(container);
+      publishableKey = await generatePublishableKey(container);
 
       const buyer = await storeActor(publishableKey, "buyer@company-a.test");
       const approver = await storeActor(
@@ -148,6 +150,68 @@ medusaIntegrationTestRunner({
       buyerCart = await seedCart(buyerHeaders, companyA.id);
     });
 
+    describe("POST /store/carts", () => {
+      const companyCartIds = async (companyId: string) => {
+        const query = getContainer().resolve(ContainerRegistrationKeys.QUERY);
+        const {
+          data: [company],
+        } = await query.graph({
+          entity: "company",
+          fields: ["id", "carts.id"],
+          filters: { id: companyId },
+        });
+        return (company.carts ?? []).map((cart) => cart!.id).sort();
+      };
+
+      it("links the cart of an employee to the employee's company", async () => {
+        const response = await api.get(
+          `/store/carts/${buyerCart.id}?fields=*company`,
+          buyerHeaders
+        );
+
+        expect(response.data.cart.company).toEqual(
+          expect.objectContaining({ id: companyA.id })
+        );
+        expect(await companyCartIds(companyA.id)).toEqual([buyerCart.id]);
+      });
+
+      it.each([
+        ["another company's buyer", () => otherBuyerHeaders],
+        [
+          "a customer who is no company's employee",
+          async () =>
+            (await storeActor(publishableKey, "outsider@example.test")).headers,
+        ],
+        [
+          "a guest",
+          async () => generateStoreHeaders({ publishableKey }),
+        ],
+      ])(
+        "refuses a cart that %s creates for the company and links nothing",
+        async (_, headersOf) => {
+          const response = await api
+            .post(
+              "/store/carts",
+              {
+                region_id: region.id,
+                sales_channel_id: salesChannel.id,
+                metadata: { company_id: companyA.id },
+              },
+              await headersOf()
+            )
+            .catch((e) => e.response);
+
+          expect(response.status).toEqual(400);
+          expect(response.data).toEqual({
+            type: "not_allowed",
+            message:
+              "Only an employee of the company can create a cart for it",
+          });
+          expect(await companyCartIds(companyA.id)).toEqual([buyerCart.id]);
+        }
+      );
+    });
+
     describe("POST /store/carts/:id/approvals", () => {
       it("creates an admin approval for the cart owner", async () => {
         const response = await api.post(
@@ -175,6 +239,44 @@ medusaIntegrationTestRunner({
         expect(response.data).toEqual({
           type: "not_found",
           message: `Cart id not found: ${buyerCart.id}`,
+        });
+        expect(
+          (await listApprovals(approverHeaders)).carts_with_approvals
+        ).toEqual([]);
+      });
+
+      it("rejects a requester who is no longer an employee of the cart's company and creates no approval", async () => {
+        // The buyer created the cart as an employee of Company A and left
+        // the company before the request (#142).
+        const leaver = await storeActor(
+          publishableKey,
+          "leaver@company-a.test"
+        );
+        const employee = await employeeSeeder({
+          api,
+          adminHeaders,
+          companyId: companyA.id,
+          data: { customer_id: leaver.customer.id },
+        });
+        const leaverCart = await seedCart(leaver.headers, companyA.id);
+        await api.delete(
+          `/admin/companies/${companyA.id}/employees/${employee.id}`,
+          adminHeaders
+        );
+
+        const response = await api
+          .post(
+            `/store/carts/${leaverCart.id}/approvals`,
+            {},
+            leaver.headers
+          )
+          .catch((e) => e.response);
+
+        expect(response.status).toEqual(400);
+        expect(response.data).toEqual({
+          code: "INVALID_DATA",
+          message:
+            "Only an employee of the cart's company can request its approval",
         });
         expect(
           (await listApprovals(approverHeaders)).carts_with_approvals
