@@ -18,7 +18,9 @@ export type ProductImageUploadStatus =
  * `uploading`, the next `expected_media_version` of the product and the
  * object key. After the bucket stores the original, the row becomes
  * `pending` with the object generation, the size and `stored_at`. When the
- * upload fails before that, the API deletes the row.
+ * upload fails before that, the API deletes the original at the object key,
+ * if the bucket has one, and then the row. When the original cannot be
+ * deleted, the row stays `uploading` with the object key.
  *
  * `expected_media_version` is the media version that the product gets when
  * the worker publishes this upload (I4). It is one more than the highest

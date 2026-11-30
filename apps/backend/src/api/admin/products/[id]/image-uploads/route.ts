@@ -65,7 +65,8 @@ const reject = (
  * Only then does it reserve the upload with the next media version of the
  * product and stream the original into the private originals bucket. It
  * counts the bytes while they stream and stops at 5 MiB plus one byte with
- * 413. A failed upload leaves no object and no upload row. The product
+ * 413. A failed upload leaves no object and no upload row, also when the
+ * bucket stored the original but the response was lost. The product
  * images and thumbnail stay unchanged: the worker publishes the processed
  * image later (I4).
  */
@@ -162,7 +163,27 @@ export const POST = async (
     throw error;
   }
 
+  /**
+   * Delete the original of this upload, if the bucket has one, and then the
+   * upload row. A failed write can store the original, for example when
+   * Cloud Storage commits it and the response is lost. So after each failure
+   * the route checks the reserved key, which belongs only to this upload.
+   * When the original stays, the row stays `uploading` with its key.
+   */
   const discard = async () => {
+    try {
+      const original = await originals.getObject(upload.object_key);
+      if (original) {
+        await originals.deleteObject(original.key, original.generation);
+      }
+    } catch (error) {
+      logger.error(
+        `Product image upload ${upload.id} stays uploading: original ${
+          upload.object_key
+        } was not deleted: ${(error as Error).message}`
+      );
+      return;
+    }
     try {
       await discardProductImageUploadWorkflow(req.scope).run({
         input: { id: upload.id },
@@ -217,15 +238,6 @@ export const POST = async (
     );
     res.status(201).json({ product_image_upload: result });
   } catch (error) {
-    try {
-      await originals.deleteObject(stored.key, stored.generation);
-    } catch (deleteError) {
-      logger.error(
-        `Original ${stored.key}#${stored.generation} of failed upload ${
-          upload.id
-        } was not deleted: ${(deleteError as Error).message}`
-      );
-    }
     await discard();
     throw error;
   }

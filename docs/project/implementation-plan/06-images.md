@@ -48,8 +48,10 @@ The write is one request with the `ifGenerationMatch: 0` precondition, so it nev
 The API counts the bytes while they stream and stops at 5 MiB plus one byte with 413.
 After the bucket stores the object, the `complete-product-image-upload` workflow makes the row `pending` with the object generation, the size and `stored_at`.
 The response is then 201 with `product_image_upload`.
-When the stream fails, the client stops or the completion fails, the `discard-product-image-upload` workflow deletes the row.
-The API also deletes an object that it stored for that row.
+When the stream fails, the client stops or the completion fails, the API deletes the object at the reserved key, if the bucket has one.
+A failed write can still store the object, for example when Cloud Storage commits it and the response is lost, so the API checks the key after each failure.
+The `discard-product-image-upload` workflow then deletes the row.
+When the object delete fails, the row stays `uploading` with the object key.
 `GET /admin/products/:id/image-uploads/:upload_id` returns the row of an upload of that product.
 The product images and thumbnail stay unchanged until the worker publishes a result (I4).
 The route never calls the File Module.
@@ -63,9 +65,9 @@ The client reads `STORAGE_EMULATOR_HOST` without the `/storage/v1` path, so the 
 **I1 evidence, observed at runtime on 30 November 2026.**
 The local runs used Node 22.23.4, pnpm 9.15.0, PostgreSQL 16.10 and fake-gcs-server 1.56.1 in disposable containers.
 `pnpm --filter @b2b-starter/backend test:unit` passed 9 suites with 196 tests, including the adapter configuration and the signature, size and object key tests.
-`pnpm test:integration:http` with `CLOUD_STORAGE_EMULATOR_HOST` passed 15 suites with 138 tests.
-That count includes the 15 tests of `apps/backend/integration-tests/http/product-image-uploads/product-image-uploads.spec.ts`.
-In that run, upload `imgup_01M8P2F3WBZ8JDQKNP4EHKZ76N` stored the 691-byte synthetic JPEG as generation `1796037119903036` at 11:11:59 UTC, with media version 1.
+`pnpm test:integration:http` with `CLOUD_STORAGE_EMULATOR_HOST` passed 15 suites with 139 tests.
+That count includes the 16 tests of `apps/backend/integration-tests/http/product-image-uploads/product-image-uploads.spec.ts`.
+In that run, upload `imgup_01M8P8N2P9VPFVDAPPDBEDYJJY` stored the 691-byte synthetic JPEG as generation `1796043606736769` at 13:00:06 UTC, with media version 1.
 After the first accepted upload, the suite compares the object, the row, the product images and thumbnails and the `static` directory with their expected state.
 The suite also sends these rejected requests, and each one leaves no object and no row:
 
@@ -77,6 +79,8 @@ The suite also sends these rejected requests, and each one leaves no object and 
 
 The 5 MiB plus one byte case passes with `Content-Length` and with a chunked body, and an interrupted upload also leaves no row.
 Three mutations each made the named tests fail: no `Content-Length` check, no discard after a failed stream and no advisory lock.
+A test also lets the bucket store the object and then fails the write call, as when the response is lost, and expects no object and no row.
+Before the API checked the reserved key after a failed write, that test failed with the object left in the bucket.
 The `integration` job of the pull request checks starts the same emulator with `.github/actions/start-storage-emulator` and runs the same suite.
 [Upload suite](../../../apps/backend/integration-tests/http/product-image-uploads/product-image-uploads.spec.ts) · [Upload route](../../../apps/backend/src/api/admin/products/%5Bid%5D/image-uploads/route.ts) · [Storage adapter](../../../apps/backend/src/utils/cloud-storage.ts)
 

@@ -6,7 +6,9 @@ import { medusaIntegrationTestRunner } from "@medusajs/test-utils";
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
 import {
   PRODUCT_IMAGE_MAX_BYTES,
+  PRODUCT_MEDIA_MODULE,
   originalObjectKey,
+  type ProductMediaModuleService,
 } from "../../../src/modules/product-media";
 import { CLOUD_STORAGE_ORIGINALS_BUCKET_ENV } from "../../../src/utils/cloud-storage";
 import {
@@ -493,6 +495,33 @@ medusaIntegrationTestRunner({
             expect(await uploadRows()).toEqual([]);
           });
         });
+      });
+
+      it("deletes a stored original when the storage response is lost", async () => {
+        const bucket = getContainer().resolve<ProductMediaModuleService>(
+          PRODUCT_MEDIA_MODULE
+        ).originals!;
+        const createObject = bucket.createObject;
+        // Cloud Storage stores the object, but the API gets an error instead
+        // of the response, for example after a timeout.
+        const lostResponse = jest
+          .spyOn(bucket, "createObject")
+          .mockImplementationOnce(async (...args) => {
+            await createObject.apply(bucket, args);
+            throw new Error("socket hang up");
+          });
+        try {
+          await expectNoUploadTrace(async () => {
+            const response = await upload(productId, JPEG_IMAGE, {
+              token: merchantToken,
+              contentType: "image/jpeg",
+            });
+            expect(response.status).toBe(500);
+          });
+          expect(lostResponse).toHaveBeenCalledTimes(1);
+        } finally {
+          lostResponse.mockRestore();
+        }
       });
     });
 
