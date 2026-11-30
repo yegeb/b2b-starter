@@ -26,24 +26,38 @@ export const storeCompanyQueryConfig = {
   },
 };
 
-/* Store Employee Query Config */
+/*
+  Store Employee Query Config
+
+  Any employee of a company can read the other employees, so a store employee
+  response returns only the fields that the storefront reads. The routes drop
+  each requested field that is not in this list, for example a relation of
+  the customer or the company, or internal metadata.
+*/
 export const storeEmployeeFields = [
   "id",
+  "company_id",
   "spending_limit",
   "is_admin",
-  "customer_id",
-  "*customer",
-  "company_id",
-  "*company",
+  "customer.id",
+  "customer.email",
+  "customer.first_name",
+  "customer.last_name",
+  "customer.phone",
+  "company.id",
+  "company.name",
+  "company.currency_code",
 ];
 
 export const storeEmployeeQueryConfig = {
   list: {
     defaults: storeEmployeeFields,
+    allowed: storeEmployeeFields,
     isList: true,
   },
   retrieve: {
     defaults: storeEmployeeFields,
+    allowed: storeEmployeeFields,
     isList: false,
   },
 };

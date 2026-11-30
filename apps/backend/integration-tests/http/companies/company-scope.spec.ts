@@ -27,6 +27,47 @@ const forbidden = {
   message: "Only a company admin can perform this action",
 };
 
+/*
+  Relations and internal fields that a store employee response must not
+  return: another entity's addresses, carts and orders, and internal metadata.
+*/
+const unexpectedEmployeeFields = [
+  "+customer.addresses.address_1",
+  "+customer.metadata",
+  "*customer.orders",
+  "*company.carts",
+  "+company.employees.customer.email",
+].join(",");
+
+const expectOnlyAllowedEmployeeFields = (employee: Record<string, any>) => {
+  expect(employee.customer).not.toHaveProperty("addresses");
+  expect(employee.customer).not.toHaveProperty("metadata");
+  expect(employee.customer).not.toHaveProperty("orders");
+  expect(employee.company).not.toHaveProperty("carts");
+  expect(employee.company).not.toHaveProperty("employees");
+
+  expect(Object.keys(employee).sort()).toEqual([
+    "company",
+    "company_id",
+    "customer",
+    "id",
+    "is_admin",
+    "spending_limit",
+  ]);
+  expect(Object.keys(employee.customer).sort()).toEqual([
+    "email",
+    "first_name",
+    "id",
+    "last_name",
+    "phone",
+  ]);
+  expect(Object.keys(employee.company).sort()).toEqual([
+    "currency_code",
+    "id",
+    "name",
+  ]);
+};
+
 medusaIntegrationTestRunner({
   env: {},
   testSuite: ({ api, getContainer }) => {
@@ -37,6 +78,7 @@ medusaIntegrationTestRunner({
       buyerA,
       adminB,
       newcomer,
+      adminAEmployee,
       buyerAEmployee;
 
     const storeActor = async (email: string) => {
@@ -62,6 +104,28 @@ medusaIntegrationTestRunner({
       (await api.get(`/store/companies/${companyA.id}`, adminA.headers)).data
         .company;
 
+    // Gives the company admin data that a colleague must not read through
+    // an employee response.
+    const addAdminAPrivateData = async () => {
+      await api.post(
+        "/store/customers/me/addresses",
+        {
+          first_name: "Admin",
+          last_name: "A",
+          address_1: "1 Private Street",
+          city: "Istanbul",
+          country_code: "tr",
+          postal_code: "34000",
+        },
+        adminA.headers
+      );
+      await api.post(
+        "/store/customers/me",
+        { metadata: { internal_note: "not for colleagues" } },
+        adminA.headers
+      );
+    };
+
     beforeEach(async () => {
       const container = getContainer();
       await createAdminUser(adminHeaders, container, api);
@@ -83,7 +147,7 @@ medusaIntegrationTestRunner({
         data: { name: "Company B", email: "b@company-b.test" },
       });
 
-      await employeeSeeder({
+      adminAEmployee = await employeeSeeder({
         api,
         adminHeaders,
         companyId: companyA.id,
@@ -254,6 +318,19 @@ medusaIntegrationTestRunner({
         expect(response.data.count).toEqual(2);
       });
 
+      it("returns only the allowed employee fields when other relations are requested", async () => {
+        await addAdminAPrivateData();
+
+        const response = await api.get(
+          `/store/companies/${companyA.id}/employees?fields=${unexpectedEmployeeFields}`,
+          buyerA.headers
+        );
+
+        expect(response.status).toEqual(200);
+        expect(response.data.employees).toHaveLength(2);
+        response.data.employees.forEach(expectOnlyAllowedEmployeeFields);
+      });
+
       it("returns 404 to another company's admin", async () => {
         const response = await denied(
           api.get(`/store/companies/${companyA.id}/employees`, adminB.headers)
@@ -383,7 +460,42 @@ medusaIntegrationTestRunner({
         );
 
         expect(response.status).toEqual(200);
-        expect(response.data.employee.id).toEqual(buyerAEmployee.id);
+        expect(response.data.employee).toEqual(
+          expect.objectContaining({
+            id: buyerAEmployee.id,
+            company_id: companyA.id,
+            spending_limit: 100,
+            is_admin: false,
+            customer: expect.objectContaining({
+              id: buyerA.customer.id,
+              email: "buyer@company-a.test",
+            }),
+            company: expect.objectContaining({
+              id: companyA.id,
+              name: "Company A",
+            }),
+          })
+        );
+        expectOnlyAllowedEmployeeFields(response.data.employee);
+      });
+
+      it("returns a colleague without relations or internal fields outside the allowed list", async () => {
+        await addAdminAPrivateData();
+
+        const response = await api.get(
+          `/store/companies/${companyA.id}/employees/${adminAEmployee.id}?fields=${unexpectedEmployeeFields}`,
+          buyerA.headers
+        );
+
+        expect(response.status).toEqual(200);
+        expect(response.data.employee).toEqual(
+          expect.objectContaining({
+            id: adminAEmployee.id,
+            company_id: companyA.id,
+            is_admin: true,
+          })
+        );
+        expectOnlyAllowedEmployeeFields(response.data.employee);
       });
 
       it("returns 404 to another company's admin", async () => {
@@ -420,7 +532,56 @@ medusaIntegrationTestRunner({
         );
 
         expect(response.status).toEqual(200);
-        expect(response.data.employee.spending_limit).toEqual(500);
+        expect(response.data.employee).toEqual(
+          expect.objectContaining({
+            id: buyerAEmployee.id,
+            company_id: companyA.id,
+            spending_limit: 500,
+          })
+        );
+        expectOnlyAllowedEmployeeFields(response.data.employee);
+      });
+
+      it("returns the updated employee without relations or internal fields outside the allowed list", async () => {
+        await addAdminAPrivateData();
+
+        const response = await api.post(
+          `/store/companies/${companyA.id}/employees/${adminAEmployee.id}?fields=${unexpectedEmployeeFields}`,
+          { spending_limit: 750 },
+          adminA.headers
+        );
+
+        expect(response.status).toEqual(200);
+        expect(response.data.employee).toEqual(
+          expect.objectContaining({
+            id: adminAEmployee.id,
+            company_id: companyA.id,
+            spending_limit: 750,
+          })
+        );
+        expectOnlyAllowedEmployeeFields(response.data.employee);
+      });
+
+      it("returns 404 for an employee of another company under the actor's own company", async () => {
+        const response = await denied(
+          api.post(
+            `/store/companies/${companyB.id}/employees/${buyerAEmployee.id}`,
+            { spending_limit: 999999 },
+            adminB.headers
+          )
+        );
+
+        expect(response.status).toEqual(404);
+        expect(response.data).toEqual(employeeNotFound(buyerAEmployee.id));
+        const employee = (await readCompanyA()).employees.find(
+          ({ id }) => id === buyerAEmployee.id
+        );
+        expect(employee).toEqual(
+          expect.objectContaining({
+            company_id: companyA.id,
+            spending_limit: 100,
+          })
+        );
       });
 
       it("returns 404 to another company's admin and keeps the employee unchanged", async () => {
