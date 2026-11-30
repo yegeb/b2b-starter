@@ -59,7 +59,8 @@ The worker process therefore needs `CLOUD_STORAGE_ORIGINALS_BUCKET` and read acc
 I2 must grant that access to the runtime identity of the worker.
 A row qualifies when its `failed_at` is at least 2 minutes old, twice the 60 s storage request timeout.
 A row without `failed_at` qualifies when it is at least 1 hour old, for example after a failed discard or a stopped API process.
-No upload request runs that long: Node ends a request whose body takes longer than 300 s, and the storage client sends a write once, without a retry, and stops it after its 60 s request timeout.
+No upload request runs that long: Node ends a request whose body takes longer than 300 s, and the storage client sends a write once, without a retry, and stops it after its 60 s request timeout ([#155](https://github.com/yegeb/b2b-starter/issues/155)).
+Before the retry was turned off, a write to a port that refused connections never settled, and the client threw an uncaught `AbortError` in a loop (28,361 times in 45 seconds with a 3 s request timeout).
 The pass reads the object key of each qualifying row.
 When the object exists, the `complete-product-image-upload` workflow makes the row `pending` with the object generation and size.
 Otherwise the `discard-product-image-upload` workflow deletes the row.
@@ -77,10 +78,10 @@ The client reads `STORAGE_EMULATOR_HOST` without the `/storage/v1` path, so the 
 
 **I1 evidence, observed at runtime on 30 November 2026.**
 The local runs used Node 22.23.4, pnpm 9.15.0, PostgreSQL 16.10 and fake-gcs-server 1.56.1 in disposable containers.
-`pnpm --filter @b2b-starter/backend test:unit` passed 9 suites with 196 tests, including the adapter configuration and the signature, size and object key tests.
-`pnpm test:integration:http` with `CLOUD_STORAGE_EMULATOR_HOST` passed 15 suites with 142 tests.
-That count includes the 19 tests of `apps/backend/integration-tests/http/product-image-uploads/product-image-uploads.spec.ts`.
-In that run, upload `imgup_01M8PAB180H03X0PATNPGZS5PZ` stored the 691-byte synthetic JPEG as generation `1796045374729072` at 13:29:34 UTC, with media version 1.
+`pnpm --filter @b2b-starter/backend test:unit` passed 9 suites with 197 tests, including the adapter configuration and the signature, size and object key tests.
+`pnpm test:integration:http` with `CLOUD_STORAGE_EMULATOR_HOST` passed 15 suites with 143 tests.
+That count includes the 20 tests of `apps/backend/integration-tests/http/product-image-uploads/product-image-uploads.spec.ts`.
+In that run, upload `imgup_01M8PCAGMRMYPMJXC09YTAZQP1` stored the 691-byte synthetic JPEG as generation `1796047454885990` at 14:04:14 UTC, with media version 1.
 After the first accepted upload, the suite compares the object, the row, the product images and thumbnails and the `static` directory with their expected state.
 The suite also sends these rejected requests, and each one leaves no object and no row:
 
@@ -93,14 +94,16 @@ The suite also sends these rejected requests, and each one leaves no object and 
 The 5 MiB plus one byte case passes with `Content-Length` and with a chunked body, and an interrupted upload also leaves no row, without a worker pass.
 Three mutations each made the named tests fail: no `Content-Length` check, no discard after a failed stream and no advisory lock.
 
-Four tests cover the uploads that the worker settles, and each test runs the passes itself:
+Five tests cover the uploads that the worker settles, and each test runs the passes itself:
 
 - a write that times out, and a late commit of the object afterwards: the row stays, and the pass makes it `pending` with the generation of the late object,
 - a write that fails with no object: the row stays, and the pass deletes it,
+- a write to a Cloud Storage that refuses the connection: the request answers with 500 within 10 seconds, the row stays `uploading` with `failed_at` and an `ECONNREFUSED` failure, and the pass deletes it because no object exists,
 - a completion that fails: the row stays, and the pass makes it `pending`,
 - two rows of a request that stopped, one with an original: the pass stores one and deletes the other.
 
 In each test, a pass within the settle or abandon delay leaves the rows unchanged.
+A unit test also checks that a write to a refused connection rejects within 5 seconds.
 On commit 2e4338d, a reproduction showed both defects: the original of a late commit stayed with no row, and a failed discard left an `uploading` row that no process read.
 Four more mutations each made the named tests fail: a discard after every write error, no abandon delay, a discard after a failed completion, and a failure message read only from `Error` instances.
 The `integration` job of the pull request checks starts the same emulator with `.github/actions/start-storage-emulator` and runs the same suite.
