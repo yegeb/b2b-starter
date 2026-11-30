@@ -1,0 +1,27 @@
+{
+  "accepted": [
+    {
+      "product_id": "prod_01JTESTPRODUCT000000000000",
+      "upload_id": "imgup_01M8PCAGMRMYPMJXC09YTAZQP1",
+      "content_type": "image/jpeg",
+      "key": "products/prod_01JTESTPRODUCT000000000000/uploads/imgup_01M8PCAGMRMYPMJXC09YTAZQP1.jpg",
+      "base": "products/prod_01JTESTPRODUCT000000000000/uploads/imgup_01M8PCAGMRMYPMJXC09YTAZQP1"
+    },
+    {
+      "product_id": "prod_01JTESTPRODUCT000000000000",
+      "upload_id": "imgup_01M8PCAGMRMYPMJXC09YTAZQP2",
+      "content_type": "image/png",
+      "key": "products/prod_01JTESTPRODUCT000000000000/uploads/imgup_01M8PCAGMRMYPMJXC09YTAZQP2.png",
+      "base": "products/prod_01JTESTPRODUCT000000000000/uploads/imgup_01M8PCAGMRMYPMJXC09YTAZQP2"
+    }
+  ],
+  "rejected": [
+    "products/prod_01JTESTPRODUCT000000000000/uploads/imgup_01M8PCAGMRMYPMJXC09YTAZQP1.gif",
+    "products/prod_01JTESTPRODUCT000000000000/uploads/imgup_01M8PCAGMRMYPMJXC09YTAZQP1.JPG",
+    "products/prod_01JTESTPRODUCT000000000000/uploads/imgup_01M8PCAGMRMYPMJXC09YTAZQP1/1796047454885990/320.webp",
+    "products/prod_01JTESTPRODUCT000000000000/uploads/imgup_01M8PCAGMRMYPMJXC09YTAZQP1/1796047454885990.json",
+    "products/../uploads/imgup_01M8PCAGMRMYPMJXC09YTAZQP1.jpg",
+    "uploads/imgup_01M8PCAGMRMYPMJXC09YTAZQP1.jpg",
+    "/products/prod_01JTESTPRODUCT000000000000/uploads/imgup_01M8PCAGMRMYPMJXC09YTAZQP1.jpg"
+  ]
+}

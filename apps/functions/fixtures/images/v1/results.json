@@ -1,0 +1,62 @@
+{
+  "succeeded": {
+    "version": 1,
+    "status": "succeeded",
+    "original": {
+      "bucket": "b2b-product-originals",
+      "key": "products/prod_01JTESTPRODUCT000000000000/uploads/imgup_01M8PCAGMRMYPMJXC09YTAZQP1.jpg",
+      "generation": "1796047454885990",
+      "product_id": "prod_01JTESTPRODUCT000000000000",
+      "upload_id": "imgup_01M8PCAGMRMYPMJXC09YTAZQP1",
+      "content_type": "image/jpeg",
+      "size": 691,
+      "width": 2000,
+      "height": 1500
+    },
+    "derivatives": [
+      {
+        "max_dimension": 320,
+        "bucket": "b2b-product-catalog",
+        "key": "products/prod_01JTESTPRODUCT000000000000/uploads/imgup_01M8PCAGMRMYPMJXC09YTAZQP1/1796047454885990/320.webp",
+        "generation": "1796047455102114",
+        "content_type": "image/webp",
+        "size": 18558,
+        "width": 320,
+        "height": 240,
+        "md5_hash": "1B2M2Y8AsgTpgAmY7PhCfg=="
+      },
+      {
+        "max_dimension": 1024,
+        "bucket": "b2b-product-catalog",
+        "key": "products/prod_01JTESTPRODUCT000000000000/uploads/imgup_01M8PCAGMRMYPMJXC09YTAZQP1/1796047454885990/1024.webp",
+        "generation": "1796047455216431",
+        "content_type": "image/webp",
+        "size": 384342,
+        "width": 1024,
+        "height": 768,
+        "md5_hash": "1B2M2Y8AsgTpgAmY7PhCfg=="
+      }
+    ],
+    "event_id": "8212341795283120",
+    "processed_at": "2026-11-30T14:04:15.302Z"
+  },
+  "failed": {
+    "version": 1,
+    "status": "failed",
+    "original": {
+      "bucket": "b2b-product-originals",
+      "key": "products/prod_01JTESTPRODUCT000000000000/uploads/imgup_01M8PCAGMRMYPMJXC09YTAZQP2.png",
+      "generation": "1796047460012345",
+      "product_id": "prod_01JTESTPRODUCT000000000000",
+      "upload_id": "imgup_01M8PCAGMRMYPMJXC09YTAZQP2",
+      "content_type": "image/png",
+      "size": 56443
+    },
+    "failure": {
+      "code": "DECODED_TOO_LARGE",
+      "reason": "DECODED_TOO_LARGE: the image has 4001 x 4000 pixels. The limit is 16000000 pixels."
+    },
+    "event_id": "8212341795283121",
+    "processed_at": "2026-11-30T14:04:20.118Z"
+  }
+}

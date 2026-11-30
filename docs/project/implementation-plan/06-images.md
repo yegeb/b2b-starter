@@ -125,13 +125,74 @@ Keep product import and export files in a private location.
 The team selects the provider from the options in [Decisions needed before milestone 4](README.md#decisions-needed-before-milestone-4).
 Stock uploads skip image processing, as [deviation DV2](10-integration.md#deviations-from-the-architecture-pdf) records.
 
+**I3 image function, implemented on 30 November 2026** ([#56](https://github.com/yegeb/b2b-starter/issues/56)).
+The function `processProductImage` in `apps/functions` takes the `google.cloud.storage.object.v1.finalized` CloudEvent of the originals bucket.
+It reads three buckets from the environment: `CLOUD_STORAGE_ORIGINALS_BUCKET`, `CLOUD_STORAGE_CATALOG_BUCKET` and `CLOUD_STORAGE_IMAGE_RESULTS_BUCKET`.
+The configuration refuses two equal names, because a derivative in the originals bucket would start a new job and a result in the catalog bucket would be public.
+The Cloud Storage client follows the policy of the API adapter: `CLOUD_STORAGE_EMULATOR_HOST` for tests, Application Default Credentials otherwise, one attempt per request and a 60 s request timeout.
+The functions package keeps a framework-free copy of the adapter, and both test suites read `apps/functions/fixtures/cloud-storage/v1/config-cases.json`.
+Both suites also read `apps/functions/fixtures/images/v1/originals.json`, so the API writes the original keys that the function parses.
+
+The function keys every object by the original and its generation:
+
+| Object | Bucket | Key |
+| --- | --- | --- |
+| Original | Private originals | `products/<product_id>/uploads/<upload_id>.<jpg\|png>` |
+| Derivative | Public catalog | `products/<product_id>/uploads/<upload_id>/<generation>/<320\|1024>.webp` |
+| Result | Private results | `products/<product_id>/uploads/<upload_id>/<generation>.json` |
+
+The function handles one event in this order:
+
+1. An event that does not decode, an object of another bucket or a key outside the original layout is logged and acknowledged without a write.
+2. When the result of the generation exists, the event is a replay. The function acknowledges it without a read or a write.
+3. An event older than 23 hours gets a failed result with `EXPIRED`, so the retries of one event end before the 24-hour Eventarc retry window.
+4. The custom metadata `product_id` and `upload_id` must match the key (`METADATA_MISMATCH`), and the object type must be the type of the key extension (`UNSUPPORTED_MEDIA_TYPE`).
+5. An event size above 5 MiB gets `FILE_TOO_LARGE` without a read. The read of the event generation stops at 5 MiB plus one byte, and a generation that no longer exists gets `ORIGINAL_NOT_FOUND`.
+6. The conversion checks the bytes: `EMPTY_FILE`, `SIGNATURE_MISMATCH` (the WHATWG patterns of I1), `INVALID_IMAGE` for a header or pixel data that does not decode, and `DECODED_TOO_LARGE` above 16,000,000 pixels.
+   The pixel check reads only the header, so a decompression bomb is rejected before its pixels are decoded.
+7. Each derivative is the upright image, scaled down without upscaling to fit a square box of 320 or 1024 pixels, as lossy WebP (quality 82, lossless alpha) without metadata.
+   A derivative above 256 KiB (320 px) or 2 MiB (1024 px), or larger than its box, gets `OUTPUT_TOO_LARGE`.
+8. The function writes both derivatives, and then the `succeeded` result with the generation, size, dimensions and MD5 digest of each derivative.
+   A failed check writes only a `failed` result with the code and a redacted reason, so no catalog image exists for a rejected original.
+
+Every write is create-only with `ifGenerationMatch: 0`, so the function never replaces an object and a public derivative never changes.
+A replay after a partial write converts the same bytes with the same encoder settings and the same libvips build.
+When a derivative key exists with the same MD5 digest and size, the function keeps the stored object.
+A key with other content gets `DERIVATIVE_CONFLICT`.
+When a second delivery of the same generation finds the result already written, it acknowledges the event as a duplicate.
+A failed Cloud Storage request or an unexpected decoder error throws, so the trigger delivers the event again.
+I2 must therefore enable retries on the trigger.
+A retry can still fail until the age bound, so I4 must also handle an upload without a result.
+`apps/functions/fixtures/images/v1/results.json` holds one result of each status for the worker tests of I4.
+The memory and time pilot of the 16-megapixel cap belongs to P3.
+[Image function](../../../apps/functions/src/image/function.ts) · [Conversion](../../../apps/functions/src/image/convert.ts) · [Result keys](../../../apps/functions/src/image/result.ts)
+
+**I3 evidence, observed at runtime on 30 November 2026.**
+The local runs used Node 22.23.4, pnpm 9.15.0, sharp 0.35.5 and fake-gcs-server 1.56.1 in a disposable container.
+`pnpm --filter @b2b-starter/functions test:unit` passed 11 files with 174 tests.
+The unit tests generate every image, so no test reads a photo or a customer file.
+They cover the sizes, the aspect ratio, no upscaling, the alpha channel, the EXIF orientation, the removed metadata and identical bytes for the same input.
+They also cover each failure code, the exact pixel cap, a real 4001 x 4000 PNG, a forged PNG header of 60,000 x 60,000 pixels, and truncated JPEG and PNG files.
+An in-memory store with create-only semantics covers the write order, replays, a lost response after a derivative or a result write, two concurrent deliveries, a new generation of the same key and a retry after each failed storage request.
+`pnpm --filter @b2b-starter/functions test:emulator` with `CLOUD_STORAGE_EMULATOR_HOST` and `PUBSUB_EMULATOR_HOST` passed 2 files with 20 tests, 11 of them in `test/image.emulator.test.ts`.
+That suite sends the binary CloudEvent of a storage trigger to the registered function behind the Functions Framework server.
+In that run, upload `imgup_i3mx3l3v8sb0b91e1` stored a 52,227-byte synthetic 2000 x 1500 JPEG as generation `1796062278272069`.
+The function wrote the 320 px derivative (1,080 bytes, generation `1796062278377759`) and the 1024 px derivative (7,928 bytes, generation `1796062278381744`), and then the result.
+A replay wrote nothing.
+After the test deleted the result, another replay converted the original again, kept both derivative generations and wrote a result with the same derivatives.
+A PNG named `.jpg`, corrupt JPEG bytes, a GIF object type, a PNG above 16 megapixels and an object above 5 MiB each got a failed result and no catalog object, also after a replay.
+A deleted original got `ORIGINAL_NOT_FOUND`.
+Four mutations each made the named unit tests fail: no MD5 check of an existing derivative, no `withoutEnlargement`, no replay check before the read and no event size check.
+The `function-triggers` job of the pull request checks starts the same storage emulator with `.github/actions/start-storage-emulator` and runs the same suites.
+[Unit tests](../../../apps/functions/src/image/function.test.ts) · [Emulator suite](../../../apps/functions/test/image.emulator.test.ts)
+
 **Proposed I2–I4 contract.** Accept JPEG and PNG initially. Start with a 5 MiB upload cap and a 16-megapixel decoded cap. Produce bounded 320 px and 1024 px derivatives without upscaling. Use the source generation in every derivative and result key. The function writes a success result only after both objects exist. The worker checks the current upload ID under a product-scoped lock before attachment. Verify dimensions, MIME, stale-result handling and a worker restart between reading the result and updating the product. The merchant sees a failed state for rejected inputs. Size limits require a memory/time pilot within P3. Use the same project and `us-central1` for the originals bucket, storage trigger and function. [Direct storage events](https://docs.cloud.google.com/run/docs/triggering/storage-triggers) · [Generation preconditions](https://docs.cloud.google.com/storage/docs/request-preconditions)
 
 | ID · owner | Depends on | Task and acceptance evidence |
 | --- | --- | --- |
 | I1 · Backend | A2 | Trace the actual Medusa Admin upload and product attachment calls. Design the file-provider adapter or upload route around that entry point. Record merchant authorization, product association, size/type limits and a pending upload ID. Complete a synthetic upload without depending on the serving pod's filesystem. Implemented on 30 November 2026. The Admin upload trace, the I1 upload contract and the I1 evidence above record the result. |
 | I2 · Infrastructure | I1, G2, G3 | Assign separate access-controlled buckets. Place the original bucket, trigger and function in compatible locations. Scope finalization to originals. Set zero minimum and two maximum function instances. Grant trigger delivery and runtime roles independently. Grant the worker read access to the originals, for the I1 upload reconciliation. Verify a new original triggers exactly one logical job and a derivative creates no new job. |
-| I3 · Backend | I1 for local development, I2 for deployed verification | Validate media contents, decoded dimensions and output limits. Generate catalog sizes and a private success/failure result keyed by original object and generation. Replay the same generation and inject invalid media. Verify stable derivatives or a bounded failure with no published image. |
+| I3 · Backend | I1 for local development, I2 for deployed verification | Validate media contents, decoded dimensions and output limits. Generate catalog sizes and a private success/failure result keyed by original object and generation. Replay the same generation and inject invalid media. Verify stable derivatives or a bounded failure with no published image. Implemented locally on 30 November 2026. The I3 image function and the I3 evidence above record the result. The deployed verification follows I2. |
 | I4 · Backend + frontend | Local I3 and R2 for implementation, deployed I2–I3 and K3 for cloud verification | Reconcile private results from the worker. Publish only the current upload's output through the product workflow. Check the storefront hostname rules. Replace an image, deliver its older result late and inspect the product thumbnail. The newer product image remains visible after refresh and worker restart. |
 | I5 · Backend + infrastructure ([#124](https://github.com/yegeb/b2b-starter/issues/124)) | I1 and the upload provider decision for local work, G2, G3 and K3 for deployed verification | Replace the default `file-local` provider with the selected Cloud Storage provider for every File Module operation. Write stock Admin uploads under the catalog upload prefix and keep product import and export files private. Check the storefront image host rules. Verify locally against a storage emulator that the provider's client supports. In the cluster, run two API replicas and upload an image through the Admin product create and media dialogs. Open the product through each replica and the storefront, then again after a restart of the receiving pod. The image loads from its Cloud Storage URL each time. Check that the pod's local `static` directory stays empty and that an anonymous read of an export file fails. |
 
