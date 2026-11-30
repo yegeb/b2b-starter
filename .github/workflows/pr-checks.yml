@@ -337,7 +337,7 @@ jobs:
         run: docker rm --force redis-auth pubsub-emulator > /dev/null 2>&1 || true
 
   function-triggers:
-    name: Function trigger tests with the Pub/Sub emulator
+    name: Function tests with the Pub/Sub and Cloud Storage emulators
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -355,7 +355,7 @@ jobs:
         uses: ./.github/actions/start-pubsub-emulator
       - name: Start the Cloud Storage emulator
         uses: ./.github/actions/start-storage-emulator
-      - name: Push the fixtures through emulator subscriptions to the local function
+      - name: Run the trigger, image and quote document suites against the emulators
         env:
           PUBSUB_EMULATOR_HOST: 127.0.0.1:8085
           CLOUD_STORAGE_EMULATOR_HOST: 127.0.0.1:4443
