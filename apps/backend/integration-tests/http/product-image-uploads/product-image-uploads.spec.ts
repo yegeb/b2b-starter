@@ -1,5 +1,6 @@
 import { readdirSync, statSync } from "node:fs";
 import { request as httpRequest } from "node:http";
+import { createServer as createNetServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { medusaIntegrationTestRunner } from "@medusajs/test-utils";
@@ -10,7 +11,11 @@ import {
   originalObjectKey,
   type ProductMediaModuleService,
 } from "../../../src/modules/product-media";
-import { CLOUD_STORAGE_ORIGINALS_BUCKET_ENV } from "../../../src/utils/cloud-storage";
+import {
+  CLOUD_STORAGE_ORIGINALS_BUCKET_ENV,
+  CloudStorageBucket,
+  createCloudStorageClient,
+} from "../../../src/utils/cloud-storage";
 import {
   reconcileProductImageUploads,
   reserveProductImageUploadWorkflow,
@@ -594,6 +599,52 @@ medusaIntegrationTestRunner({
               }),
             ]);
             expect((await reconcile()).uploads).toBe(0);
+            expect(await reconcile({ settleAfterMs: 0 })).toEqual({
+              uploads: 1,
+              stored: 0,
+              discarded: 1,
+              failed: 0,
+            });
+          });
+        } finally {
+          write.mockRestore();
+        }
+      });
+
+      it("answers promptly and keeps the upload for the worker when Cloud Storage is unreachable", async () => {
+        // A loopback port that refuses connections, because nothing listens.
+        const server = createNetServer();
+        await new Promise<void>((resolve) =>
+          server.listen(0, "127.0.0.1", resolve)
+        );
+        const { port } = server.address() as AddressInfo;
+        await new Promise((resolve) => server.close(resolve));
+        const unreachable = new CloudStorageBucket(
+          createCloudStorageClient({ emulatorHost: `127.0.0.1:${port}` }),
+          originals.name
+        );
+        const write = jest
+          .spyOn(productMedia().originals!, "createObject")
+          .mockImplementationOnce((key, source, options) =>
+            unreachable.createObject(key, source, options)
+          );
+        try {
+          await expectNoUploadTrace(async () => {
+            const startedAt = Date.now();
+            const response = await upload(productId, JPEG_IMAGE, {
+              token: merchantToken,
+              contentType: "image/jpeg",
+            });
+            expect(response.status).toBe(500);
+            expect(Date.now() - startedAt).toBeLessThan(10_000);
+            expect(await uploadRows()).toEqual([
+              expect.objectContaining({
+                status: "uploading",
+                failed_at: expect.any(Date),
+                failure: expect.stringContaining("ECONNREFUSED"),
+                object_generation: null,
+              }),
+            ]);
             expect(await reconcile({ settleAfterMs: 0 })).toEqual({
               uploads: 1,
               stored: 0,

@@ -39,6 +39,16 @@ export const EMULATOR_PROJECT_ID = "local-emulator";
 /** The deadline of one Cloud Storage request. */
 export const CLOUD_STORAGE_REQUEST_TIMEOUT_MS = 60_000;
 
+/**
+ * The client sends each request once. Its automatic retry of a
+ * single-request write never settles after the request times out or cannot
+ * connect: the write promise stays open and the client throws an
+ * `AbortError` in a loop. Without the retry, a failed request rejects, and
+ * its caller decides what to do. The upload route leaves the upload row for
+ * the worker, and the worker tries again in its next pass.
+ */
+const retryOptions = () => ({ autoRetry: false });
+
 export type CloudStorageClientConfig = {
   /** Set when the client sends to an emulator. */
   emulatorHost?: string;
@@ -133,9 +143,13 @@ export function createCloudStorageClient(
       projectId: EMULATOR_PROJECT_ID,
       authClient: new PassThroughClient(),
       timeout: CLOUD_STORAGE_REQUEST_TIMEOUT_MS,
+      retryOptions: retryOptions(),
     });
   }
-  return new Storage({ timeout: CLOUD_STORAGE_REQUEST_TIMEOUT_MS });
+  return new Storage({
+    timeout: CLOUD_STORAGE_REQUEST_TIMEOUT_MS,
+    retryOptions: retryOptions(),
+  });
 }
 
 /** One object generation in a bucket. */

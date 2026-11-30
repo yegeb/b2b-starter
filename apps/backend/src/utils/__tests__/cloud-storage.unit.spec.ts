@@ -1,5 +1,8 @@
+import { createServer, type AddressInfo } from "node:net";
+import { Readable } from "node:stream";
 import {
   buildCloudStorageConfig,
+  CloudStorageBucket,
   createCloudStorageClient,
   EMULATOR_PROJECT_ID,
 } from "../cloud-storage";
@@ -102,4 +105,29 @@ describe("createCloudStorageClient", () => {
     expect(storage.apiEndpoint).toBe("https://storage.googleapis.com");
     expect(storage.projectId).toBeUndefined();
   });
+});
+
+describe("CloudStorageBucket.createObject", () => {
+  /** A loopback port that refuses connections, because nothing listens. */
+  const closedPort = async () => {
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    await new Promise((resolve) => server.close(resolve));
+    return port;
+  };
+
+  it("rejects promptly when Cloud Storage refuses the connection", async () => {
+    const storage = createCloudStorageClient({
+      emulatorHost: `127.0.0.1:${await closedPort()}`,
+    });
+    const bucket = new CloudStorageBucket(storage, "originals");
+    const startedAt = Date.now();
+    await expect(
+      bucket.createObject("products/p/uploads/u.jpg", Readable.from([Buffer.from("x")]), {
+        contentType: "image/jpeg",
+      })
+    ).rejects.toMatchObject({ code: "ECONNREFUSED" });
+    expect(Date.now() - startedAt).toBeLessThan(5_000);
+  }, 10_000);
 });
