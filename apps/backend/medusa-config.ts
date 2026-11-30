@@ -2,6 +2,8 @@ import { QUOTE_MODULE } from "./src/modules/quote";
 import { APPROVAL_MODULE } from "./src/modules/approval";
 import { COMPANY_MODULE } from "./src/modules/company";
 import { PUBLICATION_MODULE } from "./src/modules/publication";
+import { PRODUCT_MEDIA_MODULE } from "./src/modules/product-media";
+import { buildCloudStorageConfig } from "./src/utils/cloud-storage";
 import { buildPublicationPublisherConfig } from "./src/utils/pubsub-config";
 import { buildRedisConfig } from "./src/utils/redis-config";
 import { resolveRuntimeRole } from "./src/utils/runtime-role";
@@ -23,6 +25,11 @@ const role = resolveRuntimeRole();
 // module and the quote module each run one publisher for their own outbox
 // table. See src/utils/pubsub-config.ts.
 const publisher = buildPublicationPublisherConfig();
+
+// Merchant product image uploads write originals to the private Cloud Storage
+// bucket in CLOUD_STORAGE_ORIGINALS_BUCKET. CLOUD_STORAGE_EMULATOR_HOST selects
+// a local emulator. See src/utils/cloud-storage.ts.
+const cloudStorage = buildCloudStorageConfig();
 
 module.exports = defineConfig({
   admin: role.admin,
@@ -58,6 +65,12 @@ module.exports = defineConfig({
     [PUBLICATION_MODULE]: {
       resolve: "./modules/publication",
       options: { publisher },
+    },
+    // Merchant product image uploads and their originals bucket. See
+    // src/modules/product-media/originals.ts.
+    [PRODUCT_MEDIA_MODULE]: {
+      resolve: "./modules/product-media",
+      options: { storage: cloudStorage },
     },
   },
 });

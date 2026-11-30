@@ -23,7 +23,7 @@
       "outputs": ["coverage/**"]
     },
     "test:integration:http": {
-      "passThroughEnv": ["DB_HOST", "DB_PORT", "DB_USERNAME", "DB_PASSWORD", "JWT_SECRET", "COOKIE_SECRET", "PUBSUB_EMULATOR_HOST"],
+      "passThroughEnv": ["DB_HOST", "DB_PORT", "DB_USERNAME", "DB_PASSWORD", "JWT_SECRET", "COOKIE_SECRET", "PUBSUB_EMULATOR_HOST", "CLOUD_STORAGE_EMULATOR_HOST"],
       "cache": false
     },
     "test:integration:redis": {

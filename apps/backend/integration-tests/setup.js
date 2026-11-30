@@ -8,3 +8,7 @@ process.env.PUBLICATION_RECONCILIATION_JOB ??= "off";
 // The publisher suites run their own publishers against the emulator. The
 // application's worker publisher stays off in every suite.
 process.env.PUBLICATION_PUBLISHER ??= "off";
+
+// The upload suite runs its upload reconciliation passes itself, for the
+// same reason.
+process.env.PRODUCT_IMAGE_UPLOAD_RECONCILIATION_JOB ??= "off";

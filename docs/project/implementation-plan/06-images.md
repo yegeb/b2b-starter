@@ -15,6 +15,100 @@
 
 **Decision for I1.** Add a merchant action on an existing product. Create the product first when adding new media. The authenticated action records product ID, upload ID and expected media version, then streams one bounded original into private storage. Keep the existing public catalog URL until the worker commits a successful result. A generic replacement of the upload provider would still attach a URL before processing finishes. Demonstrate the new action explicitly and preserve the existing seeded catalog.
 
+**Admin upload trace, observed in source on 30 November 2026.**
+The installed packages are `@medusajs/dashboard`, `@medusajs/js-sdk`, `@medusajs/medusa` and `@medusajs/core-flows`, all at version 2.22.7.
+The media dialog (`dashboard/dist/product-media-6BRTQCTM.mjs`) calls `sdk.admin.upload.create` with the new files.
+It then calls the product update mutation with the returned URLs as `images` and `thumbnail`.
+The create form (`dashboard/dist/product-create-WT2YQ5PU.mjs`) uploads the thumbnail and the other media with the same call before it creates the product.
+`sdk.admin.upload.create` (`js-sdk/dist/admin/upload.js`) sends the files in the multipart field `files` to `POST /admin/uploads`.
+The middleware of that route (`medusa/dist/api/admin/uploads/middlewares.js`) authorizes `file:create` and reads each file into memory with `multer.memoryStorage()`.
+It sets no size limit and no type limit.
+The handler (`medusa/dist/api/admin/uploads/route.js`) passes each file as base64 content with `access: "public"` to `uploadFilesWorkflow`, and the File Module returns a public URL at once.
+The stock entry point therefore has no product ID, no size cap and no pending state before a URL exists.
+I1 adds its own route on the product instead of a file-provider adapter.
+
+**I1 upload contract, implemented on 30 November 2026** ([#54](https://github.com/yegeb/b2b-starter/issues/54)).
+`POST /admin/products/:id/image-uploads` takes one raw JPEG or PNG file as the request body, and `Content-Type` names its type.
+The stock `/admin` authentication accepts only an Admin user with a session, a bearer token or a secret API key.
+A buyer token and a request without credentials get 401.
+The route also declares the `product:update` policy of the stock product update route. That policy applies when an application installs RBAC.
+The route checks the request in this order, before it writes anything:
+
+1. The product exists. Otherwise the response is 404.
+2. `Content-Type` is `image/jpeg` or `image/png`. Otherwise the response is 415.
+3. A `Content-Length` above 5 MiB (5,242,880 bytes) gets 413 before the route reads the body.
+4. The first 8 bytes match the declared type, by the image patterns of the [WHATWG MIME Sniffing Standard](https://mimesniff.spec.whatwg.org/#matching-an-image-type-pattern). A mismatch gets 415, and an empty body gets 400.
+
+The `reserve-product-image-upload` workflow then inserts an `uploading` row with the upload ID and the product ID.
+The row also holds the next `expected_media_version` of the product, the object key and the Admin actor ID.
+A transaction-level advisory lock on the product serializes the versions, and a unique index on the product and the version rejects a duplicate.
+The API streams the original to the private bucket in `CLOUD_STORAGE_ORIGINALS_BUCKET`, at `products/<product_id>/uploads/<upload_id>.<jpg|png>`.
+The object also carries the custom metadata `upload_id`, `product_id` and `expected_media_version`.
+The write is one request with the `ifGenerationMatch: 0` precondition, so it never replaces an object.
+The API counts the bytes while they stream and stops at 5 MiB plus one byte with 413.
+After the bucket stores the object, the `complete-product-image-upload` workflow makes the row `pending` with the object generation, the size and `stored_at`.
+The response is then 201 with `product_image_upload`.
+When the file fails the size check or the client stops sending, the `discard-product-image-upload` workflow deletes the row at once.
+In these cases no object can appear: the installed client reads the whole body before it sends the write, so no write reached Cloud Storage.
+Any other write error can follow a write that Cloud Storage stores, also after the client stopped waiting, for example after a timeout or a lost response ([#148](https://github.com/yegeb/b2b-starter/issues/148)).
+The `mark-product-image-upload-failed` workflow then keeps the row `uploading` and sets `failed_at` and `failure`, and the response is 500.
+When the completion fails, the original exists, so the API keeps the row with `failed_at` in the same way.
+The scheduled job `reconcile-product-image-uploads` settles the rows that stay `uploading` ([#149](https://github.com/yegeb/b2b-starter/issues/149)).
+Medusa runs it every minute, only in the `worker` and `shared` processes, and one lock lets only one pass run at a time.
+The worker process therefore needs `CLOUD_STORAGE_ORIGINALS_BUCKET` and read access to the objects of that bucket.
+I2 must grant that access to the runtime identity of the worker.
+A row qualifies when its `failed_at` is at least 2 minutes old, twice the 60 s storage request timeout.
+A row without `failed_at` qualifies when it is at least 1 hour old, for example after a failed discard or a stopped API process.
+No upload request runs that long: Node ends a request whose body takes longer than 300 s, and the storage client sends a write once, without a retry, and stops it after its 60 s request timeout ([#155](https://github.com/yegeb/b2b-starter/issues/155)).
+Before the retry was turned off, a write to a port that refused connections never settled, and the client threw an uncaught `AbortError` in a loop (28,361 times in 45 seconds with a 3 s request timeout).
+The pass reads the object key of each qualifying row.
+When the object exists, the `complete-product-image-upload` workflow makes the row `pending` with the object generation and size.
+Otherwise the `discard-product-image-upload` workflow deletes the row.
+A failed request can therefore produce a pending upload, as when Cloud Storage stored its original.
+`PRODUCT_IMAGE_UPLOAD_RECONCILIATION_JOB=off` stops the scheduled pass in one process, and the integration suites set it.
+`GET /admin/products/:id/image-uploads/:upload_id` returns the row of an upload of that product.
+The product images and thumbnail stay unchanged until the worker publishes a result (I4).
+The route never calls the File Module.
+A single-request upload writes no upload session file, so no file reaches the disk of the API pod.
+The installed client 9.0.0 collects a single-request upload in memory before it sends it, and the 5 MiB cap bounds that memory for each request.
+The adapter in `apps/backend/src/utils/cloud-storage.ts` wraps the official `@google-cloud/storage` client for I3, I4 and I5.
+The environment is its only input: `CLOUD_STORAGE_ORIGINALS_BUCKET` and, for tests, `CLOUD_STORAGE_EMULATOR_HOST`.
+Without an emulator, the client uses Application Default Credentials, so the configuration names no key file.
+The client reads `STORAGE_EMULATOR_HOST` without the `/storage/v1` path, so the configuration rejects that variable while it names a bucket.
+
+**I1 evidence, observed at runtime on 30 November 2026.**
+The local runs used Node 22.23.4, pnpm 9.15.0, PostgreSQL 16.10 and fake-gcs-server 1.56.1 in disposable containers.
+`pnpm --filter @b2b-starter/backend test:unit` passed 9 suites with 197 tests, including the adapter configuration and the signature, size and object key tests.
+`pnpm test:integration:http` with `CLOUD_STORAGE_EMULATOR_HOST` passed 15 suites with 143 tests.
+That count includes the 20 tests of `apps/backend/integration-tests/http/product-image-uploads/product-image-uploads.spec.ts`.
+In that run, upload `imgup_01M8PCAGMRMYPMJXC09YTAZQP1` stored the 691-byte synthetic JPEG as generation `1796047454885990` at 14:04:14 UTC, with media version 1.
+After the first accepted upload, the suite compares the object, the row, the product images and thumbnails and the `static` directory with their expected state.
+The suite also sends these rejected requests, and each one leaves no object and no row:
+
+- a request without credentials and a request with a buyer token (401),
+- an upload to a missing product (404),
+- a GIF named `.jpg`, a PNG declared as JPEG and an unsupported `Content-Type` (415),
+- an empty body (400),
+- 5 MiB plus one byte (413).
+
+The 5 MiB plus one byte case passes with `Content-Length` and with a chunked body, and an interrupted upload also leaves no row, without a worker pass.
+Three mutations each made the named tests fail: no `Content-Length` check, no discard after a failed stream and no advisory lock.
+
+Five tests cover the uploads that the worker settles, and each test runs the passes itself:
+
+- a write that times out, and a late commit of the object afterwards: the row stays, and the pass makes it `pending` with the generation of the late object,
+- a write that fails with no object: the row stays, and the pass deletes it,
+- a write to a Cloud Storage that refuses the connection: the request answers with 500 within 10 seconds, the row stays `uploading` with `failed_at` and an `ECONNREFUSED` failure, and the pass deletes it because no object exists,
+- a completion that fails: the row stays, and the pass makes it `pending`,
+- two rows of a request that stopped, one with an original: the pass stores one and deletes the other.
+
+In each test, a pass within the settle or abandon delay leaves the rows unchanged.
+A unit test also checks that a write to a refused connection rejects within 5 seconds.
+On commit 2e4338d, a reproduction showed both defects: the original of a late commit stayed with no row, and a failed discard left an `uploading` row that no process read.
+Four more mutations each made the named tests fail: a discard after every write error, no abandon delay, a discard after a failed completion, and a failure message read only from `Error` instances.
+The `integration` job of the pull request checks starts the same emulator with `.github/actions/start-storage-emulator` and runs the same suite.
+[Upload suite](../../../apps/backend/integration-tests/http/product-image-uploads/product-image-uploads.spec.ts) · [Upload route](../../../apps/backend/src/api/admin/products/%5Bid%5D/image-uploads/route.ts) · [Storage adapter](../../../apps/backend/src/utils/cloud-storage.ts)
+
 **Stock Admin uploads, observed in source on 29 November 2026.**
 `apps/backend/medusa-config.ts` registers no file module, so Medusa 2.22.7 uses its default `file-local` provider.
 That provider writes each upload to the `static` directory of the process that receives it.
@@ -35,8 +129,8 @@ Stock uploads skip image processing, as [deviation DV2](10-integration.md#deviat
 
 | ID · owner | Depends on | Task and acceptance evidence |
 | --- | --- | --- |
-| I1 · Backend | A2 | Trace the actual Medusa Admin upload and product attachment calls. Design the file-provider adapter or upload route around that entry point. Record merchant authorization, product association, size/type limits and a pending upload ID. Complete a synthetic upload without depending on the serving pod's filesystem. |
-| I2 · Infrastructure | I1, G2, G3 | Assign separate access-controlled buckets. Place the original bucket, trigger and function in compatible locations. Scope finalization to originals. Set zero minimum and two maximum function instances. Grant trigger delivery and runtime roles independently. Verify a new original triggers exactly one logical job and a derivative creates no new job. |
+| I1 · Backend | A2 | Trace the actual Medusa Admin upload and product attachment calls. Design the file-provider adapter or upload route around that entry point. Record merchant authorization, product association, size/type limits and a pending upload ID. Complete a synthetic upload without depending on the serving pod's filesystem. Implemented on 30 November 2026. The Admin upload trace, the I1 upload contract and the I1 evidence above record the result. |
+| I2 · Infrastructure | I1, G2, G3 | Assign separate access-controlled buckets. Place the original bucket, trigger and function in compatible locations. Scope finalization to originals. Set zero minimum and two maximum function instances. Grant trigger delivery and runtime roles independently. Grant the worker read access to the originals, for the I1 upload reconciliation. Verify a new original triggers exactly one logical job and a derivative creates no new job. |
 | I3 · Backend | I1 for local development, I2 for deployed verification | Validate media contents, decoded dimensions and output limits. Generate catalog sizes and a private success/failure result keyed by original object and generation. Replay the same generation and inject invalid media. Verify stable derivatives or a bounded failure with no published image. |
 | I4 · Backend + frontend | Local I3 and R2 for implementation, deployed I2–I3 and K3 for cloud verification | Reconcile private results from the worker. Publish only the current upload's output through the product workflow. Check the storefront hostname rules. Replace an image, deliver its older result late and inspect the product thumbnail. The newer product image remains visible after refresh and worker restart. |
 | I5 · Backend + infrastructure ([#124](https://github.com/yegeb/b2b-starter/issues/124)) | I1 and the upload provider decision for local work, G2, G3 and K3 for deployed verification | Replace the default `file-local` provider with the selected Cloud Storage provider for every File Module operation. Write stock Admin uploads under the catalog upload prefix and keep product import and export files private. Check the storefront image host rules. Verify locally against a storage emulator that the provider's client supports. In the cluster, run two API replicas and upload an image through the Admin product create and media dialogs. Open the product through each replica and the storefront, then again after a restart of the receiving pod. The image loads from its Cloud Storage URL each time. Check that the pod's local `static` directory stays empty and that an anonymous read of an export file fails. |
