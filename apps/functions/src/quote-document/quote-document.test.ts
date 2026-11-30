@@ -216,6 +216,8 @@ describe("status replacement rules", () => {
 
   it("keeps ready and content failures, and lets anything replace EXPIRED", () => {
     expect(replaces(ready, ready)).toBe(false);
+    expect(replaces(ready, { ...ready, generation: "2" })).toBe(true);
+    expect(replaces({ ...ready, generation: "10" }, { ...ready, generation: "9" })).toBe(false);
     expect(replaces(ready, failed("EXPIRED"))).toBe(false);
     expect(replaces(ready, failed("DOCUMENT_MISMATCH"))).toBe(true);
     expect(replaces(failed("DOCUMENT_MISMATCH"), ready)).toBe(false);
@@ -291,6 +293,19 @@ describe("quote document trigger", () => {
     }
     expect(renderer.calls).toBe(calls);
     expect(await readStatus(bucket, "quo_e4fixture01", 1)).toEqual(status);
+  });
+
+  it("records the new generation when a ready PDF was removed and the revision is replayed", async () => {
+    const { bucket, deliver } = setup();
+    await deliver(A3_FIXTURE, { messageId: "first" });
+    const removed = await pdfOf(bucket, "quo_e4fixture01", 1);
+    (bucket as InMemoryObjectBucket).remove(removed.info.key);
+    expect((await deliver(A3_FIXTURE, { messageId: "replay" })).outcome).toBe("processed");
+    const recreated = await pdfOf(bucket, "quo_e4fixture01", 1);
+    expect(recreated.info.generation).not.toBe(removed.info.generation);
+    expect(await readStatus(bucket, "quo_e4fixture01", 1)).toEqual(
+      expect.objectContaining({ state: "ready", generation: recreated.info.generation })
+    );
   });
 
   it("records RENDER_FAILED when no PDF exists and the renderer throws", async () => {

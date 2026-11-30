@@ -30,7 +30,9 @@ import type { RejectionRecord } from "../shared/stores.ts";
  * matching PDF does not check or render the snapshot again, so a replay of a
  * ready revision stays ready. The rules of `recordStatus`:
  *
- * - The first `ready` stays, because each `ready` names the same PDF.
+ * - A `ready` stays until a `ready` with a larger PDF generation replaces
+ *   it, so the status names the newest PDF object after an operator
+ *   removed the PDF and a replay created it again.
  * - A content failure, such as `DOCUMENT_MISMATCH`, replaces `ready` and is
  *   terminal: no later write replaces it. A delivery records a content
  *   failure for a ready revision only when the stored PDF does not match
@@ -135,6 +137,7 @@ export const isTerminal = (status: DocumentStatus | undefined): status is Failed
 /** Whether `next` may replace `current`. The module comment has the rules. */
 export const replaces = (current: DocumentStatus, next: DocumentStatus): boolean => {
   if (current.state === "failed") return !isTerminal(current);
+  if (next.state === "ready") return BigInt(next.generation) > BigInt(current.generation);
   return isTerminal(next);
 };
 

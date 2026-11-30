@@ -283,7 +283,7 @@ A storage error is not terminal: the trigger answers with a retry, and Pub/Sub d
 - The trigger keeps no receipts. The create-once PDF and the conditional status writes are the duplicate guard, also across function instances.
 - Each delivery first checks the stored PDF of its revision. When the object exists and its metadata and bytes match the request, the delivery records `ready` and logs `processed`. It does not check or render the snapshot again, and it writes no object.
 - So a duplicate or a replay of a ready revision stays ready, also after a renderer or validator change or a renderer failure.
-- The first `ready` status stays.
+- A `ready` status stays until a `ready` status with a larger PDF generation replaces it. So when an operator removes a ready PDF and a replay creates it again, the status names the new object.
 - A content failure, such as `DOCUMENT_MISMATCH` or `INVALID_SNAPSHOT`, replaces `ready` and is terminal. A terminal revision is not rendered again, so a replay of it creates no PDF object. A content failure replaces `ready` only when the stored PDF does not match the request, for example because the snapshot hash or the bytes differ.
 - An `EXPIRED` rejection of the trigger writes a `failed` status with the code `EXPIRED` when the revision has no status. It never replaces `ready`. A later delivery of the same request, such as an operator replay of the intent, replaces it.
 - An older revision has other keys, so its replay leaves a newer revision intact.

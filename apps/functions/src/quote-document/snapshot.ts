@@ -193,9 +193,6 @@ export const invalidSnapshotFields = (value: unknown): string[] => {
   return invalid;
 };
 
-export const isDocumentSnapshot = (value: unknown): value is DocumentSnapshot =>
-  invalidSnapshotFields(value).length === 0;
-
 /**
  * JSON with the keys of every object sorted in JavaScript's default order and
  * no white space. It is the same function as `canonicalJson` of the producer,
