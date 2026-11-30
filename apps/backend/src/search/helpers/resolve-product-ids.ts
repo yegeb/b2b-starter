@@ -3,13 +3,42 @@ import type {
   SearchTypes,
 } from '@medusajs/framework/types'
 
+import { productIdsForPriceLists, productIdsForPriceSets } from './price-lists'
+
 const RESOLVE_BATCH_SIZE = 200
 
 // Core emits either a single `{ id }` or a batch of them.
+function payloadEntries(data: unknown): Record<string, unknown>[] {
+  return (Array.isArray(data) ? data : [data]).filter(
+    (entry): entry is Record<string, unknown> =>
+      Boolean(entry) && typeof entry === 'object'
+  )
+}
+
 function payloadIds(data: unknown): string[] {
-  return (Array.isArray(data) ? data : [data])
-    .map((entry) => (entry as { id?: string } | undefined)?.id)
-    .filter((id): id is string => Boolean(id))
+  return payloadEntries(data)
+    .map((entry) => entry.id)
+    .filter((id): id is string => typeof id === 'string' && Boolean(id))
+}
+
+/**
+ * `price-list.prices_added`, `price-list.prices_updated` and
+ * `price-list.prices_removed` name the price sets whose prices changed.
+ */
+const PRICE_LIST_PRICE_EVENTS = new Set([
+  'price-list.prices_added',
+  'price-list.prices_updated',
+  'price-list.prices_removed',
+])
+
+function payloadPriceSetIds(data: unknown): string[] {
+  return payloadEntries(data).flatMap((entry) =>
+    Array.isArray(entry.price_set_ids)
+      ? entry.price_set_ids.filter(
+          (id): id is string => typeof id === 'string' && Boolean(id)
+        )
+      : []
+  )
 }
 
 /**
@@ -70,8 +99,8 @@ async function productIdsInSalesChannels(
 
 /**
  * The products an event affects. A product event carries them directly; an
- * event about a variant, option, tag, category or sales channel is mapped to
- * the products behind it.
+ * event about a variant, option, tag, category, sales channel or price list
+ * is mapped to the products behind it.
  */
 export async function resolveProductIds(
   event: { name: string; data: unknown },
@@ -136,6 +165,12 @@ export async function resolveProductIds(
       )
     case 'sales-channel':
       return productIdsInSalesChannels(query, ids)
+    case 'price-list':
+      // A price change names its price sets. A price list change, such as
+      // its status, dates or deletion, affects every price in the list.
+      return PRICE_LIST_PRICE_EVENTS.has(event.name)
+        ? productIdsForPriceSets(query, payloadPriceSetIds(event.data))
+        : productIdsForPriceLists(query, ids, { withDeleted: deleted })
     default:
       return []
   }

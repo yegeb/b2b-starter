@@ -125,13 +125,18 @@ const source = {
 /**
  * Everything a document is built from, so a change to any of it re-indexes the
  * products it touches. Only `product.deleted` removes documents: a deleted
- * variant, option, tag or category means the product has to be re-read.
+ * variant, option, tag, category or price list means the product has to be
+ * re-read.
  *
- * TODO: price lists emit no events (create, update, delete, batch prices).
+ * - The price list workflows emit the `price-list.*` events below, for a
+ *   create, update or delete and for prices added, updated or removed.
+ * - `linkProductsToSalesChannelWorkflow` and
+ *   `batchLinkProductsToCategoryWorkflow` emit `product.updated`, and
+ *   `upsertVariantPricesWorkflow` emits `product-variant.updated`.
+ *
+ * `integration-tests/http/search/` checks each case through `/store/search`.
+ *
  * TODO: price lists crossing their start or end date change prices silently.
- * TODO: linkProductsToSalesChannelWorkflow emits nothing.
- * TODO: batchLinkProductsToCategoryWorkflow emits nothing.
- * TODO: upsertVariantPricesWorkflow emits nothing when called directly.
  */
 const PRODUCT_EVENTS = [
   'product.created',
@@ -150,6 +155,12 @@ const PRODUCT_EVENTS = [
   'product-category.updated',
   'product-category.deleted',
   'sales-channel.deleted',
+  'price-list.created',
+  'price-list.updated',
+  'price-list.deleted',
+  'price-list.prices_added',
+  'price-list.prices_updated',
+  'price-list.prices_removed',
 ]
 
 export default defineSearchIndex({
