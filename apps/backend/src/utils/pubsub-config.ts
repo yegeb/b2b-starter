@@ -42,6 +42,13 @@ export const PUBLISH_LEASE_MS = 60_000;
 export const PUBLISH_POLL_INTERVAL_MS = 2_000;
 /** The rows of one claim cycle. */
 export const PUBLISH_BATCH_SIZE = 50;
+/**
+ * The attempt budget of one row (E4). With the default backoff the 19 waits
+ * before the last attempt total between 421.5 s and 843 s, so a transient
+ * outage shorter than about 7 minutes never makes a row terminal. A longer
+ * one makes it `failed` with `ATTEMPTS_EXHAUSTED`, and an operator replays it.
+ */
+export const PUBLISH_MAX_ATTEMPTS = 20;
 
 export type EnabledPublicationPublisherConfig = {
   enabled: true;
@@ -53,6 +60,7 @@ export type EnabledPublicationPublisherConfig = {
   leaseMs: number;
   pollIntervalMs: number;
   batchSize: number;
+  maxAttempts: number;
   retry: RetryPolicy;
 };
 
@@ -137,6 +145,7 @@ export function buildPublicationPublisherConfig(
     leaseMs: PUBLISH_LEASE_MS,
     pollIntervalMs: PUBLISH_POLL_INTERVAL_MS,
     batchSize: PUBLISH_BATCH_SIZE,
+    maxAttempts: PUBLISH_MAX_ATTEMPTS,
     retry: DEFAULT_RETRY_POLICY,
   };
 }

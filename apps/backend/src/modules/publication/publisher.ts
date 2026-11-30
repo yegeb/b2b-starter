@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { MedusaError } from "@medusajs/framework/utils";
+import { publicationEnvelopeProblem } from "./envelopes";
+import { failureReason, PublicationFailureCode } from "./failures";
 import {
   assertRetryPolicy,
   classifyPublishError,
@@ -25,6 +27,12 @@ import { publicationMessage, type PublicationTransport } from "./transport";
  * 3. After the acknowledgement, mark the row `published` with the message ID.
  *    After a failed publish, store the next attempt time and end the claim.
  *
+ * Terminal failures (task E4). Before step 2 the publisher checks the row
+ * against the version 1 contract and the 128 KiB cap. A row that fails the
+ * check, a permanent Pub/Sub error and a failed attempt at the end of the
+ * attempt budget set the terminal `failed` status with a redacted reason. No
+ * publisher claims a `failed` row, and the other rows of the cycle continue.
+ *
  * A publisher that stops between 2 and 3 leaves its claim. When the lease
  * ends, a publisher claims the row again and publishes the envelope again
  * with the same business event ID. Consumers deduplicate on that ID.
@@ -47,6 +55,10 @@ export interface PublicationIntentStore {
     id: string,
     input: { owner: string; delayMs: number; error: string }
   ): Promise<boolean>;
+  failPublicationIntent(
+    id: string,
+    input: { owner: string; reason: string }
+  ): Promise<boolean>;
 }
 
 export type PublisherLogger = {
@@ -62,6 +74,11 @@ export type PublicationPublisherOptions = {
   leaseMs: number;
   pollIntervalMs: number;
   retry: RetryPolicy;
+  /**
+   * The attempt budget of one row. A failed attempt that reaches it is
+   * terminal. Claims count attempts, so a lease that ends uses one too.
+   */
+  maxAttempts: number;
   /** The jitter source, in [0, 1). */
   random?: () => number;
 };
@@ -71,9 +88,11 @@ export type PublishCycleResult = {
   published: number;
   /** Failed publishes that got a retry time. */
   retried: number;
+  /** Rows that got the terminal `failed` status. */
+  failed: number;
   /**
-   * Failed publishes whose retry time was not stored. The row is due again
-   * when the lease ends, or another publisher holds it.
+   * Failed publishes whose retry time or terminal status was not stored. The
+   * row is due again when the lease ends, or another publisher holds it.
    */
   unscheduled: number;
   /** Acknowledged publishes whose mark failed. The lease end republishes them. */
@@ -84,6 +103,7 @@ const EMPTY_CYCLE: PublishCycleResult = {
   claimed: 0,
   published: 0,
   retried: 0,
+  failed: 0,
   unscheduled: 0,
   unmarked: 0,
 };
@@ -95,6 +115,7 @@ const addCycles = (
   claimed: a.claimed + b.claimed,
   published: a.published + b.published,
   retried: a.retried + b.retried,
+  failed: a.failed + b.failed,
   unscheduled: a.unscheduled + b.unscheduled,
   unmarked: a.unmarked + b.unmarked,
 });
@@ -121,7 +142,12 @@ export class PublicationPublisher {
     },
     options: PublicationPublisherOptions
   ) {
-    for (const name of ["batchSize", "leaseMs", "pollIntervalMs"] as const) {
+    for (const name of [
+      "batchSize",
+      "leaseMs",
+      "pollIntervalMs",
+      "maxAttempts",
+    ] as const) {
       if (!Number.isSafeInteger(options[name]) || options[name] < 1) {
         throw new MedusaError(
           MedusaError.Types.INVALID_DATA,
@@ -135,6 +161,7 @@ export class PublicationPublisher {
       leaseMs: options.leaseMs,
       pollIntervalMs: options.pollIntervalMs,
       retry: assertRetryPolicy(options.retry),
+      maxAttempts: options.maxAttempts,
       random: options.random ?? Math.random,
     };
   }
@@ -153,11 +180,27 @@ export class PublicationPublisher {
     if (!rows.length) {
       return EMPTY_CYCLE;
     }
-    const outcomes = await Promise.all(rows.map((row) => this.settle(row)));
+    // One row never stops the others. A row whose settle throws keeps its
+    // claim until the lease ends.
+    const outcomes = (
+      await Promise.allSettled(rows.map((row) => this.settle(row)))
+    ).map((settled, index) => {
+      if (settled.status === "fulfilled") {
+        return settled.value;
+      }
+      this.deps.logger.error(
+        `Publication settle failed event_id=${
+          rows[index].event_id
+        }: ${describePublishError(settled.reason)}`,
+        settled.reason
+      );
+      return "unscheduled" as const;
+    });
     return {
       claimed: rows.length,
       published: outcomes.filter((outcome) => outcome === "published").length,
       retried: outcomes.filter((outcome) => outcome === "retried").length,
+      failed: outcomes.filter((outcome) => outcome === "failed").length,
       unscheduled: outcomes.filter((outcome) => outcome === "unscheduled")
         .length,
       unmarked: outcomes.filter((outcome) => outcome === "unmarked").length,
@@ -191,7 +234,8 @@ export class PublicationPublisher {
     const loop = ++this.loop;
     this.deps.logger.info(
       `Publication publisher started owner=${this.owner} batch=${this.options.batchSize} ` +
-        `lease_ms=${this.options.leaseMs} poll_ms=${this.options.pollIntervalMs}`
+        `lease_ms=${this.options.leaseMs} poll_ms=${this.options.pollIntervalMs} ` +
+        `max_attempts=${this.options.maxAttempts}`
     );
     this.tick(loop);
   }
@@ -249,27 +293,53 @@ export class PublicationPublisher {
 
   private async settle(
     row: ClaimedPublicationIntent
-  ): Promise<"published" | "retried" | "unscheduled" | "unmarked"> {
+  ): Promise<"published" | "retried" | "failed" | "unscheduled" | "unmarked"> {
     const { logger, store, transport } = this.deps;
     const at = `event_id=${row.event_id} topic=${row.topic} attempts=${row.attempts}`;
 
+    // Check the exact data before the message is built: a row can hold any
+    // JSON, also null.
+    const invalid = publicationEnvelopeProblem(
+      row,
+      Buffer.from(JSON.stringify(row.envelope ?? null), "utf8")
+    );
+    if (invalid) {
+      return this.fail(row, invalid.code, invalid.reason, at);
+    }
+    const message = publicationMessage(row);
+
     let messageId: string;
     try {
-      messageId = await transport.publish(publicationMessage(row));
+      messageId = await transport.publish(message);
     } catch (error) {
-      const { code, transient } = classifyPublishError(error);
+      const { code, category } = classifyPublishError(error);
+      const description = describePublishError(error);
+      if (category === "permanent") {
+        return this.fail(row, code, description, at);
+      }
+      if (row.attempts >= this.options.maxAttempts) {
+        return this.fail(
+          row,
+          PublicationFailureCode.ATTEMPTS_EXHAUSTED,
+          failureReason(
+            PublicationFailureCode.ATTEMPTS_EXHAUSTED,
+            `attempt ${row.attempts} of ${this.options.maxAttempts} failed with ${description}`
+          ),
+          at
+        );
+      }
       const delayMs = retryDelayMs(
         row.attempts,
         this.options.retry,
         this.options.random
       );
-      const failed = `Publication publish failed ${at} code=${code} transient=${transient}`;
+      const failed = `Publication publish failed ${at} code=${code} category=${category}`;
       let scheduled: boolean;
       try {
         scheduled = await store.schedulePublicationIntentRetry(row.id, {
           owner: this.owner,
           delayMs,
-          error: describePublishError(error),
+          error: description,
         });
       } catch (storeError) {
         // The claim stays until the lease ends. Then the row is due again.
@@ -302,5 +372,39 @@ export class PublicationPublisher {
     }
     logger.info(`Publication published ${at} message_id=${messageId}`);
     return "published";
+  }
+
+  /** Store the terminal `failed` status. The reason is already redacted. */
+  private async fail(
+    row: ClaimedPublicationIntent,
+    code: string,
+    reason: string,
+    at: string
+  ): Promise<"failed" | "unscheduled"> {
+    const { logger, store } = this.deps;
+    const failed = `Publication failed terminally ${at} code=${code} reason=${JSON.stringify(
+      reason
+    )}`;
+    let stored: boolean;
+    try {
+      stored = await store.failPublicationIntent(row.id, {
+        owner: this.owner,
+        reason,
+      });
+    } catch (storeError) {
+      // The claim stays until the lease ends. The next claim checks the row
+      // again and reaches the same outcome.
+      logger.error(
+        `${failed} status_not_stored: ${describePublishError(storeError)}`,
+        storeError
+      );
+      return "unscheduled";
+    }
+    if (!stored) {
+      logger.warn(`${failed} status_not_stored: claim lost`);
+      return "unscheduled";
+    }
+    logger.error(failed);
+    return "failed";
   }
 }

@@ -196,6 +196,7 @@ medusaIntegrationTestRunner({
           leaseMs: 60_000,
           pollIntervalMs: 100,
           retry: { initialDelayMs: 1_000, multiplier: 2, maxDelayMs: 60_000 },
+          maxAttempts: 20,
           ...options,
         }
       );
@@ -334,6 +335,7 @@ medusaIntegrationTestRunner({
         claimed: 2,
         published: 2,
         retried: 0,
+        failed: 0,
         unscheduled: 0,
         unmarked: 0,
       });

@@ -1,4 +1,5 @@
 import { MedusaError } from "@medusajs/framework/utils";
+import { failureReason } from "./failures";
 
 /**
  * Retry rules of the worker publisher (CMPE 48A task E3).
@@ -12,8 +13,14 @@ import { MedusaError } from "@medusajs/framework/utils";
  * `n` is the number of attempts so far. The delay of attempt `n` is in
  * [ceiling(n) / 2, ceiling(n)], so no delay is longer than `maxDelayMs`.
  *
- * E3 retries every error and records whether its class is transient. Task E4
- * adds the terminal failure state for errors that are not transient.
+ * Task E4 sorts each publish error into one of three categories:
+ *
+ * - `transient`: a gRPC code that the client retries for `Publish`, or a
+ *   socket or DNS error. The publisher retries it within the attempt budget.
+ * - `permanent`: a gRPC code that a later attempt with the same request and
+ *   configuration cannot clear. The row fails at once.
+ * - `unclassified`: any other error. The publisher retries it within the
+ *   attempt budget, so an unknown error cannot fail a row at once.
  */
 
 export type RetryPolicy = {
@@ -85,8 +92,12 @@ export const TRANSIENT_GRPC_CODES: Record<number, string> = {
   14: "UNAVAILABLE",
 };
 
-const GRPC_CODE_NAMES: Record<number, string> = {
-  0: "OK",
+/**
+ * gRPC status codes that the same request and configuration cannot clear: a
+ * rejected message, a missing topic, a denied or missing credential, or an
+ * unsupported call. An operator fixes the cause and replays the row.
+ */
+export const PERMANENT_GRPC_CODES: Record<number, string> = {
   3: "INVALID_ARGUMENT",
   5: "NOT_FOUND",
   6: "ALREADY_EXISTS",
@@ -96,7 +107,12 @@ const GRPC_CODE_NAMES: Record<number, string> = {
   12: "UNIMPLEMENTED",
   15: "DATA_LOSS",
   16: "UNAUTHENTICATED",
+};
+
+const GRPC_CODE_NAMES: Record<number, string> = {
+  0: "OK",
   ...TRANSIENT_GRPC_CODES,
+  ...PERMANENT_GRPC_CODES,
 };
 
 /** Node.js socket and DNS errors that a later attempt can clear. */
@@ -111,36 +127,48 @@ export const TRANSIENT_NETWORK_CODES = [
   "EAI_AGAIN",
 ] as const;
 
+export type PublishErrorCategory = "transient" | "permanent" | "unclassified";
+
 export type PublishErrorClass = {
   /** The gRPC status name, the Node.js error code or `UNKNOWN`. */
   code: string;
-  transient: boolean;
+  category: PublishErrorCategory;
 };
+
+const SAFE_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 
 export const classifyPublishError = (error: unknown): PublishErrorClass => {
   const code = (error as { code?: unknown } | null)?.code;
   if (typeof code === "number") {
     return {
       code: GRPC_CODE_NAMES[code] ?? `GRPC_${code}`,
-      transient: code in TRANSIENT_GRPC_CODES,
+      category:
+        code in TRANSIENT_GRPC_CODES
+          ? "transient"
+          : code in PERMANENT_GRPC_CODES
+          ? "permanent"
+          : "unclassified",
     };
   }
   if (typeof code === "string") {
     return {
-      code,
-      transient: (TRANSIENT_NETWORK_CODES as readonly string[]).includes(code),
+      // A code is stored and logged, so it must not carry free text.
+      code: SAFE_CODE.test(code) ? code : "UNKNOWN",
+      category: (TRANSIENT_NETWORK_CODES as readonly string[]).includes(code)
+        ? "transient"
+        : "unclassified",
     };
   }
-  return { code: "UNKNOWN", transient: false };
+  return { code: "UNKNOWN", category: "unclassified" };
 };
 
-const MAX_ERROR_LENGTH = 500;
-
-/** The code and the first line of the message, for the `last_error` column. */
+/**
+ * The code and the redacted first line of the message, for the `last_error`
+ * column and the publisher logs.
+ */
 export const describePublishError = (error: unknown): string => {
   const { code } = classifyPublishError(error);
   const message =
     error instanceof Error ? error.message : String(error ?? "unknown error");
-  const firstLine = message.split("\n")[0].trim();
-  return `${code}: ${firstLine}`.slice(0, MAX_ERROR_LENGTH);
+  return failureReason(code, message);
 };

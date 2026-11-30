@@ -9,6 +9,7 @@ import {
   MedusaService,
 } from "@medusajs/framework/utils";
 import {
+  assertPublicationEnvelopeFits,
   PUBLICATION_ENVELOPE_VERSION,
   PUBLICATION_KIND_TOPICS,
   PUBLICATION_MODULE_KINDS,
@@ -47,6 +48,33 @@ export type ClaimPublicationIntentsInput = {
   owner: string;
   limit: number;
   leaseMs: number;
+};
+
+export type ReplayPublicationIntentsInput = {
+  /** The rows to replay. Required unless `allFailed` is set. */
+  eventIds?: string[];
+  /** Replay every `failed` row. */
+  allFailed?: boolean;
+  /**
+   * Replay `published` rows too. The topic gets the envelope again with the
+   * same event ID, and a consumer that has a receipt for it drops it.
+   */
+  includePublished?: boolean;
+};
+
+export type ReplayedPublicationIntent = {
+  id: string;
+  event_id: string;
+  previous_status: "failed" | "published";
+  previous_attempts: number;
+  previous_error: string | null;
+  previous_message_id: string | null;
+};
+
+export type ReplayedPublicationIntents = {
+  replayed: ReplayedPublicationIntent[];
+  /** Requested event IDs with no row in a replayable status. */
+  skipped: string[];
 };
 
 export type PublicationIntentModuleOptions = {
@@ -104,6 +132,7 @@ const assertIntent = (input: PublicationIntentInput) => {
   if (problem) {
     throw new MedusaError(MedusaError.Types.INVALID_DATA, problem);
   }
+  assertPublicationEnvelopeFits(envelope);
 };
 
 /**
@@ -388,6 +417,137 @@ class PublicationModuleService extends MedusaService({
         [delayMs, input.error, id, owner]
       );
     return rows.length === 1;
+  }
+
+  /**
+   * End the claim of `owner` on one `pending` row and set the terminal
+   * `failed` status with the redacted `reason`. No publisher claims the row
+   * again until an operator replays it. A claim that another publisher took
+   * after the lease ended is left unchanged and the method returns false.
+   */
+  @InjectManager()
+  async failPublicationIntent(
+    id: string,
+    input: { owner: string; reason: string },
+    @MedusaContext() sharedContext: Context<EntityManager> = {}
+  ): Promise<boolean> {
+    return this.failPublicationIntent_(id, input, sharedContext);
+  }
+
+  @InjectTransactionManager()
+  protected async failPublicationIntent_(
+    id: string,
+    input: { owner: string; reason: string },
+    @MedusaContext() sharedContext: Context<EntityManager> = {}
+  ): Promise<boolean> {
+    const owner = requireOwner(input.owner);
+    if (typeof input.reason !== "string" || !input.reason.trim()) {
+      throw new MedusaError(
+        MedusaError.Types.INVALID_DATA,
+        "A failure reason is required"
+      );
+    }
+    const rows: { id: string }[] =
+      await sharedContext.transactionManager!.execute(
+        `UPDATE "publication_intent" SET
+           "status" = 'failed',
+           "failed_at" = now(),
+           "last_error" = ?,
+           "next_attempt_at" = NULL,
+           "claimed_by" = NULL,
+           "claim_expires_at" = NULL,
+           "updated_at" = now()
+         WHERE "id" = ? AND "status" = 'pending' AND "claimed_by" = ?
+         RETURNING "id"`,
+        [input.reason, id, owner]
+      );
+    return rows.length === 1;
+  }
+
+  /**
+   * Operator replay: set the selected `failed` rows, and with
+   * `includePublished` also `published` rows, back to `pending` with a new
+   * attempt budget. The publisher then sends each envelope again with the
+   * same event ID. The previous status, attempts, error and message ID of
+   * each row are returned for the replay record. `last_error` keeps the
+   * reason until the next attempt. Pending rows are never changed.
+   */
+  @InjectManager()
+  async replayPublicationIntents(
+    input: ReplayPublicationIntentsInput,
+    @MedusaContext() sharedContext: Context<EntityManager> = {}
+  ): Promise<ReplayedPublicationIntents> {
+    return this.replayPublicationIntents_(input, sharedContext);
+  }
+
+  @InjectTransactionManager()
+  protected async replayPublicationIntents_(
+    input: ReplayPublicationIntentsInput,
+    @MedusaContext() sharedContext: Context<EntityManager> = {}
+  ): Promise<ReplayedPublicationIntents> {
+    const eventIds = [...new Set(input.eventIds ?? [])];
+    if (eventIds.some((eventId) => typeof eventId !== "string" || !eventId)) {
+      throw new MedusaError(
+        MedusaError.Types.INVALID_DATA,
+        "Each event ID to replay must be a non-empty string"
+      );
+    }
+    if (!input.allFailed && !eventIds.length) {
+      throw new MedusaError(
+        MedusaError.Types.INVALID_DATA,
+        "Name the event IDs to replay, or replay all failed rows"
+      );
+    }
+    if (input.allFailed && input.includePublished) {
+      throw new MedusaError(
+        MedusaError.Types.INVALID_DATA,
+        "Published rows are replayed only by event ID"
+      );
+    }
+    const statuses = input.includePublished
+      ? ["failed", "published"]
+      : ["failed"];
+    const rows: ReplayedPublicationIntent[] =
+      await sharedContext.transactionManager!.execute(
+        `WITH target AS (
+           SELECT "id", "status", "attempts", "last_error", "message_id"
+           FROM "publication_intent"
+           WHERE "deleted_at" IS NULL
+             AND "status" IN (SELECT jsonb_array_elements_text(?::jsonb))
+             AND (? OR "event_id" IN (SELECT jsonb_array_elements_text(?::jsonb)))
+           FOR UPDATE
+         )
+         UPDATE "publication_intent" AS intent SET
+           "status" = 'pending',
+           "attempts" = 0,
+           "next_attempt_at" = NULL,
+           "failed_at" = NULL,
+           "published_at" = NULL,
+           "message_id" = NULL,
+           "claimed_by" = NULL,
+           "claim_expires_at" = NULL,
+           "updated_at" = now()
+         FROM target
+         WHERE intent."id" = target."id"
+         RETURNING intent."id", intent."event_id",
+           target."status" AS previous_status,
+           target."attempts" AS previous_attempts,
+           target."last_error" AS previous_error,
+           target."message_id" AS previous_message_id`,
+        // Knex expands array bindings, so the lists travel as JSON.
+        [
+          JSON.stringify(statuses),
+          Boolean(input.allFailed),
+          JSON.stringify(eventIds),
+        ]
+      );
+    const replayed = new Set(rows.map((row) => row.event_id));
+    return {
+      replayed: rows.sort((a, b) =>
+        a.event_id < b.event_id ? -1 : a.event_id > b.event_id ? 1 : 0
+      ),
+      skipped: eventIds.filter((eventId) => !replayed.has(eventId)),
+    };
   }
 
   /**

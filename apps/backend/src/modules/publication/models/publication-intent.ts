@@ -4,6 +4,8 @@ import { PUBLICATION_MODULE_KINDS, PUBLICATION_TOPICS } from "../envelopes";
 export const PublicationIntentStatus = {
   PENDING: "pending",
   PUBLISHED: "published",
+  /** Terminal: no publisher claims the row again until an operator replays it. */
+  FAILED: "failed",
 } as const;
 
 export type PublicationIntentStatus =
@@ -24,6 +26,11 @@ export type PublicationIntentStatus =
  * `next_attempt_at` from the retry backoff, `last_error` and ends the claim.
  * A publisher that stops leaves its claim, and another publisher claims the
  * row again when the lease ends.
+ *
+ * The publisher (E4) sets the terminal `failed` status, `failed_at` and the
+ * redacted reason in `last_error` when the envelope fails validation, Pub/Sub
+ * returns a permanent error or the attempt budget is spent. A `failed` row is
+ * never claimed. An operator replay sets it `pending` again.
  */
 export const PublicationIntent = model
   .define("publication_intent", {
@@ -36,6 +43,8 @@ export const PublicationIntent = model
       .enum(Object.values(PublicationIntentStatus))
       .default(PublicationIntentStatus.PENDING),
     published_at: model.dateTime().nullable(),
+    /** The time of the terminal failure. */
+    failed_at: model.dateTime().nullable(),
     /** Publish attempts started, counted when a publisher claims the row. */
     attempts: model.number().default(0),
     /** The earliest time of the next claim. Null means now. */
@@ -45,7 +54,7 @@ export const PublicationIntent = model
     claimed_by: model.text().nullable(),
     /** The end of the current claim. */
     claim_expires_at: model.dateTime().nullable(),
-    /** The error code and message of the last failed attempt. */
+    /** The redacted code and message of the last failed attempt. */
     last_error: model.text().nullable(),
     /** The Pub/Sub message ID of the acknowledged publish. */
     message_id: model.text().nullable(),

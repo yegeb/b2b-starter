@@ -107,12 +107,29 @@
           "comment": null,
           "enumItems": [
             "pending",
-            "published"
+            "published",
+            "failed"
           ],
           "mappedType": "enum"
         },
         "published_at": {
           "name": "published_at",
+          "type": "timestamptz",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": 6,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "datetime"
+        },
+        "failed_at": {
+          "name": "failed_at",
           "type": "timestamptz",
           "unsigned": false,
           "autoincrement": false,
