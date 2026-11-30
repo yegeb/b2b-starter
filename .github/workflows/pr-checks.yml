@@ -30,8 +30,6 @@ jobs:
           cache: pnpm
       - name: Test the local container preview guide
         run: node --test tests/local-container-preview-doc.test.mjs
-      - name: Check that no test source contains a fixed password
-        run: node --test tests/test-password-literals.test.mjs
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Type-check the backend

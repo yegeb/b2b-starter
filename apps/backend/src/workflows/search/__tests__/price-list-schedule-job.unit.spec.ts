@@ -23,7 +23,7 @@ const fakeContainer = ({ lockHeld = false } = {}) => {
     execute: jest.fn(
       async (_key: string, job: () => Promise<unknown>, _options: unknown) => {
         if (lockHeld) {
-          throw new Error("Timed-out acquiring lock");
+          throw new Error("Timed-out acquiring lock.");
         }
         return job();
       }
@@ -108,15 +108,24 @@ describe("refresh-price-list-schedule-search job", () => {
     expect(runPass).toHaveBeenCalledWith(container);
   });
 
-  it("skips the pass when another pass holds the lock", async () => {
-    const { container, logger } = fakeContainer({ lockHeld: true });
+  it("reports a lock acquisition timeout", async () => {
+    const { container } = fakeContainer({ lockHeld: true });
 
-    await refreshPriceListScheduleSearchJob(container);
+    await expect(refreshPriceListScheduleSearchJob(container)).rejects.toThrow(
+      "Timed-out acquiring lock."
+    );
 
     expect(runPass).not.toHaveBeenCalled();
-    expect(logger.info).toHaveBeenCalledWith(
-      "Price list schedule search pass skipped: another pass is running"
+  });
+
+  it("reports a lock provider failure before the pass starts", async () => {
+    const { container, locking } = fakeContainer();
+    locking.execute.mockRejectedValueOnce(new Error("Redis unavailable"));
+
+    await expect(refreshPriceListScheduleSearchJob(container)).rejects.toThrow(
+      "Redis unavailable"
     );
+    expect(runPass).not.toHaveBeenCalled();
   });
 
   it("fails when the pass fails, so the next run repeats it", async () => {

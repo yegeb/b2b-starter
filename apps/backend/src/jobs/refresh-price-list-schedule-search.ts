@@ -35,30 +35,18 @@ export default async function refreshPriceListScheduleSearchJob(
   }
   const locking = container.resolve(Modules.LOCKING);
   const logger = container.resolve(ContainerRegistrationKeys.LOGGER);
-  let acquired = false;
-  try {
-    await locking.execute(
-      PRICE_LIST_SCHEDULE_SEARCH_LOCK_KEY,
-      async () => {
-        acquired = true;
-        const result = await refreshPriceListScheduleSearch(container);
-        if (result?.product_ids.length) {
-          logger.info(
-            `Price list schedule search pass re-indexed ${result.product_ids.length} products of ${result.price_list_ids.length} price lists`
-          );
-        }
-      },
-      { timeout: 1 }
-    );
-  } catch (error) {
-    if (!acquired) {
-      logger.info(
-        "Price list schedule search pass skipped: another pass is running"
-      );
-      return;
-    }
-    throw error;
-  }
+  await locking.execute(
+    PRICE_LIST_SCHEDULE_SEARCH_LOCK_KEY,
+    async () => {
+      const result = await refreshPriceListScheduleSearch(container);
+      if (result?.product_ids.length) {
+        logger.info(
+          `Price list schedule search pass re-indexed ${result.product_ids.length} products of ${result.price_list_ids.length} price lists`
+        );
+      }
+    },
+    { timeout: 1 }
+  );
 }
 
 export const config = {
