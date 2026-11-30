@@ -5,7 +5,7 @@ import {
 } from "../notification-recipients";
 
 describe("company admin recipients (N1)", () => {
-  it("keeps each customer and each address once, ordered by customer ID", () => {
+  it("keeps each customer once, ordered by customer ID, also when customers share an address", () => {
     expect(
       companyAdminRecipients([
         { customer: { id: "cus_c", email: "c@example.test" } },
@@ -17,6 +17,7 @@ describe("company admin recipients (N1)", () => {
       ])
     ).toEqual([
       { id: "cus_a", email: "Shared@Example.test" },
+      { id: "cus_b", email: "shared@EXAMPLE.test" },
       { id: "cus_c", email: "c@example.test" },
     ]);
   });
@@ -73,10 +74,31 @@ describe("order buyer recipient (N1)", () => {
     );
   });
 
+  it("addresses the committed address of an order without a linked customer", () => {
+    const [intent, ...rest] = orderPlacedStageInputs({
+      ...order,
+      customer_id: null,
+      email: "buyer@example.test",
+    });
+    expect(rest).toEqual([]);
+    expect(intent).toEqual(
+      expect.objectContaining({
+        event_id: "order-order_1-placed-to-guest_order_1",
+        envelope: expect.objectContaining({
+          recipient: {
+            id: "guest_order_1",
+            role: "buyer",
+            email: "buyer@example.test",
+          },
+        }),
+      })
+    );
+  });
+
   it.each([
-    [{ customer_id: null, email: "buyer@example.test" }, OrderRoutingDetail.NO_CUSTOMER],
     [{ customer_id: "cus_buyer", email: null }, OrderRoutingDetail.NO_EMAIL],
     [{ customer_id: "cus_buyer", email: "buyer" }, OrderRoutingDetail.NO_EMAIL],
+    [{ customer_id: null, email: null }, OrderRoutingDetail.NO_EMAIL],
   ])("records a routing failure for %j", (buyer, detail) => {
     expect(orderPlacedStageInputs({ ...order, ...buyer })).toEqual([
       expect.objectContaining({

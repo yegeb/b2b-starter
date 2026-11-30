@@ -4,7 +4,6 @@ import {
   ApprovalRequestedSubject,
   approvalRequestedIntents,
   isNotificationEmail,
-  notificationEmailKey,
   OrderPlacedSubject,
   orderPlacedIntents,
   PublicationStageInput,
@@ -47,7 +46,6 @@ export const ApprovalRoutingDetail = {
 } as const;
 
 export const OrderRoutingDetail = {
-  NO_CUSTOMER: "the order has no customer",
   NO_EMAIL: "the order has no deliverable e-mail address",
 } as const;
 
@@ -56,9 +54,9 @@ type AdminCandidate = {
 };
 
 /**
- * The distinct company admins with a deliverable address, ordered by
- * customer ID. Two employees of one customer, or two customers with one
- * address, give one recipient: the first in that order.
+ * The distinct company admin customers with a deliverable address, ordered by
+ * customer ID. Two employees of one customer give one recipient. Two customers
+ * with one address give two recipients.
  */
 export const companyAdminRecipients = (employees: AdminCandidate[]) => {
   const candidates = employees
@@ -69,15 +67,12 @@ export const companyAdminRecipients = (employees: AdminCandidate[]) => {
     )
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const ids = new Set<string>();
-  const emails = new Set<string>();
   const recipients: { id: string; email: string }[] = [];
   for (const { id, email } of candidates) {
-    const key = notificationEmailKey(email);
-    if (ids.has(id) || emails.has(key)) {
+    if (ids.has(id)) {
       continue;
     }
     ids.add(id);
-    emails.add(key);
     recipients.push({ id, email });
   }
   return recipients;
@@ -150,7 +145,9 @@ export const ORDER_NOTIFICATION_FIELDS = [
 
 /**
  * The stage inputs of one order placed from a cart. The recipient is the
- * order's customer at the address that the order committed.
+ * buyer at the address that the order committed. The recipient ID is the
+ * order's customer ID, or `guest_<order id>` for an order placed without a
+ * linked customer.
  */
 export const orderPlacedStageInputs = (
   order: OrderPlacedSubject & {
@@ -162,21 +159,17 @@ export const orderPlacedStageInputs = (
     items?: { quantity?: unknown }[] | null;
   }
 ): PublicationStageInput[] => {
-  const unroutedDetail = !order.customer_id
-    ? OrderRoutingDetail.NO_CUSTOMER
-    : OrderRoutingDetail.NO_EMAIL;
   return orderPlacedIntents({
     order,
-    buyer:
-      order.customer_id && isNotificationEmail(order.email)
-        ? { id: order.customer_id, email: order.email }
-        : null,
+    buyer: isNotificationEmail(order.email)
+      ? { id: order.customer_id || `guest_${order.id}`, email: order.email }
+      : null,
     content: {
       order_display_id: order.display_id,
       item_count: itemCount(order.items),
       total: decimal(order.total),
       currency_code: order.currency_code,
     },
-    unroutedDetail,
+    unroutedDetail: OrderRoutingDetail.NO_EMAIL,
   });
 };

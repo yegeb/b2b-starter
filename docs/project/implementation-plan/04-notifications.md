@@ -28,10 +28,11 @@ The approval workflow resolves while it holds the cart lock, and the reconcile w
 | Kind | Recipient rule | Authoritative records | Logical recipient | Template type | Expected recipients |
 | --- | --- | --- | --- | --- | --- |
 | `approval.requested` | `company_admins` | The pending Admin-type approval, its cart, the company link of the cart, the employees of that company with `is_admin`, and the e-mail address of each employee's customer | `company_admin` | `approval_request`, version 1 | One for each distinct admin customer with a deliverable address. None gives a routing failure. |
-| `order.placed` | `order_buyer` | The placed order with its cart link, its `customer_id` and the `email` that the order committed | `buyer` | `order_confirmation`, version 1 | One. An order without a customer or a deliverable address gives a routing failure. |
+| `order.placed` | `order_buyer` | The placed order with its cart link, its `customer_id` and the `email` that the order committed | `buyer` | `order_confirmation`, version 1 | One. An order without a deliverable address gives a routing failure. |
 
 A sales-manager approval and a quote's draft order have no notification, as in E2.
-Two employee records of one customer, or two customers with one address in any letter case, give one recipient.
+Two employee records of one customer give one recipient.
+Two customers with one address give two recipients.
 An admin whose customer has no address, or an address without a domain dot, is not a recipient.
 
 **Envelope.** A notification effect has one version 1 envelope for each recipient.
@@ -42,7 +43,7 @@ The fields below extend the E2 notification envelopes, and the quote document re
 | `event_id` | `<business_event_id>-to-<recipient.id>`, for example `approval-appr_1-requested-to-cus_1` |
 | `business_event_id` | The E2 event ID: `approval-<approval_id>-requested` or `order-<order_id>-placed` |
 | `company_id` | The company of the approval's cart (approval requests only) |
-| `recipient.id` | The customer ID. It names no customer detail, so event IDs and logs can hold it. |
+| `recipient.id` | The customer ID, or `guest_<order id>` for an order placed without a linked customer. It names no customer detail, so event IDs and logs can hold it. |
 | `recipient.role` | The logical recipient: `company_admin` or `buyer` |
 | `recipient.email` | The resolved address. Only the message data holds it. |
 | `template` | The template `type` and `version` that the worker froze when it staged the envelope |

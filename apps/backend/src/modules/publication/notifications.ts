@@ -13,16 +13,17 @@
  *
  * `company_admins`: the pending Admin-type approval's cart, its linked
  * company, and every employee of that company with `is_admin` whose linked
- * customer has an e-mail address. Each customer, and each address, gets one
- * envelope.
+ * customer has an e-mail address. Each customer gets one envelope, also when
+ * two customers share one address.
  *
- * `order_buyer`: the customer of the placed order, at the e-mail address
- * that the order committed.
+ * `order_buyer`: the buyer of the placed order, at the e-mail address that
+ * the order committed.
  *
  * A rule that selects no recipient stages one `unrouted` record with the
  * `NO_RECIPIENT` reason instead of an envelope.
  *
- * The recipient ID is the customer ID. It names no customer detail, so the
+ * The recipient ID is the customer ID. An order placed without a linked
+ * customer uses `guest_<order id>`. Neither names a customer detail, so the
  * per-recipient event ID can appear in logs and Pub/Sub attributes. The
  * e-mail address appears only in the envelope, which no log line holds.
  *
@@ -58,7 +59,7 @@ export type NotificationTemplateType =
 
 /** The resolved recipient of one envelope. */
 export type NotificationRecipient = {
-  /** The opaque recipient ID: the customer ID. */
+  /** The opaque recipient ID: the customer ID, or `guest_<order id>`. */
   id: string;
   /** The logical recipient: the role that the rule selected. */
   role: NotificationRecipientRole;
@@ -169,5 +170,3 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const isNotificationEmail = (value: unknown): value is string =>
   typeof value === "string" && value.length <= 254 && EMAIL.test(value);
 
-/** The comparison key of one address, so each address gets one envelope. */
-export const notificationEmailKey = (email: string) => email.toLowerCase();
