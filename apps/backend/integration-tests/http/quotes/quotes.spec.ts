@@ -288,6 +288,45 @@ medusaIntegrationTestRunner({
           })
         );
       });
+
+      it("refuses to reject a quote that the merchant has not sent", async () => {
+        const { response } = await api
+          .post(`/store/quotes/${quote1.id}/reject`, {}, storeHeaders)
+          .catch((e) => e);
+
+        expect(response.status).toEqual(400);
+        expect(response.data).toEqual({
+          type: "not_allowed",
+          message: "Cannot reject quote when quote status is pending_merchant",
+        });
+        const {
+          data: { quote },
+        } = await api.get(`/store/quotes/${quote1.id}`, storeHeaders);
+        expect(quote.status).toEqual("pending_merchant");
+      });
+
+      it("refuses to reject an accepted quote and keeps its order", async () => {
+        await api.post(`/admin/quotes/${quote1.id}/send`, {}, adminHeaders);
+        await api.post(`/store/quotes/${quote1.id}/accept`, {}, storeHeaders);
+
+        const { response } = await api
+          .post(`/store/quotes/${quote1.id}/reject`, {}, storeHeaders)
+          .catch((e) => e);
+
+        expect(response.status).toEqual(400);
+        expect(response.data).toEqual({
+          type: "not_allowed",
+          message: "Cannot reject quote when quote status is accepted",
+        });
+        const {
+          data: { quote },
+        } = await api.get(
+          `/store/quotes/${quote1.id}?fields=+draft_order.is_draft_order`,
+          storeHeaders
+        );
+        expect(quote.status).toEqual("accepted");
+        expect(quote.draft_order.is_draft_order).toBe(false);
+      });
     });
   },
 });
