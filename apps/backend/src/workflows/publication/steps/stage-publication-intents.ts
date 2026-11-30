@@ -1,8 +1,8 @@
 import { createStep, StepResponse } from "@medusajs/framework/workflows-sdk";
 import {
   PUBLICATION_MODULE,
-  PublicationIntentInput,
   PublicationModuleService,
+  PublicationStageInput,
   StagedPublicationIntents,
 } from "../../../modules/publication";
 
@@ -10,12 +10,12 @@ export const stagePublicationIntentsStepId = "stage-publication-intents";
 
 /**
  * Stage durable publication intents in one publication module transaction.
- * An intent whose `event_id` exists is left unchanged. Compensation deletes
+ * A business event that has rows is left unchanged. Compensation deletes
  * only the rows that this step inserted.
  */
 export const stagePublicationIntentsStep = createStep(
   stagePublicationIntentsStepId,
-  async (intents: PublicationIntentInput[], { container }) => {
+  async (intents: PublicationStageInput[], { container }) => {
     const publication =
       container.resolve<PublicationModuleService>(PUBLICATION_MODULE);
     const result: StagedPublicationIntents =

@@ -1,0 +1,35 @@
+{
+  "description": "Notification template catalog (N1). Each entry is one frozen template version. {{field}} placeholders name content fields of the envelope. The worker stages new envelopes with the latest version of their kind, and the notification function (N2) renders the version that an envelope names.",
+  "templates": [
+    {
+      "type": "approval_request",
+      "version": 1,
+      "kind": "approval.requested",
+      "recipient_rule": "company_admins",
+      "recipient_role": "company_admin",
+      "subject": "Approval requested for a {{company_name}} cart",
+      "text": "A cart of {{company_name}} waits for your approval.\nItems: {{item_count}}\nTotal: {{total}} {{currency_code}}\nReview the request in the approvals page of your account.",
+      "content_fields": [
+        "company_name",
+        "item_count",
+        "total",
+        "currency_code"
+      ]
+    },
+    {
+      "type": "order_confirmation",
+      "version": 1,
+      "kind": "order.placed",
+      "recipient_rule": "order_buyer",
+      "recipient_role": "buyer",
+      "subject": "Order #{{order_display_id}} confirmed",
+      "text": "We received your order #{{order_display_id}}.\nItems: {{item_count}}\nTotal: {{total}} {{currency_code}}\nYou can follow the order in the orders page of your account.",
+      "content_fields": [
+        "order_display_id",
+        "item_count",
+        "total",
+        "currency_code"
+      ]
+    }
+  ]
+}

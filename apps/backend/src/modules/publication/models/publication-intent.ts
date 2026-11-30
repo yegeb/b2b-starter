@@ -2,9 +2,18 @@ import { model } from "@medusajs/framework/utils";
 import { PUBLICATION_MODULE_KINDS, PUBLICATION_TOPICS } from "../envelopes";
 import { PublicationOutboxStatus } from "../outbox-store";
 
-export const PublicationIntentStatus = PublicationOutboxStatus;
+export const PublicationIntentStatus = {
+  ...PublicationOutboxStatus,
+  /**
+   * Terminal routing failure of a notification effect (N1): its recipient
+   * rule found no recipient. The row holds no envelope to publish, so no
+   * publisher claims it and no replay selects it.
+   */
+  UNROUTED: "unrouted",
+} as const;
 
-export type PublicationIntentStatus = PublicationOutboxStatus;
+export type PublicationIntentStatus =
+  (typeof PublicationIntentStatus)[keyof typeof PublicationIntentStatus];
 
 /**
  * One durable publication intent: the envelope that one committed business
@@ -26,11 +35,19 @@ export type PublicationIntentStatus = PublicationOutboxStatus;
  * redacted reason in `last_error` when the envelope fails validation, Pub/Sub
  * returns a permanent error or the attempt budget is spent. A `failed` row is
  * never claimed. An operator replay sets it `pending` again.
+ *
+ * A notification effect has one row for each recipient (N1). Its rows share
+ * `business_event_id`, and the store stages them together or not at all. A
+ * notification effect with no recipient has one `unrouted` row with the
+ * `NO_RECIPIENT` reason in `last_error` and the routing time in
+ * `failed_at`. Every other row has `business_event_id` equal to `event_id`.
  */
 export const PublicationIntent = model
   .define("publication_intent", {
     id: model.id({ prefix: "pubint" }).primaryKey(),
     event_id: model.text(),
+    /** The logical effect that the row belongs to. */
+    business_event_id: model.text(),
     topic: model.enum([...PUBLICATION_TOPICS]),
     kind: model.enum([...PUBLICATION_MODULE_KINDS]),
     envelope: model.json(),
@@ -38,7 +55,7 @@ export const PublicationIntent = model
       .enum(Object.values(PublicationIntentStatus))
       .default(PublicationIntentStatus.PENDING),
     published_at: model.dateTime().nullable(),
-    /** The time of the terminal failure. */
+    /** The time of the terminal failure or of the routing failure. */
     failed_at: model.dateTime().nullable(),
     /** Publish attempts started, counted when a publisher claims the row. */
     attempts: model.number().default(0),
@@ -59,6 +76,11 @@ export const PublicationIntent = model
       name: "IDX_publication_intent_event_id_unique",
       on: ["event_id"],
       unique: true,
+      where: null,
+    },
+    {
+      name: "IDX_publication_intent_business_event_id",
+      on: ["business_event_id"],
       where: null,
     },
     {

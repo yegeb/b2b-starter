@@ -11,7 +11,6 @@ import {
   describePublishError,
   failureReason,
   MAX_FAILURE_REASON_LENGTH,
-  orderPlacedIntent,
   PublicationIntentStore,
   PublicationPublisher,
   PublicationTransport,
@@ -24,6 +23,7 @@ import {
   TRANSIENT_GRPC_CODES,
 } from "../../../modules/publication";
 import { EVENT_FIXTURES_DIR, quoteFixtureSnapshot } from "./event-fixtures";
+import { orderPlacedIntent } from "./notification-fixtures";
 
 const silentLogger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
 
@@ -232,7 +232,7 @@ describe("publication message", () => {
     expect(message.topic).toBe("notifications");
     expect(JSON.parse(message.data.toString("utf8"))).toEqual(intent.envelope);
     expect(message.attributes).toEqual({
-      event_id: "order-order_1-placed",
+      event_id: "order-order_1-placed-to-cus_synthetic01",
       kind: "order.placed",
       version: "1",
     });

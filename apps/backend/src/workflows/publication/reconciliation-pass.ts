@@ -10,6 +10,7 @@ export type CommitMarker = {
 
 export type ReconcileOutcome =
   | "staged"
+  | "unrouted"
   | "existing"
   | "ineligible"
   | "in_flight";
@@ -22,7 +23,8 @@ export type ReconcileOutcome =
  * A pass reads the commit markers of one source in creation order and stages
  * each missing intent. It starts at the stored checkpoint minus the overlap,
  * so it reads again a marker whose transaction committed after a later marker
- * was read. The unique `event_id` makes the repeated reads harmless. The pass
+ * was read. The store decides each business event once, so the repeated
+ * reads are harmless. The pass
  * never starts before the checkpoint's coverage start, so the overlap cannot
  * reach records committed before the publication module was installed.
  *
@@ -62,10 +64,10 @@ export type ReconciliationPassPorts = {
   loadCheckpoint(): Promise<ReconciliationCheckpointState | null>;
   saveCheckpoint(reconciledUntil: Date): Promise<Date>;
   listMarkers(from: Date | null, take: number): Promise<CommitMarker[]>;
-  /** The event ID that the marker's intent has. */
-  eventId(marker: CommitMarker): string;
-  /** The subset of the event IDs that already have an intent. */
-  existingEventIds(eventIds: string[]): Promise<Set<string>>;
+  /** The business event ID of the marker's notification effect. */
+  businessEventId(marker: CommitMarker): string;
+  /** The subset of the business event IDs that already have rows. */
+  existingBusinessEventIds(businessEventIds: string[]): Promise<Set<string>>;
   reconcile(marker: CommitMarker): Promise<ReconcileOutcome>;
 };
 
@@ -89,6 +91,7 @@ export async function runReconciliationPass(
   const overlapMs = options.overlapMs ?? RECONCILIATION_OVERLAP_MS;
   const stats: ReconciliationStats = {
     staged: 0,
+    unrouted: 0,
     existing: 0,
     ineligible: 0,
     in_flight: 0,
@@ -123,14 +126,15 @@ export async function runReconciliationPass(
         marker.created_at.getTime() !== cursor.at ||
         !cursor.read.has(marker.id)
     );
-    // A marker that has its intent needs no lock and no read of its records.
+    // A marker whose business event has rows needs no lock and no read of
+    // its records.
     const existing = fresh.length
-      ? await ports.existingEventIds(fresh.map(ports.eventId))
+      ? await ports.existingBusinessEventIds(fresh.map(ports.businessEventId))
       : new Set<string>();
     let decided: Date | null = null;
     for (const marker of fresh) {
       const at = marker.created_at.getTime();
-      const outcome = existing.has(ports.eventId(marker))
+      const outcome = existing.has(ports.businessEventId(marker))
         ? "existing"
         : await ports.reconcile(marker);
       stats[outcome]++;

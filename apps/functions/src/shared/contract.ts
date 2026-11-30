@@ -11,6 +11,14 @@
  *
  * This module has no framework dependency, so the notification function
  * (N2) and the quote document function (Q2) can share it.
+ *
+ * Notification fan-out (task N1). The worker stages one notification
+ * envelope for each resolved recipient. Its `event_id` is
+ * `<business_event_id>-to-<recipient.id>`. It carries the resolved address in
+ * `recipient.email`, the logical recipient in `recipient.role` and
+ * `recipient.id`, the template reference and the template content, so the
+ * function needs no database. `fixtures/v1/notification-templates.json` holds
+ * the template catalog.
  */
 
 export const ENVELOPE_VERSION = 1;
@@ -48,17 +56,74 @@ type EnvelopeBase<Kind extends EventKind> = {
   occurred_at: string;
 };
 
-export type ApprovalRequestedEnvelope = EnvelopeBase<
-  typeof EventKind.APPROVAL_REQUESTED
-> & {
-  approval_id: string;
-  cart_id: string;
+export const RecipientRole = {
+  COMPANY_ADMIN: "company_admin",
+  BUYER: "buyer",
+} as const;
+
+export type RecipientRole = (typeof RecipientRole)[keyof typeof RecipientRole];
+
+export const TemplateType = {
+  APPROVAL_REQUEST: "approval_request",
+  ORDER_CONFIRMATION: "order_confirmation",
+} as const;
+
+export type TemplateType = (typeof TemplateType)[keyof typeof TemplateType];
+
+/** The recipient role and the template type of each notification kind. */
+export const NOTIFICATION_ROUTES = {
+  [EventKind.APPROVAL_REQUESTED]: {
+    role: RecipientRole.COMPANY_ADMIN,
+    template: TemplateType.APPROVAL_REQUEST,
+  },
+  [EventKind.ORDER_PLACED]: {
+    role: RecipientRole.BUYER,
+    template: TemplateType.ORDER_CONFIRMATION,
+  },
+} as const;
+
+export type NotificationRecipient = {
+  /** The opaque recipient ID. It names no customer detail. */
+  id: string;
+  /** The logical recipient. */
+  role: RecipientRole;
+  /** The resolved address. Never log it. */
+  email: string;
 };
 
-export type OrderPlacedEnvelope = EnvelopeBase<typeof EventKind.ORDER_PLACED> & {
-  order_id: string;
-  cart_id: string;
+type NotificationFields<Content> = {
+  /** The logical effect that every recipient of the event shares. */
+  business_event_id: string;
+  recipient: NotificationRecipient;
+  template: { type: TemplateType; version: number };
+  /** The template content fields. */
+  content: Content;
 };
+
+export type ApprovalRequestedEnvelope = EnvelopeBase<
+  typeof EventKind.APPROVAL_REQUESTED
+> &
+  NotificationFields<{
+    company_name: string;
+    item_count: number;
+    total: string;
+    currency_code: string;
+  }> & {
+    approval_id: string;
+    cart_id: string;
+    company_id: string;
+  };
+
+export type OrderPlacedEnvelope = EnvelopeBase<typeof EventKind.ORDER_PLACED> &
+  NotificationFields<{
+    order_display_id: number;
+    item_count: number;
+    total: string;
+    currency_code: string;
+  }> & {
+    order_id: string;
+    cart_id: string;
+  };
 
 export type QuoteDocumentRequestedEnvelope = EnvelopeBase<
   typeof EventKind.QUOTE_DOCUMENT_REQUESTED
@@ -121,6 +186,7 @@ export type ParseResult<E> =
   | { ok: false; rejection: Rejection };
 
 const ID = /^[A-Za-z0-9_]{1,200}$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SAFE_KIND = /^[a-z][a-z0-9_.-]{0,63}$/;
 const SAFE_EVENT_ID = /^[A-Za-z0-9_-]{1,256}$/;
 
@@ -151,8 +217,8 @@ const describeVersion = (value: unknown) =>
       ? "missing"
       : `of type ${value === null ? "null" : typeof value}`;
 
-/** The event ID that the producer derives from the business fields. */
-const derivedEventId = (envelope: Record<string, unknown>) => {
+/** The business event ID that the producer derives from the business fields. */
+const derivedBusinessEventId = (envelope: Record<string, unknown>) => {
   switch (envelope.kind) {
     case EventKind.APPROVAL_REQUESTED:
       return `approval-${String(envelope.approval_id)}-requested`;
@@ -161,6 +227,53 @@ const derivedEventId = (envelope: Record<string, unknown>) => {
     default:
       return `quote-${String(envelope.quote_id)}-sent-r${String(envelope.revision)}`;
   }
+};
+
+/**
+ * The event ID that the producer derives: the business event ID, and for a
+ * notification also the recipient ID.
+ */
+const derivedEventId = (envelope: Record<string, unknown>) => {
+  const business = derivedBusinessEventId(envelope);
+  return envelope.kind === EventKind.QUOTE_DOCUMENT_REQUESTED
+    ? business
+    : `${business}-to-${String((envelope.recipient as { id?: unknown }).id)}`;
+};
+
+/** The notification fields that are missing or invalid. */
+const invalidNotificationFields = (
+  envelope: Record<string, unknown>,
+  kind: keyof typeof NOTIFICATION_ROUTES
+): string[] => {
+  const route = NOTIFICATION_ROUTES[kind];
+  const invalid: string[] = [];
+  if (envelope.business_event_id !== derivedBusinessEventId(envelope)) {
+    invalid.push("business_event_id");
+  }
+  const recipient = isPlainObject(envelope.recipient)
+    ? envelope.recipient
+    : {};
+  if (typeof recipient.id !== "string" || !ID.test(recipient.id)) {
+    invalid.push("recipient.id");
+  }
+  if (recipient.role !== route.role) invalid.push("recipient.role");
+  if (
+    typeof recipient.email !== "string" ||
+    recipient.email.length > 254 ||
+    !EMAIL.test(recipient.email)
+  ) {
+    invalid.push("recipient.email");
+  }
+  const template = isPlainObject(envelope.template) ? envelope.template : {};
+  if (
+    template.type !== route.template ||
+    !Number.isSafeInteger(template.version) ||
+    (template.version as number) < 1
+  ) {
+    invalid.push("template");
+  }
+  if (!isPlainObject(envelope.content)) invalid.push("content");
+  return invalid;
 };
 
 /** The fields that are missing or invalid for the kind. */
@@ -177,10 +290,13 @@ const invalidFields = (envelope: Record<string, unknown>): string[] => {
     case EventKind.APPROVAL_REQUESTED:
       id("approval_id");
       id("cart_id");
+      id("company_id");
+      invalid.push(...invalidNotificationFields(envelope, envelope.kind));
       break;
     case EventKind.ORDER_PLACED:
       id("order_id");
       id("cart_id");
+      invalid.push(...invalidNotificationFields(envelope, envelope.kind));
       break;
     default:
       id("quote_id");

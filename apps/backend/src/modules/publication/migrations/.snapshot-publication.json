@@ -38,6 +38,22 @@
           "enumItems": [],
           "mappedType": "text"
         },
+        "business_event_id": {
+          "name": "business_event_id",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "text"
+        },
         "topic": {
           "name": "topic",
           "type": "text",
@@ -108,7 +124,8 @@
           "enumItems": [
             "pending",
             "published",
-            "failed"
+            "failed",
+            "unrouted"
           ],
           "mappedType": "enum"
         },
@@ -325,6 +342,15 @@
           "primary": false,
           "unique": false,
           "expression": "CREATE UNIQUE INDEX IF NOT EXISTS \"IDX_publication_intent_event_id_unique\" ON \"publication_intent\" (\"event_id\")"
+        },
+        {
+          "keyName": "IDX_publication_intent_business_event_id",
+          "columnNames": [],
+          "composite": false,
+          "constraint": false,
+          "primary": false,
+          "unique": false,
+          "expression": "CREATE INDEX IF NOT EXISTS \"IDX_publication_intent_business_event_id\" ON \"publication_intent\" (\"business_event_id\")"
         },
         {
           "keyName": "IDX_publication_intent_status",

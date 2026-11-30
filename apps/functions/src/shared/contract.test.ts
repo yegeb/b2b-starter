@@ -3,13 +3,16 @@ import {
   contract,
   dataOf,
   messages,
+  notificationTemplates,
   paddedQuoteEnvelope,
   validFixture,
 } from "../../test/fixtures.ts";
 import {
+  type ApprovalRequestedEnvelope,
   ENVELOPE_VERSION,
   KIND_TOPICS,
   MESSAGE_MAX_BYTES,
+  NOTIFICATION_ROUTES,
   parseEnvelope,
   safeEventId,
   Topic,
@@ -109,5 +112,109 @@ describe("version 1 contract", () => {
     expect(safeEventId("buyer@example.com")).toBeUndefined();
     expect(safeEventId("a b")).toBeUndefined();
     expect(safeEventId(7)).toBeUndefined();
+  });
+});
+
+describe("notification fan-out (N1)", () => {
+  it("checks the recipient role and the template type of the shared contract", () => {
+    expect(
+      Object.fromEntries(
+        Object.entries(NOTIFICATION_ROUTES).map(([kind, route]) => [
+          kind,
+          { recipient_role: route.role, template_type: route.template },
+        ])
+      )
+    ).toEqual(contract.notifications.routes);
+  });
+
+  it("accepts one envelope for each admin of one approval request", () => {
+    const first = validFixture("approval-requested")
+      .envelope as ApprovalRequestedEnvelope;
+    const second = validFixture("approval-requested-second-admin")
+      .envelope as ApprovalRequestedEnvelope;
+    expect(first.business_event_id).toBe(second.business_event_id);
+    expect(first.event_id).not.toBe(second.event_id);
+    for (const envelope of [first, second]) {
+      expect(envelope.event_id).toBe(
+        `${envelope.business_event_id}-to-${envelope.recipient.id}`
+      );
+      expect(
+        parseEnvelope(
+          Topic.NOTIFICATIONS,
+          Buffer.from(JSON.stringify(envelope), "utf8")
+        ).ok
+      ).toBe(true);
+    }
+  });
+
+  it.each([
+    [{ business_event_id: "approval-appr_other-requested" }, "business_event_id"],
+    [{ company_id: undefined }, "company_id"],
+    [{ recipient: undefined }, "recipient.id"],
+    [{ template: { type: "order_confirmation", version: 1 } }, "template"],
+    [{ template: { type: "approval_request", version: 0 } }, "template"],
+    [{ content: "text" }, "content"],
+  ])("rejects the approval field change %j", (change, field) => {
+    const { envelope } = validFixture("approval-requested");
+    const result = parseEnvelope(
+      Topic.NOTIFICATIONS,
+      Buffer.from(JSON.stringify({ ...envelope, ...change }), "utf8")
+    );
+    expect(result).toEqual({
+      ok: false,
+      rejection: {
+        code: "INVALID_ENVELOPE",
+        detail: expect.stringContaining(field),
+      },
+    });
+  });
+
+  it("names a frozen template version for each notification fixture, with every content field", () => {
+    for (const fixture of messages.valid.filter(
+      (entry) => entry.topic === Topic.NOTIFICATIONS
+    )) {
+      const envelope = fixture.envelope as {
+        kind: string;
+        template: { type: string; version: number };
+        content: Record<string, unknown>;
+        recipient: { role: string };
+      };
+      const template = notificationTemplates.templates.find(
+        (entry) =>
+          entry.type === envelope.template.type &&
+          entry.version === envelope.template.version
+      );
+      expect(template).toEqual(
+        expect.objectContaining({
+          kind: envelope.kind,
+          recipient_role: envelope.recipient.role,
+        })
+      );
+      expect(Object.keys(envelope.content).sort()).toEqual(
+        [...template!.content_fields].sort()
+      );
+    }
+  });
+
+  it("uses only content fields in each template and keeps one route per kind", () => {
+    const versions = new Set<string>();
+    for (const template of notificationTemplates.templates) {
+      const key = `${template.type}@${template.version}`;
+      expect(versions.has(key)).toBe(false);
+      versions.add(key);
+      const route =
+        NOTIFICATION_ROUTES[template.kind as keyof typeof NOTIFICATION_ROUTES];
+      expect(route).toEqual({
+        role: template.recipient_role,
+        template: template.type,
+      });
+      const placeholders = [
+        ...`${template.subject}\n${template.text}`.matchAll(/{{(\w+)}}/g),
+      ].map((match) => match[1]);
+      expect(placeholders.length).toBeGreaterThan(0);
+      for (const field of placeholders) {
+        expect(template.content_fields).toContain(field);
+      }
+    }
   });
 });

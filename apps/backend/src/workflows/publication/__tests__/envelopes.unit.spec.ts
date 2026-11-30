@@ -1,10 +1,11 @@
 import {
   approvalRequestedEventId,
-  approvalRequestedIntent,
+  approvalRequestedIntents,
   assertPublicationEnvelopeFits,
   measurePublicationEnvelope,
+  notificationRecipientEventId,
   orderPlacedEventId,
-  orderPlacedIntent,
+  orderPlacedIntents,
   PUBLICATION_ENVELOPE_VERSION,
   PUBLICATION_KIND_TOPICS,
   PUBLICATION_MESSAGE_MAX_BYTES,
@@ -15,8 +16,16 @@ import {
   quoteDocumentRequestedIntent,
   type QuoteDocumentRequestedEnvelope,
 } from "../../../modules/publication/envelopes";
+import {
+  NOTIFICATION_TEMPLATE_CATALOG,
+  NOTIFICATION_TEMPLATES,
+} from "../../../modules/publication/notifications";
 import { publicationMessage } from "../../../modules/publication/transport";
 import { quoteFixtureSnapshot, readEventFixture } from "./event-fixtures";
+import {
+  orderPlacedIntent,
+  SYNTHETIC_ORDER_CONTENT,
+} from "./notification-fixtures";
 
 type Contract = {
   version: number;
@@ -28,6 +37,10 @@ type Contract = {
     padding_character: string;
     largest_accepted_bytes: number;
     first_rejected_bytes: number;
+  };
+  notifications: {
+    event_id: string;
+    routes: Record<string, { recipient_role: string; template_type: string }>;
   };
 };
 
@@ -86,6 +99,20 @@ describe("publication event IDs", () => {
     );
   });
 
+  it("names one envelope per recipient of a notification effect", () => {
+    expect(
+      notificationRecipientEventId("approval-appr_01ABC-requested", "cus_01X")
+    ).toBe("approval-appr_01ABC-requested-to-cus_01X");
+    expect(() =>
+      notificationRecipientEventId(
+        "order-order_01ABC-placed",
+        "buyer@example.com"
+      )
+    ).toThrow(
+      "recipient_id must be a non-empty ID of letters, digits and underscores"
+    );
+  });
+
   it.each(["", "appr-1", "appr 1", "appr_1\n", undefined])(
     "rejects the ID %j, which would make the event ID ambiguous",
     (id) => {
@@ -105,29 +132,104 @@ describe("publication event IDs", () => {
   );
 });
 
+const APPROVAL_CONTENT = {
+  company_name: "Company A",
+  item_count: 2,
+  total: "118",
+  currency_code: "eur",
+};
+
 describe("publication intents", () => {
-  it("builds the version 1 approval envelope from committed fields only", () => {
-    const intent = approvalRequestedIntent({
-      id: "appr_1",
-      cart_id: "cart_1",
-      created_at: "2026-11-29T10:00:00.123Z",
-    });
-    expect(intent).toEqual({
-      event_id: "approval-appr_1-requested",
-      topic: PublicationTopic.NOTIFICATIONS,
-      kind: PublicationKind.APPROVAL_REQUESTED,
-      envelope: {
-        version: 1,
-        event_id: "approval-appr_1-requested",
-        kind: "approval.requested",
-        approval_id: "appr_1",
+  it("builds one approval envelope for each company admin from committed fields", () => {
+    const intents = approvalRequestedIntents({
+      approval: {
+        id: "appr_1",
         cart_id: "cart_1",
-        occurred_at: "2026-11-29T10:00:00.123Z",
+        company_id: "comp_1",
+        created_at: "2026-11-29T10:00:00.123Z",
       },
+      recipients: [
+        { id: "cus_a", email: "admin-a@example.test" },
+        { id: "cus_b", email: "admin-b@example.test" },
+      ],
+      content: APPROVAL_CONTENT,
+      unroutedDetail: "unused",
     });
+    expect(intents).toEqual(
+      ["cus_a", "cus_b"].map((id) => ({
+        event_id: `approval-appr_1-requested-to-${id}`,
+        business_event_id: "approval-appr_1-requested",
+        topic: PublicationTopic.NOTIFICATIONS,
+        kind: PublicationKind.APPROVAL_REQUESTED,
+        envelope: {
+          version: 1,
+          event_id: `approval-appr_1-requested-to-${id}`,
+          kind: "approval.requested",
+          business_event_id: "approval-appr_1-requested",
+          approval_id: "appr_1",
+          cart_id: "cart_1",
+          company_id: "comp_1",
+          recipient: {
+            id,
+            role: "company_admin",
+            email: `admin-${id.slice(-1)}@example.test`,
+          },
+          template: { type: "approval_request", version: 1 },
+          content: APPROVAL_CONTENT,
+          occurred_at: "2026-11-29T10:00:00.123Z",
+        },
+      }))
+    );
   });
 
-  it("builds the same order intent from a Date and from its ISO string", () => {
+  it("builds one unrouted record with a redacted reason when an approval has no recipient", () => {
+    expect(
+      approvalRequestedIntents({
+        approval: {
+          id: "appr_1",
+          cart_id: "cart_1",
+          company_id: "comp_1",
+          created_at: "2026-11-29T10:00:00.123Z",
+        },
+        recipients: [],
+        unroutedDetail: "the company has no admin employee",
+      })
+    ).toEqual([
+      {
+        event_id: "approval-appr_1-requested",
+        business_event_id: "approval-appr_1-requested",
+        topic: PublicationTopic.NOTIFICATIONS,
+        kind: PublicationKind.APPROVAL_REQUESTED,
+        envelope: {
+          version: 1,
+          event_id: "approval-appr_1-requested",
+          kind: "approval.requested",
+          business_event_id: "approval-appr_1-requested",
+          approval_id: "appr_1",
+          cart_id: "cart_1",
+          company_id: "comp_1",
+          occurred_at: "2026-11-29T10:00:00.123Z",
+        },
+        unrouted_reason: "NO_RECIPIENT: the company has no admin employee",
+      },
+    ]);
+    // A detail that holds an address is redacted.
+    const [record] = orderPlacedIntents({
+      order: { id: "order_1", cart_id: "cart_1", created_at: new Date() },
+      buyer: null,
+      content: SYNTHETIC_ORDER_CONTENT,
+      unroutedDetail: "no address for buyer@example.com",
+    });
+    expect(record).toEqual(
+      expect.objectContaining({
+        event_id: "order-order_1-placed",
+        unrouted_reason: "NO_RECIPIENT: no address for <email>",
+      })
+    );
+    expect(JSON.stringify(record.envelope)).not.toContain("@");
+  });
+
+  it("builds the same buyer envelope from a Date and from its ISO string", () => {
     const created = new Date("2026-11-29T10:00:00.123Z");
     const fromDate = orderPlacedIntent({
       id: "order_1",
@@ -142,10 +244,18 @@ describe("publication intents", () => {
     expect(JSON.stringify(fromDate)).toBe(JSON.stringify(fromString));
     expect(fromDate.envelope).toEqual({
       version: 1,
-      event_id: "order-order_1-placed",
+      event_id: "order-order_1-placed-to-cus_synthetic01",
       kind: "order.placed",
+      business_event_id: "order-order_1-placed",
       order_id: "order_1",
       cart_id: "cart_1",
+      recipient: {
+        id: "cus_synthetic01",
+        role: "buyer",
+        email: "buyer@example.test",
+      },
+      template: { type: "order_confirmation", version: 1 },
+      content: SYNTHETIC_ORDER_CONTENT,
       occurred_at: "2026-11-29T10:00:00.123Z",
     });
   });
@@ -178,21 +288,75 @@ describe("publication intents", () => {
     });
   });
 
+  const approval = {
+    id: "appr_1",
+    cart_id: "cart_1",
+    company_id: "comp_1",
+    created_at: new Date(),
+  };
   it.each([
-    () =>
-      approvalRequestedIntent({
-        id: "appr_1",
-        cart_id: "cart-1",
-        created_at: new Date(),
-      }),
-    () =>
-      orderPlacedIntent({
-        id: "order_1",
-        cart_id: "cart_1",
-        created_at: "not a time",
-      }),
-  ])("rejects an invalid committed field (%#)", (build) => {
-    expect(build).toThrow();
+    [
+      "a cart ID with a dash",
+      () =>
+        approvalRequestedIntents({
+          approval: { ...approval, cart_id: "cart-1" },
+          recipients: [{ id: "cus_1", email: "a@example.test" }],
+          content: APPROVAL_CONTENT,
+          unroutedDetail: "unused",
+        }),
+      "cart_id must be a non-empty ID",
+    ],
+    [
+      "an invalid time",
+      () =>
+        orderPlacedIntent({
+          id: "order_1",
+          cart_id: "cart_1",
+          created_at: "not a time",
+        }),
+      "occurred_at must be a valid time",
+    ],
+    [
+      "an undeliverable address",
+      () =>
+        orderPlacedIntent(
+          { id: "order_1", cart_id: "cart_1", created_at: new Date() },
+          { id: "cus_1", email: "buyer at example.test" }
+        ),
+      "recipient email must be a deliverable e-mail address",
+    ],
+    [
+      "a recipient ID that is not an ID",
+      () =>
+        orderPlacedIntent(
+          { id: "order_1", cart_id: "cart_1", created_at: new Date() },
+          { id: "buyer@example.test", email: "buyer@example.test" }
+        ),
+      "recipient_id must be a non-empty ID",
+    ],
+    [
+      "an approval with recipients and no content",
+      () =>
+        approvalRequestedIntents({
+          approval,
+          recipients: [{ id: "cus_1", email: "a@example.test" }],
+          unroutedDetail: "unused",
+        }),
+      "An approval request with recipients needs its template content",
+    ],
+    [
+      "an approval with recipients and no company",
+      () =>
+        approvalRequestedIntents({
+          approval: { ...approval, company_id: null },
+          recipients: [{ id: "cus_1", email: "a@example.test" }],
+          content: APPROVAL_CONTENT,
+          unroutedDetail: "unused",
+        }),
+      "company_id must be a non-empty ID",
+    ],
+  ])("rejects %s", (_name, build, message) => {
+    expect(build).toThrow(message);
   });
 });
 
@@ -204,24 +368,86 @@ describe("transport contract fixtures (E4)", () => {
     expect(PUBLICATION_KIND_TOPICS).toEqual(contract.kinds);
   });
 
+  it("uses the recipient roles, template types and catalog of the shared fixtures (N1)", () => {
+    expect(
+      Object.fromEntries(
+        Object.entries(NOTIFICATION_TEMPLATES).map(([kind, template]) => [
+          kind,
+          {
+            recipient_role: template.recipient_role,
+            template_type: template.type,
+          },
+        ])
+      )
+    ).toEqual(contract.notifications.routes);
+    expect(NOTIFICATION_TEMPLATE_CATALOG).toEqual(
+      readEventFixture<{ templates: unknown[] }>("notification-templates.json")
+        .templates
+    );
+  });
+
+  type Recipient = { id: string; email: string };
+  const approvalFixture = (names: string[]) => () => {
+    const [first, ...rest] = names.map(
+      (name) => fixture(name).envelope as Record<string, any>
+    );
+    return approvalRequestedIntents({
+      approval: {
+        id: first.approval_id,
+        cart_id: first.cart_id,
+        company_id: first.company_id,
+        created_at: first.occurred_at,
+      },
+      recipients: [first, ...rest].map(
+        ({ recipient }): Recipient => ({
+          id: recipient.id,
+          email: recipient.email,
+        })
+      ),
+      content: first.content,
+      unroutedDetail: "unused",
+    });
+  };
+
+  it("publishes both admins' approval fixtures from one approval request", () => {
+    const names = ["approval-requested", "approval-requested-second-admin"];
+    const intents = approvalFixture(names)();
+    expect(intents).toHaveLength(2);
+    intents.forEach((intent, index) => {
+      const expected = fixture(names[index]);
+      const message = publicationMessage(intent as never);
+      expect(message.attributes).toEqual(expected.attributes);
+      expect(message.data.toString("utf8")).toBe(
+        JSON.stringify(expected.envelope)
+      );
+    });
+  });
+
   it.each([
     [
       "approval-requested",
       (envelope: Record<string, unknown>) =>
-        approvalRequestedIntent({
-          id: envelope.approval_id as string,
-          cart_id: envelope.cart_id as string,
-          created_at: envelope.occurred_at as string,
-        }),
+        approvalFixture([
+          "approval-requested",
+          "approval-requested-second-admin",
+        ])()[0] as never,
     ],
     [
       "order-placed",
-      (envelope: Record<string, unknown>) =>
-        orderPlacedIntent({
-          id: envelope.order_id as string,
-          cart_id: envelope.cart_id as string,
-          created_at: envelope.occurred_at as string,
-        }),
+      (envelope: Record<string, any>) =>
+        orderPlacedIntents({
+          order: {
+            id: envelope.order_id,
+            cart_id: envelope.cart_id,
+            created_at: envelope.occurred_at,
+          },
+          buyer: {
+            id: envelope.recipient.id,
+            email: envelope.recipient.email,
+          },
+          content: envelope.content,
+          unroutedDetail: "unused",
+        })[0] as never,
     ],
     [
       "quote-document-requested",
@@ -307,6 +533,70 @@ describe("publish-time envelope checks (E4)", () => {
     ).toBeUndefined();
   });
 
+  it("accepts a row that names another version of its template type", () => {
+    const envelope = {
+      ...order.envelope,
+      template: { type: "order_confirmation", version: 7 },
+    };
+    expect(
+      publicationEnvelopeProblem(row(envelope), bytes(envelope))
+    ).toBeUndefined();
+  });
+
+  it.each([
+    [
+      "an envelope that an earlier release staged without a recipient",
+      {
+        version: 1,
+        event_id: "order-order_e4check-placed",
+        kind: "order.placed",
+        order_id: "order_e4check",
+        cart_id: "cart_e4check",
+        occurred_at: "2026-11-30T09:00:00.000Z",
+      },
+      "INVALID_ENVELOPE: the notification envelope has missing or invalid fields: business_event_id, recipient.id, recipient.role, recipient.email, template, content",
+    ],
+    [
+      "the business event ID as its event ID",
+      {
+        ...order.envelope,
+        event_id: "order-order_e4check-placed",
+      },
+      "INVALID_ENVELOPE: the notification event_id is not derived from the business event ID and the recipient ID",
+    ],
+    [
+      "another recipient role",
+      {
+        ...order.envelope,
+        recipient: { ...order.envelope.recipient, role: "company_admin" },
+      },
+      "INVALID_ENVELOPE: the notification envelope has missing or invalid fields: recipient.role",
+    ],
+    [
+      "an undeliverable address",
+      {
+        ...order.envelope,
+        recipient: { ...order.envelope.recipient, email: "buyer" },
+      },
+      "INVALID_ENVELOPE: the notification envelope has missing or invalid fields: recipient.email",
+    ],
+    [
+      "the template of another kind",
+      {
+        ...order.envelope,
+        template: { type: "approval_request", version: 1 },
+      },
+      "INVALID_ENVELOPE: the notification envelope has missing or invalid fields: template",
+    ],
+  ])("fails a notification row with %s and names fields only", (_name, envelope, reason) => {
+    const problem = publicationEnvelopeProblem(
+      row(envelope, { event_id: envelope.event_id }),
+      bytes(envelope)
+    );
+    expect(problem).toEqual({ code: "INVALID_ENVELOPE", reason });
+    expect(problem!.reason).not.toContain("@");
+  });
+
   it.each([
     ["null", null, "INVALID_ENVELOPE: the envelope is not a JSON object"],
     ["an array", [1], "INVALID_ENVELOPE: the envelope is not a JSON object"],
@@ -332,7 +622,10 @@ describe("publish-time envelope checks (E4)", () => {
     ],
     [
       "another event ID",
-      { ...order.envelope, event_id: "order-order_other-placed" },
+      {
+        ...order.envelope,
+        event_id: "order-order_other-placed-to-cus_synthetic01",
+      },
       "INVALID_ENVELOPE: the envelope event ID, kind or topic differs from its row",
     ],
   ])("fails a row with %s", (_name, envelope, reason) => {
