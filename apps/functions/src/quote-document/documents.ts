@@ -26,11 +26,15 @@ import type { RejectionRecord } from "../shared/stores.ts";
  *
  * The status object is the state of the revision that task Q3 reads: no
  * object means pending. Every delivery checks the PDF again, so a replay
- * finds a PDF that changed after it was ready. The rules of `recordStatus`:
+ * finds a PDF that changed after it was ready. A delivery that finds a
+ * matching PDF does not check or render the snapshot again, so a replay of a
+ * ready revision stays ready. The rules of `recordStatus`:
  *
  * - The first `ready` stays, because each `ready` names the same PDF.
  * - A content failure, such as `DOCUMENT_MISMATCH`, replaces `ready` and is
- *   terminal: no later write replaces it.
+ *   terminal: no later write replaces it. A delivery records a content
+ *   failure for a ready revision only when the stored PDF does not match
+ *   its request.
  * - `EXPIRED` means that no delivery finished within the age bound, for
  *   example during a storage outage. It never replaces `ready`, and a later
  *   delivery of the same request, such as an operator replay, replaces it.
@@ -185,8 +189,8 @@ export class QuoteDocumentStore {
     revision: DocumentRevision,
     request: { eventId: string; snapshotHash: string }
   ): Promise<PdfCheck> {
-    const stored = await this.bucket.read(documentKey(revision));
-    if (!stored) {
+    const check = await this.findPdf(revision, request);
+    if (!check) {
       // The create failed because the object existed, and it is gone now.
       // Only an operator removes a PDF, so try the delivery again.
       throw retryable(
@@ -194,6 +198,19 @@ export class QuoteDocumentStore {
         "the document was removed after the create found it"
       );
     }
+    return check;
+  }
+
+  /**
+   * Checks the PDF of the revision against the request as `checkPdf` does.
+   * Returns undefined when no object exists at the key.
+   */
+  async findPdf(
+    revision: DocumentRevision,
+    request: { eventId: string; snapshotHash: string }
+  ): Promise<PdfCheck | undefined> {
+    const stored = await this.bucket.read(documentKey(revision));
+    if (!stored) return undefined;
     const { info, data } = stored;
     const metadata = info.metadata;
     if (info.contentType !== PDF_CONTENT_TYPE) {

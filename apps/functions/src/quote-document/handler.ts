@@ -6,6 +6,7 @@ import {
   STATUS_VERSION,
   type DocumentRevision,
   type FailedStatus,
+  type PdfCheck,
   type QuoteDocumentStore,
 } from "./documents.ts";
 import { renderQuotePdf } from "./render.ts";
@@ -15,13 +16,16 @@ import { invalidSnapshotFields, snapshotHash, type DocumentSnapshot } from "./sn
  * The quote document handler (CMPE 48A task Q2). The trigger has checked
  * the envelope, its derived event ID and the age bound.
  *
- * 1. Check the snapshot fields that the PDF shows. An invalid snapshot is a
+ * 1. Hash the snapshot as the producer did. If
+ *    `quotes/<quote_id>/r<revision>.pdf` exists and its metadata and bytes
+ *    match the request, record `ready` without a new render. A replay of a
+ *    ready revision thus stays ready.
+ * 2. Check the snapshot fields that the PDF shows. An invalid snapshot is a
  *    terminal `INVALID_SNAPSHOT` failure.
- * 2. Hash the snapshot as the producer did, and render the PDF.
- * 3. Create `quotes/<quote_id>/r<revision>.pdf` with `ifGenerationMatch: 0`.
- * 4. If the object exists, accept it only when its metadata matches the
- *    request and its bytes match their digest. Otherwise the revision gets
+ * 3. If the object exists and does not match the request, the revision gets
  *    the terminal `DOCUMENT_MISMATCH` failure, and the object stays.
+ * 4. Render the PDF and create the object with `ifGenerationMatch: 0`. If a
+ *    concurrent delivery created it first, check that object as in step 3.
  * 5. Record the `ready` status with the object generation.
  *
  * A storage error is not terminal: the trigger answers with a retry. A
@@ -54,6 +58,7 @@ export const createQuoteDocumentHandler =
   async (envelope) => {
     const revision = { quoteId: envelope.quote_id, revision: envelope.revision };
     const eventId = envelope.event_id;
+    const request = { eventId, snapshotHash: snapshotHash(envelope.snapshot) };
     const fail = async (code: string, detail: string): Promise<never> => {
       const stored = await store.recordStatus(
         failedStatus(revision, eventId, code, detail, store.timestamp())
@@ -61,14 +66,42 @@ export const createQuoteDocumentHandler =
       throw new PermanentEventError(stored.state === "failed" ? stored.code : code, detail);
     };
 
+    const markReady = async ({ info, pdfSha256 }: Extract<PdfCheck, { ok: true }>) => {
+      const status = await store.recordStatus({
+        version: STATUS_VERSION,
+        state: "ready",
+        event_id: eventId,
+        quote_id: revision.quoteId,
+        revision: revision.revision,
+        object: info.key,
+        generation: info.generation,
+        snapshot_hash: request.snapshotHash,
+        pdf_sha256: pdfSha256,
+        bytes: info.size,
+        updated_at: store.timestamp(),
+      });
+      if (status.state === "failed") {
+        // A concurrent delivery recorded a terminal failure first.
+        throw new PermanentEventError(status.code, "the revision has a terminal failure status");
+      }
+      return {
+        object: info.key,
+        generation: status.generation,
+        snapshot_hash: status.snapshot_hash,
+      };
+    };
+
+    const existing = await store.findPdf(revision, request);
+    if (existing?.ok) return markReady(existing);
+
     const invalid = invalidSnapshotFields(envelope.snapshot);
     if (invalid.length) {
       const listed = invalid.slice(0, MAX_LISTED_FIELDS).join(", ");
       const more = invalid.length > MAX_LISTED_FIELDS ? ` and ${invalid.length - MAX_LISTED_FIELDS} more` : "";
       return fail("INVALID_SNAPSHOT", `missing or invalid snapshot fields: ${listed}${more}`);
     }
+    if (existing) return fail("DOCUMENT_MISMATCH", existing.detail);
     const snapshot = envelope.snapshot as DocumentSnapshot;
-    const request = { eventId, snapshotHash: snapshotHash(snapshot) };
 
     let pdf: Buffer;
     try {
@@ -91,27 +124,5 @@ export const createQuoteDocumentHandler =
     if (!stored.ok) {
       return fail("DOCUMENT_MISMATCH", stored.detail);
     }
-    const { info, pdfSha256 } = stored;
-    const status = await store.recordStatus({
-      version: STATUS_VERSION,
-      state: "ready",
-      event_id: eventId,
-      quote_id: revision.quoteId,
-      revision: revision.revision,
-      object: info.key,
-      generation: info.generation,
-      snapshot_hash: request.snapshotHash,
-      pdf_sha256: pdfSha256,
-      bytes: info.size,
-      updated_at: store.timestamp(),
-    });
-    if (status.state === "failed") {
-      // A concurrent delivery recorded a terminal failure first.
-      throw new PermanentEventError(status.code, "the revision has a terminal failure status");
-    }
-    return {
-      object: info.key,
-      generation: status.generation,
-      snapshot_hash: status.snapshot_hash,
-    };
+    return markReady(stored);
   };

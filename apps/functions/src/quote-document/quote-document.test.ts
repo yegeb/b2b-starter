@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readPdfText } from "../../test/pdf-text.ts";
 import { pubSubCloudEvent, attributesOf } from "../../test/fixtures.ts";
 import {
@@ -21,6 +21,20 @@ import {
 import { formatAmount, formatQuantity, renderQuotePdf } from "./render.ts";
 import { snapshotHash, type DocumentSnapshot } from "./snapshot.ts";
 import { createQuoteDocumentTrigger } from "./trigger.ts";
+
+const renderer = vi.hoisted(() => ({ calls: 0, fail: false }));
+
+vi.mock("./render.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./render.ts")>();
+  return {
+    ...actual,
+    renderQuotePdf: async (...args: Parameters<typeof actual.renderQuotePdf>) => {
+      renderer.calls += 1;
+      if (renderer.fail) throw new RangeError("injected renderer failure");
+      return actual.renderQuotePdf(...args);
+    },
+  };
+});
 
 const NOW = Date.parse("2026-11-30T10:00:00.000Z");
 
@@ -261,6 +275,60 @@ describe("quote document trigger", () => {
       "quotes/quo_e4fixture01/r1.pdf",
       "quotes/quo_e4fixture01/r1.status.json",
     ]);
+  });
+
+  it("keeps a ready revision ready on replay without rendering it again", async () => {
+    const { bucket, deliver } = setup();
+    renderer.fail = false;
+    await deliver(A3_FIXTURE, { messageId: "first" });
+    const status = await readStatus(bucket, "quo_e4fixture01", 1);
+    const calls = renderer.calls;
+    renderer.fail = true;
+    try {
+      expect((await deliver(A3_FIXTURE, { messageId: "replay" })).outcome).toBe("processed");
+    } finally {
+      renderer.fail = false;
+    }
+    expect(renderer.calls).toBe(calls);
+    expect(await readStatus(bucket, "quo_e4fixture01", 1)).toEqual(status);
+  });
+
+  it("records RENDER_FAILED when no PDF exists and the renderer throws", async () => {
+    const { bucket, deliver } = setup();
+    renderer.fail = true;
+    try {
+      expect(await deliver(A3_FIXTURE)).toEqual(
+        expect.objectContaining({
+          outcome: "rejected",
+          reason: "RENDER_FAILED: the PDF renderer threw RangeError",
+        })
+      );
+    } finally {
+      renderer.fail = false;
+    }
+    expect(await bucket.stat("quotes/quo_e4fixture01/r1.pdf")).toBeUndefined();
+    expect(await readStatus(bucket, "quo_e4fixture01", 1)).toEqual(
+      expect.objectContaining({ state: "failed", code: "RENDER_FAILED" })
+    );
+  });
+
+  it("rejects an invalid snapshot whose stored PDF has another snapshot hash", async () => {
+    const { bucket, deliver } = setup();
+    await deliver(A3_FIXTURE, { messageId: "first" });
+    const snapshot = structuredClone(A3_FIXTURE.snapshot) as Record<string, any>;
+    snapshot.lines[0].quantity = "two";
+    expect(
+      await deliver({ ...A3_FIXTURE, snapshot }, { messageId: "contradicting" })
+    ).toEqual(
+      expect.objectContaining({
+        outcome: "rejected",
+        code: "INVALID_SNAPSHOT",
+        reason: "INVALID_SNAPSHOT: missing or invalid snapshot fields: lines[0].quantity",
+      })
+    );
+    expect(await readStatus(bucket, "quo_e4fixture01", 1)).toEqual(
+      expect.objectContaining({ state: "failed", code: "INVALID_SNAPSHOT" })
+    );
   });
 
   it("creates one object when two deliveries of one revision run at once", async () => {
