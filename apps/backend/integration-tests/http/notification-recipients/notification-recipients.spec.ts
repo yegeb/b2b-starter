@@ -1002,5 +1002,105 @@ medusaIntegrationTestRunner({
         expect.objectContaining({ staged: 0, unrouted: 0 })
       );
     });
+
+    it("stages one approval envelope to each of two admins that share an address", async () => {
+      // Medusa permits one address on a customer with an account and on one
+      // without an account. Each is a distinct admin, so each receives one.
+      const container = getContainer();
+      const companyE = await createCompany(container, "N1 Company E", true);
+      const shared = "n1-shared-admin-e@example.test";
+      await createAccountEmployee(
+        container,
+        "buyer_e",
+        "n1-buyer-e@example.test",
+        companyE,
+        false
+      );
+      await createAccountEmployee(container, "admin_e1", shared, companyE, true);
+      await createRecipientEmployee(container, "admin_e2", shared, companyE);
+      expect(customers.admin_e1).not.toBe(customers.admin_e2);
+
+      const buyerE = await token("buyer_e", "n1-buyer-e@example.test");
+      const cartE = await createCart("n1-buyer-e@example.test", companyE, buyerE);
+      const approvalE = await requestApproval(cartE.id, buyerE);
+      const business = approvalRequestedEventId(approvalE.id);
+      const rows = await rowsOf(business);
+      const admins = [customers.admin_e1, customers.admin_e2].sort();
+      expect(rows.map(routing)).toEqual(
+        admins.map((id) => ({
+          event_id: `${business}-to-${id}`,
+          status: "pending",
+          recipient_id: id,
+          role: "company_admin",
+          template: { type: "approval_request", version: 1 },
+        }))
+      );
+      expect(rows.map((row) => row.envelope.recipient.email)).toEqual([
+        shared,
+        shared,
+      ]);
+    });
+
+    it("stages one order confirmation to the committed address of a guest order", async () => {
+      const guestEmail = "n1-guest-buyer@example.test";
+      const { storefront } = store.fixtures;
+      const cart = (
+        await api.post(
+          "/store/carts",
+          {
+            region_id: storefront.region_id,
+            sales_channel_id: storefront.sales_channel_id,
+            email: guestEmail,
+            shipping_address: {
+              first_name: "Guest",
+              last_name: "Example",
+              address_1: "Demo Street 1",
+              city: "Copenhagen",
+              postal_code: "1050",
+              country_code: "dk",
+            },
+            items: [{ variant_id: storefront.variant_id, quantity: 1 }],
+          },
+          store.headers()
+        )
+      ).data.cart;
+      const completed = await store.completeCart(cart.id, "");
+      expect(completed.type).toBe("order");
+      const order = completed.order;
+      const business = orderPlacedEventId(order.id);
+      const rows = await eventually(async () => {
+        const found = await rowsOf(business);
+        expect(found).toHaveLength(1);
+        return found;
+      });
+      const query = getContainer().resolve(ContainerRegistrationKeys.QUERY);
+      const {
+        data: [committed],
+      } = await query.graph({
+        entity: "order",
+        fields: ["id", "email", "customer_id", "display_id"],
+        filters: { id: order.id },
+      });
+      // eslint-disable-next-line no-console
+      console.log(`N1 guest order customer_id=${committed.customer_id ?? "none"}`);
+      expect(committed.email).toBe(guestEmail);
+      expect(rows[0].status).toBe("pending");
+      expect(rows[0].last_error).toBeNull();
+      expect(rows[0].envelope).toEqual(
+        expect.objectContaining({
+          order_id: order.id,
+          recipient: expect.objectContaining({ role: "buyer", email: guestEmail }),
+          template: { type: "order_confirmation", version: 1 },
+          content: expect.objectContaining({
+            order_display_id: committed.display_id,
+            total: String(order.total),
+          }),
+        })
+      );
+      expect(rows[0].event_id).toBe(
+        `${business}-to-${rows[0].envelope.recipient.id}`
+      );
+      expect(rows[0].event_id).not.toContain("@");
+    });
   },
 });
