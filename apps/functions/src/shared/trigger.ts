@@ -185,16 +185,6 @@ export const createPubSubTrigger = <T extends Topic>(
     fields: Omit<TriggerLogEntry, "severity" | "message" | "function" | "outcome">
   ): Promise<TriggerOutcome> => {
     const reason = reasonOf(rejection.code, rejection.detail);
-    log({
-      severity: "ERROR",
-      message: "Event rejected without effect",
-      function: options.name,
-      outcome: "rejected",
-      terminal: true,
-      ...fields,
-      code: rejection.code,
-      reason,
-    });
     const record: RejectionRecord = {
       function: options.name,
       ...(fields.event_id ? { event_id: fields.event_id } : {}),
@@ -209,6 +199,16 @@ export const createPubSubTrigger = <T extends Topic>(
       // Without the record a reviewer could not see the outcome, so retry.
       retry(fields, reasonOf("REJECTION_NOT_RECORDED", errorText(error)));
     }
+    log({
+      severity: "ERROR",
+      message: "Event rejected without effect",
+      function: options.name,
+      outcome: "rejected",
+      terminal: true,
+      ...fields,
+      code: rejection.code,
+      reason,
+    });
     return {
       outcome: "rejected",
       code: rejection.code,

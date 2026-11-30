@@ -270,18 +270,26 @@ describe("createPubSubTrigger", () => {
         throw new Error("disk full");
       },
     };
+    const entries: TriggerLogEntry[] = [];
     const trigger2 = createPubSubTrigger({
       name: "unit",
       topic: Topic.NOTIFICATIONS,
       handle: async () => undefined,
       receipts: new InMemoryProcessedEventStore(),
       rejections,
-      logger: () => undefined,
+      logger: (entry) => entries.push(entry),
     });
     const malformed = pubSubCloudEvent({ data: Buffer.from("{") });
     await expect(trigger2.handle(malformed)).rejects.toThrow(
       "REJECTION_NOT_RECORDED: disk full"
     );
+    expect(entries).toEqual([
+      expect.objectContaining({
+        severity: "WARNING",
+        outcome: "retry",
+        terminal: false,
+      }),
+    ]);
   });
 
   it("rejects a quote document request on the notification trigger", async () => {
