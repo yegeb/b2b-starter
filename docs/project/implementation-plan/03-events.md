@@ -14,7 +14,7 @@ These examples are proposed contracts. Define money units, rounding, line amount
 | E1 | A3, R1 | Backend: trace approval, cart completion and merchant send using the [HTTP fixture](../../../apps/backend/integration-tests/http/event-boundaries/event-boundaries.spec.ts). The fixture checks compensation and draft-order event boundaries with both local and Redis providers. Local results and the CI job are recorded below. |
 | E2 | E1 | Design durable publication intent and stable business IDs. For custom transitions, persist the intent with the business change where a shared transaction is available. For framework-owned transitions, specify a recovery scan over committed records with a persisted unique key. Record the commit boundary and demonstrate recovery across each crash gap. The [publication module](../../../apps/backend/src/modules/publication/envelopes.ts), the [reconciliation pass](../../../apps/backend/src/workflows/publication/reconciliation-pass.ts) and the [HTTP fixture](../../../apps/backend/integration-tests/http/publication-intents/publication-intents.spec.ts) are recorded under the publication intent heading below. |
 | E3 | E2, R2 | Implement the worker publisher. Retry transient GCP errors with bounded backoff. Mark progress after publish acknowledgement. Reconcile pending records on restart. Replay an interrupted publish and verify both deliveries retain the same business ID. The [publisher](../../../apps/backend/src/modules/publication/publisher.ts), the [HTTP fixture](../../../apps/backend/integration-tests/http/publication-publisher/publication-publisher.spec.ts) and the multi-process check are recorded under the worker publisher heading below. |
-| E4 | E3 | Implement version and size validation, retry policy and terminal failure handling for each trigger. Record the supported retention/replay procedure for the chosen trigger type. Send malformed, duplicate and valid fixtures. Verify bounded failures and recovery of valid work. |
+| E4 | E3 | Implement version and size validation, retry policy and terminal failure handling for each trigger. Record the supported retention/replay procedure for the chosen trigger type. Send malformed, duplicate and valid fixtures. Verify bounded failures and recovery of valid work. The [publisher checks](../../../apps/backend/src/modules/publication/publisher.ts), the [shared trigger](../../../apps/functions/src/shared/trigger.ts), the [fixtures](../../../apps/functions/fixtures/v1/messages.json), the [HTTP fixture](../../../apps/backend/integration-tests/http/publication-failures/publication-failures.spec.ts), the [emulator suite](../../../apps/functions/test/trigger.emulator.test.ts) and the replay procedure are recorded under the trigger failures heading below. |
 
 ## Transition decisions
 
@@ -267,6 +267,7 @@ Cycles of one publisher never overlap, and a graceful stop waits for the running
 **Retry bounds.** After `n` attempts the delay ceiling is `min(60 s, 1 s × 2^(n-1))`.
 The delay is between half the ceiling and the ceiling: 0.5 to 1 s, 1 to 2 s, 2 to 4 s, and up to 30 to 60 s.
 The publisher treats `UNAVAILABLE`, `DEADLINE_EXCEEDED`, `RESOURCE_EXHAUSTED`, `ABORTED` and `INTERNAL` as transient, and also socket and DNS errors such as `ECONNREFUSED`.
+E4 adds `CANCELLED` and `UNKNOWN`, which the client also retries ([#140](https://github.com/yegeb/b2b-starter/issues/140)).
 E3 retries every error with the same backoff, and logs and stores the error code.
 E4 adds the terminal state for errors that are not transient, the attempt limit, and the version and size checks.
 
@@ -328,14 +329,199 @@ The suite refuses an emulator host that is not a loopback address.
 The local provider CI job runs every HTTP spec with the emulator, the Redis CI job runs the publisher spec with Redis, and the multi-process CI job runs the check with the emulator.
 CI results must be recorded from the final pull request run.
 
+### Trigger failures (E4)
+
+**Observed in source, 30 November 2026.** The inspected base is `abde7c4` with the E4 changes.
+The installed Medusa packages are version `2.22.7`, the Pub/Sub client is `@google-cloud/pubsub` `6.4.1` and the Functions Framework is `@google-cloud/functions-framework` `5.0.5`.
+
+**Publisher.** Before each publish, the [publisher](../../../apps/backend/src/modules/publication/publisher.ts) checks the claimed row against the [version 1 contract](../../../apps/backend/src/modules/publication/envelopes.ts).
+The envelope must be a JSON object with version 1 and a kind that has a topic.
+Its event ID, kind and topic must equal those of the row.
+The message data, the UTF-8 JSON of the envelope, must be at most 131,072 bytes (128 KiB).
+A row that fails a check is not published.
+Base64 in the push body makes the largest accepted data at most 174,764 bytes, inside the 512 KB event limit of Eventarc Standard.
+
+Every intent builder checks the same cap, so staging an oversized envelope throws `INVALID_DATA` before its transaction commits.
+`quoteDocumentRequestedIntent` therefore fails a merchant send whose snapshot is too large.
+Q1 calls it in the send transaction, or calls `measurePublicationEnvelope` or `assertPublicationEnvelopeFits` first to show the merchant the size (proposed for Q1).
+
+The publisher sorts each publish error into one of three categories:
+
+| Category | Errors | Result |
+| --- | --- | --- |
+| Transient | gRPC `CANCELLED`, `UNKNOWN`, `DEADLINE_EXCEEDED`, `RESOURCE_EXHAUSTED`, `ABORTED`, `INTERNAL`, `UNAVAILABLE`, and socket and DNS errors such as `ECONNREFUSED` | Retry time from the E3 backoff, within the attempt budget |
+| Permanent | gRPC `INVALID_ARGUMENT`, `NOT_FOUND`, `ALREADY_EXISTS`, `PERMISSION_DENIED`, `FAILED_PRECONDITION`, `OUT_OF_RANGE`, `UNIMPLEMENTED`, `DATA_LOSS`, `UNAUTHENTICATED` | Terminal at once |
+| Unclassified | An error with no code or another code | Retry time, within the attempt budget |
+
+The transient codes are the codes that the installed client retries for `Publish` (`@google-cloud/pubsub-api` `publisher_client_config.json`).
+E3 had omitted `CANCELLED` and `UNKNOWN`, and a unit test now compares the list with the client configuration ([#140](https://github.com/yegeb/b2b-starter/issues/140)).
+The attempt budget is 20 attempts.
+With the default backoff the 19 waits before the last attempt total between 421.5 s and 843 s.
+A failed attempt that reaches the budget is terminal with `ATTEMPTS_EXHAUSTED`.
+Claims count attempts, so a lease that ends without a result also uses one.
+
+A terminal failure sets the status `failed`, the new `failed_at` time and the reason in `last_error`, and it ends the claim ([migration](../../../apps/backend/src/modules/publication/migrations/Migration20261130073945.ts)).
+No publisher claims a `failed` row.
+A retry keeps the status `pending` with a `next_attempt_at` time, so a reviewer can tell the two apart in the table and in the logs.
+A terminal failure logs `Publication failed terminally` at the error level with the event ID, the topic, the attempts, the code and the reason.
+A retry logs `Publication publish failed` at the warning level with the category and the delay.
+Each row of a claim cycle settles separately, so a terminal row or an unexpected error in one row does not stop the others.
+
+A [reason](../../../apps/backend/src/modules/publication/failures.ts) is `<CODE>: <detail>`.
+A local check names sizes, versions and field names only, never envelope content.
+For a provider message, the first line is kept and e-mail addresses, URLs, bearer tokens and credential assignments are replaced.
+The rules are patterns, so handlers must still keep customer details out of their own messages.
+
+**Shared trigger.** A new workspace package, [`apps/functions`](../../../apps/functions/README.md), holds the function code.
+Its [`src/shared`](../../../apps/functions/src/shared/trigger.ts) module has no framework dependency, and N2 and Q2 wrap their handlers with `createPubSubTrigger`.
+The trigger decodes `data.message.data` from the CloudEvent and checks the delivery in this order: base64, size, UTF-8, JSON, object, version, kind, topic, fields, the derived event ID and the attributes.
+It checks the size from the base64 length before it decodes any bytes.
+The size, version, kind and event ID rules are the same as on the publisher.
+
+| Outcome | When | Answer |
+| --- | --- | --- |
+| `processed` | The handler returned and the receipt is stored. | 204, acknowledged |
+| `duplicate` | A receipt exists for the business event ID. | 204, acknowledged |
+| `rejected` | The message breaks the contract, it is older than the age bound, or the handler throws `PermanentEventError`. | 204, acknowledged |
+| retry | The handler throws another error, another delivery holds the claim, or a store call fails. | 500, redelivered |
+
+A rejection is terminal.
+The trigger logs it with severity `ERROR` and `terminal: true`, and it records the function, the event ID, the message ID, the code and the reason in the rejection store.
+A retry is logged with severity `WARNING` and `terminal: false`.
+The codes are `MALFORMED_EVENT`, `MESSAGE_TOO_LARGE`, `MALFORMED_JSON`, `INVALID_ENVELOPE`, `UNSUPPORTED_VERSION`, `UNKNOWN_KIND`, `WRONG_TOPIC`, `ATTRIBUTE_MISMATCH`, `EXPIRED` and the code of a `PermanentEventError`.
+No log line or record holds the message data.
+An event ID that does not have the shape of a business event ID is not logged.
+The error that reaches the Functions Framework holds only the redacted reason, because the framework logs its stack and, outside production, returns its message.
+
+The duplicate guard keys each logical effect by the business event ID, so a republish with a new Pub/Sub message ID is still a duplicate.
+A delivery claims the event for a lease of 10 minutes, runs the handler and then stores the receipt.
+A delivery that fails releases the claim.
+A delivery that stops keeps the claim until the lease ends.
+The store is injectable ([stores](../../../apps/functions/src/shared/stores.ts)).
+E4 has in-memory and file test adapters, and the file adapter is safe for one process only.
+N3 and Q2 add durable receipts, for example with Cloud Storage generation preconditions.
+A process can stop after its effect and before the receipt, so the effect itself must also be idempotent by event ID: the provider idempotency key in N3 and the create-once object in Q2.
+
+The age bound ends the retries of one publish.
+A delivery whose publish time is more than 23 hours old, and that has no receipt, is rejected with `EXPIRED`.
+The bound is below the 24-hour retention that Eventarc documents, so the terminal record comes before the platform can drop the message.
+A republish from the worker has a new publish time.
+
+**Fixtures.** [`apps/functions/fixtures/v1`](../../../apps/functions/fixtures/v1/messages.json) holds the contract, three valid messages, eleven rejected messages with their codes, the oversize rule and the redaction cases.
+The worker tests check that the publisher sends each valid fixture byte for byte.
+The function tests check that the trigger accepts the valid fixtures and records each rejected fixture with its code.
+The largest accepted and the first rejected payloads pad the quote fixture with a three-byte character, so a check of string length instead of bytes fails the tests.
+These fixtures are the E4 handoff to 04 and 05.
+
+**Retention and replay procedure.** The chosen trigger is a second-generation function with an Eventarc Pub/Sub trigger.
+The table separates what the local run showed from what the documentation states.
+The documentation was checked on 30 November 2026, and the dates are the "Last updated" dates of the pages.
+
+| Setting | Documented behavior | Observed locally |
+| --- | --- | --- |
+| Retry setting | `gcloud functions deploy --retry`, or `event_trigger.retry_policy = "RETRY_POLICY_RETRY"` in `google_cloudfunctions2_function`. If unset, failures are not retried. [Functions v2 API](https://docs.cloud.google.com/functions/docs/reference/rest/v2/projects.locations.functions) (19 October 2026) · [gcloud reference](https://docs.cloud.google.com/sdk/gcloud/reference/functions/deploy) (3 November 2026) · [Terraform resource](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/cloudfunctions2_function) | Not applicable. N4 and Q5 set it. |
+| Retry window | Eventarc sets the message retention of its trigger subscription to 24 hours and discards an undelivered message after it, unless a dead-letter topic is configured ([Eventarc retry events](https://docs.cloud.google.com/eventarc/docs/retry-events), 10 November 2026). The function retry page and the Functions v2 API name 7 days ([function retries](https://docs.cloud.google.com/run/docs/tips/function-retries), 18 November 2026). | The emulator keeps messages without a limit, so no window was observed. The trigger age bound of 23 hours ends the retries first. |
+| Backoff | 10 s, increasing up to 600 s on each failure ([Eventarc retry events](https://docs.cloud.google.com/eventarc/docs/retry-events)). The Functions v2 API says "capped at 10 seconds". | The emulator redelivered after about 1 s and then about every 3 s, with a configured backoff of 1 s to 2 s and also of 1 s. |
+| Failure | Any status other than 102, 200, 201, 202 or 204 is a negative acknowledgment ([push subscriptions](https://docs.cloud.google.com/pubsub/docs/push), 10 November 2026). A thrown error, a rejected promise and a timeout are retried. A crash "might or might not be automatically retried" ([function retries](https://docs.cloud.google.com/run/docs/tips/function-retries)). | A thrown error gave 500 and a redelivery. A stopped process gave a redelivery. |
+| End condition | Discard events older than a fixed age, and use the event ID as the idempotency key ([function retries](https://docs.cloud.google.com/run/docs/tips/function-retries), [Eventarc retry events](https://docs.cloud.google.com/eventarc/docs/retry-events)). | `EXPIRED` after the age bound, and the duplicate guard. |
+| Acknowledgment deadline | 10 s by default on the Eventarc subscription, configurable up to 600 s, and 600 s is recommended for functions ([Cloud Run event triggers](https://docs.cloud.google.com/run/docs/triggering/trigger-with-events), 18 November 2026 · [Eventarc quotas](https://docs.cloud.google.com/eventarc/docs/quotas), 11 November 2026). | 10 s on the emulator subscriptions. |
+| Dead-letter topic | Set it on the subscription that Eventarc creates, with 5 to 100 delivery attempts. The Pub/Sub service agent needs the publisher role on the dead-letter topic and the subscriber role on the subscription. A push request then has `deliveryAttempt` ([Eventarc retry events](https://docs.cloud.google.com/eventarc/docs/retry-events) · [dead-letter topics](https://docs.cloud.google.com/pubsub/docs/dead-letter-topics), 12 November 2026). | After 5 failed deliveries the emulator forwarded the message with its data, attributes and `CloudPubSubDeadLetterSourceDeliveryCount` of 5, and the function got no further delivery. |
+| Replay by seek | A subscription can seek to a time or a snapshot. Acknowledged messages are kept only with topic retention or retained acknowledged messages. A snapshot lasts at most 7 days ([replay overview](https://docs.cloud.google.com/pubsub/docs/replay-overview), 10 November 2026). | Not used. The publication intent table is the replay source. |
+
+Eventarc and the Functions v2 API disagree on the window and the backoff.
+N4 and Q5 read the deployed trigger subscription, record its retention, backoff, acknowledgment deadline and dead-letter policy, and set the deadline to 600 s.
+Whether a function deployment resets manual changes to that subscription is not documented, so N4 checks it after a redeploy.
+
+The [replay script](../../../apps/backend/src/scripts/replay-publication-intents.ts) replays rows from the `publication_intent` table.
+`medusa exec` refuses options, so the first argument is a mode word.
+
+1. List the terminal rows: `SELECT event_id, topic, attempts, failed_at, last_error FROM publication_intent WHERE status = 'failed' ORDER BY failed_at;`
+2. Fix the cause that the code names, for example a missing topic or a missing grant.
+   A `MESSAGE_TOO_LARGE` or `UNSUPPORTED_VERSION` row fails again until a new release or revision replaces it.
+3. Run `pnpm medusa exec ./src/scripts/replay-publication-intents.ts failed <event_id>...`, or `all-failed` for every terminal row.
+4. For a published message that a function did not process, for example after the retry window, run the script with `published <event_id>...`.
+   The function drops the replay if its receipt exists.
+5. Check that the row is `published` again, and match the function log or receipt by the event ID.
+
+The script sets each selected row back to `pending` with a new attempt budget.
+It prints one `PUBLICATION_REPLAY` line with the previous status, attempts, reason and message ID of each row, and the event IDs that it skipped.
+A worker publisher then sends the same envelope with the same event ID.
+
+**Rejected alternatives.**
+
+- Terminal failure for every error that is not a known transient code. An unknown client error would then fail a row on its first attempt.
+- Retries without a budget. A row with a persistent error would stay `pending`, and a reviewer could not tell it from a row that waits for a retry.
+- A size check only in the functions. The merchant send would commit a revision that no function can accept.
+- A duplicate guard keyed by the Pub/Sub message ID. A republish by the worker or an operator gets a new message ID.
+- Delivery attempts from the push body as the retry bound. The Functions Framework drops `deliveryAttempt`, and the field exists only with a dead-letter policy.
+
+**Observed at runtime, 30 November 2026.** The [publisher fixture](../../../apps/backend/integration-tests/http/publication-failures/publication-failures.spec.ts) uses disposable PostgreSQL and the Pub/Sub emulator (`google-cloud-cli:592.0.0-emulators`) in its own project ID and topics.
+It writes invalid rows with SQL, as an older or a newer release could have written them.
+
+| Case | Observed result |
+| --- | --- |
+| Two valid rows, the largest accepted row and three invalid rows in one cycle | The cycle claimed 6 rows, published 3 and failed 3. The largest message reached the topic with 131,072 bytes of data. The first rejected size, version 2 and an unknown kind are `failed` after 1 attempt with their reasons, and none reached the topic. A later cycle claimed nothing. |
+| A missing topic | The emulator returned `NOT_FOUND`, and the row is `failed` after 1 attempt. After the topic was created, the replay script in a new process reported the previous status and reason. The next cycle published the row once. A second replay of `failed` rows skipped the published row. |
+| Injected `INVALID_ARGUMENT` and `PERMISSION_DENIED`, and `CANCELLED`, `UNKNOWN` and `UNAVAILABLE` with a budget of 3 | The first two rows failed after 1 attempt, and their reasons show `<email>` in place of the address in the error. The third row was retried twice within the backoff bound and then failed with `ATTEMPTS_EXHAUSTED`. A valid row in the same cycle was published once. No later cycle claimed a terminal row. |
+| A replay of a published row | The topic got a second delivery with a new message ID and the same event ID and data. The replay line holds IDs and states only. |
+| An oversized envelope and a replay without a selection | Staging threw `INVALID_DATA` and wrote no row. The script and the method refused the replay. |
+
+The [emulator suite](../../../apps/functions/test/trigger.emulator.test.ts) starts the [probe function](../../../apps/functions/test/probe-function.ts) with the Functions Framework on this machine.
+Emulator push subscriptions send to it, so a redelivery after a non-2xx answer stands in for the trigger retry.
+The probe handler records one effect line for each successful run, and the file stores keep the receipts and the rejections.
+The probe has an age bound of 12 s, so the run stays short.
+
+| Case | Observed result |
+| --- | --- |
+| Two valid messages sent between the eleven rejected fixtures | Each valid message had one effect. Each rejected message has one record with its code and was delivered once, so it was acknowledged on its first delivery. No log holds the e-mail address of the customer-detail fixture. |
+| The largest accepted and the first rejected quote document requests | The 131,072-byte request had one effect. The 131,073-byte request has a `MESSAGE_TOO_LARGE` record. The largest push body was 175,101 bytes, below 512,000. |
+| A republish of an event ID | The function acknowledged it as a duplicate with no second effect. |
+| Two transient handler errors | The outcomes were retry, retry and processed, with one effect. |
+| A handler that always fails | After 6 deliveries in about 13 s the message has an `EXPIRED` record, and no delivery followed. |
+| A permanent handler error | One `RECIPIENT_REJECTED` record after one delivery. |
+| The function stops after the receipt and before the acknowledgment | The restarted function got the redelivery and acknowledged it as a duplicate. The event has one effect. |
+| A subscription with a dead-letter policy of 5 attempts | After 5 deliveries the message reached the dead-letter topic with its data and attributes. |
+
+No process chain ran from the worker to the function.
+The shared fixtures connect the two sides: the worker tests show that the publisher sends their bytes, and the function tests show that the trigger accepts them.
+The 24-hour window, the Eventarc backoff and the trigger subscription were not observed and remain open for N4 and Q5.
+
+**Local verification.** On 30 November 2026 the E4 branch ran with Node 22.23.4, pnpm 9.15.0, a disposable PostgreSQL 16 container and the emulator container.
+The backend typecheck passed, and backend lint passed without warnings.
+The backend unit suite passed 153 tests across seven suites.
+Before the fix, the `CANCELLED` and `UNKNOWN` cases and the client configuration test failed, and after it they passed ([#140](https://github.com/yegeb/b2b-starter/issues/140)).
+The publisher failure spec passed 5 tests, and the E3 publisher spec passed 6 tests.
+The full backend HTTP suite passed 123 tests across 14 suites with the local providers and the emulator.
+The migration replay check passed, and a rollback of the new migration set a `failed` row back to `pending`.
+The multi-process check passed 35 checks with no failure, and the built worker logged `max_attempts=20` when its publisher started.
+The functions typecheck and build passed, and the function unit suite passed 80 tests across six files.
+The emulator suite passed 9 tests in three consecutive runs.
+Its first run failed one assertion, because the emulator adds dead-letter source attributes to a forwarded message, and the test now expects them.
+Run the function checks with `pnpm --filter @b2b-starter/functions test:unit` and `PUBSUB_EMULATOR_HOST=127.0.0.1:8085 pnpm --filter @b2b-starter/functions test:emulator`.
+The [functions README](../../../apps/functions/README.md) names the listen and push host settings.
+The baseline CI job runs the function typecheck, unit tests and build, and the new function trigger job runs the emulator suite.
+The local provider CI job runs the publisher failure spec with every HTTP spec, and the Redis CI job runs it with the publisher spec.
+CI results must be recorded from the final pull request run.
+
 **Transport contract.** Use a versioned JSON envelope in Pub/Sub data. Decode `data.message.data` from the trigger's CloudEvent. Preserve the commerce event ID across republishes. Set an initial 128 KiB UTF-8 cap for the raw message, including the snapshot. Check encoded envelope size against Eventarc Standard's 512 KB maximum. Validate the size before completing merchant send. Persist failures and enable retries explicitly on the second-generation function trigger. Test the largest accepted payload and the first rejected payload. Record handling of oversized quotes in Q1. [Eventarc limits](https://docs.cloud.google.com/eventarc/docs/quotas) · [Function retry configuration](https://docs.cloud.google.com/run/docs/tips/function-retries)
 
-| Failure point | Expected outcome to demonstrate | Status on 29 November 2026 |
+**Status on 30 November 2026.** E4 implements the contract locally, as the trigger failures heading above records.
+
+- The data is the version 1 envelope JSON, and the trigger decodes `data.message.data` (implemented in E2 to E4).
+- A republish keeps the event ID, and the duplicate guard drops it (implemented in E3 and E4).
+- The cap is 131,072 bytes of UTF-8 data. The largest push body was 175,101 bytes, below the 512 KB Eventarc limit (implemented and tested in E4).
+- The intent builders refuse an oversized envelope before commit, and `quoteDocumentRequestedIntent` gives Q1 that check for the merchant send (implemented in E4, wiring open for Q1).
+- Terminal failures are stored on the worker and recorded by the trigger (implemented in E4).
+- The retry setting of the deployed trigger remains open for N4 and Q5.
+- The handling of an oversized quote for the merchant remains open for Q1.
+
+| Failure point | Expected outcome to demonstrate | Status on 30 November 2026 |
 | --- | --- | --- |
 | Commerce write rolls back | No notification or PDF for the failed transition. | E2 shows no intent for compensated approvals and orders. Q1 covers the send. |
 | Commerce commits while publisher is unavailable | An identifiable pending intent survives. The recovered worker publishes it. | E2 shows the pending intent in a new process. E3 shows a stored retry time after an unreachable endpoint and one publish after recovery. A restarted worker publishes an approval committed while it was stopped. |
 | Publish succeeds, worker stops before marking the row | The worker can republish. Consumers deduplicate using the business ID. | E3 shows two deliveries with the same event ID and data after a SIGKILL between the acknowledgement and the mark. Consumer deduplication is open for N3 and Q2. |
-| A consumer succeeds before delivery acknowledgement | Replay produces one logical document or one accepted delivery per recipient. | Open for E4, N3 and Q2. |
-| Permanent payload or provider error | Record a redacted reason and event ID. A reviewer can distinguish terminal failure from a retry. | Open for E4. |
+| A consumer succeeds before delivery acknowledgement | Replay produces one logical document or one accepted delivery per recipient. | E4 shows a function that stops after its receipt and before the acknowledgment. The redelivery is a duplicate, and the event has one effect. N3 and Q2 own the durable receipt and the idempotent effect. |
+| Permanent payload or provider error | Record a redacted reason and event ID. A reviewer can distinguish terminal failure from a retry. | E4 stores `failed` rows with the event ID and a redacted reason, apart from `pending` rows with a retry time. The trigger records each rejection with the event ID, the message ID, a code and a redacted reason, and logs it as terminal. It logs a retry as not terminal. |
+| A failure that does not clear | The retries end, and valid work continues. | E4 ends publisher retries after 20 attempts with `ATTEMPTS_EXHAUSTED`. The trigger ends them with `EXPIRED` after the age bound, and a dead-letter policy can forward the message. Valid messages around the failures had one effect each. |
 
-**Handoff.** Save versioned synthetic fixtures, the sequence of commits and acknowledgements, and the failure table with evidence. Give identical fixtures to 04 and 05. Functions receive sufficient inputs to run without private database access.
+**Handoff.** Save versioned synthetic fixtures, the sequence of commits and acknowledgements, and the failure table with evidence. Give identical fixtures to 04 and 05. Functions receive sufficient inputs to run without private database access. The version 1 fixtures are in [`apps/functions/fixtures/v1`](../../../apps/functions/fixtures/v1/messages.json), and N2 and Q2 use the [shared trigger](../../../apps/functions/src/shared/trigger.ts).
