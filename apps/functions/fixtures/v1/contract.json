@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "max_message_bytes": 131072,
+  "kinds": {
+    "approval.requested": "notifications",
+    "order.placed": "notifications",
+    "quote.document.requested": "quote-documents"
+  },
+  "attributes": [
+    "event_id",
+    "kind",
+    "version"
+  ],
+  "oversize": {
+    "description": "Pad snapshot.lines[0].label of the quote fixture with the three-byte character and ASCII 'a' until the message data has the target byte length.",
+    "fixture": "quote-document-requested",
+    "padding_character": "€",
+    "largest_accepted_bytes": 131072,
+    "first_rejected_bytes": 131073
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "description": "Expected redaction of failure text. The worker publisher and the function trigger apply the same rules.",
+  "cases": [
+    {
+      "input": "Recipient buyer@example.com was rejected",
+      "expected": "Recipient <email> was rejected"
+    },
+    {
+      "input": "POST https://api.example.test/v1/send?sig=abc123 failed",
+      "expected": "POST <url> failed"
+    },
+    {
+      "input": "connect to https://user:secret@db.example.test:5432/x refused",
+      "expected": "connect to <url> refused"
+    },
+    {
+      "input": "Authorization: Bearer abc.def.ghi",
+      "expected": "Authorization: <redacted> <redacted>"
+    },
+    {
+      "input": "password=hunter2; retry later",
+      "expected": "password=<redacted>; retry later"
+    },
+    {
+      "input": "api_key: 'k-123' rejected",
+      "expected": "api_key: <redacted> rejected"
+    },
+    {
+      "input": "token=\"abc def\" expired",
+      "expected": "token=<redacted> expired"
+    },
+    {
+      "input": "first line\nsecond line with buyer@example.com",
+      "expected": "first line"
+    },
+    {
+      "input": "tab\there",
+      "expected": "tab here"
+    },
+    {
+      "input": "14 UNAVAILABLE: connect ECONNREFUSED 127.0.0.1:8085",
+      "expected": "14 UNAVAILABLE: connect ECONNREFUSED 127.0.0.1:8085"
+    },
+    {
+      "input": "",
+      "expected": ""
+    }
+  ]
+}
