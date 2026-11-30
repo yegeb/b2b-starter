@@ -1,9 +1,12 @@
 # Functions
 
-This package holds the Pub/Sub-triggered functions of the B2B starter.
-Task E4 adds the shared trigger in `src/shared`.
+This package holds the event-triggered functions of the B2B starter.
+Task E4 adds the shared Pub/Sub trigger in `src/shared`.
 The notification function (N2) and the quote document function (Q2) wrap their handlers with it.
 The trigger and the fixtures are documented in [Worker bridge and Pub/Sub](../../docs/project/implementation-plan/03-events.md#trigger-failures-e4).
+Task I3 adds the image function `processProductImage` in `src/image`.
+A Cloud Storage trigger on the private originals bucket calls it, and it writes catalog derivatives and a private result for each original generation.
+The function is documented in [Originals, resized catalog images and processing results](../../docs/project/implementation-plan/06-images.md).
 
 | Path | Content |
 | --- | --- |
@@ -11,8 +14,14 @@ The trigger and the fixtures are documented in [Worker bridge and Pub/Sub](../..
 | `src/shared/cloud-event.ts` | Decoding of `data.message.data` from the Pub/Sub CloudEvent |
 | `src/shared/trigger.ts` | `createPubSubTrigger`: outcomes, retries, the age bound and the logs |
 | `src/shared/stores.ts` | The duplicate guard and the rejection record, with test adapters |
+| `src/shared/storage-event.ts` | Decoding of the Cloud Storage object-finalized CloudEvent |
+| `src/shared/cloud-storage.ts` | The Cloud Storage client policy of the API adapter and create-only object operations |
+| `src/image/` | The image function: configuration, validation and resizing, result keys and the event handler |
 | `fixtures/v1/` | Versioned message fixtures and the notification template catalog (N1), which the worker tests also read |
-| `test/` | The probe function and the Pub/Sub emulator suite |
+| `fixtures/images/v1/` | Original key cases and one result of each status, which the backend tests also read |
+| `fixtures/cloud-storage/v1/` | Cloud Storage configuration cases, which the backend adapter tests also read |
+| `test/` | The probe function, the Pub/Sub emulator suite and the Cloud Storage emulator suite |
+
 
 ## Checks
 
@@ -24,18 +33,23 @@ pnpm --filter @b2b-starter/functions test:unit
 pnpm --filter @b2b-starter/functions build
 ```
 
-The emulator suite pushes the fixtures from a Pub/Sub emulator to a probe function on this machine.
-Start the emulator on a loopback port:
+The emulator suites need a Pub/Sub emulator and a Cloud Storage emulator on loopback ports.
+The trigger suite pushes the fixtures from the Pub/Sub emulator to a probe function on this machine.
+The image suite creates its own buckets in fake-gcs-server and sends storage events to `processProductImage` behind the Functions Framework server.
 
 ```sh
 docker run --detach --name pubsub-emulator --publish 127.0.0.1:8085:8085 \
   --add-host=host.docker.internal:host-gateway \
   gcr.io/google.com/cloudsdktool/google-cloud-cli:592.0.0-emulators \
   gcloud beta emulators pubsub start --host-port=0.0.0.0:8085 --project=local-emulator
-PUBSUB_EMULATOR_HOST=127.0.0.1:8085 pnpm --filter @b2b-starter/functions test:emulator
+docker run --detach --name storage-emulator --publish 127.0.0.1:4443:4443 \
+  fsouza/fake-gcs-server:1.56.1 -scheme http -port 4443 -backend memory \
+  -external-url http://127.0.0.1:4443
+PUBSUB_EMULATOR_HOST=127.0.0.1:8085 CLOUD_STORAGE_EMULATOR_HOST=127.0.0.1:4443 \
+  pnpm --filter @b2b-starter/functions test:emulator
 ```
 
 The probe listens on `127.0.0.1`, and the emulator pushes to `host.docker.internal`.
 Docker Desktop forwards that name to the loopback address of the host.
 On Linux, set `FUNCTION_TEST_LISTEN_HOST` to the gateway of the Docker bridge network, as the CI job does.
-Set `FUNCTION_TEST_OUTPUT_DIR` to keep the probe logs and the run summary.
+Set `FUNCTION_TEST_OUTPUT_DIR` to keep the probe logs and the run summaries, with the generations of the image suite.

@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
+import { join } from "node:path";
 import { Readable } from "node:stream";
 import {
   buildCloudStorageConfig,
@@ -6,6 +8,77 @@ import {
   createCloudStorageClient,
   EMULATOR_PROJECT_ID,
 } from "../cloud-storage";
+
+/**
+ * The configuration cases that the functions copy of this adapter
+ * (`apps/functions/src/shared/cloud-storage.ts`) also checks.
+ */
+const sharedCases = JSON.parse(
+  readFileSync(
+    join(__dirname, "..", "..", "..", "..", "functions", "fixtures", "cloud-storage", "v1", "config-cases.json"),
+    "utf8"
+  )
+) as {
+  emulator_host: {
+    accepted: { input: string; host: string }[];
+    rejected: string[];
+    message: string;
+  };
+  bucket: {
+    accepted: { input: string; name: string }[];
+    rejected: string[];
+    message_suffix: string;
+  };
+  client_emulator_variable: { name: string; value: string; message: string };
+};
+
+describe("the Cloud Storage configuration cases shared with the functions", () => {
+  it.each(sharedCases.emulator_host.accepted)(
+    "accepts the emulator host $input",
+    ({ input, host }) => {
+      expect(
+        buildCloudStorageConfig({ CLOUD_STORAGE_EMULATOR_HOST: input }).client
+      ).toEqual({ emulatorHost: host });
+    }
+  );
+
+  it.each(sharedCases.emulator_host.rejected)(
+    "rejects the emulator host %s",
+    (value) => {
+      expect(() =>
+        buildCloudStorageConfig({ CLOUD_STORAGE_EMULATOR_HOST: value })
+      ).toThrow(sharedCases.emulator_host.message);
+    }
+  );
+
+  it.each(sharedCases.bucket.accepted)(
+    "accepts the bucket $input",
+    ({ input, name }) => {
+      expect(
+        buildCloudStorageConfig({ CLOUD_STORAGE_ORIGINALS_BUCKET: input })
+          .buckets.originals
+      ).toBe(name);
+    }
+  );
+
+  it.each(sharedCases.bucket.rejected)("rejects the bucket %s", (value) => {
+    expect(() =>
+      buildCloudStorageConfig({ CLOUD_STORAGE_ORIGINALS_BUCKET: value })
+    ).toThrow(
+      `CLOUD_STORAGE_ORIGINALS_BUCKET ${sharedCases.bucket.message_suffix}`
+    );
+  });
+
+  it("refuses the emulator variable of the client while a bucket is set", () => {
+    const { name, value, message } = sharedCases.client_emulator_variable;
+    expect(() =>
+      buildCloudStorageConfig({
+        [name]: value,
+        CLOUD_STORAGE_ORIGINALS_BUCKET: "b2b-product-originals",
+      })
+    ).toThrow(message);
+  });
+});
 
 describe("buildCloudStorageConfig", () => {
   it("names no emulator and no bucket by default", () => {

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
@@ -185,6 +187,34 @@ describe("ProductImageGuard", () => {
 });
 
 describe("originalObjectKey", () => {
+  // The image function (I3) parses the same keys in apps/functions.
+  const shared = JSON.parse(
+    readFileSync(
+      join(__dirname, "..", "..", "..", "..", "..", "functions", "fixtures", "images", "v1", "originals.json"),
+      "utf8"
+    )
+  ) as {
+    accepted: {
+      product_id: string;
+      upload_id: string;
+      content_type: ProductImageType;
+      key: string;
+    }[];
+  };
+
+  it.each(shared.accepted)(
+    "writes the key $key that the image function reads",
+    ({ key, ...parts }) => {
+      expect(
+        originalObjectKey({
+          product_id: parts.product_id,
+          upload_id: parts.upload_id,
+          content_type: parts.content_type,
+        })
+      ).toBe(key);
+    }
+  );
+
   const parts = {
     product_id: "prod_01KB2ZQ5V0J8Q3F4W6X7Y8Z9AB",
     upload_id: "imgup_01KB2ZR0000000000000000000",

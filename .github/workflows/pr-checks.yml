@@ -353,9 +353,12 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Start the Pub/Sub emulator
         uses: ./.github/actions/start-pubsub-emulator
+      - name: Start the Cloud Storage emulator
+        uses: ./.github/actions/start-storage-emulator
       - name: Push the fixtures through emulator subscriptions to the local function
         env:
           PUBSUB_EMULATOR_HOST: 127.0.0.1:8085
+          CLOUD_STORAGE_EMULATOR_HOST: 127.0.0.1:4443
           FUNCTION_TEST_PUSH_HOST: host.docker.internal
           FUNCTION_TEST_OUTPUT_DIR: ${{ runner.temp }}/function-triggers
         run: |
@@ -370,9 +373,9 @@ jobs:
           name: function-triggers
           path: ${{ runner.temp }}/function-triggers
           if-no-files-found: ignore
-      - name: Remove the emulator container
+      - name: Remove the emulator containers
         if: always()
-        run: docker rm --force pubsub-emulator > /dev/null 2>&1 || true
+        run: docker rm --force pubsub-emulator storage-emulator > /dev/null 2>&1 || true
 
   multiprocess-check:
     name: Two APIs and one worker with Redis

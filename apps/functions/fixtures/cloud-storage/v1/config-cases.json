@@ -1,0 +1,39 @@
+{
+  "emulator_host": {
+    "accepted": [
+      { "input": " 127.0.0.1:4443 ", "host": "127.0.0.1:4443" },
+      { "input": "fake-gcs:4443", "host": "fake-gcs:4443" },
+      { "input": "[::1]:4443", "host": "[::1]:4443" }
+    ],
+    "rejected": [
+      "127.0.0.1",
+      "http://127.0.0.1:4443",
+      "127.0.0.1:4443/storage/v1",
+      "user:secret@127.0.0.1:4443",
+      "127.0.0.1:port"
+    ],
+    "message": "CLOUD_STORAGE_EMULATOR_HOST must be host:port"
+  },
+  "bucket": {
+    "accepted": [
+      { "input": " b2b-product-originals ", "name": "b2b-product-originals" },
+      { "input": "abc", "name": "abc" },
+      { "input": "a_b.c-d", "name": "a_b.c-d" }
+    ],
+    "rejected": [
+      "ab",
+      "Uppercase-Bucket",
+      "-starts-with-dash",
+      "ends-with-dash-",
+      "two..dots",
+      "has/slash",
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "message_suffix": "must be a Cloud Storage bucket name"
+  },
+  "client_emulator_variable": {
+    "name": "STORAGE_EMULATOR_HOST",
+    "value": "http://127.0.0.1:4443",
+    "message": "Unset STORAGE_EMULATOR_HOST and set CLOUD_STORAGE_EMULATOR_HOST instead"
+  }
+}
