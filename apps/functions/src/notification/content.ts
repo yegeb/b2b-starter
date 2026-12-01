@@ -39,7 +39,7 @@ type FieldRule = {
 // Runs of white space, Unicode control characters (Cc) and the line and
 // paragraph separators.
 const SPACING = /[\s\p{Cc}\u2028\u2029]+/gu;
-const DECIMAL = /^(0|[1-9][0-9]{0,29})(\.[0-9]{1,18})?$/;
+const DECIMAL = /^(0|[1-9][0-9]*)(\.[0-9]+)?$/;
 const CURRENCY = /^[A-Za-z]{3}$/;
 
 /** `value` on one line with single spaces, at most `MAX_TEXT_FIELD_LENGTH` characters. */

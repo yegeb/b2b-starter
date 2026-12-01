@@ -144,6 +144,17 @@ describe("notification content schema", () => {
   });
 
   it.each([
+    [TemplateType.APPROVAL_REQUEST, approval.content],
+    [TemplateType.ORDER_CONFIRMATION, order.content],
+  ] as const)("keeps a total with the 20 decimal places of a Medusa raw amount in %s", (type, content) => {
+    const total = "84.74576271186440677966";
+    expect(checkContent(type, { ...content, total })).toEqual({
+      ok: true,
+      fields: expect.objectContaining({ total }),
+    });
+  });
+
+  it.each([
     ["line breaks", "Acme\r\nBcc: x@example.test", "Acme Bcc: x@example.test"],
     ["line separators and tabs", "Acme\u2028\tTrading\u0000 Co", "Acme Trading Co"],
     ["surrounding and repeated spaces", "  Acme    Co  ", "Acme Co"],
@@ -169,6 +180,7 @@ describe("notification content schema", () => {
     ["a total in exponent form", { total: "1e5" }, ["total"]],
     ["a total with spaces", { total: " 118" }, ["total"]],
     ["a total with a leading zero", { total: "0118" }, ["total"]],
+    ["a total with an empty fraction", { total: "118." }, ["total"]],
     ["a currency code of four letters", { currency_code: "euro" }, ["currency_code"]],
     ["a missing currency code", { currency_code: undefined }, ["currency_code"]],
     [
