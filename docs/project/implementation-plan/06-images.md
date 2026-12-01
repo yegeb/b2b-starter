@@ -295,6 +295,7 @@ The pass ends the upload in one of these states, and `processed_at` records the 
 For a valid result, the `publish-product-image-upload` workflow updates the product through the core `updateProductsWorkflow`.
 The 1024 px derivative becomes the thumbnail and the first image.
 The pass removes the images under `products/<product_id>/uploads/` of earlier uploads and keeps every other image in its order, for example the seeded images and stock Admin uploads.
+Each kept image keeps its ID, so the product module updates it in place and its variant image links stay.
 The workflow then marks the upload `published` with `result_generation` and `image_url`.
 If that last step fails, the core workflow restores the product and the upload stays `pending`.
 
