@@ -349,17 +349,23 @@ export const decideProductImageUpload = (
  * The product images after an upload publishes: the 1024 px derivative of
  * the upload first, then every other image of the product in its order,
  * without the derivatives of earlier uploads of the product.
+ *
+ * Every image that stays keeps its ID, so the product module updates it in
+ * place and the records that refer to it, such as variant images, stay.
  */
 export const publishedProductImages = (
-  current: { url: string }[],
+  current: { id: string; url: string }[],
   imageUrl: string,
   derivativeUrlPrefix: string
-): { url: string }[] => [
-  { url: imageUrl },
-  ...current
-    .filter(
-      (image) =>
-        image.url !== imageUrl && !image.url.startsWith(derivativeUrlPrefix)
-    )
-    .map((image) => ({ url: image.url })),
-];
+): { id?: string; url: string }[] => {
+  const published = current.find((image) => image.url === imageUrl);
+  return [
+    published ? { id: published.id, url: imageUrl } : { url: imageUrl },
+    ...current
+      .filter(
+        (image) =>
+          image.url !== imageUrl && !image.url.startsWith(derivativeUrlPrefix)
+      )
+      .map((image) => ({ id: image.id, url: image.url })),
+  ];
+};

@@ -317,39 +317,50 @@ describe("publishedProductImages", () => {
   const derivative = (upload: string) =>
     `${prefix}${upload}/1796062278272069/1024.webp`;
   const seeded = [
-    { url: "https://medusa-public-images.s3.eu-west-1.amazonaws.com/shirt-front.png" },
-    { url: "https://medusa-public-images.s3.eu-west-1.amazonaws.com/shirt-back.png" },
+    {
+      id: "img_front",
+      url: "https://medusa-public-images.s3.eu-west-1.amazonaws.com/shirt-front.png",
+    },
+    {
+      id: "img_back",
+      url: "https://medusa-public-images.s3.eu-west-1.amazonaws.com/shirt-back.png",
+    },
   ];
 
-  it("puts the first processed image before the seeded images", () => {
+  it("puts the first processed image before the seeded images and keeps their IDs", () => {
     expect(publishedProductImages(seeded, derivative("imgup_a"), prefix)).toEqual([
       { url: derivative("imgup_a") },
       ...seeded,
     ]);
   });
 
-  it("replaces the image of an earlier upload and keeps the other images", () => {
+  it("replaces the image of an earlier upload and keeps the other images with their IDs", () => {
     const stock = {
+      id: "img_stock",
       url: "http://127.0.0.1:4443/b2b-catalog/stock-uploads/file_1/photo.png",
     };
     expect(
       publishedProductImages(
-        [{ url: derivative("imgup_a") }, seeded[0], stock, seeded[1]],
+        [{ id: "img_a", url: derivative("imgup_a") }, seeded[0], stock, seeded[1]],
         derivative("imgup_b"),
         prefix
       )
     ).toEqual([{ url: derivative("imgup_b") }, seeded[0], stock, seeded[1]]);
   });
 
-  it("gives the same images when the same upload publishes again", () => {
-    const once = publishedProductImages(seeded, derivative("imgup_a"), prefix);
-    expect(publishedProductImages(once, derivative("imgup_a"), prefix)).toEqual(
-      once
-    );
+  it("keeps every image and its ID when the same upload publishes again", () => {
+    const published = [
+      { id: "img_a", url: derivative("imgup_a") },
+      ...seeded,
+    ];
+    expect(
+      publishedProductImages(published, derivative("imgup_a"), prefix)
+    ).toEqual(published);
   });
 
   it("keeps the derivatives of another product", () => {
     const other = {
+      id: "img_other",
       url: "http://127.0.0.1:4443/b2b-catalog/products/prod_10/uploads/imgup_x/1/1024.webp",
     };
     expect(

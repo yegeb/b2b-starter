@@ -39,7 +39,7 @@ export const publishProductImageUploadWorkflow = createWorkflow(
   function (input: PublishProductImageUploadInput) {
     const { data: products } = useQueryGraphStep({
       entity: "product",
-      fields: ["id", "images.url", "images.rank"],
+      fields: ["id", "images.id", "images.url", "images.rank"],
       filters: { id: input.product_id },
       options: { throwIfKeyNotFound: true },
     });

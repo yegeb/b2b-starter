@@ -108,22 +108,30 @@ medusaIntegrationTestRunner({
       reconcileProductImageResults(getContainer(), options);
 
     /** The thumbnail and the image URLs of a product, in rank order. */
-    const productMediaState = async (id = productId) => {
+    const readProductMedia = async (id: string) => {
       const query = getContainer().resolve(ContainerRegistrationKeys.QUERY);
       const {
         data: [product],
       } = await query.graph({
         entity: "product",
-        fields: ["thumbnail", "images.url", "images.rank"],
+        fields: ["thumbnail", "images.id", "images.url", "images.rank"],
         filters: { id },
       });
       return {
         thumbnail: product.thumbnail as string | null,
         images: [...(product.images ?? [])]
           .sort((a, b) => a!.rank - b!.rank)
-          .map((image) => image!.url),
+          .map((image) => ({ id: image!.id, url: image!.url })),
       };
     };
+
+    const productMediaState = async (id = productId) => {
+      const { thumbnail, images } = await readProductMedia(id);
+      return { thumbnail, images: images.map((image) => image.url) };
+    };
+
+    const productImages = async (id = productId) =>
+      (await readProductMedia(id)).images;
 
     const uploadRow = async (id: string) =>
       (
@@ -291,6 +299,7 @@ medusaIntegrationTestRunner({
 
     it("publishes the result of the current upload through the product workflow", async () => {
       expect(seededImages.length).toBeGreaterThan(0);
+      const seededWithIds = await productImages();
       const first = await upload();
 
       // No result yet: the upload waits, and the product keeps its images.
@@ -309,6 +318,9 @@ medusaIntegrationTestRunner({
         thumbnail: urls.thumbnail,
         images: [urls.image, ...seededImages],
       });
+      // The seeded images stay in place with their IDs, so the records that
+      // refer to them, such as variant images, stay.
+      expect((await productImages()).slice(1)).toEqual(seededWithIds);
       expect(await readUpload(first)).toMatchObject({
         status: "published",
         result_generation: result.generation,
@@ -335,9 +347,9 @@ medusaIntegrationTestRunner({
       }
 
       // A second pass finds no pending upload and changes nothing.
-      const published = await productMediaState();
+      const published = await productImages();
       expect(await reconcile()).toEqual(stats({}));
-      expect(await productMediaState()).toEqual(published);
+      expect(await productImages()).toEqual(published);
     });
 
     it("keeps the newer image when the result of the replaced upload arrives late", async () => {
@@ -405,6 +417,7 @@ medusaIntegrationTestRunner({
       const first = await upload();
       await deliverSucceededResult(first);
       await reconcile();
+      const kept = (await productImages()).slice(1);
       const second = await upload(pngImage(), "image/png");
       await deliverSucceededResult(second);
       expect(await reconcile()).toEqual(stats({ uploads: 1, published: 1 }));
@@ -414,6 +427,7 @@ medusaIntegrationTestRunner({
         thumbnail: derivativeUrls(second).thumbnail,
         images: [derivativeUrls(second).image, ...seededImages],
       });
+      expect((await productImages()).slice(1)).toEqual(kept);
       expect(await uploadRow(first.id)).toMatchObject({ status: "published" });
     });
 
@@ -494,14 +508,13 @@ medusaIntegrationTestRunner({
 
       // The worker updated the product and stopped before it marked the
       // upload. A new worker process has only the stored state.
-      const before = await productMediaState();
       await updateProductsWorkflow(getContainer()).run({
         input: {
           selector: { id: productId },
           update: {
             thumbnail: urls.thumbnail,
             images: publishedProductImages(
-              before.images.map((url) => ({ url })),
+              await productImages(),
               urls.image,
               catalogUrl(productDerivativeKeyPrefix(productId))
             ),
@@ -509,6 +522,7 @@ medusaIntegrationTestRunner({
         },
       });
       expect(await uploadRow(current.id)).toMatchObject({ status: "pending" });
+      const updated = await productImages();
 
       expect(await reconcile()).toEqual(stats({ uploads: 1, published: 1 }));
       const expected = {
@@ -516,6 +530,8 @@ medusaIntegrationTestRunner({
         images: [urls.image, ...seededImages],
       };
       expect(await productMediaState()).toEqual(expected);
+      // The repeated update keeps every image, also the derivative, with its ID.
+      expect(await productImages()).toEqual(updated);
       expect(await uploadRow(current.id)).toMatchObject({ status: "published" });
 
       // Another pass after a second restart changes nothing.
