@@ -5,6 +5,7 @@ import { formatAmount } from "@/modules/common/components/amount-cell"
 import Button from "@/modules/common/components/button"
 import LocalizedClientLink from "@/modules/common/components/localized-client-link"
 import { PromptModal } from "@/modules/common/components/prompt-modal"
+import QuoteDocument from "@/modules/quotes/components/quote-document"
 import { B2BCustomer } from "@/types/global"
 import { StoreQuoteResponse } from "@/types/quote"
 import { ArrowUturnLeft, CheckCircleSolid } from "@medusajs/icons"
@@ -162,6 +163,12 @@ const QuoteDetails: React.FC<QuoteDetailsProps> = ({
 
             <QuoteStatusBadge status={quote.status} />
           </Container>
+
+          <QuoteDocument
+            quoteId={quote.id}
+            quoteNumber={quote.draft_order.display_id}
+            resetKey={quote.status}
+          />
 
           <Container>
             <Heading level="h3" className="mb-2">
