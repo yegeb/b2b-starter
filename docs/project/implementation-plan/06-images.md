@@ -257,6 +257,81 @@ Five mutations each made the named unit tests fail: no MD5 check of an existing 
 The `function-triggers` job of the pull request checks starts the same storage emulator with `.github/actions/start-storage-emulator` and runs the same suites.
 [Unit tests](../../../apps/functions/src/image/function.test.ts) · [Emulator suite](../../../apps/functions/test/image.emulator.test.ts)
 
+**I4 worker contract, implemented on 1 December 2026** ([#57](https://github.com/yegeb/b2b-starter/issues/57)).
+The scheduled job `reconcile-product-image-uploads` runs a second pass after the I1 settle pass, every minute, in the `worker` and `shared` processes.
+The pass reads `CLOUD_STORAGE_IMAGE_RESULTS_BUCKET` and `CLOUD_STORAGE_CATALOG_BUCKET`, and it does nothing unless both are set.
+I2 must therefore grant the runtime identity of the worker read access to the objects of the results bucket and of the catalog bucket.
+`PRODUCT_IMAGE_UPLOAD_RECONCILIATION_JOB=off` stops both passes in one process.
+
+The pass reads each `pending` upload in `id` order.
+It takes the media lock of the product (`product_media:<product_id>`) with the Locking Module, which uses Redis when `REDIS_URL` is set.
+Under that lock it reads the upload again and decides with the other uploads of the product:
+
+1. The current upload of a product is its upload with the highest `expected_media_version`.
+2. When a newer upload has an original (any status except `uploading`), the upload becomes `superseded` with `superseded_by`.
+   The pass does not read its result, so a late result of a replaced image never changes the product.
+3. When every newer upload is still `uploading`, the pass leaves the upload for a later pass, because the API can still discard those rows.
+4. The current upload reads its result at `products/<product_id>/uploads/<upload_id>/<generation>.json`.
+   The pass takes the key and the generation from the upload row, never from the event or the result.
+
+The result must have version 1 and name the bucket, key, generation, product and upload of the stored original.
+A `succeeded` result must name the two derivative keys of that generation in the configured catalog bucket, in the order 320 and 1024.
+Each derivative must be `image/webp` within the byte cap and the box of its size.
+The pass then reads the metadata of each derivative.
+The generation, type, size and MD5 digest must equal the values in the result.
+The pass ends the upload in one of these states, and `processed_at` records the time:
+
+| Case | Status | Code |
+| --- | --- | --- |
+| No result yet | stays `pending` | - |
+| No result 25 hours after `stored_at`. Eventarc stops delivery after 24 hours, and I3 writes `EXPIRED` after 23 hours. | `failed` | `RESULT_MISSING` |
+| A `failed` result | `failed` | The I3 code, for example `DECODED_TOO_LARGE`, and its redacted reason |
+| A result that does not parse or does not describe the upload | `failed` | `INVALID_RESULT` |
+| A derivative that is not the object of the result | `failed` | `DERIVATIVE_MISMATCH` |
+| A deleted product | `failed` | `PRODUCT_NOT_FOUND` |
+| A valid `succeeded` result | `published` | - |
+
+For a valid result, the `publish-product-image-upload` workflow updates the product through the core `updateProductsWorkflow`.
+The 1024 px derivative becomes the thumbnail and the first image.
+The pass removes the images under `products/<product_id>/uploads/` of earlier uploads and keeps every other image in its order, for example the seeded images and stock Admin uploads.
+The workflow then marks the upload `published` with `result_generation` and `image_url`.
+If that last step fails, the core workflow restores the product and the upload stays `pending`.
+
+The thumbnail is the 1024 px derivative, as the seeded catalog uses one image for both fields.
+A separate 320 px thumbnail showed the same picture twice in the Admin media list.
+The storefront also shows a thumbnail at the full width of a product card, up to 440 CSS pixels, so a 320 px thumbnail is blurred on a high-density screen.
+The 320 px derivative stays in the catalog for a later responsive image.
+
+PostgreSQL and Cloud Storage hold every state, so a pass after a worker restart repeats the same decisions.
+When the worker stops after the product update and before it marks the upload, the next pass applies the same images again and marks the upload.
+A failed storage request leaves the upload `pending` for the next pass.
+`GET /admin/products/:id/image-uploads/:upload_id` returns the status, `processing_error_code`, `processing_error`, `superseded_by` and `image_url`, so the merchant sees a failed upload.
+
+The storefront sets `images.unoptimized`, so Next.js loads the catalog URL without the `remotePatterns` check.
+The emulator URL `http://127.0.0.1:<port>/<bucket>/...` and the Cloud Storage URL `https://storage.googleapis.com/<bucket>/...` therefore load without a change to the host rules, and I4 keeps them unchanged.
+[Result checks](../../../apps/backend/src/modules/product-media/results.ts) · [Worker pass](../../../apps/backend/src/workflows/product-media/reconcile-results.ts) · [Publish workflow](../../../apps/backend/src/workflows/product-media/workflows/publish-product-image-upload.ts)
+
+**I4 evidence, observed at runtime on 1 December 2026.**
+The local runs used Node 22.23.4, pnpm 9.15.0, PostgreSQL 16, Redis 7 and fake-gcs-server 1.56.1 with `-public-host 127.0.0.1` in disposable containers.
+`pnpm --filter @b2b-starter/backend test:unit` passed 18 suites with 370 tests.
+That count includes `src/workflows/product-media/__tests__/results.unit.spec.ts`, which reads `apps/functions/fixtures/images/v1/results.json` and covers the keys, each result check, the current-upload decision and the image list.
+`pnpm test:integration:http` with `CLOUD_STORAGE_EMULATOR_HOST` and `PUBSUB_EMULATOR_HOST` passed 24 suites with 245 tests.
+The 12 tests of `apps/backend/integration-tests/http/product-image-results/product-image-results.spec.ts` upload each original through the I1 route and write the derivatives and result of I3, create-only.
+They cover an on-time result, a late older result after the newer image published, an older result that arrives before the newer one, a second publication, a newer upload that is still `uploading`, a restart after the product update, a failed last step, a failed result, a result of another upload, a derivative with another digest, a missing result after the deadline and a deleted product.
+Two mutations each made the named tests fail: no current-upload decision (3 tests) and no derivative check (1 test).
+
+An end-to-end run used a local stack with one API (`MEDUSA_WORKER_MODE=server`), one worker (`MEDUSA_WORKER_MODE=worker`) on Redis, the image function behind the Functions Framework, the storefront and the emulator.
+A script uploaded synthetic 1200 x 900 PNG originals through the I1 route and sent the storage event of each original to the function.
+
+- Upload `imgup_01M8RTFY252YP1P35D6TB8FHQT` (version 1, 13,271 bytes, generation `1796129421414686`) published.
+  The Admin media list and the storefront product page showed its 1024 px derivative as the thumbnail and the first image, before the two seeded images.
+- Upload `imgup_01M8RTJQZ36HAR9Q5DF3VZQGR4` (version 2, generation `1796129513463603`) and upload `imgup_01M8RTJR8XQHY9EXA0V6HBM2WN` (version 3, generation `1796129513766011`) then replaced it.
+  Only the event of version 3 was sent. The next pass published version 3 and marked version 2 `superseded` by version 3.
+- The event of version 2 was then sent late. The function wrote its result (generation `1796129526798886`) and both derivatives (2,358 and 8,140 bytes).
+  The product kept the version 3 image, and version 2 stayed `superseded`.
+- After a reload, the Admin product page, the storefront product page and the storefront product list showed the version 3 image.
+- The worker was stopped and started again. After two more scheduled passes, the upload rows and the product images were unchanged, and both pages still showed the version 3 image after a reload.
+
 **Proposed I2–I4 contract.** Accept JPEG and PNG initially. Start with a 5 MiB upload cap and a 16-megapixel decoded cap. Produce bounded 320 px and 1024 px derivatives without upscaling. Use the source generation in every derivative and result key. The function writes a success result only after both objects exist. The worker checks the current upload ID under a product-scoped lock before attachment. Verify dimensions, MIME, stale-result handling and a worker restart between reading the result and updating the product. The merchant sees a failed state for rejected inputs. Size limits require a memory/time pilot within P3. Use the same project and `us-central1` for the originals bucket, storage trigger and function. [Direct storage events](https://docs.cloud.google.com/run/docs/triggering/storage-triggers) · [Generation preconditions](https://docs.cloud.google.com/storage/docs/request-preconditions)
 
 | ID · owner | Depends on | Task and acceptance evidence |
@@ -264,7 +339,7 @@ The `function-triggers` job of the pull request checks starts the same storage e
 | I1 · Backend | A2 | Trace the actual Medusa Admin upload and product attachment calls. Design the file-provider adapter or upload route around that entry point. Record merchant authorization, product association, size/type limits and a pending upload ID. Complete a synthetic upload without depending on the serving pod's filesystem. Implemented on 30 November 2026. The Admin upload trace, the I1 upload contract and the I1 evidence above record the result. |
 | I2 · Infrastructure | I1, G2, G3 | Assign separate access-controlled buckets. Place the original bucket, trigger and function in compatible locations. Scope finalization to originals. Set zero minimum and two maximum function instances. Grant trigger delivery and runtime roles independently. Grant the worker read access to the originals, for the I1 upload reconciliation. Verify a new original triggers exactly one logical job and a derivative creates no new job. |
 | I3 · Backend | I1 for local development, I2 for deployed verification | Validate media contents, decoded dimensions and output limits. Generate catalog sizes and a private success/failure result keyed by original object and generation. Replay the same generation and inject invalid media. Verify stable derivatives or a bounded failure with no published image. Implemented locally on 30 November 2026. The I3 image function and the I3 evidence above record the result. The deployed verification follows I2. |
-| I4 · Backend + frontend | Local I3 and R2 for implementation, deployed I2–I3 and K3 for cloud verification | Reconcile private results from the worker. Publish only the current upload's output through the product workflow. Check the storefront hostname rules. Replace an image, deliver its older result late and inspect the product thumbnail. The newer product image remains visible after refresh and worker restart. |
+| I4 · Backend + frontend | Local I3 and R2 for implementation, deployed I2–I3 and K3 for cloud verification | Reconcile private results from the worker. Publish only the current upload's output through the product workflow. Check the storefront hostname rules. Replace an image, deliver its older result late and inspect the product thumbnail. The newer product image remains visible after refresh and worker restart. Implemented locally on 1 December 2026. The I4 worker contract and the I4 evidence above record the result. The deployed verification follows I2–I3 and K3. |
 | I5 · Backend + infrastructure ([#124](https://github.com/yegeb/b2b-starter/issues/124)) | I1 and the upload provider decision for local work, G2, G3 and K3 for deployed verification | Replace the default `file-local` provider with the selected Cloud Storage provider for every File Module operation. Write stock Admin uploads under the catalog upload prefix and keep product import and export files private. Check the storefront image host rules. Verify locally against a storage emulator that the provider's client supports. Implemented locally on 1 December 2026. The I5 file provider contract and the I5 evidence above record the result. In the cluster, run two API replicas and upload an image through the Admin product create and media dialogs. Open the product through each replica and the storefront, then again after a restart of the receiving pod. The image loads from its Cloud Storage URL each time. Check that the pod's local `static` directory stays empty and that an anonymous read of an export file fails. |
 
 **Evidence.** Retain the synthetic upload ID, object generations, sizes, timestamps and final catalog URL. Verify anonymous reads of catalog derivatives and stock uploads, and denied reads of originals, processing results and private File Module objects. If project policies restrict public objects, record the supported catalog delivery path and reprice it before changing the design. [Storage triggers](https://docs.cloud.google.com/run/docs/triggering/storage-triggers) · [Storage access](https://cloud.google.com/storage/docs/access-control)

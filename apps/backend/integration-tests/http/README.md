@@ -60,7 +60,7 @@ docker run --detach --name pubsub-emulator --publish 127.0.0.1:8085:8085 \
 export PUBSUB_EMULATOR_HOST=127.0.0.1:8085
 ```
 
-The product image upload suite (`product-image-uploads/`), the File Module suite (`file-storage/`) and the quote document suite (`quote-documents/`) also need a local Cloud Storage emulator.
+The product image upload suite (`product-image-uploads/`), the product image result suite (`product-image-results/`), the File Module suite (`file-storage/`) and the quote document suite (`quote-documents/`) also need a local Cloud Storage emulator.
 Set `CLOUD_STORAGE_EMULATOR_HOST` to its `host:port` on a loopback address.
 Each suite refuses any other host and creates its own buckets on the emulator.
 Start the emulator with `-public-host 127.0.0.1`, so that it answers the signed URLs of the File Module suite.
