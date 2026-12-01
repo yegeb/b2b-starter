@@ -16,6 +16,11 @@
 
 **Status on 29 November 2026.** Gates 1 and 2 passed their acceptance checks.
 Issues [#16](https://github.com/yegeb/b2b-starter/issues/16) and [#17](https://github.com/yegeb/b2b-starter/issues/17) record the closure evidence, and GitHub shows milestones 01 and 02 as closed.
+
+**Status on 1 December 2026.** Gate 3 met its acceptance checks on `main` at `aed80a0` in a full local replay.
+The gate check found that CI skipped the 4 Q4 quote document browser tests, because turbo did not pass the emulator hosts to `test:e2e`.
+Issue [#174](https://github.com/yegeb/b2b-starter/issues/174) records that check, and its fix closes the CI gap.
+
 The rest of this section is the 19 November review.
 
 The [application run](01-application.md) supplies real test inputs for E1, Q1 and P1. API approval and checkout succeeded. The original HTTP test command and ordinary buyer account screen failed. Both fixes passed their targeted checks in a disposable copy. Keep their implementation and clean-checkout verification in milestone 1. Verify independently on a clean checkout before using that journey as a success metric.

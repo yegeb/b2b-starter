@@ -496,3 +496,7 @@ It starts the backend with the worker publisher and the bucket, and the Q2 funct
 Each test pulls the request of its quote and posts it to the function in the push format of Pub/Sub, so the test sees `pending` before the PDF exists.
 The function writes the PDF and the status to the Cloud Storage emulator, as in a deployment.
 The CI job `Backend HTTP and browser tests` sets both hosts for the browser tests.
+Before the fix for [#174](https://github.com/yegeb/b2b-starter/issues/174), CI skipped these 4 tests.
+The `test:e2e` task in `turbo.json` did not pass the two hosts through, so the runs of [#170](https://github.com/yegeb/b2b-starter/pull/170) and [#173](https://github.com/yegeb/b2b-starter/pull/173) showed 4 skipped and 12 passed.
+From that fix onward, turbo passes both hosts through and CI runs all 16 browser tests.
+When `CI` is set and either host is missing, `pnpm test:e2e` stops with an error instead of a skip.
