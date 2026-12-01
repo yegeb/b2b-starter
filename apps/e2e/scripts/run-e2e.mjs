@@ -13,6 +13,8 @@
 // When PUBSUB_EMULATOR_HOST and CLOUD_STORAGE_EMULATOR_HOST name local
 // emulators, the script also starts the quote document function and gives
 // the backend a publisher and a private document bucket (scripts/documents.mjs).
+// When CI is set, the script stops before it starts anything if either host
+// is missing, so CI cannot skip the quote document tests.
 //
 // E2E_DATABASE_URL must point to a disposable database. Never use a shared
 // or demo database: the run adds data to it.
@@ -50,7 +52,13 @@ const serverBackendUrl = `http://127.0.0.1:${serverBackendPort}`
 const storefrontUrl = `http://localhost:${storefrontPort}`
 const functionUrl = `http://127.0.0.1:${functionPort}`
 const runId = Date.now().toString(36)
-const emulators = documentEmulators()
+let emulators
+try {
+  emulators = documentEmulators()
+} catch (error) {
+  console.error(error.message)
+  process.exit(2)
+}
 const secret = () => randomBytes(24).toString("hex")
 
 const admin = {
