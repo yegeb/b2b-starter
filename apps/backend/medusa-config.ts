@@ -8,7 +8,7 @@ import { buildCloudStorageConfig } from "./src/utils/cloud-storage";
 import { buildPublicationPublisherConfig } from "./src/utils/pubsub-config";
 import { buildRedisConfig } from "./src/utils/redis-config";
 import { resolveRuntimeRole } from "./src/utils/runtime-role";
-import { loadEnv, defineConfig } from "@medusajs/framework/utils";
+import { loadEnv, defineConfig, Modules } from "@medusajs/framework/utils";
 
 loadEnv(process.env.NODE_ENV || "development", process.cwd());
 
@@ -28,8 +28,10 @@ const role = resolveRuntimeRole();
 const publisher = buildPublicationPublisherConfig();
 
 // Merchant product image uploads write originals to the private Cloud Storage
-// bucket in CLOUD_STORAGE_ORIGINALS_BUCKET. CLOUD_STORAGE_EMULATOR_HOST selects
-// a local emulator. See src/utils/cloud-storage.ts.
+// bucket in CLOUD_STORAGE_ORIGINALS_BUCKET. The File Module writes stock Admin
+// uploads to CLOUD_STORAGE_CATALOG_BUCKET and other files, such as product
+// imports and exports, to CLOUD_STORAGE_FILES_BUCKET. CLOUD_STORAGE_EMULATOR_HOST
+// selects a local emulator. See src/utils/cloud-storage.ts.
 const cloudStorage = buildCloudStorageConfig();
 
 module.exports = defineConfig({
@@ -72,6 +74,21 @@ module.exports = defineConfig({
     [PRODUCT_MEDIA_MODULE]: {
       resolve: "./modules/product-media",
       options: { storage: cloudStorage },
+    },
+    // The only File Module provider, in every environment. It replaces the
+    // default file-local provider, so no file reaches the local disk. See
+    // src/modules/file-cloud-storage/service.ts.
+    [Modules.FILE]: {
+      resolve: "@medusajs/medusa/file",
+      options: {
+        providers: [
+          {
+            resolve: "./src/modules/file-cloud-storage",
+            id: "cloud-storage",
+            options: { storage: cloudStorage },
+          },
+        ],
+      },
     },
     // Checkpoints of the worker pass that refreshes product search documents
     // after a price list starts or ends. See
