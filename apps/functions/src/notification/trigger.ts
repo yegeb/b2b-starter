@@ -13,11 +13,14 @@ export const NOTIFICATION_FUNCTION = "notification";
 /**
  * The trigger of the notification function (CMPE 48A task N2).
  *
- * The create-once message and receipt objects are the duplicate guard, so
- * the trigger keeps no receipts of its own, as in Q2: every delivery runs
- * the handler, and a duplicate writes nothing new. A duplicate therefore
- * logs the outcome `processed`, not `duplicate`. Each terminal outcome gets
- * one rejection object under the capture prefix.
+ * The delivery receipt of each send key is the duplicate guard (N3,
+ * `delivery.ts`), so the trigger keeps no receipts of its own, as in Q2:
+ * every delivery runs the handler. An `accepted` receipt sends nothing, a
+ * `failed` receipt gives its terminal outcome again, and a `sending` receipt
+ * is retried with the same key or reconciled with the transport's record,
+ * the create-once message object. A duplicate therefore logs the outcome
+ * `processed`, not `duplicate`. Each terminal outcome gets one rejection
+ * object under the capture prefix.
  */
 export type NotificationTriggerOptions = Pick<
   PubSubTriggerOptions<typeof Topic.NOTIFICATIONS>,

@@ -14,6 +14,8 @@ Task N2 adds the notification function `notification` in `src/notification`.
 A Pub/Sub trigger on the notifications topic calls it, and it renders one message for each recipient envelope.
 Its capture transport writes the message and a redacted receipt to a private bucket and sends no e-mail.
 The function is documented in [Notification function and capture transport (N2)](../../docs/project/implementation-plan/04-notifications.md#notification-function-and-capture-transport-n2).
+Task N3 adds a stable send key for each event and recipient, the receipt states and the reconciliation of an ambiguous older send.
+They are documented in [Send keys and delivery receipts (N3)](../../docs/project/implementation-plan/04-notifications.md#send-keys-and-delivery-receipts-n3).
 
 | Path | Content |
 | --- | --- |
@@ -26,12 +28,12 @@ The function is documented in [Notification function and capture transport (N2)]
 | `src/image/` | The image function: configuration, validation and resizing, result keys and the event handler |
 | `src/shared/object-rejections.ts` | The rejection records as objects in a private bucket |
 | `src/quote-document/` | The quote document function: snapshot checks, the PDF, the objects and the trigger |
-| `src/notification/` | The notification function: the content schema, the renderer, the e-mail adapter contract, the capture transport, the receipts and the trigger |
+| `src/notification/` | The notification function: the content schema, the renderer, the e-mail adapter contract, the send key, the delivery protocol, the capture transport, the receipts and the trigger |
 | `src/index.ts` | The functions that the Functions Framework serves |
 | `fixtures/v1/` | Versioned message fixtures and the notification template catalog (N1), which the worker tests also read |
 | `fixtures/images/v1/` | Original key cases and one result of each status, which the backend tests also read |
 | `fixtures/cloud-storage/v1/` | Cloud Storage configuration cases, which the backend adapter tests also read |
-| `test/` | The probe function, the quote and notification function servers, the in-memory object store and the emulator suites |
+| `test/` | The probe function, the quote and notification function servers, the fault-injecting notification server, the in-memory object store, the e-mail test adapters and the emulator suites |
 
 
 ## Checks
@@ -49,6 +51,7 @@ The trigger suite pushes the fixtures from the Pub/Sub emulator to a probe funct
 The image suite creates its own buckets in fake-gcs-server and sends storage events to `processProductImage` behind the Functions Framework server.
 The quote document suite pushes quote document requests from the Pub/Sub emulator to `quoteDocument`, which writes to fake-gcs-server.
 The notification suite pushes the notification fixtures from the Pub/Sub emulator to `notification`, which captures the messages in fake-gcs-server.
+The notification delivery suite serves `notification` with a fault-injecting transport and checks the send keys, the receipts and the reconciliation.
 
 ```sh
 docker run --detach --name pubsub-emulator --publish 127.0.0.1:8085:8085 \

@@ -20,7 +20,7 @@ The function and its contract are under [Notification function and capture trans
 | --- | --- | --- |
 | N1 | E1 | Define each template and recipient rule from company membership, role and order ownership. Run synthetic cases for two companies, missing recipient and draft order. Record expected recipient count and template type. The [recipient resolution](../../../apps/backend/src/workflows/publication/notification-recipients.ts), the [rules and template catalog](../../../apps/backend/src/modules/publication/notifications.ts) and the [HTTP fixture](../../../apps/backend/integration-tests/http/notification-recipients/notification-recipients.spec.ts) are recorded under the recipients and templates heading below. |
 | N2 | E2, N1 | Implement the second-generation function with schema validation and an email adapter. Map synthetic recipients to test destinations in provider-test mode. Keep the logical recipient in the fixture for assertions. The capture transport writes each message and its receipt to a private bucket, as the delivery decision of 30 November 2026 selected, so no `RESEND_API_KEY` or sender is configured. Check rendered subject, content and intended recipient. The [function](../../../apps/functions/src/notification/handler.ts) and its evidence are under the N2 heading below. |
-| N3 | N2, E4 | Derive a stable send key per event and recipient. Persist a private delivery receipt. Simulate a timeout after provider acceptance. Retry with the same key within the provider's 24-hour window. Reconcile an ambiguous older send before retrying it. Check one accepted send, a redacted receipt and a distinct permanent-failure outcome. |
+| N3 | N2, E4 | Derive a stable send key per event and recipient. Persist a private delivery receipt. Simulate a timeout after provider acceptance. Retry with the same key within the provider's 24-hour window. Reconcile an ambiguous older send before retrying it. Check one accepted send, a redacted receipt and a distinct permanent-failure outcome. The [send key](../../../apps/functions/src/notification/send-key.ts), the [delivery protocol](../../../apps/functions/src/notification/delivery.ts) and their evidence are under the N3 heading below. |
 | N4 | N3, G1–G3 | Provision the Pub/Sub trigger and function identity. Set minimum instances to zero and maximum to two. Restrict receipt and secret access. Publish one synthetic approval event and one order event. Compare function logs, provider test activity and stored receipts using their correlation IDs. |
 
 ## Recipients and templates (N1)
@@ -169,6 +169,8 @@ CI results must be recorded from the final pull request run, and the pull reques
 ## Notification function and capture transport (N2)
 
 **Observed in source, 1 December 2026.** The inspected base is main at `e807d28` ([#170](https://github.com/yegeb/b2b-starter/pull/170)) with the N2 changes.
+N3 changed the delivery key, the object names and the receipt, and the corrected statements below say so.
+[Send keys and delivery receipts (N3)](#send-keys-and-delivery-receipts-n3) describes the current behavior.
 The function package uses `@google-cloud/functions-framework` 5.0.5 and `@google-cloud/storage` 9.0.0.
 The function `notification` in [`apps/functions/src/notification`](../../../apps/functions/src/notification/handler.ts) is a second-generation CloudEvent function.
 A Pub/Sub trigger on the notifications topic calls it, and it wraps its handler with the E4 [shared trigger](../../../apps/functions/src/shared/trigger.ts).
@@ -205,7 +207,7 @@ A unit test keeps the template copy equal to [`fixtures/v1/notification-template
 
 | Field of the message | Content |
 | --- | --- |
-| `deliveryKey` | The same key on each attempt of the message. N2 uses the per-recipient event ID. |
+| `deliveryKey` | The same key on each attempt of the message. N2 used the per-recipient event ID, and N3 uses the send key. |
 | `to` | The address that receives the message, from the destination policy |
 | `destinationMode` | `test` or `recipient` |
 | `subject`, `text` | The rendered subject and plain text |
@@ -234,19 +236,22 @@ The function reads its settings at the first delivery, as the quote document fun
 A missing or invalid setting fails each delivery, and Pub/Sub keeps the message until an operator corrects the setting.
 The function reads no key file and holds no secret.
 
-**Objects.** Each write is create-once with `ifGenerationMatch: 0`.
+**Objects.** In N2 each write was create-once with `ifGenerationMatch: 0`.
+With N3 the message and rejection writes stay create-once, and the receipt changes with a generation precondition.
 
 | Object | Content |
 | --- | --- |
-| `<prefix>/messages/<event_id>.json` | The captured message, version 1: the references, the destination mode, `to`, `intended_recipient` with the address, the subject and the text. The object has the metadata `event_id` and `message_sha256`. |
-| `<prefix>/receipts/<event_id>.json` | The redacted receipt, version 1: `state: accepted`, the delivery key, the references, the recipient ID and role, the destination mode, the transport, the transport message ID `<message key>#<generation>`, `content_sha256` and `accepted_at`. It holds no address, subject or text. |
+| `<prefix>/messages/<send_key>.json` (N2: `<event_id>`) | The captured message, version 1: the references, the destination mode, `to`, `intended_recipient` with the address, the subject and the text. The object has the metadata `event_id` and `message_sha256`. |
+| `<prefix>/receipts/<send_key>.json` (N2: `<event_id>`) | The redacted receipt. N3 replaced version 1 with version 2. Version 1 had `state: accepted`, the delivery key, the references, the recipient ID and role, the destination mode, the transport, the transport message ID `<message key>#<generation>`, `content_sha256` and `accepted_at`. It holds no address, subject or text. |
 | `<prefix>/rejections/notification/<message_id>.json` | One record for each terminal outcome, as for the quote document function |
 
 The captured message holds no time, so each attempt of one message writes the same bytes.
 A delivery that finds the message object of its key accepts it when the stored bytes are equal, and otherwise fails with `CAPTURE_CONFLICT`.
 A delivery that finds a receipt accepts it when the delivery key and `content_sha256` are equal, and otherwise fails with `RECEIPT_CONFLICT`.
-A change of the destination policy after a capture therefore gives `CAPTURE_CONFLICT` on a replay, and the first capture stays.
-These objects are the duplicate guard across function instances, so the trigger keeps no receipts of its own, as in Q2: a duplicate logs `processed` and writes nothing.
+A change of the destination policy after a capture therefore gave `CAPTURE_CONFLICT` on a replay, and the first capture stays.
+With N3 the receipt detects the change first, so the replay gets `RECEIPT_CONFLICT`.
+In N2 these objects were the duplicate guard across function instances, so the trigger keeps no receipts of its own, as in Q2: a duplicate logs `processed` and writes nothing.
+With N3 the receipt of the send key is the duplicate guard.
 A process that stops after the capture and before the receipt writes the receipt on the next attempt and keeps the message generation.
 The bucket must deny public access.
 Only the function writes these objects, and the API does not read them.
@@ -300,5 +305,125 @@ The CI results are in the pull request of N2.
 The plan does not ask N2 for a run through the API and the worker.
 The worker publisher tests check that the publisher sends each valid fixture byte for byte, so the emulator suite reads the same messages.
 N4 publishes one approval event and one order event in the deployed system.
+
+## Send keys and delivery receipts (N3)
+
+**Observed in source, 1 December 2026.** The inspected base is main at `ec2e432` ([#171](https://github.com/yegeb/b2b-starter/pull/171)) with the N3 changes.
+N3 extends the N2 function, adapter contract and capture transport.
+It changes no envelope, template, backend file or setting.
+[Send key](../../../apps/functions/src/notification/send-key.ts) · [Delivery protocol](../../../apps/functions/src/notification/delivery.ts) · [Adapter contract](../../../apps/functions/src/notification/email.ts) · [Capture transport and receipts](../../../apps/functions/src/notification/capture.ts) · [Handler](../../../apps/functions/src/notification/handler.ts) · [Test adapters](../../../apps/functions/test/email-adapters.ts)
+
+**Send key.** The function derives one send key from the business event ID and the recipient ID of each envelope.
+The key is `ntf1-` and the SHA-256 hex digest of the JSON array `["notification-send", 1, business_event_id, recipient_id]`.
+
+- Each delivery, redelivery and replay of one envelope gets the same key, because the key reads only the two IDs.
+- Two recipients of one business event get different keys, and two business events of one recipient get different keys.
+- The JSON array keeps the two IDs apart, so `a-to-b` with `c` and `a` with `b-to-c` get different keys, although their event IDs are equal.
+- The key has 69 characters from `[a-z0-9-]`. Each ID can have 200 characters, so an event ID can be longer than the 256 characters that a provider accepts as an idempotency key.
+- The key holds no ID and no customer detail, so logs, object names and receipts can hold it.
+- `ntf1` names version 1 of the rule. A changed rule needs a new prefix, because a new key for an old event sends its message again.
+
+The adapter gets the send key as `deliveryKey`, and the captured message and the receipt are stored under it.
+
+**Adapter contract.** N3 adds these rules to the N2 contract.
+
+| Rule | Content |
+| --- | --- |
+| Key window | `send` accepts one message for one key at most once while the key is less than 24 hours old (`SEND_KEY_WINDOW_MS`). A second send in that window returns the result of the first send and delivers nothing. After the window, a provider can deliver the message again. |
+| `lookup` | Returns the transport's record of the accepted message of the key, or nothing. The answer must be authoritative, because the handler sends again after an empty answer. A record of other content fails with `CAPTURE_CONFLICT`. |
+| Refusal | `PermanentSendError` means that the transport refused the message. The handler records a `failed` receipt, and the trigger records a terminal outcome. |
+| Ambiguous send | Any other error, for example a timeout, leaves the send ambiguous, because the transport may have accepted the message. The trigger asks for a redelivery. |
+
+The capture transport keeps each key while its message object exists, which is longer than the window of a provider.
+Its `lookup` reads the message object of the key, which is the transport's own record.
+The deployed capture transport refuses no recipient.
+The tests drive a refusal with the `REFUSE` fault of the test-only `FaultyTransport`, which throws `RECIPIENT_REJECTED` before the capture.
+
+**Receipt.** The receipt is the object `<prefix>/receipts/<send_key>.json`, version 2.
+Each write has a generation precondition. The intent is create-once, and each later state replaces the generation that the delivery read.
+A delivery that loses a race reads the receipt again. After 8 lost writes it asks for a retry with `RECEIPT_CONTENDED`.
+
+| Field | Content |
+| --- | --- |
+| `state` | `sending`, `accepted` or `failed` |
+| `delivery_key`, `event_id`, `business_event_id`, `kind`, `template` | The send key and the references |
+| `recipient` | The recipient ID and role, without the address |
+| `destination_mode`, `transport`, `content_sha256` | As in N2 |
+| `window_started_at` | The first attempt of the current key window |
+| `attempts` | The attempts that sent the message or were about to send it |
+| `transport_message_id`, `accepted_at` | Set in the `accepted` state |
+| `failure`, `failed_at` | Set in the `failed` state: the code and the redacted detail |
+| `timeline` | One entry for each attempt, reconciliation and outcome, with its time. It keeps the first entry and the latest 63 entries. |
+
+The receipt holds no address, subject or message text.
+The function redacts the refusal detail with the E4 rules. It also removes the addresses, the subject and each text line of the message from the detail, because a transport can echo them.
+
+**Delivery protocol.** The handler reads the receipt of the send key before each send.
+
+| Receipt found | Action |
+| --- | --- |
+| None | Create the `sending` intent, then send. |
+| `accepted` | Send nothing. The delivery is done. |
+| `failed` | Send nothing. The trigger records the same terminal outcome again. |
+| `sending`, window younger than 23 hours | The earlier attempt is ambiguous. Count the attempt and send again with the same key. |
+| `sending`, window of 23 hours or older | Reconcile first with `lookup`. A found send makes the receipt `accepted` without a send. If the transport accepted no send, open a new window, count the attempt and send. |
+
+After a send, an accepted message makes the receipt `accepted`, and a refusal makes it `failed`.
+Any other error leaves the intent `sending`, and the trigger asks for a redelivery.
+The first terminal state wins, so an `accepted` or `failed` receipt never changes again.
+The retry bound of 23 hours keeps 1 hour of the 24-hour window for clock differences between instances and for the 540-second maximum run of one attempt.
+So no attempt of a window is in progress when a reconciliation reads the transport's record.
+The E4 age bound of 23 hours ends the redeliveries of one publish inside the window.
+A replay or a republish from the worker can come later, and then the handler reconciles.
+
+A delivery whose receipt names another event ID or content digest fails with `RECEIPT_CONFLICT` before it sends.
+An envelope with `INVALID_CONTENT` or `UNKNOWN_TEMPLATE` gets no receipt, because the function sends nothing for it.
+A `CAPTURE_CONFLICT` leaves the intent `sending`, because the transport neither accepted nor refused the message.
+No release deployed N2, so no version 1 receipt or message under an event ID exists outside test buckets, and N3 reads neither.
+
+**Rejected alternatives.**
+
+- The event ID as the send key. It can be longer than a provider accepts.
+- The address in the key. A changed address of one recipient would send a second message, and a hash of a known address can be guessed.
+- A send with an older key without reconciliation. A provider delivers the message again after its key expires.
+- A `failed` receipt for each terminal error. A conflict is not a refusal of the transport, and a reviewer must see the difference.
+- One receipt write after the send only. A process that stops after the send then leaves no record of the attempt, so a later replay cannot know that it must reconcile.
+
+**Verification.** Run the commands of the N2 verification.
+The [unit suite](../../../apps/functions/src/notification/delivery.test.ts) checks these cases:
+
+- The send key: its form, a pinned value, its stability across a republish, a different key for each recipient and each business event, the ID boundary, and its independence from the address and the content.
+- The classification of each send error as a refusal, a terminal error of the function or an ambiguous send.
+- A simulated provider that keeps each key for 24 hours. As a control, the provider delivers a second message when a send reuses a key after the window. With the handler: a timeout after acceptance, a redelivery and a replay after 30 days of an accepted message, a retry at the 23-hour bound, the reconciliation of an older ambiguous send that the provider accepted and of one that it did not accept, a refusal and its replays, one receipt for each recipient, and the timeline limit.
+- The capture transport: a timeout after acceptance, an older ambiguous capture, a reconciliation conflict, a refusal and its replay, six concurrent deliveries, a receipt that changes on each write and a receipt store failure after the capture.
+- The redaction of each receipt state, also for a transport that echoes the address and the subject.
+
+The [emulator suite](../../../apps/functions/test/notification-delivery.emulator.test.ts) publishes run-specific N1 order fixtures through the Pub/Sub emulator.
+The [test server](../../../apps/functions/test/notification-faults-function.ts) serves the notification function in recipient mode behind the Functions Framework, with its transport in a fault injector.
+The function writes to fake-gcs-server.
+
+| Synthetic case | Expected result |
+| --- | --- |
+| An order confirmation with a timeout after the capture accepted the message | One retry with `TRANSPORT_TIMEOUT`, then `processed`. Two sends with the same key, one message object and one `accepted` receipt with 2 attempts and the generation of the first capture. |
+| The same event published twice more | Both deliveries `processed` with no transport call. The message and receipt generations stay. |
+| An intent from 25 hours ago whose capture exists | One `lookup` and no send. The receipt becomes `accepted` with the earlier capture and a `reconciled: accepted` entry. |
+| An intent from 25 hours ago without a capture | One `lookup`, then one send in a new window. One message, and a receipt with 2 attempts and a `reconciled: not_found` entry. |
+| An order confirmation with a `REFUSE` fault from `NOTIFICATION_TEST_FAULTS` | Terminal `RECIPIENT_REJECTED` with a `failed` receipt, a rejection record and no message. No redelivery. A replay gets the same outcome without a send. |
+| The objects and the function log | No public grant. No address or message text in the receipts or the log. |
+
+The N2 suites run with the send key names.
+
+**Observed at runtime, 1 December 2026.** The N3 branch on main at `ec2e432` ran with Node 22.23.4, pnpm 9.15.0, the Pub/Sub emulator container (`google-cloud-cli:592.0.0-emulators`) and fake-gcs-server 1.56.1 with its public host set.
+The functions typecheck and build passed.
+The function unit suite passed 327 tests across 15 files: 29 in the N3 file and 67 in the N2 notification file.
+The function emulator suites passed 37 tests across 5 files: 5 in the N3 suite and 5 in the N2 notification suite.
+The emulator suites passed in 3 consecutive runs.
+In the timeout case the function logged one retry with `TRANSPORT_TIMEOUT`, and the transport got two sends with one send key and captured one message.
+The reconciliation cases called `lookup` alone for the earlier accepted send, and `lookup` then one send for the send that the transport never accepted.
+The refusal case recorded `RECIPIENT_REJECTED` twice with one send.
+The run checked 9 objects under the capture prefix, and none had a public grant.
+The repository guard tests passed, and backend lint passed with no issues.
+N3 changes no backend or storefront file.
+The CI results are in the pull request of N3.
 
 **Close the brief** with the selected provider, verified sender prerequisite, synthetic message examples, retry window, receipt location, and evidence that an unrelated company receives no notification. Give 09 a capture-mode fixture and a separate provider smoke-test count.
