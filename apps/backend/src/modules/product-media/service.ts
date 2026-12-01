@@ -148,11 +148,13 @@ const record = (row: Row): ProductImageUploadRecord => ({
 });
 
 /**
- * The lock key of the media of one product. The API takes it as a
- * transaction-level advisory lock to serialize the media versions of the
- * product. The worker (I4) takes it with the Locking Module while it decides
- * on and publishes an upload of the product, so two passes never publish to
- * the same product at the same time.
+ * The lock key of the media of one product. The reservation workflow and the
+ * worker (I4) take it with the Locking Module: the worker while it decides
+ * on and publishes an upload of the product, and the reservation while it
+ * inserts a new upload. No upload of the product can therefore appear
+ * between the decision and the publication. The reservation also takes it
+ * as a transaction-level advisory lock, so that the media versions of the
+ * product stay serialized when the service is called without the workflow.
  */
 export const productMediaLockKey = (productId: string) =>
   `product_media:${productId}`;

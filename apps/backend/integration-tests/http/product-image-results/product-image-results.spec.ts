@@ -444,6 +444,49 @@ medusaIntegrationTestRunner({
       );
     });
 
+    it("makes a new upload of the product wait until a running publication ends", async () => {
+      const current = await upload();
+      await deliverSucceededResult(current);
+      const service = productMedia();
+      const listNewer = service.listNewerProductImageUploads.bind(service);
+      let reservation: Promise<{ id: string }> | undefined;
+      // A merchant starts a replacement upload after the pass decided that
+      // `current` is the current upload and before it publishes.
+      const spy = jest
+        .spyOn(service, "listNewerProductImageUploads")
+        .mockImplementation(async (...args) => {
+          const newer = await listNewer(...args);
+          reservation = reserveProductImageUploadWorkflow(getContainer())
+            .run({
+              input: {
+                product_id: productId,
+                content_type: "image/png",
+                object_bucket: buckets.originals,
+                created_by: store.fixtures.merchant.user_id,
+              },
+            })
+            .then(({ result }) => result);
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          return newer;
+        });
+      try {
+        expect(await reconcile()).toEqual(stats({ uploads: 1, published: 1 }));
+      } finally {
+        spy.mockRestore();
+      }
+      const replacement = await reservation!;
+
+      // The reservation waited for the media lock of the product, so the
+      // publication ran on the uploads that existed when the pass decided.
+      const published = await uploadRow(current.id);
+      const reserved = await uploadRow(replacement.id);
+      expect(published.status).toBe("published");
+      expect(reserved.status).toBe("uploading");
+      expect(new Date(reserved.created_at).getTime()).toBeGreaterThanOrEqual(
+        new Date(published.processed_at).getTime()
+      );
+    });
+
     it("completes a publication after a worker restart between the product update and the upload update", async () => {
       const current = await upload();
       await deliverSucceededResult(current);

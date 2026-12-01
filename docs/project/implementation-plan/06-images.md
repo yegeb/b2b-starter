@@ -265,6 +265,7 @@ I2 must therefore grant the runtime identity of the worker read access to the ob
 
 The pass reads each `pending` upload in `id` order.
 It takes the media lock of the product (`product_media:<product_id>`) with the Locking Module, which uses Redis when `REDIS_URL` is set.
+The `reserve-product-image-upload` workflow of the API holds the same lock while it inserts a new upload, so no upload of the product can appear between the decision and the publication.
 Under that lock it reads the upload again and decides with the other uploads of the product:
 
 1. The current upload of a product is its upload with the highest `expected_media_version`.
@@ -315,9 +316,9 @@ The emulator URL `http://127.0.0.1:<port>/<bucket>/...` and the Cloud Storage UR
 The local runs used Node 22.23.4, pnpm 9.15.0, PostgreSQL 16, Redis 7 and fake-gcs-server 1.56.1 with `-public-host 127.0.0.1` in disposable containers.
 `pnpm --filter @b2b-starter/backend test:unit` passed 18 suites with 370 tests.
 That count includes `src/workflows/product-media/__tests__/results.unit.spec.ts`, which reads `apps/functions/fixtures/images/v1/results.json` and covers the keys, each result check, the current-upload decision and the image list.
-`pnpm test:integration:http` with `CLOUD_STORAGE_EMULATOR_HOST` and `PUBSUB_EMULATOR_HOST` passed 24 suites with 245 tests.
-The 12 tests of `apps/backend/integration-tests/http/product-image-results/product-image-results.spec.ts` upload each original through the I1 route and write the derivatives and result of I3, create-only.
-They cover an on-time result, a late older result after the newer image published, an older result that arrives before the newer one, a second publication, a newer upload that is still `uploading`, a restart after the product update, a failed last step, a failed result, a result of another upload, a derivative with another digest, a missing result after the deadline and a deleted product.
+`pnpm test:integration:http` with `CLOUD_STORAGE_EMULATOR_HOST` and `PUBSUB_EMULATOR_HOST` passed 24 suites with 246 tests.
+The 13 tests of `apps/backend/integration-tests/http/product-image-results/product-image-results.spec.ts` upload each original through the I1 route and write the derivatives and result of I3, create-only.
+They cover an on-time result, a late older result after the newer image published, an older result that arrives before the newer one, a second publication, a newer upload that is still `uploading`, a reservation during a publication, a restart after the product update, a failed last step, a failed result, a result of another upload, a derivative with another digest, a missing result after the deadline and a deleted product.
 Two mutations each made the named tests fail: no current-upload decision (3 tests) and no derivative check (1 test).
 
 An end-to-end run used a local stack with one API (`MEDUSA_WORKER_MODE=server`), one worker (`MEDUSA_WORKER_MODE=worker`) on Redis, the image function behind the Functions Framework, the storefront and the emulator.
