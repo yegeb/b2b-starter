@@ -449,6 +449,8 @@ The panel shows the state of the last sent revision, which the Q3 routes select 
 
 **Poll bound.** The panel reads the state at most 8 times.
 The delay starts at 2 seconds, grows by a factor of 1.5 and stops at 15 seconds, so the bound is 56.4 seconds.
+Each read stops after 10 seconds.
+A failed or stopped read during the poll counts as one check, and the poll continues.
 After the last check, the panel shows `stalled` and keeps no timer.
 "Check again", a new quote status and a 409 or 404 answer of the file route each start one new bounded poll.
 The panel stops its timer when the page closes.
@@ -462,14 +464,18 @@ The browser never gets a bucket, an object key or a signed URL.
 `GET /api/quotes/:id/document` and `GET /api/quotes/:id/document/file` read the token on the storefront server and forward the request to the Store routes with the publishable key.
 Without a token they answer 401, and a quote ID with other characters than letters, digits, `_` and `-` gets 404 without a request.
 They forward the answers 200, 202, 401, 404, 409 and 503, and the PDF bytes with the `Content-Disposition` of the API.
-Any other answer becomes 503.
+Any other answer, and an API answer that takes longer than 8 seconds, becomes 503.
 Each answer has `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`.
 
-**Merchant notice.** When the quote is `pending_merchant` or `customer_rejected` and has a sent revision, the Admin panel says that changes after that revision are not in the PDF until the merchant sends the quote again.
+**Reopened quote.** When the quote is `pending_merchant` or `customer_rejected` and has a sent revision, both panels say that the PDF shows that revision.
+Changes to the draft appear in a PDF only after the merchant sends the quote again.
 
-**Defect found.** The storefront quote details page showed a runtime error, not the not found page, for a quote of another buyer ([#168](https://github.com/yegeb/b2b-starter/issues/168)).
+**Defects found.** The storefront quote details page showed a runtime error, not the not found page, for a quote of another buyer ([#168](https://github.com/yegeb/b2b-starter/issues/168)).
 The page now turns the 404 of the Store API into the not found page.
 The browser test of another buyer failed with the earlier page and passed with the fix.
+In an early local run, one status read through the storefront route took 67 seconds while the development backend compiled the Admin, and the buyer panel stayed `pending`.
+The read timeouts and the rule for failed reads above remove that hang.
+A unit test with a 503 answer and a read that never answers during a poll failed with the earlier hook and passed with the fix.
 
 **Browser test pipeline.** When `PUBSUB_EMULATOR_HOST` and `CLOUD_STORAGE_EMULATOR_HOST` name loopback emulators, `pnpm test:e2e` creates a private bucket, the publication topics in a new emulator project and a pull subscription on the quote documents topic.
 It starts the backend with the worker publisher and the bucket, and the Q2 function with the Functions Framework.
