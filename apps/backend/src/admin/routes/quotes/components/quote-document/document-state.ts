@@ -120,7 +120,8 @@ export const documentFileName = (
 ) => `quote-${quoteNumber}-r${revision}.pdf`;
 
 export type DownloadOutcome =
-  | { ok: true }
+  /** `revision` is the revision of the saved PDF. */
+  | { ok: true; revision: number }
   /** `recheck` is true when the state of the PDF changed on the server. */
   | { ok: false; message: string; recheck: boolean };
 
@@ -153,14 +154,25 @@ export const interpretDownloadFailure = (status: number): DownloadOutcome => {
 };
 
 /**
- * Reads the PDF through the file route of the API and saves it with
- * `fileName`. The route checks the caller, so the browser never gets a
- * storage URL.
+ * The revision in the file name of a file route answer, for example 2 for
+ * `attachment; filename="quote-quo_01-r2.pdf"`.
+ */
+export const servedRevision = (disposition: string | null) => {
+  const match = disposition?.match(/filename="[^"]*-r(\d+)\.pdf"/);
+  const revision = match ? Number(match[1]) : undefined;
+  return isRevision(revision) ? revision : undefined;
+};
+
+/**
+ * Reads the PDF through the file route of the API and saves it as
+ * `quote-<quoteNumber>-r<revision>.pdf`. The route selects the revision
+ * on the server, so the file name uses the revision of the answer. The
+ * route checks the caller, so the browser never gets a storage URL.
  */
 export const downloadQuoteDocument = async (
   url: string,
   init: RequestInit,
-  fileName: string
+  quoteNumber: string | number
 ): Promise<DownloadOutcome> => {
   let response: Response;
   try {
@@ -174,6 +186,10 @@ export const downloadQuoteDocument = async (
   if (!response.headers.get("content-type")?.startsWith("application/pdf")) {
     return { ok: false, message: UNAVAILABLE, recheck: false };
   }
+  const revision = servedRevision(response.headers.get("content-disposition"));
+  if (revision === undefined) {
+    return { ok: false, message: UNAVAILABLE, recheck: false };
+  }
 
   let blob: Blob;
   try {
@@ -184,12 +200,12 @@ export const downloadQuoteDocument = async (
   const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = objectUrl;
-  link.download = fileName;
+  link.download = documentFileName(quoteNumber, revision);
   link.rel = "noopener";
   document.body.appendChild(link);
   link.click();
   link.remove();
   // Revoke the URL after the browser has started the download.
   setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
-  return { ok: true };
+  return { ok: true, revision };
 };

@@ -456,8 +456,11 @@ After the last check, the panel shows `stalled` and keeps no timer.
 The panel stops its timer when the page closes.
 
 **Download.** The panel reads the PDF through the file route with the session of the caller, and saves it as `quote-<quote number>-r<revision>.pdf`.
-It saves only an answer with the content type `application/pdf`.
+The revision in the file name is the revision in the `Content-Disposition` of the answer, because the file route selects the revision on the server.
+When that revision is not the revision on the panel, the panel reads the state again.
+It saves only an answer with the content type `application/pdf` and a revision in its file name.
 A 409 shows "The PDF is not ready" and reads the state again, a 401 asks for a new sign-in, and a 503 or a network error asks for a later try.
+The panel removes a download error when the state or the revision on the panel changes.
 The browser never gets a bucket, an object key or a signed URL.
 
 **Storefront routes.** The storefront keeps the buyer token in an HTTP-only cookie, so the browser cannot call the Store API document routes itself.
@@ -472,13 +475,19 @@ Changes to the draft appear in a PDF only after the merchant sends the quote aga
 
 **Defects found.** The storefront quote details page showed a runtime error, not the not found page, for a quote of another buyer ([#168](https://github.com/yegeb/b2b-starter/issues/168)).
 The page now turns the 404 of the Store API into the not found page.
-The browser test of another buyer failed with the earlier page and passed with the fix.
 The label spacing and the Admin column offset of the quote details pages are fixed as well ([#169](https://github.com/yegeb/b2b-starter/issues/169)).
+A review found two defects of the download in both panels.
+The panel named the file after the revision on the panel, so a PDF of a later revision could get the name of an earlier revision.
+A download error stayed on the panel after the state of the PDF changed.
+
+**Observed at runtime, 1 December 2026.** The browser test of another buyer failed with the earlier page and passed with the fix.
 A browser test measures the gap between the email label and the address, and the tops of both Admin columns at 1100 and 1250 pixels.
 With the earlier pages it measured a gap of 0 and an offset of 8 pixels and failed, and with the fix it passed.
 In an early local run, one status read through the storefront route took 67 seconds while the development backend compiled the Admin, and the buyer panel stayed `pending`.
 The read timeouts and the rule for failed reads above remove that hang.
 A unit test with a 503 answer and a read that never answers during a poll failed with the earlier hook and passed with the fix.
+For the two download defects, 4 new unit tests in each panel suite failed with the earlier panels and passed with the fix.
+Locally, the storefront panel suite passed 25 tests, and the Admin panel suite passed 27 tests.
 
 **Browser test pipeline.** When `PUBSUB_EMULATOR_HOST` and `CLOUD_STORAGE_EMULATOR_HOST` name loopback emulators, `pnpm test:e2e` creates a private bucket, the publication topics in a new emulator project and a pull subscription on the quote documents topic.
 It starts the backend with the worker publisher and the bucket, and the Q2 function with the Functions Framework.

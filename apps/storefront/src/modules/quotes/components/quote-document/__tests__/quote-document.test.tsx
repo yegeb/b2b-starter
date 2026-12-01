@@ -53,7 +53,13 @@ const failed = {
   },
 }
 
-type Answer = { status: number; body?: unknown; pdf?: string }
+type Answer = {
+  status: number
+  body?: unknown
+  pdf?: string
+  /** The `Content-Disposition` header of a PDF answer. */
+  disposition?: string | null
+}
 
 const jsonResponse = ({ status, body }: Answer) =>
   new Response(JSON.stringify(body ?? {}), {
@@ -61,10 +67,17 @@ const jsonResponse = ({ status, body }: Answer) =>
     headers: { "content-type": "application/json" },
   })
 
-const pdfResponse = (text: string) =>
+/** The served revision is in the file name, as the file route of Q3 sets it. */
+const pdfResponse = (
+  text: string,
+  disposition: string | null = `attachment; filename="quote-${QUOTE_ID}-r2.pdf"`
+) =>
   new Response(text, {
     status: 200,
-    headers: { "content-type": "application/pdf" },
+    headers: {
+      "content-type": "application/pdf",
+      ...(disposition === null ? {} : { "content-disposition": disposition }),
+    },
   })
 
 /** Answers the status route with `statuses` in turn, the last one again. */
@@ -77,7 +90,7 @@ const mockApi = (statuses: Answer[], files: Answer[] = []) => {
         throw new TypeError("Failed to fetch")
       }
       return answer.pdf !== undefined
-        ? pdfResponse(answer.pdf)
+        ? pdfResponse(answer.pdf, answer.disposition)
         : jsonResponse(answer)
     }
     if (url === STATUS_URL) {
@@ -397,11 +410,61 @@ describe("QuoteDocument", () => {
       await advance()
 
       expect(clicked).toEqual([])
+      expect(statusCalls()).toBe(2)
+      expect(state()).toBe("failed")
+      expect(screen.queryByRole("alert")).toBeNull()
+    })
+
+    it("keeps the 409 message while the state that was checked again is the same", async () => {
+      mockApi([ready(1)], [{ status: 409, body: { message: "x" } }])
+      renderPanel()
+      await advance()
+
+      fireEvent.click(screen.getByRole("button", { name: "Download PDF" }))
+      await advance()
+
+      expect(state()).toBe("ready")
       expect(screen.getByRole("alert").textContent).toContain(
         "The PDF is not ready. Its state was checked again."
       )
+    })
+
+    it("removes a download error when the state of the PDF changes", async () => {
+      mockApi(
+        [ready(1), pending(2), ready(2)],
+        [{ status: 409, body: { message: "x" } }]
+      )
+      renderPanel()
+      await advance()
+
+      fireEvent.click(screen.getByRole("button", { name: "Download PDF" }))
+      await advance()
+      expect(state()).toBe("pending")
+      expect(screen.queryByRole("alert")).toBeNull()
+
+      await advance(pollDelayMs(1))
+      expect(state()).toBe("ready")
+      expect(screen.queryByRole("alert")).toBeNull()
+    })
+
+    it("names the file after the served revision and shows it when the shown revision is old", async () => {
+      const { statusCalls } = mockApi(
+        [ready(1), ready(2)],
+        [{ status: 200, pdf: "%PDF" }]
+      )
+      renderPanel()
+      await advance()
+      expect(panel().textContent).toContain("Revision 1")
+
+      fireEvent.click(screen.getByRole("button", { name: "Download PDF" }))
+      await advance()
+
+      expect(clicked).toEqual([
+        { href: "blob:quote-document", download: "quote-12-r2.pdf" },
+      ])
       expect(statusCalls()).toBe(2)
-      expect(state()).toBe("failed")
+      expect(panel().textContent).toContain("Revision 2")
+      expect(screen.queryByRole("alert")).toBeNull()
     })
 
     it.each([
@@ -418,6 +481,20 @@ describe("QuoteDocument", () => {
       expect(clicked).toEqual([])
       expect(screen.getByRole("alert").textContent).toContain(message)
       expect(state()).toBe("ready")
+    })
+
+    it("refuses a PDF answer that does not name its revision", async () => {
+      mockApi([ready(2)], [{ status: 200, pdf: "%PDF", disposition: null }])
+      renderPanel()
+      await advance()
+
+      fireEvent.click(screen.getByRole("button", { name: "Download PDF" }))
+      await advance()
+
+      expect(clicked).toEqual([])
+      expect(screen.getByRole("alert").textContent).toContain(
+        "The PDF is temporarily unavailable."
+      )
     })
 
     it("refuses a file answer that is not a PDF", async () => {

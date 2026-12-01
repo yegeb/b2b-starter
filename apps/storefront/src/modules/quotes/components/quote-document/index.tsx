@@ -4,7 +4,6 @@ import Button from "@/modules/common/components/button"
 import { Container, Heading, Text } from "@medusajs/ui"
 import { useState } from "react"
 import {
-  documentFileName,
   downloadQuoteDocument,
   formatBytes,
   type QuoteDocumentView,
@@ -49,8 +48,12 @@ const QuoteDocument = ({
   const base = `/api/quotes/${encodeURIComponent(quoteId)}/document`
   const { view, recheck } = useQuoteDocument(base, "same-origin", quoteStatus)
   const [isDownloading, setIsDownloading] = useState(false)
-  const [downloadError, setDownloadError] = useState<string>()
+  const [downloadError, setDownloadError] = useState<{
+    message: string
+    viewKey: string
+  }>()
   const revision = revisionOf(view)
+  const viewKey = `${view.kind}:${revision}`
 
   const download = async (documentRevision: number) => {
     setIsDownloading(true)
@@ -58,14 +61,18 @@ const QuoteDocument = ({
     const outcome = await downloadQuoteDocument(
       `${base}/file`,
       { credentials: "same-origin" },
-      documentFileName(quoteNumber ?? quoteId, documentRevision)
+      quoteNumber ?? quoteId
     )
     setIsDownloading(false)
-    if (!outcome.ok) {
-      setDownloadError(outcome.message)
-      if (outcome.recheck) {
+    if (outcome.ok) {
+      if (outcome.revision !== documentRevision) {
         recheck()
       }
+      return
+    }
+    setDownloadError({ message: outcome.message, viewKey })
+    if (outcome.recheck) {
+      recheck()
     }
   }
 
@@ -154,9 +161,9 @@ const QuoteDocument = ({
           </Button>
         )}
 
-        {downloadError && (
+        {downloadError?.viewKey === viewKey && (
           <Text role="alert" className="text-ui-fg-error">
-            {downloadError}
+            {downloadError.message}
           </Text>
         )}
       </div>
