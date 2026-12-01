@@ -6,6 +6,15 @@ export const ProductImageUploadStatus = {
   UPLOADING: "uploading",
   /** The original is stored. The image function and the worker follow. */
   PENDING: "pending",
+  /** The worker published the derivatives of this upload to the product (I4). */
+  PUBLISHED: "published",
+  /**
+   * The upload has no catalog image: the image function rejected the
+   * original, the result is not valid, or no result came in time (I4).
+   */
+  FAILED: "failed",
+  /** A newer upload of the product replaced this upload before it published (I4). */
+  SUPERSEDED: "superseded",
 } as const;
 
 export type ProductImageUploadStatus =
@@ -34,6 +43,11 @@ export type ProductImageUploadStatus =
  * version of the other uploads of the product. A later upload of the same
  * product has a higher version, so the worker can drop the result of an
  * older upload. The product images and thumbnail stay unchanged until then.
+ *
+ * The worker reads the result of each `pending` row (I4). The row then ends
+ * `published` with the catalog URLs, `failed` with an error code, or
+ * `superseded` with the newer upload. `processed_at` records that time.
+ * See `src/workflows/product-media/reconcile-results.ts`.
  *
  * `product_id` refers to the product without a foreign key, as other
  * modules refer to commerce records.
@@ -64,6 +78,20 @@ export const ProductImageUpload = model
     failed_at: model.dateTime().nullable(),
     /** The error message of that failure. */
     failure: model.text().nullable(),
+    /** When the worker ended a `pending` row (I4). */
+    processed_at: model.dateTime().nullable(),
+    /** The generation of the result object that the worker read (I4). */
+    result_generation: model.text().nullable(),
+    /** The failure code of a `failed` row, such as `DECODED_TOO_LARGE` (I4). */
+    processing_error_code: model.text().nullable(),
+    /** The reason of a `failed` row, without file contents (I4). */
+    processing_error: model.text().nullable(),
+    /** The newer upload that replaced a `superseded` row (I4). */
+    superseded_by: model.text().nullable(),
+    /** The catalog URL of the 320 px derivative, the product thumbnail (I4). */
+    thumbnail_url: model.text().nullable(),
+    /** The catalog URL of the 1024 px derivative, a product image (I4). */
+    image_url: model.text().nullable(),
   })
   .indexes([
     {
@@ -83,5 +111,11 @@ export const ProductImageUpload = model
       name: "IDX_product_image_upload_uploading_id",
       on: ["id"],
       where: { status: ProductImageUploadStatus.UPLOADING },
+    },
+    {
+      // The worker pages through the `pending` rows in `id` order (I4).
+      name: "IDX_product_image_upload_pending_id",
+      on: ["id"],
+      where: { status: ProductImageUploadStatus.PENDING },
     },
   ]);

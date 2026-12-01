@@ -34,6 +34,7 @@ const buckets = [
   "CLOUD_STORAGE_ORIGINALS_BUCKET",
   "CLOUD_STORAGE_CATALOG_BUCKET",
   "CLOUD_STORAGE_FILES_BUCKET",
+  "CLOUD_STORAGE_IMAGE_RESULTS_BUCKET",
 ]
   .map((name) => process.env[name]?.trim())
   .filter(Boolean)

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readdirSync, statSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
@@ -245,6 +246,14 @@ medusaIntegrationTestRunner({
           stored_at: expect.any(String),
           failed_at: null,
           failure: null,
+          // The worker sets these fields when it reads the result (I4).
+          processed_at: null,
+          result_generation: null,
+          processing_error_code: null,
+          processing_error: null,
+          superseded_by: null,
+          thumbnail_url: null,
+          image_url: null,
           created_at: expect.any(String),
           updated_at: expect.any(String),
         });
@@ -263,6 +272,7 @@ medusaIntegrationTestRunner({
             generation: created.object_generation,
             size: JPEG_IMAGE.length,
             contentType: "image/jpeg",
+            md5Hash: createHash("md5").update(JPEG_IMAGE).digest("base64"),
             metadata: {
               upload_id: created.id,
               product_id: productId,

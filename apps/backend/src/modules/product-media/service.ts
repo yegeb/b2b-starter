@@ -8,8 +8,10 @@ import {
   MedusaError,
   MedusaService,
 } from "@medusajs/framework/utils";
+import type { Storage } from "@google-cloud/storage";
 import {
   CloudStorageBucket,
+  cloudStorageObjectUrl,
   createCloudStorageClient,
   type CloudStorageConfig,
 } from "../../utils/cloud-storage";
@@ -40,6 +42,14 @@ export type ProductImageUploadRecord = {
   /** Set when the write or the completion failed and the original can exist. */
   failed_at: Date | null;
   failure: string | null;
+  /** When the worker ended a `pending` row (I4). */
+  processed_at: Date | null;
+  result_generation: string | null;
+  processing_error_code: string | null;
+  processing_error: string | null;
+  superseded_by: string | null;
+  thumbnail_url: string | null;
+  image_url: string | null;
   created_at: Date;
   updated_at: Date;
 };
@@ -63,6 +73,33 @@ export type MarkProductImageUploadFailedInput = {
   failure: string;
 };
 
+export type ListPendingProductImageUploadsInput = {
+  /** Return only rows with a greater `id`, for the next page. */
+  after_id?: string;
+  take: number;
+};
+
+export type MarkProductImageUploadPublishedInput = {
+  id: string;
+  result_generation: string;
+  thumbnail_url: string;
+  image_url: string;
+};
+
+export type MarkProductImageUploadProcessingFailedInput = {
+  id: string;
+  /** The generation of the result object, or null when none was read. */
+  result_generation: string | null;
+  code: string;
+  /** The reason. The row keeps its first 1,000 characters. */
+  reason: string;
+};
+
+export type MarkProductImageUploadSupersededInput = {
+  id: string;
+  superseded_by: string;
+};
+
 export type ListUnsettledProductImageUploadsInput = {
   /** Rows whose `failed_at` is at least this old qualify. */
   settle_after_ms: number;
@@ -83,15 +120,17 @@ type UploadLogger = {
 
 const COLUMNS = `"id", "product_id", "expected_media_version", "status",
   "content_type", "object_bucket", "object_key", "object_generation", "size",
-  "created_by", "stored_at", "failed_at", "failure", "created_at",
-  "updated_at"`;
+  "created_by", "stored_at", "failed_at", "failure", "processed_at",
+  "result_generation", "processing_error_code", "processing_error",
+  "superseded_by", "thumbnail_url", "image_url", "created_at", "updated_at"`;
 
 type Row = Omit<
   ProductImageUploadRecord,
-  "stored_at" | "failed_at" | "created_at" | "updated_at"
+  "stored_at" | "failed_at" | "processed_at" | "created_at" | "updated_at"
 > & {
   stored_at: Date | string | null;
   failed_at: Date | string | null;
+  processed_at: Date | string | null;
   created_at: Date | string;
   updated_at: Date | string;
 };
@@ -105,14 +144,17 @@ const record = (row: Row): ProductImageUploadRecord => ({
   size: row.size === null ? null : Number(row.size),
   stored_at: row.stored_at === null ? null : toDate(row.stored_at),
   failed_at: row.failed_at === null ? null : toDate(row.failed_at),
+  processed_at: row.processed_at === null ? null : toDate(row.processed_at),
   created_at: toDate(row.created_at),
   updated_at: toDate(row.updated_at),
 });
 
 /**
- * The key of the transaction-level advisory lock that serializes the media
- * versions of one product. The worker (I4) takes the same lock before it
- * publishes an upload of the product.
+ * The lock key of the media of one product. The API takes it as a
+ * transaction-level advisory lock to serialize the media versions of the
+ * product. The worker (I4) takes it with the Locking Module while it decides
+ * on and publishes an upload of the product, so two passes never publish to
+ * the same product at the same time.
  */
 export const productMediaLockKey = (productId: string) =>
   `product_media:${productId}`;
@@ -128,6 +170,7 @@ class ProductMediaModuleService extends MedusaService({
   protected readonly logger_: UploadLogger;
   protected readonly storage_: CloudStorageConfig | undefined;
   protected originals_: CloudStorageBucket | undefined;
+  protected client_: Storage | undefined;
   /** Medusa calls these hooks when the application starts and stops. */
   readonly __hooks: NonNullable<IModuleService["__hooks"]>;
 
@@ -152,14 +195,47 @@ class ProductMediaModuleService extends MedusaService({
     if (!bucket) {
       return undefined;
     }
-    this.originals_ ??= new CloudStorageBucket(
-      createCloudStorageClient(this.storage_!.client),
-      bucket
-    );
+    this.originals_ ??= new CloudStorageBucket(this.client(), bucket);
     return this.originals_;
   }
 
+  /**
+   * The buckets that the worker reads to publish processed images (I4): the
+   * private results and the public catalog of the derivatives. Undefined
+   * unless the environment names both buckets.
+   */
+  get processedImages():
+    | {
+        results: CloudStorageBucket;
+        catalog: CloudStorageBucket;
+        /** The public URL of a catalog object. */
+        catalogUrl: (key: string) => string;
+      }
+    | undefined {
+    const { imageResults, catalog } = this.storage_?.buckets ?? {};
+    if (!imageResults || !catalog) {
+      return undefined;
+    }
+    const client = this.storage_!.client;
+    return {
+      results: new CloudStorageBucket(this.client(), imageResults),
+      catalog: new CloudStorageBucket(this.client(), catalog),
+      catalogUrl: (key) => cloudStorageObjectUrl(client, catalog, key),
+    };
+  }
+
+  protected client(): Storage {
+    this.client_ ??= createCloudStorageClient(this.storage_!.client);
+    return this.client_;
+  }
+
   protected logConfiguration_() {
+    const { imageResults, catalog } = this.storage_?.buckets ?? {};
+    this.logger_.info(
+      imageResults && catalog
+        ? `Processed product images publish from results bucket=${imageResults} catalog=${catalog}`
+        : "Processed product images are not published: CLOUD_STORAGE_IMAGE_RESULTS_BUCKET and CLOUD_STORAGE_CATALOG_BUCKET are not both set."
+    );
     const bucket = this.storage_?.buckets.originals;
     if (!bucket) {
       this.logger_.info(
@@ -378,6 +454,234 @@ class ProductMediaModuleService extends MedusaService({
       ]
     );
     return rows.map(record);
+  }
+
+  /** One upload row, or undefined when it does not exist. */
+  @InjectManager()
+  async getProductImageUpload(
+    id: string,
+    @MedusaContext() sharedContext: Context<EntityManager> = {}
+  ): Promise<ProductImageUploadRecord | undefined> {
+    const [row]: Row[] = await sharedContext.manager!.execute(
+      `SELECT ${COLUMNS} FROM "product_image_upload"
+       WHERE "id" = ? AND "deleted_at" IS NULL`,
+      [id]
+    );
+    return row && record(row);
+  }
+
+  /**
+   * The `pending` rows whose result the worker reads (I4), in `id` order.
+   */
+  @InjectManager()
+  async listPendingProductImageUploads(
+    input: ListPendingProductImageUploadsInput,
+    @MedusaContext() sharedContext: Context<EntityManager> = {}
+  ): Promise<ProductImageUploadRecord[]> {
+    if (!Number.isSafeInteger(input.take) || input.take < 1) {
+      throw new MedusaError(
+        MedusaError.Types.INVALID_DATA,
+        "take must be a positive integer"
+      );
+    }
+    const rows: Row[] = await sharedContext.manager!.execute(
+      `SELECT ${COLUMNS} FROM "product_image_upload"
+       WHERE "status" = ? AND "deleted_at" IS NULL AND "id" > ?
+       ORDER BY "id"
+       LIMIT ?`,
+      [ProductImageUploadStatus.PENDING, input.after_id ?? "", input.take]
+    );
+    return rows.map(record);
+  }
+
+  /**
+   * The uploads of a product with a higher `expected_media_version` than
+   * `version`, newest first (I4).
+   */
+  @InjectManager()
+  async listNewerProductImageUploads(
+    productId: string,
+    version: number,
+    @MedusaContext() sharedContext: Context<EntityManager> = {}
+  ): Promise<ProductImageUploadRecord[]> {
+    const rows: Row[] = await sharedContext.manager!.execute(
+      `SELECT ${COLUMNS} FROM "product_image_upload"
+       WHERE "product_id" = ? AND "expected_media_version" > ?
+         AND "deleted_at" IS NULL
+       ORDER BY "expected_media_version" DESC`,
+      [productId, version]
+    );
+    return rows.map(record);
+  }
+
+  /**
+   * Record that the worker published a `pending` row to its product (I4).
+   * Throws when the row is not `pending`.
+   */
+  @InjectManager()
+  async markProductImageUploadPublished(
+    input: MarkProductImageUploadPublishedInput,
+    @MedusaContext() sharedContext: Context<EntityManager> = {}
+  ): Promise<ProductImageUploadRecord> {
+    return this.endPendingUpload_(
+      input.id,
+      {
+        status: ProductImageUploadStatus.PUBLISHED,
+        result_generation: input.result_generation,
+        thumbnail_url: input.thumbnail_url,
+        image_url: input.image_url,
+      },
+      sharedContext
+    );
+  }
+
+  /**
+   * Record that a `pending` row gets no catalog image (I4). Throws when the
+   * row is not `pending`.
+   */
+  @InjectManager()
+  async markProductImageUploadProcessingFailed(
+    input: MarkProductImageUploadProcessingFailedInput,
+    @MedusaContext() sharedContext: Context<EntityManager> = {}
+  ): Promise<ProductImageUploadRecord> {
+    if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(input.code)) {
+      throw new MedusaError(
+        MedusaError.Types.INVALID_DATA,
+        "code must be an upper-case failure code"
+      );
+    }
+    return this.endPendingUpload_(
+      input.id,
+      {
+        status: ProductImageUploadStatus.FAILED,
+        result_generation: input.result_generation,
+        processing_error_code: input.code,
+        processing_error: (input.reason?.trim() || input.code).slice(
+          0,
+          PRODUCT_IMAGE_UPLOAD_FAILURE_MAX_LENGTH
+        ),
+      },
+      sharedContext
+    );
+  }
+
+  /**
+   * Record that a newer upload replaced a `pending` row before it published
+   * (I4). Throws when the row is not `pending`.
+   */
+  @InjectManager()
+  async markProductImageUploadSuperseded(
+    input: MarkProductImageUploadSupersededInput,
+    @MedusaContext() sharedContext: Context<EntityManager> = {}
+  ): Promise<ProductImageUploadRecord> {
+    return this.endPendingUpload_(
+      input.id,
+      {
+        status: ProductImageUploadStatus.SUPERSEDED,
+        superseded_by: input.superseded_by,
+      },
+      sharedContext
+    );
+  }
+
+  /**
+   * Return a row that the worker ended to `pending`, for the compensation of
+   * a publication whose product update failed (I4). Throws when the row is
+   * not `published`.
+   */
+  @InjectManager()
+  async restoreProductImageUploadPending(
+    id: string,
+    @MedusaContext() sharedContext: Context<EntityManager> = {}
+  ): Promise<ProductImageUploadRecord> {
+    return this.restoreProductImageUploadPending_(id, sharedContext);
+  }
+
+  @InjectTransactionManager()
+  protected async restoreProductImageUploadPending_(
+    id: string,
+    @MedusaContext() sharedContext: Context<EntityManager> = {}
+  ): Promise<ProductImageUploadRecord> {
+    const [row]: Row[] = await sharedContext.transactionManager!.execute(
+      `UPDATE "product_image_upload" SET
+         "status" = ?,
+         "processed_at" = NULL,
+         "result_generation" = NULL,
+         "thumbnail_url" = NULL,
+         "image_url" = NULL,
+         "updated_at" = now()
+       WHERE "id" = ? AND "status" = ? AND "deleted_at" IS NULL
+       RETURNING ${COLUMNS}`,
+      [
+        ProductImageUploadStatus.PENDING,
+        id,
+        ProductImageUploadStatus.PUBLISHED,
+      ]
+    );
+    if (!row) {
+      throw new MedusaError(
+        MedusaError.Types.NOT_ALLOWED,
+        `Product image upload ${id} is not published`
+      );
+    }
+    return record(row);
+  }
+
+  @InjectTransactionManager()
+  protected async endPendingUpload_(
+    id: string,
+    fields: {
+      status: ProductImageUploadStatus;
+      result_generation?: string | null;
+      processing_error_code?: string;
+      processing_error?: string;
+      superseded_by?: string;
+      thumbnail_url?: string;
+      image_url?: string;
+    },
+    @MedusaContext() sharedContext: Context<EntityManager> = {}
+  ): Promise<ProductImageUploadRecord> {
+    if (
+      fields.result_generation != null &&
+      !/^[0-9]+$/.test(fields.result_generation)
+    ) {
+      throw new MedusaError(
+        MedusaError.Types.INVALID_DATA,
+        "result_generation must be a decimal generation number"
+      );
+    }
+    const [row]: Row[] = await sharedContext.transactionManager!.execute(
+      `UPDATE "product_image_upload" SET
+         "status" = ?,
+         "processed_at" = now(),
+         "result_generation" = ?,
+         "processing_error_code" = ?,
+         "processing_error" = ?,
+         "superseded_by" = ?,
+         "thumbnail_url" = ?,
+         "image_url" = ?,
+         "updated_at" = now()
+       WHERE "id" = ? AND "status" = ? AND "deleted_at" IS NULL
+       RETURNING ${COLUMNS}`,
+      [
+        fields.status,
+        fields.result_generation ?? null,
+        fields.processing_error_code ?? null,
+        fields.processing_error ?? null,
+        fields.superseded_by ?? null,
+        fields.thumbnail_url ?? null,
+        fields.image_url ?? null,
+        id,
+        ProductImageUploadStatus.PENDING,
+      ]
+    );
+    if (!row) {
+      throw new MedusaError(
+        MedusaError.Types.NOT_ALLOWED,
+        `Product image upload ${id} is not pending`
+      );
+    }
+    return record(row);
   }
 
   /**

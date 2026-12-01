@@ -20,6 +20,7 @@ import { MedusaError } from "@medusajs/framework/utils";
  * | `CLOUD_STORAGE_CATALOG_BUCKET`   | Public catalog bucket. The File Module writes stock Admin uploads to it (I5). |
  * | `CLOUD_STORAGE_FILES_BUCKET`     | Private bucket of the other File Module files, such as product imports and exports (I5). |
  * | `CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET` | Private bucket of the quote documents (Q2, Q3). Unset: no document downloads. |
+ * | `CLOUD_STORAGE_IMAGE_RESULTS_BUCKET` | Private bucket of the image processing results (I3, I4). Unset: the worker publishes no processed image. |
  *
  * Set the catalog bucket and the files bucket together. Unset, every File
  * Module operation fails, and no file reaches the local disk. Every set
@@ -45,6 +46,8 @@ export const CLOUD_STORAGE_CATALOG_BUCKET_ENV = "CLOUD_STORAGE_CATALOG_BUCKET";
 export const CLOUD_STORAGE_FILES_BUCKET_ENV = "CLOUD_STORAGE_FILES_BUCKET";
 export const CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET_ENV =
   "CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET";
+export const CLOUD_STORAGE_IMAGE_RESULTS_BUCKET_ENV =
+  "CLOUD_STORAGE_IMAGE_RESULTS_BUCKET";
 const CLIENT_EMULATOR_HOST_ENV = "STORAGE_EMULATOR_HOST";
 
 /**
@@ -82,6 +85,8 @@ export type CloudStorageConfig = {
     files?: string;
     /** The private bucket of the quote documents. */
     quoteDocuments?: string;
+    /** The private bucket of the image processing results. */
+    imageResults?: string;
   };
 };
 
@@ -146,6 +151,10 @@ export function buildCloudStorageConfig(
     quoteDocuments: parseBucket(
       CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET_ENV,
       env[CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET_ENV]
+    ),
+    imageResults: parseBucket(
+      CLOUD_STORAGE_IMAGE_RESULTS_BUCKET_ENV,
+      env[CLOUD_STORAGE_IMAGE_RESULTS_BUCKET_ENV]
     ),
   };
   if (Boolean(buckets.catalog) !== Boolean(buckets.files)) {
@@ -269,6 +278,8 @@ export type StoredObject = {
   generation: string;
   size: number;
   contentType: string;
+  /** The base64 MD5 digest of the content, when Cloud Storage names one. */
+  md5Hash?: string;
   /** Custom metadata of the object. */
   metadata: Record<string, string>;
 };
@@ -288,6 +299,7 @@ const storedObject = (file: File): StoredObject => {
     generation: String(metadata.generation),
     size: Number(metadata.size),
     contentType: String(metadata.contentType),
+    ...(typeof metadata.md5Hash === "string" && { md5Hash: metadata.md5Hash }),
     metadata: Object.fromEntries(
       Object.entries(metadata.metadata ?? {}).map(([name, value]) => [
         name,
