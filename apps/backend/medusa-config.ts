@@ -30,8 +30,10 @@ const publisher = buildPublicationPublisherConfig();
 // Merchant product image uploads write originals to the private Cloud Storage
 // bucket in CLOUD_STORAGE_ORIGINALS_BUCKET. The File Module writes stock Admin
 // uploads to CLOUD_STORAGE_CATALOG_BUCKET and other files, such as product
-// imports and exports, to CLOUD_STORAGE_FILES_BUCKET. CLOUD_STORAGE_EMULATOR_HOST
-// selects a local emulator. See src/utils/cloud-storage.ts.
+// imports and exports, to CLOUD_STORAGE_FILES_BUCKET. The quote document routes
+// read the private bucket in CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET.
+// CLOUD_STORAGE_EMULATOR_HOST selects a local emulator. See
+// src/utils/cloud-storage.ts.
 const cloudStorage = buildCloudStorageConfig();
 
 module.exports = defineConfig({
@@ -54,10 +56,11 @@ module.exports = defineConfig({
       resolve: "./modules/company",
     },
     // Quotes and their sent revisions. Each revision is the outbox row of a
-    // quote document request. See src/modules/quote/service.ts.
+    // quote document request. See src/modules/quote/service.ts. The document
+    // routes read the PDFs from storage: see src/modules/quote/documents.ts.
     [QUOTE_MODULE]: {
       resolve: "./modules/quote",
-      options: { publisher },
+      options: { publisher, storage: cloudStorage },
     },
     [APPROVAL_MODULE]: {
       resolve: "./modules/approval",

@@ -40,6 +40,12 @@ import type {
 import { PublicationPublisherHost } from "../publication/publisher-host";
 import type { PublicationPublisherConfig } from "../../utils/pubsub-config";
 import {
+  CloudStorageBucket,
+  createCloudStorageClient,
+  type CloudStorageConfig,
+} from "../../utils/cloud-storage";
+import { QuoteDocumentReader } from "./documents";
+import {
   Message,
   Quote,
   QUOTE_SENDABLE_STATUSES,
@@ -51,6 +57,8 @@ import { assertQuoteDocumentSnapshot, quoteSnapshotHash } from "./snapshot";
 export type QuoteModuleOptions = {
   /** The worker publisher of `quote_revision`. See `src/utils/pubsub-config.ts`. */
   publisher?: PublicationPublisherConfig;
+  /** The quote documents bucket (task Q3). See `src/utils/cloud-storage.ts`. */
+  storage?: CloudStorageConfig;
 };
 
 /** The reviewed content of a quote draft, as the merchant preview saw it. */
@@ -171,6 +179,8 @@ class QuoteModuleService extends MedusaService({
   QuoteRevision,
 }) {
   protected readonly publisherHost_: PublicationPublisherHost;
+  protected readonly storage_: CloudStorageConfig | undefined;
+  protected documents_: QuoteDocumentReader | undefined;
   /** Medusa calls these hooks when the application starts and stops. */
   readonly __hooks: NonNullable<IModuleService["__hooks"]>;
 
@@ -179,6 +189,7 @@ class QuoteModuleService extends MedusaService({
     options: QuoteModuleOptions = {}
   ) {
     super(...arguments);
+    this.storage_ = options.storage;
     this.publisherHost_ = new PublicationPublisherHost({
       table: "quote_revision",
       store: this,
@@ -190,6 +201,22 @@ class QuoteModuleService extends MedusaService({
       onApplicationPrepareShutdown: () => this.publisherHost_.stop(),
       onApplicationShutdown: () => this.publisherHost_.stop(),
     };
+  }
+
+  /**
+   * The reader of the private quote documents, or undefined when the
+   * environment names no documents bucket. The client starts at the first
+   * use.
+   */
+  get documents(): QuoteDocumentReader | undefined {
+    const bucket = this.storage_?.buckets.quoteDocuments;
+    if (!bucket) {
+      return undefined;
+    }
+    this.documents_ ??= new QuoteDocumentReader(
+      new CloudStorageBucket(createCloudStorageClient(this.storage_!.client), bucket)
+    );
+    return this.documents_;
   }
 
   /** The quote document publisher of this process, when one is enabled. */

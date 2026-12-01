@@ -1,0 +1,39 @@
+{
+  "description": "The object keys and status objects of one quote document revision. The PDF function (Q2) writes them, and the API (Q3) reads them. Both packages test this file.",
+  "revision": {
+    "quote_id": "quo_e4fixture01",
+    "revision": 1,
+    "event_id": "quote-quo_e4fixture01-sent-r1",
+    "snapshot_hash": "4baae73777159b966ad130c7d3d5b7bdc69729c48fb134af740a936b8449cf8f"
+  },
+  "keys": {
+    "document": "quotes/quo_e4fixture01/r1.pdf",
+    "status": "quotes/quo_e4fixture01/r1.status.json"
+  },
+  "statuses": {
+    "ready": {
+      "version": 1,
+      "state": "ready",
+      "event_id": "quote-quo_e4fixture01-sent-r1",
+      "quote_id": "quo_e4fixture01",
+      "revision": 1,
+      "object": "quotes/quo_e4fixture01/r1.pdf",
+      "generation": "1",
+      "snapshot_hash": "4baae73777159b966ad130c7d3d5b7bdc69729c48fb134af740a936b8449cf8f",
+      "pdf_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "bytes": 4096,
+      "updated_at": "2026-11-30T10:00:00.000Z"
+    },
+    "failed": {
+      "version": 1,
+      "state": "failed",
+      "event_id": "quote-quo_e4fixture01-sent-r1",
+      "quote_id": "quo_e4fixture01",
+      "revision": 1,
+      "object": "quotes/quo_e4fixture01/r1.pdf",
+      "code": "RENDER_FAILED",
+      "reason": "RENDER_FAILED: the PDF renderer threw RangeError",
+      "updated_at": "2026-11-30T10:00:00.000Z"
+    }
+  }
+}

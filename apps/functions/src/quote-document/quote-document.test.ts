@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { readPdfText } from "../../test/pdf-text.ts";
 import { pubSubCloudEvent, attributesOf } from "../../test/fixtures.ts";
 import {
@@ -563,5 +564,51 @@ describe("quote document trigger", () => {
       "rejected"
     );
     expect((await readStatus(bucket, "quo_e4fixture01", 1))?.state).toBe("ready");
+  });
+});
+
+describe("the status cases shared with the API (Q3)", () => {
+  const cases = JSON.parse(
+    readFileSync(
+      new URL("../../fixtures/quote-documents/v1/status-cases.json", import.meta.url),
+      "utf8"
+    )
+  ) as {
+    revision: { quote_id: string; revision: number; event_id: string; snapshot_hash: string };
+    keys: { document: string; status: string };
+    statuses: { ready: DocumentStatus; failed: DocumentStatus };
+  };
+  const revision = { quoteId: cases.revision.quote_id, revision: cases.revision.revision };
+
+  it("names the keys that the API reads", () => {
+    expect(A3_FIXTURE.event_id).toBe(cases.revision.event_id);
+    expect(A3_SNAPSHOT_HASH).toBe(cases.revision.snapshot_hash);
+    expect(documentKey(revision)).toBe(cases.keys.document);
+    expect(statusKey(revision)).toBe(cases.keys.status);
+  });
+
+  it("writes a ready status with the fields of the shared case", async () => {
+    const { bucket, deliver } = setup();
+    await deliver(A3_FIXTURE);
+    const { object, data } = await pdfOf(bucket, revision.quoteId, revision.revision);
+    expect(await readStatus(bucket, revision.quoteId, revision.revision)).toEqual({
+      ...cases.statuses.ready,
+      generation: object.generation,
+      pdf_sha256: object.metadata.pdf_sha256,
+      bytes: data.length,
+    });
+  });
+
+  it("writes a failed status equal to the shared case", async () => {
+    const { bucket, deliver } = setup();
+    renderer.fail = true;
+    try {
+      await deliver(A3_FIXTURE);
+    } finally {
+      renderer.fail = false;
+    }
+    expect(await readStatus(bucket, revision.quoteId, revision.revision)).toEqual(
+      cases.statuses.failed
+    );
   });
 });
