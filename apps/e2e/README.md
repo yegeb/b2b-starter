@@ -4,6 +4,7 @@ These Playwright tests drive the storefront and the Admin against a seeded backe
 They cover the role-specific account views, the buyer's own approval requests, the Admin quote details and the quote price override.
 They also cover the seeded catalog and its laptop filter, a bulk add of two product variants to the cart, and the Admin sign-in over local HTTP.
 They also cover the quote PDF on the buyer's and the merchant's quote details: a pending PDF that becomes ready, a failed PDF, and a reopened quote whose PDF stays at the sent revision.
+They also measure the label spacing and the column alignment of the quote details pages.
 
 ## Run the tests locally
 

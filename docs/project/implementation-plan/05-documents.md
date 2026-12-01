@@ -473,6 +473,9 @@ Changes to the draft appear in a PDF only after the merchant sends the quote aga
 **Defects found.** The storefront quote details page showed a runtime error, not the not found page, for a quote of another buyer ([#168](https://github.com/yegeb/b2b-starter/issues/168)).
 The page now turns the 404 of the Store API into the not found page.
 The browser test of another buyer failed with the earlier page and passed with the fix.
+The label spacing and the Admin column offset of the quote details pages are fixed as well ([#169](https://github.com/yegeb/b2b-starter/issues/169)).
+A browser test measures the gap between the email label and the address, and the tops of both Admin columns at 1100 and 1250 pixels.
+With the earlier pages it measured a gap of 0 and an offset of 8 pixels and failed, and with the fix it passed.
 In an early local run, one status read through the storefront route took 67 seconds while the development backend compiled the Admin, and the buyer panel stayed `pending`.
 The read timeouts and the rule for failed reads above remove that hang.
 A unit test with a 503 answer and a read that never answers during a poll failed with the earlier hook and passed with the fix.
