@@ -236,7 +236,8 @@ The function reads its settings at the first delivery, as the quote document fun
 A missing or invalid setting fails each delivery, and Pub/Sub keeps the message until an operator corrects the setting.
 The function reads no key file and holds no secret.
 
-**Objects.** Each write is create-once with `ifGenerationMatch: 0`.
+**Objects.** In N2 each write was create-once with `ifGenerationMatch: 0`.
+With N3 the message and rejection writes stay create-once, and the receipt changes with a generation precondition.
 
 | Object | Content |
 | --- | --- |
@@ -249,7 +250,8 @@ A delivery that finds the message object of its key accepts it when the stored b
 A delivery that finds a receipt accepts it when the delivery key and `content_sha256` are equal, and otherwise fails with `RECEIPT_CONFLICT`.
 A change of the destination policy after a capture therefore gave `CAPTURE_CONFLICT` on a replay, and the first capture stays.
 With N3 the receipt detects the change first, so the replay gets `RECEIPT_CONFLICT`.
-These objects are the duplicate guard across function instances, so the trigger keeps no receipts of its own, as in Q2: a duplicate logs `processed` and writes nothing.
+In N2 these objects were the duplicate guard across function instances, so the trigger keeps no receipts of its own, as in Q2: a duplicate logs `processed` and writes nothing.
+With N3 the receipt of the send key is the duplicate guard.
 A process that stops after the capture and before the receipt writes the receipt on the next attempt and keeps the message generation.
 The bucket must deny public access.
 Only the function writes these objects, and the API does not read them.
