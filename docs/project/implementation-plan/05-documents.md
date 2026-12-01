@@ -256,7 +256,7 @@ A missing or invalid setting fails each delivery, and Pub/Sub keeps the message 
 | Object | Content |
 | --- | --- |
 | `quotes/<quote_id>/r<revision>.pdf` | The PDF, created once with `ifGenerationMatch=0`. Its custom metadata holds `event_id`, `quote_id`, `revision`, `snapshot_hash` and `pdf_sha256`. |
-| `quotes/<quote_id>/r<revision>.status.json` | The state of the revision for Q3. No object means pending. |
+| `quotes/<quote_id>/r<revision>.status.json` | The state of the revision for Q3. No object means pending, unless the publication of the revision failed, as [Q3](#quote-document-access-q3) records. |
 | `rejections/quote-document/<message_id>.json` | One record for each terminal outcome, with the event ID, the code and a redacted reason. |
 
 The status object has `version` 1, `state`, `event_id`, `quote_id`, `revision`, `object` and `updated_at`.
