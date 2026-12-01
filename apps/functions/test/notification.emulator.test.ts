@@ -19,6 +19,7 @@ import type {
 } from "../src/shared/contract.ts";
 import type { TriggerLogEntry } from "../src/shared/trigger.ts";
 import type { CapturedMessage, DeliveryReceipt } from "../src/notification/capture.ts";
+import { deriveSendKey } from "../src/notification/send-key.ts";
 import { EmulatorProject, requireLoopbackEmulator } from "./emulator.ts";
 import { attributesOf, validFixture } from "./fixtures.ts";
 
@@ -138,8 +139,12 @@ describe("notification function behind the Pub/Sub and Cloud Storage emulators",
       : undefined;
   };
 
-  const messageKey = (envelope: Envelope) => `${PREFIX}/messages/${envelope.event_id}.json`;
-  const receiptKey = (envelope: Envelope) => `${PREFIX}/receipts/${envelope.event_id}.json`;
+  const sendKeyOf = (envelope: Envelope) => {
+    const notification = envelope as Notification;
+    return deriveSendKey(notification.business_event_id, notification.recipient.id);
+  };
+  const messageKey = (envelope: Envelope) => `${PREFIX}/messages/${sendKeyOf(envelope)}.json`;
+  const receiptKey = (envelope: Envelope) => `${PREFIX}/receipts/${sendKeyOf(envelope)}.json`;
 
   beforeAll(async () => {
     outputDir =
@@ -254,7 +259,8 @@ describe("notification function behind the Pub/Sub and Cloud Storage emulators",
       const message = await json<CapturedMessage>(messageKey(envelope));
       expect(message?.value).toEqual(
         expect.objectContaining({
-          delivery_key: envelope.event_id,
+          delivery_key: sendKeyOf(envelope),
+          event_id: envelope.event_id,
           business_event_id: envelope.business_event_id,
           destination_mode: "test",
           to: TEST_DESTINATION,
@@ -292,7 +298,7 @@ describe("notification function behind the Pub/Sub and Cloud Storage emulators",
     ).toEqual(generations);
     const [files] = await storage
       .bucket(bucketName)
-      .getFiles({ prefix: `${PREFIX}/messages/order-${buyer.order_id}-` });
+      .getFiles({ prefix: `${PREFIX}/messages/${sendKeyOf(buyer)}` });
     expect(files.map((file) => file.name)).toEqual([messageKey(buyer)]);
   });
 

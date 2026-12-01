@@ -31,6 +31,7 @@ import { checkContent, CONTENT_SCHEMAS, oneLine } from "./content.ts";
 import { DestinationMode, destinationOf, type DestinationPolicy } from "./email.ts";
 import { placeholdersOf, renderTemplate } from "./render.ts";
 import { findTemplate, NOTIFICATION_TEMPLATES } from "./templates.ts";
+import { deriveSendKey } from "./send-key.ts";
 import { createNotificationTrigger } from "./trigger.ts";
 
 const NOW = Date.parse("2026-11-30T10:00:00.000Z");
@@ -323,9 +324,14 @@ describe("notification destinations", () => {
   });
 });
 
+const sendKeyOf = (envelope: Envelope) => {
+  const notification = envelope as ApprovalRequestedEnvelope | OrderPlacedEnvelope;
+  return deriveSendKey(notification.business_event_id, notification.recipient.id);
+};
+
 describe("notification function with the capture transport", () => {
-  const messageKey = (envelope: Envelope) => `notifications/messages/${envelope.event_id}.json`;
-  const receiptKey = (envelope: Envelope) => `notifications/receipts/${envelope.event_id}.json`;
+  const messageKey = (envelope: Envelope) => `notifications/messages/${sendKeyOf(envelope)}.json`;
+  const receiptKey = (envelope: Envelope) => `notifications/receipts/${sendKeyOf(envelope)}.json`;
 
   it("captures the approval request for each admin with the test destination and the logical recipient", async () => {
     const { bucket, deliver, json, logs } = setup();
@@ -341,7 +347,7 @@ describe("notification function with the capture transport", () => {
       expect(captured).toEqual({
         version: 1,
         transport: "capture",
-        delivery_key: envelope.event_id,
+        delivery_key: sendKeyOf(envelope),
         event_id: envelope.event_id,
         business_event_id: "approval-appr_e4fixture01-requested",
         kind: "approval.requested",
@@ -388,9 +394,9 @@ describe("notification function with the capture transport", () => {
 
     const receipt = json<DeliveryReceipt>(receiptKey(order));
     expect(receipt).toEqual({
-      version: 1,
+      version: 2,
       state: "accepted",
-      delivery_key: order.event_id,
+      delivery_key: sendKeyOf(order),
       event_id: order.event_id,
       business_event_id: "order-order_e4fixture01-placed",
       kind: "order.placed",
@@ -398,9 +404,15 @@ describe("notification function with the capture transport", () => {
       recipient: { id: "cus_n1fixture03", role: "buyer" },
       destination_mode: "test",
       transport: "capture",
-      transport_message_id: `${messageKey(order)}#${message.generation}`,
       content_sha256: contentDigest(captured),
+      window_started_at: "2026-11-30T10:00:00.000Z",
+      attempts: 1,
+      transport_message_id: `${messageKey(order)}#${message.generation}`,
       accepted_at: "2026-11-30T10:00:00.000Z",
+      timeline: [
+        { at: "2026-11-30T10:00:00.000Z", event: "attempt", attempt: 1 },
+        { at: "2026-11-30T10:00:00.000Z", event: "accepted" },
+      ],
     });
     const text = bucket.content(receiptKey(order))!.toString("utf8");
     for (const secret of ["buyer@example.test", "delivered@notifications.test", "#1001", "Total"]) {
@@ -436,8 +448,8 @@ describe("notification function with the capture transport", () => {
     const { bucket, deliver } = setup({ prefix: "n2/captured" });
     await deliver(order);
     expect(bucket.keys()).toEqual([
-      `n2/captured/messages/${order.event_id}.json`,
-      `n2/captured/receipts/${order.event_id}.json`,
+      `n2/captured/messages/${sendKeyOf(order)}.json`,
+      `n2/captured/receipts/${sendKeyOf(order)}.json`,
     ]);
   });
 
@@ -452,7 +464,8 @@ describe("notification function with the capture transport", () => {
     expect(
       new Map(bucket.keys().map((key) => [key, bucket.objects.get(key)!.generation]))
     ).toEqual(before);
-    expect(bucket.generations.size).toBe(2);
+    // The message, the intent and the accepted receipt.
+    expect(bucket.generations.size).toBe(3);
   });
 
   it("rejects invalid content with INVALID_CONTENT and records it without content or address", async () => {
@@ -505,18 +518,22 @@ describe("notification function with the capture transport", () => {
       expect.objectContaining({ outcome: "rejected", code: "CAPTURE_CONFLICT" })
     );
     expect(bucket.content(messageKey(order))!.toString()).toBe("{}");
-    expect(bucket.objects.has(receiptKey(order))).toBe(false);
+    // The intent stays: the send was not accepted and not refused.
+    expect(JSON.parse(bucket.content(receiptKey(order))!.toString()).state).toBe("sending");
   });
 
   it("rejects a delivery whose message changed with the destination mode, and keeps the first capture", async () => {
     const bucket = new InMemoryObjectStore("b2b-notifications");
     await setup({}, bucket).deliver(order);
     const first = bucket.content(messageKey(order))!;
+    const receipt = bucket.content(receiptKey(order))!;
     const changed = setup({ destination: { mode: "recipient" } }, bucket);
+    // The receipt keeps the digest of the first message, so it detects the change.
     expect(await changed.deliver(order)).toEqual(
-      expect.objectContaining({ outcome: "rejected", code: "CAPTURE_CONFLICT" })
+      expect.objectContaining({ outcome: "rejected", code: "RECEIPT_CONFLICT" })
     );
     expect(bucket.content(messageKey(order))).toEqual(first);
+    expect(bucket.content(receiptKey(order))).toEqual(receipt);
   });
 
   it("rejects a delivery whose receipt names other content with RECEIPT_CONFLICT", async () => {
@@ -542,20 +559,29 @@ describe("notification function with the capture transport", () => {
   });
 
   it("completes the receipt on the next attempt when the process failed after the capture", async () => {
-    const { bucket, deliver } = setup();
-    bucket.lostResponses.add(receiptKey(order));
-    // The capture succeeds. The receipt is stored but its response is lost.
+    const { bucket, deliver, json } = setup();
+    bucket.lostResponses.add(messageKey(order));
+    // The capture succeeds, but its response is lost: the send is ambiguous.
     await expect(deliver(order)).rejects.toBeInstanceOf(RetryableDeliveryError);
     const message = bucket.objects.get(messageKey(order))!.generation;
+    expect(json<DeliveryReceipt>(receiptKey(order)).state).toBe("sending");
     expect((await deliver(order)).outcome).toBe("processed");
     expect(bucket.objects.get(messageKey(order))!.generation).toBe(message);
-    expect(bucket.generations.size).toBe(2);
+    expect(json<DeliveryReceipt>(receiptKey(order))).toEqual(
+      expect.objectContaining({
+        state: "accepted",
+        attempts: 2,
+        transport_message_id: `${messageKey(order)}#${message}`,
+      })
+    );
+    // One message and three receipt generations: two intents and the accepted state.
+    expect(bucket.generations.size).toBe(4);
   });
 
   it("retries when the captured message disappears between the create and the read", async () => {
     const bucket = new InMemoryObjectStore("b2b-notifications");
     const transport = new CaptureTransport(bucket);
-    bucket.put(transport.messageKey(order.event_id), Buffer.from("{}"), {
+    bucket.put(transport.messageKey(sendKeyOf(order)), Buffer.from("{}"), {
       contentType: "application/json",
     });
     const { deliver } = setup({}, bucket);
