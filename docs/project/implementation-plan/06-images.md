@@ -122,8 +122,73 @@ Product export writes its file through the File Module, and product import reads
 **Decision for I5.** Replace `file-local` with a Cloud Storage provider for every File Module operation, so no upload path depends on pod disk.
 Store stock uploads in the catalog bucket under an upload prefix outside the originals trigger, so a stock upload starts no image job.
 Keep product import and export files in a private location.
-The team selects the provider from the options in [Decisions needed before milestone 4](README.md#decisions-needed-before-milestone-4).
+The team selected option (a) of [Decisions needed before milestone 4](README.md#decisions-needed-before-milestone-4) on 29 November 2026, on the condition that it is free: a custom Medusa file provider on the Cloud Storage client library and the API workload identity, for every File Module operation.
+The team rejected (b), `@medusajs/file-s3` against the XML API, because it needs an HMAC key in Secret Manager and a pilot, and (c), `file-local`, because a stock upload would disappear with its pod.
 Stock uploads skip image processing, as [deviation DV2](10-integration.md#deviations-from-the-architecture-pdf) records.
+
+**I5 file provider contract, implemented on 1 December 2026** ([#124](https://github.com/yegeb/b2b-starter/issues/124)).
+`medusa-config.ts` registers `src/modules/file-cloud-storage` as the only File Module provider in every environment, so `file-local` no longer runs.
+The provider uses the client of the I1 adapter in `apps/backend/src/utils/cloud-storage.ts`: `CLOUD_STORAGE_EMULATOR_HOST` for local work and tests, Application Default Credentials otherwise, one attempt per request and a 60 s request timeout.
+Two more variables name its buckets:
+
+| Variable | Bucket | Access | Key | Cache |
+| --- | --- | --- | --- | --- |
+| `CLOUD_STORAGE_CATALOG_BUCKET` | Public catalog | A File Module call with `access: "public"`, which is the stock `POST /admin/uploads` route | `stock-uploads/<file id>/<file name>` | `public, max-age=3600` |
+| `CLOUD_STORAGE_FILES_BUCKET` | Private files | Every other call, such as product exports, import CSVs and import chunks | `private-files/<file id>/<file name>` | `private, no-store` |
+
+The file ID is `file_<ULID>`, so two uploads with the same name get different objects, and every write is create-only with `ifGenerationMatch: 0`.
+A stock upload can be deleted with `DELETE /admin/uploads/:id`, and a cache can serve a deleted public object until its `max-age` ends, so the catalog cache policy is one hour and not `immutable`.
+The file name keeps letters, digits, `.`, `_` and `-` of the last path segment, at most 100 characters.
+The image function writes derivatives under `products/`, and the originals trigger watches only the originals bucket, so a stock upload starts no image job.
+The key also selects the bucket, because the File Module passes only the key.
+The provider refuses any other key with `NOT_FOUND`, so `DELETE /admin/uploads/:id` cannot delete a derivative or an original.
+The configuration refuses one of the two buckets without the other and the same name for any two of the originals, catalog and files buckets.
+Without both buckets the API starts, logs a warning and fails every File Module call, so no file reaches the local disk.
+
+Each File Module operation of Medusa 2.22.7 has one implementation:
+
+- `upload` (Admin media uploads and import chunks) writes the decoded content in one request and returns the object URL.
+  A catalog URL is `https://storage.googleapis.com/<bucket>/<key>`, or the same path on the emulator, so the Admin and the storefront load it without the API.
+- `getUploadStream` (product export) writes with a resumable upload, so an export needs no memory buffer and no local file.
+- `getPresignedUploadUrl` (the Admin import dialog) returns a V4 signed `PUT` URL that expires after 15 minutes.
+  The browser sends the CSV directly to the private bucket, so that bucket needs a CORS rule for the Admin origin with the `PUT` method and the `Content-Type` header.
+- `getPresignedDownloadUrl` (`GET /admin/uploads/:id` and the export notification) returns the public URL of a catalog object, or the stable path `/admin/file-downloads?key=<key>` of a private object.
+  Medusa keeps that URL in the persisted export notification, so it must not expire.
+  At each request, the Admin route checks the Admin session or token, refuses with `404` a key outside the `private-files/` prefix or a missing file, and redirects with `302` to a new V4 signed `GET` URL that expires after 5 minutes and downloads as an attachment.
+  The Admin serves its dashboard from the API origin, so the notification link sends the Admin session cookie.
+- `getDownloadStream` and `getAsBuffer` (the import steps) read the object, and a missing object rejects with `NOT_FOUND` before the caller reads the stream.
+- `delete` deletes each object and ignores an object that does not exist.
+
+In GKE, the client signs a URL with the IAM Credentials `signBlob` method of the API service account, so G3 must grant that account `iam.serviceAccounts.signBlob` on itself, with the object roles of both buckets.
+The emulator checks no signature, so its client signs with a fixed placeholder and needs no key.
+fake-gcs-server answers a signed URL only on its public host, so the CI action, the test README and the local container preview start it with `-public-host 127.0.0.1`, and `pnpm dev` starts it with the hostname of `CLOUD_STORAGE_EMULATOR_HOST`.
+The storefront sets `images.unoptimized`, so Next.js loads an image URL without the `remotePatterns` check, and the host rules stay unchanged.
+Product images keep their URL in the product, so a later CDN or another public host needs a data migration of the stored URLs.
+The default `pnpm dev` setup and the [local container preview](../../local-container-preview.md) start fake-gcs-server with the catalog and files buckets, so Admin uploads, media dialogs, import and export work there too.
+[Provider](../../../apps/backend/src/modules/file-cloud-storage/service.ts) · [Downloads](../../../apps/backend/src/modules/file-cloud-storage/downloads.ts) · [Keys](../../../apps/backend/src/modules/file-cloud-storage/keys.ts) · [Storage adapter](../../../apps/backend/src/utils/cloud-storage.ts)
+
+**I5 evidence, observed at runtime on 1 December 2026.**
+The local runs used Node 22.23.4, pnpm 9.15.0, PostgreSQL 16 and fake-gcs-server 1.56.1 with `-public-host 127.0.0.1` in disposable containers.
+`pnpm --filter @b2b-starter/backend test:unit` passed 16 suites with 309 tests, including the key layout, URL, configuration and unconfigured provider tests in `src/utils/__tests__/file-cloud-storage.unit.spec.ts`.
+`apps/backend/integration-tests/http/file-storage/file-storage.spec.ts` passed 11 tests against the emulator after the download route and the one-hour catalog cache policy were added.
+It covers a stock upload with its object, type, cache policy and anonymous read, two uploads with the same name, product create and update with uploaded images, refused uploads without credentials and with a buyer token, a repeated delete, and a refused read and delete of a derivative key and a key with `..`.
+It also covers an export in the private bucket with its stable notification link and the signed URL of its redirect, `401` for `GET /admin/uploads/:id` without Admin credentials, a buffer and a stream read, `NOT_FOUND` for a missing file, and an import through a signed `PUT` URL whose chunks the import deletes.
+For the download route, it moves the clock past the expiry of the first signed URL and checks that the same notification link redirects to a newly signed URL that downloads the export.
+It also checks `401` without Admin credentials and with a buyer token, and `404` for a stock upload key, a key with `..`, a derivative key and a missing file.
+Before the download route, `pnpm test:integration:http` with `CLOUD_STORAGE_EMULATOR_HOST` and `PUBSUB_EMULATOR_HOST` passed 22 suites with 214 tests, so the I1 upload suite also passes against the emulator with the public host.
+fake-gcs-server has no access control, so it cannot refuse an anonymous read of a private object.
+The suite checks that the export exists only in the private bucket and that the public URL form of the catalog does not reach it.
+The anonymous read of the deployed private bucket remains part of the cluster check.
+In that emulator version, a resumable upload takes the type of its last data request, so the export object has `application/octet-stream` there, and the suite checks only its cache policy.
+
+An end-to-end run through the Admin of a local stack (`medusa develop` and `next dev`) used the same emulator, before the download route and the cache policy change:
+
+- Product create with an image stored `stock-uploads/file_01M8R8Q2PBWDETM0Y3N3HK03VF/i5-gradient.png` (121,753 bytes) in the catalog bucket, and the Admin loaded it from the emulator URL.
+- The media dialog added `stock-uploads/file_01M8R8R8XDSAP3DSXKDCBW3A6V/i5-media-dialog.png`.
+- The storefront product page loaded both images and the seeded catalog images.
+- Export wrote `private-files/file_01M8R8SQK5AEKA5HKSWRYYEFJJ/1796110868069-product-exports.csv` (26,774 bytes) to the files bucket only, and the notification linked a signed URL with a one-hour expiry.
+- Import of that CSV sent the browser's `PUT` to its signed URL, reported 9 products to update, and deleted its chunk after the confirmation.
+- The backend `static` directory kept only its 10 committed files.
 
 **I3 image function, implemented on 30 November 2026** ([#56](https://github.com/yegeb/b2b-starter/issues/56)).
 The function `processProductImage` in `apps/functions` takes the `google.cloud.storage.object.v1.finalized` CloudEvent of the originals bucket.
@@ -200,6 +265,6 @@ The `function-triggers` job of the pull request checks starts the same storage e
 | I2 · Infrastructure | I1, G2, G3 | Assign separate access-controlled buckets. Place the original bucket, trigger and function in compatible locations. Scope finalization to originals. Set zero minimum and two maximum function instances. Grant trigger delivery and runtime roles independently. Grant the worker read access to the originals, for the I1 upload reconciliation. Verify a new original triggers exactly one logical job and a derivative creates no new job. |
 | I3 · Backend | I1 for local development, I2 for deployed verification | Validate media contents, decoded dimensions and output limits. Generate catalog sizes and a private success/failure result keyed by original object and generation. Replay the same generation and inject invalid media. Verify stable derivatives or a bounded failure with no published image. Implemented locally on 30 November 2026. The I3 image function and the I3 evidence above record the result. The deployed verification follows I2. |
 | I4 · Backend + frontend | Local I3 and R2 for implementation, deployed I2–I3 and K3 for cloud verification | Reconcile private results from the worker. Publish only the current upload's output through the product workflow. Check the storefront hostname rules. Replace an image, deliver its older result late and inspect the product thumbnail. The newer product image remains visible after refresh and worker restart. |
-| I5 · Backend + infrastructure ([#124](https://github.com/yegeb/b2b-starter/issues/124)) | I1 and the upload provider decision for local work, G2, G3 and K3 for deployed verification | Replace the default `file-local` provider with the selected Cloud Storage provider for every File Module operation. Write stock Admin uploads under the catalog upload prefix and keep product import and export files private. Check the storefront image host rules. Verify locally against a storage emulator that the provider's client supports. In the cluster, run two API replicas and upload an image through the Admin product create and media dialogs. Open the product through each replica and the storefront, then again after a restart of the receiving pod. The image loads from its Cloud Storage URL each time. Check that the pod's local `static` directory stays empty and that an anonymous read of an export file fails. |
+| I5 · Backend + infrastructure ([#124](https://github.com/yegeb/b2b-starter/issues/124)) | I1 and the upload provider decision for local work, G2, G3 and K3 for deployed verification | Replace the default `file-local` provider with the selected Cloud Storage provider for every File Module operation. Write stock Admin uploads under the catalog upload prefix and keep product import and export files private. Check the storefront image host rules. Verify locally against a storage emulator that the provider's client supports. Implemented locally on 1 December 2026. The I5 file provider contract and the I5 evidence above record the result. In the cluster, run two API replicas and upload an image through the Admin product create and media dialogs. Open the product through each replica and the storefront, then again after a restart of the receiving pod. The image loads from its Cloud Storage URL each time. Check that the pod's local `static` directory stays empty and that an anonymous read of an export file fails. |
 
 **Evidence.** Retain the synthetic upload ID, object generations, sizes, timestamps and final catalog URL. Verify anonymous reads of catalog derivatives and stock uploads, and denied reads of originals, processing results and private File Module objects. If project policies restrict public objects, record the supported catalog delivery path and reprice it before changing the design. [Storage triggers](https://docs.cloud.google.com/run/docs/triggering/storage-triggers) · [Storage access](https://cloud.google.com/storage/docs/access-control)

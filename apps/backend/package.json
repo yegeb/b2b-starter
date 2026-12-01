@@ -16,7 +16,7 @@
   "scripts": {
     "build": "medusa build",
     "start": "medusa start",
-    "dev": "medusa develop",
+    "dev": "node scripts/dev-storage-emulator.mjs && medusa develop",
     "lint": "medusa lint",
     "typecheck": "tsc --noEmit -p .",
     "clean": "rm -rf .medusa/server .medusa/admin node_modules",

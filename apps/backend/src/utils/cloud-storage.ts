@@ -1,7 +1,11 @@
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { Storage, type File } from "@google-cloud/storage";
-import { PassThroughClient } from "google-auth-library";
+import {
+  GoogleAuth,
+  PassThroughClient,
+  type CredentialBody,
+} from "google-auth-library";
 import { MedusaError } from "@medusajs/framework/utils";
 
 /**
@@ -13,6 +17,14 @@ import { MedusaError } from "@medusajs/framework/utils";
  * | -------------------------------- | ------------------------------------------------------------------- |
  * | `CLOUD_STORAGE_EMULATOR_HOST`    | `host:port` of a local emulator, such as fake-gcs-server. Unset: Cloud Storage. |
  * | `CLOUD_STORAGE_ORIGINALS_BUCKET` | Private bucket of the product image originals. Unset: no merchant image uploads. |
+ * | `CLOUD_STORAGE_CATALOG_BUCKET`   | Public catalog bucket. The File Module writes stock Admin uploads to it (I5). |
+ * | `CLOUD_STORAGE_FILES_BUCKET`     | Private bucket of the other File Module files, such as product imports and exports (I5). |
+ *
+ * Set the catalog bucket and the files bucket together. Unset, every File
+ * Module operation fails, and no file reaches the local disk. Every set
+ * bucket must have a different name: a stock upload in the originals bucket
+ * would start an image job, and a private file in the catalog bucket would
+ * be public.
  *
  * No key file and no project ID are configured. Without an emulator, the
  * client uses Application Default Credentials, for example the workload
@@ -28,6 +40,8 @@ import { MedusaError } from "@medusajs/framework/utils";
 export const CLOUD_STORAGE_EMULATOR_HOST_ENV = "CLOUD_STORAGE_EMULATOR_HOST";
 export const CLOUD_STORAGE_ORIGINALS_BUCKET_ENV =
   "CLOUD_STORAGE_ORIGINALS_BUCKET";
+export const CLOUD_STORAGE_CATALOG_BUCKET_ENV = "CLOUD_STORAGE_CATALOG_BUCKET";
+export const CLOUD_STORAGE_FILES_BUCKET_ENV = "CLOUD_STORAGE_FILES_BUCKET";
 const CLIENT_EMULATOR_HOST_ENV = "STORAGE_EMULATOR_HOST";
 
 /**
@@ -59,6 +73,10 @@ export type CloudStorageConfig = {
   buckets: {
     /** The private bucket of the product image originals. */
     originals?: string;
+    /** The public catalog bucket. Set together with `files`. */
+    catalog?: string;
+    /** The private bucket of the other File Module files. */
+    files?: string;
   };
 };
 
@@ -112,7 +130,32 @@ export function buildCloudStorageConfig(
       CLOUD_STORAGE_ORIGINALS_BUCKET_ENV,
       env[CLOUD_STORAGE_ORIGINALS_BUCKET_ENV]
     ),
+    catalog: parseBucket(
+      CLOUD_STORAGE_CATALOG_BUCKET_ENV,
+      env[CLOUD_STORAGE_CATALOG_BUCKET_ENV]
+    ),
+    files: parseBucket(
+      CLOUD_STORAGE_FILES_BUCKET_ENV,
+      env[CLOUD_STORAGE_FILES_BUCKET_ENV]
+    ),
   };
+  if (Boolean(buckets.catalog) !== Boolean(buckets.files)) {
+    throw invalid(
+      `Set ${CLOUD_STORAGE_CATALOG_BUCKET_ENV} and ${CLOUD_STORAGE_FILES_BUCKET_ENV} together. ` +
+        "The File Module needs both buckets."
+    );
+  }
+  const named = Object.entries(buckets).filter(
+    (entry): entry is [string, string] => Boolean(entry[1])
+  );
+  for (const [index, [role, name]] of named.entries()) {
+    const other = named.slice(index + 1).find(([, value]) => value === name);
+    if (other) {
+      throw invalid(
+        `The ${role} and ${other[0]} buckets must be different buckets, but both are ${name}`
+      );
+    }
+  }
   if (
     Object.values(buckets).some(Boolean) &&
     env[CLIENT_EMULATOR_HOST_ENV]?.trim()
@@ -130,9 +173,48 @@ export function buildCloudStorageConfig(
   };
 }
 
+/** The service account that the emulator client names in signed URLs. */
+export const EMULATOR_SIGNER_EMAIL = `file-provider@${EMULATOR_PROJECT_ID}.iam.gserviceaccount.com`;
+
+/**
+ * The credentials of the emulator client. Requests carry no credentials, as
+ * with `PassThroughClient`. A signed URL needs an account and a signature,
+ * and the emulator checks neither, so this client signs every URL with the
+ * same placeholder. No key exists.
+ */
+class EmulatorAuth extends GoogleAuth {
+  constructor() {
+    super({ authClient: new PassThroughClient(), projectId: EMULATOR_PROJECT_ID });
+  }
+
+  getCredentials(): Promise<CredentialBody>;
+  getCredentials(
+    callback: (err: Error | null, credentials?: CredentialBody) => void
+  ): void;
+  getCredentials(
+    callback?: (err: Error | null, credentials?: CredentialBody) => void
+  ): Promise<CredentialBody> | void {
+    const credentials = { client_email: EMULATOR_SIGNER_EMAIL };
+    if (callback) {
+      callback(null, credentials);
+      return;
+    }
+    return Promise.resolve(credentials);
+  }
+
+  async sign(): Promise<string> {
+    return Buffer.from("emulator-signature").toString("base64");
+  }
+}
+
 /**
  * A client for Cloud Storage, or for the emulator when the configuration
  * names one. No key file is read.
+ *
+ * Without an emulator, a signed URL is signed by the account of Application
+ * Default Credentials. On GKE with workload identity, the client sends the
+ * IAM Credentials `signBlob` request, so that account needs the
+ * `iam.serviceAccounts.signBlob` permission on itself.
  */
 export function createCloudStorageClient(
   config: CloudStorageClientConfig
@@ -141,7 +223,7 @@ export function createCloudStorageClient(
     return new Storage({
       apiEndpoint: `http://${config.emulatorHost}`,
       projectId: EMULATOR_PROJECT_ID,
-      authClient: new PassThroughClient(),
+      authClient: new EmulatorAuth(),
       timeout: CLOUD_STORAGE_REQUEST_TIMEOUT_MS,
       retryOptions: retryOptions(),
     });
@@ -150,6 +232,24 @@ export function createCloudStorageClient(
     timeout: CLOUD_STORAGE_REQUEST_TIMEOUT_MS,
     retryOptions: retryOptions(),
   });
+}
+
+/**
+ * The path-style URL of an object: `https://storage.googleapis.com/<bucket>/<key>`,
+ * or the same path on the emulator. Anybody can read the URL of an object
+ * in a public bucket. The URL of an object in a private bucket needs
+ * credentials.
+ */
+export function cloudStorageObjectUrl(
+  client: CloudStorageClientConfig,
+  bucket: string,
+  key: string
+): string {
+  const origin = client.emulatorHost
+    ? `http://${client.emulatorHost}`
+    : "https://storage.googleapis.com";
+  const path = key.split("/").map(encodeURIComponent).join("/");
+  return `${origin}/${bucket}/${path}`;
 }
 
 /** One object generation in a bucket. */
@@ -166,6 +266,7 @@ export type StoredObject = {
 
 export type CreateObjectOptions = {
   contentType: string;
+  cacheControl?: string;
   /** Custom metadata, stored as `x-goog-meta-*` on the object. */
   metadata?: Record<string, string>;
 };
@@ -220,7 +321,10 @@ export class CloudStorageBucket {
       file.createWriteStream({
         resumable: false,
         contentType: options.contentType,
-        metadata: { metadata: options.metadata ?? {} },
+        metadata: {
+          ...(options.cacheControl && { cacheControl: options.cacheControl }),
+          metadata: options.metadata ?? {},
+        },
         preconditionOpts: { ifGenerationMatch: 0 },
       })
     );
