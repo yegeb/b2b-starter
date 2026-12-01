@@ -399,17 +399,20 @@ The team accepted this split on 1 December 2026.
 Q3 shows the API refusals and the private writes locally.
 Q5 shows that the deployed bucket refuses a raw anonymous read and gives read access to the API only, as the [integration matrix](10-integration.md) records.
 
-Two local checks stop a change that makes a document public:
+Two local checks stop a change that makes a document public or gives out its location:
 
 - The functions emulator suite reads the ACL of each object that the function writes: the PDF, the `ready` and `failed` statuses and the rejection records. No ACL entry may name `allUsers` or `allAuthenticatedUsers`. A control object with `predefinedAcl: publicRead` gets `allUsers READER` on the emulator, so the check can fail.
-- A backend unit test reads the source of the quote document writer, reader, routes and storage adapters. It fails for a signed URL, a public URL, `makePublic`, a predefined ACL, an ACL change or a direct object URL.
+- The HTTP suite checks the Store and Admin responses through the routes. The requests follow no redirect. Each refused response and each `ready` status and download response must have no 3xx status and no `Location` header. Its headers, and its body unless the body is the expected PDF, must not hold a storage host (`storage.googleapis.com`, `storage.cloud.google.com` or the emulator host), the bucket name, a `quotes/` key or a signed URL parameter (`X-Goog-Signature`, `X-Goog-Credential`, `X-Goog-Algorithm`, `X-Goog-Expires`, `GoogleAccessId` or `Signature=`).
 
-With `predefinedAcl: "publicRead"` added to the write of the function, the emulator check failed with `allUsers READER`. With a `getSignedUrl` call added to the routes, the unit test failed and named the line.
+With `predefinedAcl: "publicRead"` added to the write of the function, the emulator check failed with `allUsers READER`.
+With a signed-style `url` added to the `ready` status body, both ready tests of the HTTP suite failed on `storage.googleapis.com`.
+With a 302 and a `Location` to the object from the file route, both ready tests failed on the redirect status.
+With the routes restored, the suite passed.
 
 **Observed at runtime, 1 December 2026.** The suite `integration-tests/http/quote-documents/quote-documents.spec.ts` ran against PostgreSQL 16 and fake-gcs-server `1.56.1`.
 It writes the PDF and status objects with the keys, metadata and fields of Q2.
 The functions unit suite checks that the Q2 function writes the statuses of the shared cases, and the backend unit suite reads the same cases.
-The suite passed 17 tests.
+The suite passed 17 tests, with the response checks above.
 
 | Case | Observed result |
 | --- | --- |

@@ -41,7 +41,7 @@ import {
 
 jest.setTimeout(240_000);
 
-requireLocalStorageEmulator();
+const emulatorHost = requireLocalStorageEmulator();
 const bucketName = emulatorBucketName("q3-quote-documents");
 process.env[CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET_ENV] = bucketName;
 
@@ -93,12 +93,13 @@ medusaIntegrationTestRunner({
       buyerB = await store.token("buyer_b");
     });
 
-    /** A GET that returns every status with the raw body. */
+    /** A GET that returns every status with the raw body and follows no redirect. */
     const get = async (url: string, headers: Headers): Promise<Response> => {
       const response = await api.get(url, {
         ...headers,
         responseType: "arraybuffer",
         validateStatus: () => true,
+        maxRedirects: 0,
       });
       const body = Buffer.from(response.data);
       let data: unknown;
@@ -204,12 +205,37 @@ medusaIntegrationTestRunner({
       return { quoteId, revision, pdf };
     };
 
-    /** The response holds no object location and no PDF bytes. */
+    /**
+     * The response points to no object: no redirect, no `Location`, no
+     * storage host, bucket, object key or signed URL parameter in the
+     * headers or in a body other than the expected PDF bytes.
+     */
+    const expectNoObjectLocation = (response: Response, pdf?: Buffer) => {
+      expect(response.status >= 300 && response.status < 400).toBe(false);
+      expect(response.headers.location).toBeUndefined();
+      const body = pdf && response.body.equals(pdf) ? "" : response.body.toString("latin1");
+      const text = `${JSON.stringify(response.headers)} ${body}`.toLowerCase();
+      for (const marker of [
+        "storage.googleapis.com",
+        "storage.cloud.google.com",
+        emulatorHost,
+        bucketName,
+        "quotes/",
+        "X-Goog-Signature",
+        "X-Goog-Credential",
+        "X-Goog-Algorithm",
+        "X-Goog-Expires",
+        "GoogleAccessId",
+        "Signature=",
+      ]) {
+        expect(text).not.toContain(marker.toLowerCase());
+      }
+    };
+
+    /** The response points to no object and holds no PDF bytes. */
     const expectNoDocument = (response: Response) => {
-      const text = `${JSON.stringify(response.headers)} ${response.body.toString("latin1")}`;
-      expect(text).not.toContain("%PDF");
-      expect(text).not.toContain(bucketName);
-      expect(text).not.toContain("quotes/");
+      expectNoObjectLocation(response);
+      expect(response.body.toString("latin1")).not.toContain("%PDF");
     };
 
     describe("a ready document", () => {
@@ -217,6 +243,7 @@ medusaIntegrationTestRunner({
         const { quoteId, revision, pdf } = await readyQuote();
 
         const status = await storeStatus(quoteId, buyerA);
+        expectNoDocument(status);
         expect(status.status).toBe(200);
         expect(status.headers["cache-control"]).toBe("private, no-store");
         expect(status.data).toEqual({
@@ -230,9 +257,9 @@ medusaIntegrationTestRunner({
             updated_at: "2026-12-01T10:00:00.000Z",
           },
         });
-        expectNoDocument(status);
 
         const file = await storeFile(quoteId, buyerA);
+        expectNoObjectLocation(file, pdf);
         expect(file.status).toBe(200);
         expect(file.body.equals(pdf)).toBe(true);
         expect(file.headers).toEqual(
@@ -244,18 +271,19 @@ medusaIntegrationTestRunner({
             "x-content-type-options": "nosniff",
           })
         );
-        expect(JSON.stringify(file.headers)).not.toContain(bucketName);
       });
 
       it("serves the same bytes to a merchant through the Admin routes", async () => {
         const { quoteId, pdf } = await readyQuote();
 
         const status = await adminStatus(quoteId);
+        expectNoDocument(status);
         expect(status.status).toBe(200);
         expect(status.data.quote_document).toEqual(
           expect.objectContaining({ state: "ready", sha256: sha256(pdf) })
         );
         const file = await adminFile(quoteId);
+        expectNoObjectLocation(file, pdf);
         expect(file.status).toBe(200);
         expect(file.body.equals(pdf)).toBe(true);
       });
