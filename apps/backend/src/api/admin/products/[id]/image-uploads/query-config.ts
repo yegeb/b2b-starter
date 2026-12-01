@@ -13,6 +13,12 @@ export const PRODUCT_IMAGE_UPLOAD_FIELDS = [
   "stored_at",
   "failed_at",
   "failure",
+  "processed_at",
+  "result_generation",
+  "processing_error_code",
+  "processing_error",
+  "superseded_by",
+  "image_url",
   "created_at",
   "updated_at",
 ];

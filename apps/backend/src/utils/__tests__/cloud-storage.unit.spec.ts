@@ -121,6 +121,30 @@ describe("buildCloudStorageConfig", () => {
     ).toThrow("Unset STORAGE_EMULATOR_HOST");
   });
 
+  it("reads the image results bucket, which differs from the catalog bucket", () => {
+    expect(
+      buildCloudStorageConfig({
+        CLOUD_STORAGE_IMAGE_RESULTS_BUCKET: " b2b-image-results ",
+      }).buckets.imageResults
+    ).toBe("b2b-image-results");
+    expect(() =>
+      buildCloudStorageConfig({
+        CLOUD_STORAGE_IMAGE_RESULTS_BUCKET: "Image_Results",
+      })
+    ).toThrow(
+      "CLOUD_STORAGE_IMAGE_RESULTS_BUCKET must be a Cloud Storage bucket name"
+    );
+    expect(() =>
+      buildCloudStorageConfig({
+        CLOUD_STORAGE_CATALOG_BUCKET: "b2b-catalog",
+        CLOUD_STORAGE_FILES_BUCKET: "b2b-files",
+        CLOUD_STORAGE_IMAGE_RESULTS_BUCKET: "b2b-catalog",
+      })
+    ).toThrow(
+      "The catalog and imageResults buckets must be different buckets, but both are b2b-catalog"
+    );
+  });
+
   it("accepts a host name and an IPv6 loopback address", () => {
     expect(
       buildCloudStorageConfig({ CLOUD_STORAGE_EMULATOR_HOST: "fake-gcs:4443" })

@@ -1,18 +1,26 @@
 import type { MedusaContainer } from "@medusajs/framework/types";
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils";
+import { reconcileProductImageResults } from "../workflows/product-media/reconcile-results";
 import { reconcileProductImageUploads } from "../workflows/product-media/reconcile-uploads";
 
 /**
- * Worker pass that settles product image uploads (CMPE 48A task I1).
+ * Worker pass over product image uploads (CMPE 48A tasks I1 and I4).
  *
  * Medusa runs scheduled jobs only in `worker` and `shared` processes. Every
- * minute the job settles each `uploading` row that the upload route could
- * not end: it marks the upload stored when the original exists and deletes
- * the row otherwise. One lock lets only one pass run at a time across the
- * workers that share Redis.
+ * minute the job runs two passes in order:
+ *
+ * 1. It settles each `uploading` row that the upload route could not end:
+ *    it marks the upload stored when the original exists and deletes the
+ *    row otherwise (I1).
+ * 2. It reconciles each `pending` row with the result of the image function:
+ *    it publishes the derivatives of the current upload of a product to the
+ *    product and ends every other row (I4).
+ *
+ * One lock lets only one pass run at a time across the workers that share
+ * Redis.
  *
  * Set `PRODUCT_IMAGE_UPLOAD_RECONCILIATION_JOB=off` to stop the scheduled
- * pass in one process, for example in a test that runs the passes itself.
+ * passes in one process, for example in a test that runs the passes itself.
  */
 export const PRODUCT_IMAGE_UPLOAD_RECONCILIATION_JOB_ENV =
   "PRODUCT_IMAGE_UPLOAD_RECONCILIATION_JOB";
@@ -41,6 +49,7 @@ export default async function reconcileProductImageUploadsJob(
       async () => {
         acquired = true;
         await reconcileProductImageUploads(container);
+        await reconcileProductImageResults(container);
       },
       { timeout: 1 }
     );
