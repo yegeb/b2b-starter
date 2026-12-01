@@ -324,7 +324,7 @@ The CI job `Function tests with the Pub/Sub and Cloud Storage emulators` runs it
 
 ## Quote document access (Q3)
 
-**Observed in source, 1 December 2026.** The inspected base is `6b84187` with the Q3 changes.
+**Observed in source, 1 December 2026.** The inspected base is `d2c00c2` with the Q3 changes.
 The API reads the objects of the PDF function (Q2) and checks the caller before it returns state or bytes.
 It only reads the bucket.
 [Routes](../../../apps/backend/src/api/utils/quote-document.ts) · [Reader](../../../apps/backend/src/modules/quote/documents.ts) · [Storage adapter](../../../apps/backend/src/utils/cloud-storage.ts) · [Shared status cases](../../../apps/functions/fixtures/quote-documents/v1/status-cases.json)
