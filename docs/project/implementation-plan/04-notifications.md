@@ -286,6 +286,16 @@ The function writes to fake-gcs-server.
 | The ACLs of all objects under the prefix | No `allUsers` or `allAuthenticatedUsers` grant. A control object with a public-read ACL shows that the check can fail. |
 | The function log | No address, company name or message text |
 
+**Observed at runtime, 1 December 2026.** The N2 branch on main at `e807d28` ran with Node 22.23.4, pnpm 9.15.0, the Pub/Sub emulator container (`google-cloud-cli:592.0.0-emulators`) and fake-gcs-server 1.56.1 with its public host set.
+The functions typecheck and build passed.
+The function unit suite passed 295 tests across 14 files, 64 of them in the notification file.
+The function emulator suites passed 32 tests across 4 files, 5 of them in the notification suite.
+In the outage case the function answered one retry and then captured the message.
+The emulator run checked 12 objects under the capture prefix, and none had a public grant.
+The repository guard tests passed, and backend lint passed with no issues.
+Storefront lint reported the 22 warnings of main that [#165](https://github.com/yegeb/b2b-starter/issues/165) tracks, and N2 changes no storefront file.
+The CI results are in the pull request of N2.
+
 The plan does not ask N2 for a run through the API and the worker.
 The worker publisher tests check that the publisher sends each valid fixture byte for byte, so the emulator suite reads the same messages.
 N4 publishes one approval event and one order event in the deployed system.
