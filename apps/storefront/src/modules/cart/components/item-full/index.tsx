@@ -9,7 +9,7 @@ import Spinner from "@/modules/common/icons/spinner"
 import Thumbnail from "@/modules/products/components/thumbnail"
 import { HttpTypes } from "@medusajs/types"
 import { clx, Container, Input } from "@medusajs/ui"
-import { startTransition, useEffect, useState } from "react"
+import { startTransition, useState } from "react"
 
 type ItemProps = {
   item: HttpTypes.StoreCartLineItem
@@ -42,9 +42,12 @@ const ItemFull = ({
     await handleUpdateCartQuantity(item.id, Number(newQuantity))
   }
 
-  useEffect(() => {
+  // Show the saved quantity again when the cart returns a new one.
+  const [savedQuantity, setSavedQuantity] = useState(item.quantity)
+  if (savedQuantity !== item.quantity) {
+    setSavedQuantity(item.quantity)
     setQuantity(item.quantity.toString())
-  }, [item.quantity])
+  }
 
   const handleBlur = (value: number) => {
     if (value === item.quantity) {

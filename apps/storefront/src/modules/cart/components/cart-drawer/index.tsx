@@ -17,7 +17,7 @@ import { ExclamationCircle, LockClosedSolidMini } from "@medusajs/icons"
 import { StoreCart } from "@medusajs/types"
 import { Drawer, Text } from "@medusajs/ui"
 import { usePathname } from "next/navigation"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 
 type CartDrawerProps = {
   customer: B2BCustomer | null
@@ -29,13 +29,10 @@ const CartDrawer = ({
   freeShippingPrices,
   ...props
 }: CartDrawerProps) => {
-  const [activeTimer, setActiveTimer] = useState<
-    ReturnType<typeof setTimeout> | undefined
-  >(undefined)
   const [isOpen, setIsOpen] = useState(false)
-
-  const open = () => setIsOpen(true)
-  const close = () => setIsOpen(false)
+  // Counts the times the drawer opened by itself. Each new count restarts the
+  // timer that closes it, and 0 means that no timer runs.
+  const [autoClose, setAutoClose] = useState(0)
 
   const { cart } = useCart()
 
@@ -54,55 +51,49 @@ const CartDrawer = ({
     [cart, customer]
   )
 
-  const itemRef = useRef<number>(totalItems || 0)
-
-  const timedOpen = () => {
-    if (isOpen) {
+  // Close the drawer 5 seconds after it opened by itself. A new count, a
+  // cancel or an unmount clears the running timer.
+  useEffect(() => {
+    if (!autoClose) {
       return
     }
 
-    open()
+    const timer = setTimeout(() => setIsOpen(false), 5000)
 
-    const timer = setTimeout(close, 5000)
+    return () => clearTimeout(timer)
+  }, [autoClose])
 
-    setActiveTimer(timer)
-  }
-
-  // Clean up the timer when the component unmounts
-  useEffect(() => {
-    return () => {
-      if (activeTimer) {
-        clearTimeout(activeTimer)
-      }
-    }
-  }, [activeTimer])
+  const cancelTimer = () => setAutoClose(0)
 
   const pathname = usePathname()
 
-  const cancelTimer = () => {
-    if (activeTimer) {
-      clearTimeout(activeTimer)
+  // Open the drawer for 5 seconds when the item count changes, but not on the
+  // cart or account pages. Statically rendered pages load the session cart in
+  // the browser: its arrival is not a change. The optimistic cart of a first
+  // add has no ID, so that add still opens the drawer.
+  const [last, setLast] = useState({ totalItems, cartId: cart?.id })
+  if (last.totalItems !== totalItems || last.cartId !== cart?.id) {
+    setLast({ totalItems, cartId: cart?.id })
+    const sessionCartLoaded = !last.cartId && !!cart?.id
+    if (
+      !sessionCartLoaded &&
+      totalItems !== last.totalItems &&
+      !pathname.includes("/cart") &&
+      !pathname.includes("/account") &&
+      !isOpen
+    ) {
+      setIsOpen(true)
+      setAutoClose((count) => count + 1)
     }
   }
 
-  // open cart dropdown when modifying the cart items, but only if we're not on the cart page
-  useEffect(() => {
-    if (
-      itemRef.current !== totalItems &&
-      !pathname.includes("/cart") &&
-      !pathname.includes("/account")
-    ) {
-      timedOpen()
-      return
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [totalItems, itemRef.current])
-
-  //close cart drawer when navigating to a different page
-  useEffect(() => {
-    cancelTimer()
-    close()
-  }, [pathname])
+  // Close the drawer when navigating to a different page.
+  const [drawerPathname, setDrawerPathname] = useState(pathname)
+  if (drawerPathname !== pathname) {
+    setDrawerPathname(pathname)
+    setAutoClose(0)
+    setIsOpen(false)
+  }
 
   const checkoutStep = cart ? getCheckoutStep(cart) : undefined
   const checkoutPath = customer

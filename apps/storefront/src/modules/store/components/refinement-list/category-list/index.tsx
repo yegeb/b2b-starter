@@ -5,7 +5,7 @@ import SquarePlus from "@/modules/common/icons/square-plus"
 import { HttpTypes } from "@medusajs/types"
 import { Container, Text } from "@medusajs/ui"
 import { usePathname, useSearchParams } from "next/navigation"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useState } from "react"
 
 const CategoryList = ({
   categories,
@@ -48,7 +48,17 @@ const CategoryList = ({
   const isCurrentCategory = (handle: string) =>
     pathname.split("/").slice(2).join("/") === `categories/${handle}`
 
-  useEffect(() => {
+  // Expand the path to each new current category. Categories the shopper
+  // expanded stay expanded.
+  const [expandedFor, setExpandedFor] = useState({
+    currentCategory,
+    categories,
+  })
+  if (
+    expandedFor.currentCategory !== currentCategory ||
+    expandedFor.categories !== categories
+  ) {
+    setExpandedFor({ currentCategory, categories })
     if (currentCategory) {
       const categoriesToExpand = getCategoriesToExpand(currentCategory)
       setExpandedCategories((prev) => {
@@ -58,7 +68,7 @@ const CategoryList = ({
         return newCategories.length ? [...prev, ...newCategories] : prev
       })
     }
-  }, [currentCategory, getCategoriesToExpand])
+  }
 
   const getCategoryMarginLeft = useCallback(
     (category: HttpTypes.StoreProductCategory) => {

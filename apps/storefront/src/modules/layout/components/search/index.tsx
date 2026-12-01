@@ -6,7 +6,7 @@ import { Drawer } from "@medusajs/ui"
 import type { SearchClient } from "instantsearch.js"
 import Link from "next/link"
 import { useParams, usePathname } from "next/navigation"
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { Configure, InstantSearch } from "react-instantsearch"
 
 import SearchPanel from "./panel"
@@ -19,9 +19,11 @@ const Search = ({ currencyCode }: { currencyCode: string }) => {
   const { countryCode } = useParams<{ countryCode: string }>()
 
   // Close the panel when a hit navigates, matching the cart drawer.
-  useEffect(() => {
+  const [openPathname, setOpenPathname] = useState(pathname)
+  if (openPathname !== pathname) {
+    setOpenPathname(pathname)
     setIsOpen(false)
-  }, [pathname])
+  }
 
   return (
     <Drawer open={isOpen} onOpenChange={setIsOpen}>

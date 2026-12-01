@@ -71,9 +71,13 @@ export function CartProvider({
 
   const [, startTransition] = useTransition()
 
-  useEffect(() => {
+  // A new cart from the server ends the update. Reset the state during
+  // render, so the stale updating state never reaches the screen.
+  const [settledCart, setSettledCart] = useState(cart)
+  if (settledCart !== cart) {
+    setSettledCart(cart)
     setIsUpdatingCart(false)
-  }, [cart])
+  }
 
   // Undo an optimistic change that the server refused. The cart prop does not
   // change after a refusal, so clear the updating state here too.

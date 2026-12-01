@@ -1,6 +1,6 @@
 import Input from "@/modules/common/components/input"
 import { B2BCart, B2BCustomer } from "@/types"
-import React, { useEffect, useMemo, useState } from "react"
+import React, { useMemo, useState } from "react"
 
 const ContactDetailsForm = ({
   customer,
@@ -23,7 +23,11 @@ const ContactDetailsForm = ({
     [cart?.region]
   )
 
-  useEffect(() => {
+  // Fill the form from each cart that has an e-mail address. The last cart
+  // starts unset, so the first render fills the form too.
+  const [formCart, setFormCart] = useState<B2BCart | null>(null)
+  if (formCart !== cart) {
+    setFormCart(cart)
     if (cart && cart.email) {
       setFormData((prevState) => ({
         ...prevState,
@@ -35,7 +39,7 @@ const ContactDetailsForm = ({
         notes: cart.metadata?.notes?.toString() || "",
       }))
     }
-  }, [cart])
+  }
 
   const handleChange = (
     e: React.ChangeEvent<

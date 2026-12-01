@@ -49,11 +49,21 @@ export function SessionProvider({
     }
   }, [serverSession])
 
+  // Load the session in the browser after each navigation without one. The
+  // state changes in the callback, after the response arrives.
   useEffect(() => {
-    if (!hasServerSession) {
-      refreshSession()
+    if (hasServerSession) {
+      return
     }
-  }, [hasServerSession, pathname, refreshSession])
+
+    retrieveSession()
+      .catch(() => null)
+      .then((session) => {
+        if (session) {
+          setClientSession({ session, replaces: serverSession })
+        }
+      })
+  }, [hasServerSession, pathname, serverSession])
 
   const session =
     clientSession?.replaces === serverSession

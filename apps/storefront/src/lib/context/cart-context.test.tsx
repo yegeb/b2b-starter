@@ -209,4 +209,28 @@ describe("CartProvider item changes", () => {
     )
     await waitFor(() => expect(screen.getByTestId("cart-total")).toBeTruthy())
   })
+
+  it("shows the cart totals again when the updated cart arrives", async () => {
+    vi.mocked(deleteLineItem).mockResolvedValue(undefined)
+    const cartWithItem = {
+      ...cart,
+      currency_code: "eur",
+      total: 1000,
+      items: [{ id: "item_1", quantity: 1, unit_price: 1000 }],
+    } as unknown as B2BCart
+    const totals = (current: B2BCart) => (
+      <CartProvider cart={current}>
+        <CartTotals />
+        <DeleteFirstItem />
+      </CartProvider>
+    )
+    const { rerender } = render(totals(cartWithItem))
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }))
+    await waitFor(() => expect(screen.queryByTestId("cart-total")).toBeNull())
+
+    rerender(totals({ ...cartWithItem, total: 0, items: [] } as B2BCart))
+
+    await waitFor(() => expect(screen.getByTestId("cart-total")).toBeTruthy())
+  })
 })

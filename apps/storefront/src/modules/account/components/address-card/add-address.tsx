@@ -10,34 +10,25 @@ import Modal from "@/modules/common/components/modal"
 import { Plus } from "@medusajs/icons"
 import { HttpTypes } from "@medusajs/types"
 import { Heading } from "@medusajs/ui"
-import { useActionState, useEffect, useState } from "react"
+import { useActionState, useState } from "react"
 
 const AddAddress = ({ region }: { region: HttpTypes.StoreRegion }) => {
-  const [successState, setSuccessState] = useState(false)
-  const { state, open, close: closeModal } = useToggleState(false)
+  const { state, open, close } = useToggleState(false)
 
   const [formState, formAction] = useActionState(addCustomerAddress, {
     success: false,
     error: null,
   })
 
-  const close = () => {
-    setSuccessState(false)
-    closeModal()
-  }
-
-  useEffect(() => {
-    if (successState) {
+  // Close the modal when a submission succeeds. Each submission returns a new
+  // state, so compare it with the last state that was handled.
+  const [handledFormState, setHandledFormState] = useState(formState)
+  if (handledFormState !== formState) {
+    setHandledFormState(formState)
+    if (formState.success) {
       close()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [successState])
-
-  useEffect(() => {
-    if (formState.success) {
-      setSuccessState(true)
-    }
-  }, [formState])
+  }
 
   return (
     <>

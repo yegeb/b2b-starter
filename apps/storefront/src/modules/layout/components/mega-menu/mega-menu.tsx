@@ -4,7 +4,7 @@ import { HttpTypes } from "@medusajs/types"
 import { clx } from "@medusajs/ui"
 import LocalizedClientLink from "@/modules/common/components/localized-client-link"
 import { usePathname } from "next/navigation"
-import { useEffect, useState } from "react"
+import { useRef, useState } from "react"
 
 const MegaMenu = ({
   categories,
@@ -28,50 +28,53 @@ const MegaMenu = ({
     )
   }
 
-  let menuTimeout: NodeJS.Timeout | null = null
+  // The pending hover timers. Only the event handlers read or write them.
+  const menuTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const categoryTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const clearMenuTimeout = () => {
+    if (menuTimeout.current) {
+      clearTimeout(menuTimeout.current)
+      menuTimeout.current = null
+    }
+  }
+
+  const clearCategoryTimeout = () => {
+    if (categoryTimeout.current) {
+      clearTimeout(categoryTimeout.current)
+      categoryTimeout.current = null
+    }
+  }
 
   const handleMenuHover = () => {
-    if (menuTimeout) {
-      clearTimeout(menuTimeout)
-    }
+    clearMenuTimeout()
     setIsHovered(true)
   }
 
   const handleMenuLeave = () => {
-    menuTimeout = setTimeout(() => {
+    clearMenuTimeout()
+    menuTimeout.current = setTimeout(() => {
+      menuTimeout.current = null
       setIsHovered(false)
     }, 300)
-
-    return () => {
-      if (menuTimeout) {
-        clearTimeout(menuTimeout)
-      }
-    }
   }
-
-  let categoryTimeout: NodeJS.Timeout | null = null
 
   const handleCategoryHover = (categoryId: string) => {
-    categoryTimeout = setTimeout(() => {
+    clearCategoryTimeout()
+    categoryTimeout.current = setTimeout(() => {
+      categoryTimeout.current = null
       setSelectedCategory(categoryId)
     }, 200)
-
-    return () => {
-      if (categoryTimeout) {
-        clearTimeout(categoryTimeout)
-      }
-    }
   }
 
-  const handleCategoryLeave = () => {
-    if (categoryTimeout) {
-      clearTimeout(categoryTimeout)
-    }
-  }
+  const handleCategoryLeave = clearCategoryTimeout
 
-  useEffect(() => {
+  // Close the menu when a link navigates.
+  const [menuPathname, setMenuPathname] = useState(pathname)
+  if (menuPathname !== pathname) {
+    setMenuPathname(pathname)
     setIsHovered(false)
-  }, [pathname])
+  }
 
   return (
     <>
