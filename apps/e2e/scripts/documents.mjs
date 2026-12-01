@@ -50,7 +50,11 @@ export const documentEmulators = (env = process.env) => {
   if (isCi(env)) {
     const one = missing.length === 1
     throw new Error(
-      `CI is set, so the browser tests must run the quote document tests. Set ${missing.join(" and ")} to ${one ? "a local emulator" : "local emulators"}, and keep ${one ? "it" : "both"} in passThroughEnv of the test:e2e task in turbo.json.`
+      `CI is set, so the browser tests must run the quote document tests. Set ${missing.join(
+        " and "
+      )} to ${one ? "a local emulator" : "local emulators"}, and keep ${
+        one ? "it" : "both"
+      } in passThroughEnv of the test:e2e task in turbo.json.`
     )
   }
   if (missing.length === 1) {

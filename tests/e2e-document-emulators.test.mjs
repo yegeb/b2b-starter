@@ -85,7 +85,8 @@ test("a CI run fails and names each missing host", () => {
     /CI is set.*Set CLOUD_STORAGE_EMULATOR_HOST to/
   )
   assert.throws(
-    () => documentEmulators({ CI: "true", CLOUD_STORAGE_EMULATOR_HOST: storage }),
+    () =>
+      documentEmulators({ CI: "true", CLOUD_STORAGE_EMULATOR_HOST: storage }),
     /CI is set.*Set PUBSUB_EMULATOR_HOST to/
   )
 })
