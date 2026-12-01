@@ -489,7 +489,7 @@ A unit test with a 503 answer and a read that never answers during a poll failed
 For the two download defects, each panel suite has 3 new tests and 1 changed test that failed with the earlier panels and passed with the fix.
 The changed test now expects no alert after a 409 when the state that was checked again is `failed`.
 One more new test in each suite keeps the 409 message while the state stays the same, and it passed with the earlier panels as well.
-Locally, the storefront panel suite passed 25 tests, and the Admin panel suite passed 27 tests.
+Locally, the storefront panel suite passed 25 tests, and the Admin panel suite passed 25 tests.
 
 **Browser test pipeline.** When `PUBSUB_EMULATOR_HOST` and `CLOUD_STORAGE_EMULATOR_HOST` name loopback emulators, `pnpm test:e2e` creates a private bucket, the publication topics in a new emulator project and a pull subscription on the quote documents topic.
 It starts the backend with the worker publisher and the bucket, and the Q2 function with the Functions Framework.
