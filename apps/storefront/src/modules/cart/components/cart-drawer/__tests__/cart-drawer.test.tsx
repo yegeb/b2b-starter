@@ -78,6 +78,18 @@ describe("CartDrawer", () => {
     expect(isOpen()).toBe(true)
   })
 
+  it("opens when the count returns to the count of the loaded session cart", () => {
+    const { rerender } = render(drawer(null))
+    rerender(drawer(cartWith(2)))
+
+    rerender(drawer(cartWith(3)))
+    act(() => vi.advanceTimersByTime(5000))
+    expect(isOpen()).toBe(false)
+
+    rerender(drawer(cartWith(2)))
+    expect(isOpen()).toBe(true)
+  })
+
   it("opens when the first add creates the cart", async () => {
     // The request stays pending, so the drawer shows the optimistic cart.
     vi.mocked(addToCartBulk).mockReturnValue(new Promise(() => {}))

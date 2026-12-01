@@ -67,20 +67,17 @@ const CartDrawer = ({
 
   const pathname = usePathname()
 
-  // Open the drawer for 5 seconds when the item count changes to a value other
-  // than the first one, but not on the cart or account pages.
-  const [initialTotalItems, setInitialTotalItems] = useState(totalItems)
+  // Open the drawer for 5 seconds when the item count changes, but not on the
+  // cart or account pages. Statically rendered pages load the session cart in
+  // the browser: its arrival is not a change. The optimistic cart of a first
+  // add has no ID, so that add still opens the drawer.
   const [last, setLast] = useState({ totalItems, cartId: cart?.id })
   if (last.totalItems !== totalItems || last.cartId !== cart?.id) {
     setLast({ totalItems, cartId: cart?.id })
-    if (!last.cartId && cart?.id) {
-      // Statically rendered pages load the session cart in the browser. Its
-      // count is the first count, not a change. The optimistic cart of a
-      // first add has no ID, so that add still opens the drawer.
-      setInitialTotalItems(totalItems)
-    } else if (
+    const sessionCartLoaded = !last.cartId && !!cart?.id
+    if (
+      !sessionCartLoaded &&
       totalItems !== last.totalItems &&
-      totalItems !== initialTotalItems &&
       !pathname.includes("/cart") &&
       !pathname.includes("/account") &&
       !isOpen
