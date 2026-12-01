@@ -1,5 +1,7 @@
 import * as functions from "@google-cloud/functions-framework";
 import { PRODUCT_IMAGE_FUNCTION_NAME, processProductImage } from "./image/index.ts";
+import { notificationStoresFromEnvironment } from "./notification/capture.ts";
+import { createNotificationTrigger } from "./notification/trigger.ts";
 import { quoteDocumentStoreFromEnvironment } from "./quote-document/documents.ts";
 import { createQuoteDocumentTrigger } from "./quote-document/trigger.ts";
 
@@ -29,4 +31,18 @@ let quoteDocumentTrigger: ReturnType<typeof createQuoteDocumentTrigger> | undefi
 functions.cloudEvent("quoteDocument", async (event: unknown) => {
   quoteDocumentTrigger ??= createQuoteDocumentTrigger(quoteDocumentStoreFromEnvironment());
   await quoteDocumentTrigger.cloudEventFunction(event);
+});
+
+/**
+ * The notification function (task N2). A Pub/Sub trigger on the
+ * notifications topic calls it. It renders one message for each envelope
+ * and stores it with its receipt through the capture transport. As for the
+ * quote document function, the stores read their settings at the first
+ * delivery, and a missing setting fails each delivery until an operator
+ * corrects it.
+ */
+let notificationTrigger: ReturnType<typeof createNotificationTrigger> | undefined;
+functions.cloudEvent("notification", async (event: unknown) => {
+  notificationTrigger ??= createNotificationTrigger(notificationStoresFromEnvironment());
+  await notificationTrigger.cloudEventFunction(event);
 });
