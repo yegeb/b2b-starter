@@ -290,6 +290,7 @@ The function writes to fake-gcs-server.
 The functions typecheck and build passed.
 The function unit suite passed 295 tests across 14 files, 64 of them in the notification file.
 The function emulator suites passed 32 tests across 4 files, 5 of them in the notification suite.
+These counts were measured before a review fix that accepts a `total` with the full precision of a Medusa raw amount and adds 3 notification unit cases; the suites were not run again after it.
 In the outage case the function answered one retry and then captured the message.
 The emulator run checked 12 objects under the capture prefix, and none had a public grant.
 The repository guard tests passed, and backend lint passed with no issues.
