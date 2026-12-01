@@ -2,7 +2,15 @@
 
 **Assignment.** Backend owns recipient selection and function behavior. Use E1–E4 and architecture §2.1. Deliver an approval request to the eligible company approver and an order confirmation to the buyer who placed the order.
 
-**Proposed delivery choice.** Use a local capture transport for development and deterministic load tests. Use Resend test delivery for the deployed smoke test, subject to sender/account eligibility. A capture transport can verify rendering and routing locally. A provider test address can demonstrate provider acceptance and simulated delivery outcomes. Neither proves delivery to a real buyer inbox. Confirm the sender setup and any external charge before enabling the integration. The team selects the delivery mode before N2 from the options in [Decisions needed before milestone 4](README.md#decisions-needed-before-milestone-4). [Provider test addresses](https://resend.com/docs/dashboard/emails/send-test-emails) · [Idempotency keys](https://resend.com/docs/dashboard/emails/idempotency-keys)
+**Delivery decision, 30 November 2026.** The team selected option (b) of [Decisions needed before milestone 4](README.md#decisions-needed-before-milestone-4): a capture transport only, also in the deployed system.
+The function writes each rendered message and its redacted receipt to a private bucket and sends no e-mail.
+No external e-mail account, API key, Secret Manager secret or verified sender is necessary, so N2 replaces the `RESEND_API_KEY` and sender items of its first task text.
+The team does not reopen this decision.
+The capture shows rendering and routing to the intended recipient, but it does not prove delivery to a real inbox.
+The provider key, the 24-hour key window and the provider test addresses in the receipt and replay paragraph below and in N3 and N4 assumed option (a), so N3 and N4 apply them to the capture transport.
+The change from the PDF is [DV3](10-integration.md#deviations-from-the-architecture-pdf).
+The rejected options were (a), the earlier proposal of this brief with Resend test addresses for one deployed smoke test, and (c), a real provider with a verified sender domain and an external cost.
+The function and its contract are under [Notification function and capture transport (N2)](#notification-function-and-capture-transport-n2).
 
 **Evidence and decisions, 19 November 2026.** A3 observed one eligible company admin approve a synthetic cart and a separate final order response. The approval step can produce multiple types. For N1 select Admin-type approval, join its cart to its company and enumerate distinct admin employees with customer emails. Order confirmation uses the committed buyer address and order ID. The worker supplies the resolved recipient and an opaque recipient ID to the function. With two eligible admins, expect two delivery records. With none, record a routing failure for review. [Approval creation](../../../apps/backend/src/workflows/approval/steps/create-approvals.ts) · [A3 fixture](01-application.md)
 
@@ -11,7 +19,7 @@
 | ID | Depends on | Backend task and verification |
 | --- | --- | --- |
 | N1 | E1 | Define each template and recipient rule from company membership, role and order ownership. Run synthetic cases for two companies, missing recipient and draft order. Record expected recipient count and template type. The [recipient resolution](../../../apps/backend/src/workflows/publication/notification-recipients.ts), the [rules and template catalog](../../../apps/backend/src/modules/publication/notifications.ts) and the [HTTP fixture](../../../apps/backend/integration-tests/http/notification-recipients/notification-recipients.spec.ts) are recorded under the recipients and templates heading below. |
-| N2 | E2, N1 | Implement the second-generation function with schema validation and an email adapter. Map synthetic recipients to test destinations in provider-test mode. Keep the logical recipient in the fixture for assertions. Supply `RESEND_API_KEY` through Secret Manager and configure the sender separately. Check rendered subject, content and intended recipient. |
+| N2 | E2, N1 | Implement the second-generation function with schema validation and an email adapter. Map synthetic recipients to test destinations in provider-test mode. Keep the logical recipient in the fixture for assertions. The capture transport writes each message and its receipt to a private bucket, as the delivery decision of 30 November 2026 selected, so no `RESEND_API_KEY` or sender is configured. Check rendered subject, content and intended recipient. The [function](../../../apps/functions/src/notification/handler.ts) and its evidence are under the N2 heading below. |
 | N3 | N2, E4 | Derive a stable send key per event and recipient. Persist a private delivery receipt. Simulate a timeout after provider acceptance. Retry with the same key within the provider's 24-hour window. Reconcile an ambiguous older send before retrying it. Check one accepted send, a redacted receipt and a distinct permanent-failure outcome. |
 | N4 | N3, G1–G3 | Provision the Pub/Sub trigger and function identity. Set minimum instances to zero and maximum to two. Restrict receipt and secret access. Publish one synthetic approval event and one order event. Compare function logs, provider test activity and stored receipts using their correlation IDs. |
 
@@ -157,5 +165,129 @@ Run the fixture with `pnpm --filter @b2b-starter/backend test:integration:http -
 Set `REDIS_URL` to a disposable password-protected Redis to select Redis providers.
 The local provider CI job runs the fixture with every HTTP spec, and the Redis CI job runs it with the E2 specs.
 CI results must be recorded from the final pull request run, and the pull request and its CI run record the exact validated head.
+
+## Notification function and capture transport (N2)
+
+**Observed in source, 1 December 2026.** The inspected base is main at `e807d28` ([#170](https://github.com/yegeb/b2b-starter/pull/170)) with the N2 changes.
+The function package uses `@google-cloud/functions-framework` 5.0.5 and `@google-cloud/storage` 9.0.0.
+The function `notification` in [`apps/functions/src/notification`](../../../apps/functions/src/notification/handler.ts) is a second-generation CloudEvent function.
+A Pub/Sub trigger on the notifications topic calls it, and it wraps its handler with the E4 [shared trigger](../../../apps/functions/src/shared/trigger.ts).
+[Handler](../../../apps/functions/src/notification/handler.ts) · [Content schema](../../../apps/functions/src/notification/content.ts) · [Renderer](../../../apps/functions/src/notification/render.ts) · [Adapter contract](../../../apps/functions/src/notification/email.ts) · [Capture transport and receipts](../../../apps/functions/src/notification/capture.ts) · [Template copy](../../../apps/functions/src/notification/templates.ts)
+
+**Steps of one delivery.**
+
+1. The trigger decodes the message and checks the envelope with the version 1 contract: the business event ID, the derived per-recipient event ID, the recipient, its role and the template reference of the kind.
+2. The handler finds the template in its copy of the N1 catalog.
+3. The handler checks the content fields with the schema of the template. Invalid content is the terminal outcome `INVALID_CONTENT`, and its reason names the fields only.
+4. The handler renders the subject and the plain text.
+5. The handler addresses the message with the destination policy and gives it to the e-mail adapter. The delivery key is the per-recipient event ID.
+6. The handler stores the redacted receipt.
+
+The worker resolved the recipient with the N1 rules before it published, so the function reads no database.
+A storage error is not terminal: the trigger answers with a retry.
+
+**Content schema.** The contract accepts any JSON object as `content`, so the function checks each field that the template names.
+
+| Field | Check | Rendered as |
+| --- | --- | --- |
+| `company_name` | Text with at least one visible character | One line with single spaces, at most 200 characters. A longer name ends with `…`. |
+| `order_display_id` | An integer of at least 1 | Decimal |
+| `item_count` | An integer of at least 0 | Decimal |
+| `total` | A decimal string in major units without exponent, sign or leading zero | As it is |
+| `currency_code` | Three ASCII letters | Upper case, for example `EUR` |
+
+The backend accepts any company name, so the function does not reject a name for its length or its characters.
+A line break in a name becomes a space, so the subject stays one header line.
+A value is inserted as it is and is never read as a placeholder again.
+A unit test keeps the template copy equal to [`fixtures/v1/notification-templates.json`](../../../apps/functions/fixtures/v1/notification-templates.json).
+
+**E-mail adapter contract.** `EmailAdapter.send` takes one rendered message and resolves with the transport name and the transport message ID of the accepted message.
+
+| Field of the message | Content |
+| --- | --- |
+| `deliveryKey` | The same key on each attempt of the message. N2 uses the per-recipient event ID. |
+| `to` | The address that receives the message, from the destination policy |
+| `destinationMode` | `test` or `recipient` |
+| `subject`, `text` | The rendered subject and plain text |
+| `intendedRecipient` | The logical recipient that the worker resolved: `id`, `role` and `email` |
+| `references` | The event ID, the business event ID, the kind and the template type and version |
+
+An adapter must not deliver a second message for one delivery key.
+A `PermanentEventError` means that no attempt can deliver the message, and any other error asks for a redelivery.
+Error messages hold no address and no message text.
+The capture transport is the only implementation.
+
+**Destination policy.** In provider-test mode, the default, every message goes to the test destination, and the message keeps the logical recipient for assertions.
+The default test destination `delivered@notifications.test` uses the reserved `.test` domain, so no real inbox can receive it.
+In recipient mode the message goes to the resolved address.
+The capture transport sends nothing in either mode.
+
+| Setting | Default | Content |
+| --- | --- | --- |
+| `CLOUD_STORAGE_NOTIFICATIONS_BUCKET` | None, required | The private capture bucket |
+| `NOTIFICATION_CAPTURE_PREFIX` | `notifications` | The prefix of the captured objects: lower-case path segments |
+| `NOTIFICATION_DESTINATION_MODE` | `test` | `test` or `recipient` |
+| `NOTIFICATION_TEST_DESTINATION` | `delivered@notifications.test` | The test destination of provider-test mode |
+| `CLOUD_STORAGE_EMULATOR_HOST` | None | A local emulator. Without it the client uses Application Default Credentials. |
+
+The function reads its settings at the first delivery, as the quote document function does.
+A missing or invalid setting fails each delivery, and Pub/Sub keeps the message until an operator corrects the setting.
+The function reads no key file and holds no secret.
+
+**Objects.** Each write is create-once with `ifGenerationMatch: 0`.
+
+| Object | Content |
+| --- | --- |
+| `<prefix>/messages/<event_id>.json` | The captured message, version 1: the references, the destination mode, `to`, `intended_recipient` with the address, the subject and the text. The object has the metadata `event_id` and `message_sha256`. |
+| `<prefix>/receipts/<event_id>.json` | The redacted receipt, version 1: `state: accepted`, the delivery key, the references, the recipient ID and role, the destination mode, the transport, the transport message ID `<message key>#<generation>`, `content_sha256` and `accepted_at`. It holds no address, subject or text. |
+| `<prefix>/rejections/notification/<message_id>.json` | One record for each terminal outcome, as for the quote document function |
+
+The captured message holds no time, so each attempt of one message writes the same bytes.
+A delivery that finds the message object of its key accepts it when the stored bytes are equal, and otherwise fails with `CAPTURE_CONFLICT`.
+A delivery that finds a receipt accepts it when the delivery key and `content_sha256` are equal, and otherwise fails with `RECEIPT_CONFLICT`.
+A change of the destination policy after a capture therefore gives `CAPTURE_CONFLICT` on a replay, and the first capture stays.
+These objects are the duplicate guard across function instances, so the trigger keeps no receipts of its own, as in Q2: a duplicate logs `processed` and writes nothing.
+A process that stops after the capture and before the receipt writes the receipt on the next attempt and keeps the message generation.
+The bucket must deny public access.
+Only the function writes these objects, and the API does not read them.
+The [shared rejection store](../../../apps/functions/src/shared/object-rejections.ts) writes the rejection records of the notification and quote document functions.
+
+**Handoff to N3.** The adapter takes a delivery key, and the receipt has a version, a state, the delivery key, the transport message ID and a content digest.
+N3 can derive its stable send key into `deliveryKey`, store an intent before the send and replace the receipt with a generation precondition without a new message or receipt shape.
+N2 does not store an intent, reconcile an ambiguous send or keep a send window.
+
+**Rejected alternatives.**
+
+- Reject a company name with a line break or more than 200 characters. The backend accepts such a name, so the approver would get no notification.
+- Keep the trigger receipts in function memory. Each instance has its own memory, so a redelivery to another instance would capture again without the create-once objects.
+- One object with the message and the receipt. A receipt without the address and text can then not be read or kept separately.
+- A plus label with the recipient ID in the test destination. A recipient ID can be up to 200 characters, which is longer than the 64-character local part of an address.
+
+**Verification.** Run these commands from the repository root:
+
+```sh
+pnpm --filter @b2b-starter/functions typecheck
+pnpm --filter @b2b-starter/functions test:unit
+PUBSUB_EMULATOR_HOST=127.0.0.1:8085 CLOUD_STORAGE_EMULATOR_HOST=127.0.0.1:4443 \
+  pnpm --filter @b2b-starter/functions test:emulator
+```
+
+The [unit suite](../../../apps/functions/src/notification/notification.test.ts) checks the template copy, the accepted and rejected content, the rendering, the destination policy and the capture output with an in-memory bucket.
+It also checks a duplicate, a storage failure, a lost receipt response and both conflicts.
+The [emulator suite](../../../apps/functions/test/notification.emulator.test.ts) starts `notification` behind the Functions Framework and publishes the N1 fixtures with run-specific business IDs through the Pub/Sub emulator.
+The function writes to fake-gcs-server.
+
+| Synthetic case | Expected result |
+| --- | --- |
+| A message before the capture bucket exists | A retry, then one capture after the bucket is created |
+| Approval request for two admins of one company and one order confirmation | Three messages to `delivered@notifications.test`, each with the rendered subject and text and the logical recipient (`cus_n1fixture01`, `cus_n1fixture02`, `cus_n1fixture03`). Three receipts without an address. |
+| The order confirmation published twice more | Both deliveries `processed`. The message and receipt generations stay. |
+| Malformed JSON, a total in exponent form and a valid message in one publish | `MALFORMED_JSON`, `INVALID_CONTENT` with the field name and `processed`. No redelivery and no message for the invalid content. |
+| The ACLs of all objects under the prefix | No `allUsers` or `allAuthenticatedUsers` grant. A control object with a public-read ACL shows that the check can fail. |
+| The function log | No address, company name or message text |
+
+The plan does not ask N2 for a run through the API and the worker.
+The worker publisher tests check that the publisher sends each valid fixture byte for byte, so the emulator suite reads the same messages.
+N4 publishes one approval event and one order event in the deployed system.
 
 **Close the brief** with the selected provider, verified sender prerequisite, synthetic message examples, retry window, receipt location, and evidence that an unrelated company receives no notification. Give 09 a capture-mode fixture and a separate provider smoke-test count.
