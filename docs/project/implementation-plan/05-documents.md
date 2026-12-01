@@ -21,7 +21,7 @@ Backend owns the open retention period with infrastructure and the team. Record 
 | --- | --- | --- |
 | Q1 · Backend | A3, A4, E2 | Define which status transitions allow a send. Save the snapshot and publication intent consistently. Treat a repeated request for the same send as the same revision. Test a changed quantity/price and a retry. Compare the frozen fields with the merchant-visible preview. Implemented locally on 30 November 2026, as [Merchant send revisions (Q1)](#merchant-send-revisions-q1) records. |
 | Q2 · Backend | Q1, E4 | Implement the second-generation PDF function and create the private object once per revision. Use object-generation preconditions and validate metadata on replay. Parse the resulting PDF. Assert quote reference, currency, line quantities and total match the fixture. An older replay cannot overwrite a newer revision. Implemented locally on 30 November 2026, as [Quote document function (Q2)](#quote-document-function-q2) records. |
-| Q3 · Backend | Q1, Q2 | Add owner-scoped Store and merchant-authorized Admin document handlers. Use the recorded revision to select the object. Define pending, ready and failed states. Persist a terminal generation failure through a private status object observable by the API. Verify valid access, missing documents, wrong buyer and anonymous access, including direct object access. |
+| Q3 · Backend | Q1, Q2 | Add owner-scoped Store and merchant-authorized Admin document handlers. Use the recorded revision to select the object. Define pending, ready and failed states. Persist a terminal generation failure through a private status object observable by the API. Verify valid access, missing documents, wrong buyer and anonymous access, including direct object access. Implemented locally on 1 December 2026, as [Quote document access (Q3)](#quote-document-access-q3) records. |
 | Q4 · Frontend | Q3 | Add document state and download to buyer quote details and merchant quote details. Poll pending state with a bound. Test pending → ready, failure, and a reopened earlier revision. Compare the downloaded file with the fixture after the live draft changes. |
 | Q5 · Infrastructure | G3, Q2, Q3, K3 | Deploy the quote-documents topic trigger and PDF function with a dedicated identity, zero minimum and two maximum instances. Use an authorized merchant send. Verify one private PDF per revision, parsed contents and authorized buyer download. Record function and object metadata against the event ID. |
 
@@ -256,7 +256,7 @@ A missing or invalid setting fails each delivery, and Pub/Sub keeps the message 
 | Object | Content |
 | --- | --- |
 | `quotes/<quote_id>/r<revision>.pdf` | The PDF, created once with `ifGenerationMatch=0`. Its custom metadata holds `event_id`, `quote_id`, `revision`, `snapshot_hash` and `pdf_sha256`. |
-| `quotes/<quote_id>/r<revision>.status.json` | The state of the revision for Q3. No object means pending. |
+| `quotes/<quote_id>/r<revision>.status.json` | The state of the revision for Q3. No object means pending, unless the publication of the revision failed, as [Q3](#quote-document-access-q3) records. |
 | `rejections/quote-document/<message_id>.json` | One record for each terminal outcome, with the event ID, the code and a redacted reason. |
 
 The status object has `version` 1, `state`, `event_id`, `quote_id`, `revision`, `object` and `updated_at`.
@@ -321,3 +321,111 @@ A test parses each PDF with pdf.js.
 
 Run the emulator suite with `PUBSUB_EMULATOR_HOST` and `CLOUD_STORAGE_EMULATOR_HOST` as the [functions README](../../../apps/functions/README.md#checks) shows.
 The CI job `Function tests with the Pub/Sub and Cloud Storage emulators` runs it on each pull request.
+
+## Quote document access (Q3)
+
+**Observed in source, 1 December 2026.** The inspected base is `d2c00c2` with the Q3 changes.
+The API reads the objects of the PDF function (Q2) and checks the caller before it returns state or bytes.
+It only reads the bucket.
+[Routes](../../../apps/backend/src/api/utils/quote-document.ts) · [Reader](../../../apps/backend/src/modules/quote/documents.ts) · [Storage adapter](../../../apps/backend/src/utils/cloud-storage.ts) · [Shared status cases](../../../apps/functions/fixtures/quote-documents/v1/status-cases.json)
+
+**Configuration.** `CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET` names the private bucket, as for the function.
+`CLOUD_STORAGE_EMULATOR_HOST` selects a local emulator.
+The client uses the runtime identity of the API and no key file.
+Without a bucket, each document route answers 503 with `Quote documents are not configured`.
+
+**Routes.**
+
+| Route | Caller |
+| --- | --- |
+| `GET /store/quotes/:id/document` | The buyer who owns the quote |
+| `GET /store/quotes/:id/document/file` | The buyer who owns the quote |
+| `GET /admin/quotes/:id/document` | An authenticated Admin user (merchant) |
+| `GET /admin/quotes/:id/document/file` | An authenticated Admin user (merchant) |
+
+The Store routes require a customer session or bearer token, and the quote must have the `customer_id` of that customer.
+Another employee of the same company does not own the quote.
+Medusa requires an Admin user session, token or secret API key for each `/admin` route.
+
+**Revision selection.** The document is the PDF of the last revision that the merchant sent.
+The routes read the largest `revision` of the `quote_revision` rows and use its event ID and snapshot hash.
+The request names only the quote ID, so a caller cannot name an object key or an earlier revision.
+After a new send, the earlier PDF stays in the bucket, but the routes do not serve it.
+
+**States.**
+
+| State | Status route | File route |
+| --- | --- | --- |
+| `pending`: no valid status object, and the request is not a failed publication | 202 | 409 `conflict`, `The quote document is pending` |
+| `ready`: a `ready` status of the recorded revision | 200 with `bytes`, `sha256` and `updated_at` | 200 with the PDF |
+| `failed`: a `failed` status of the recorded revision | 200 with `code`, the redacted `reason` and `updated_at` | 409 `conflict`, `The quote document is failed` |
+| `failed` with `PUBLICATION_FAILED`: no status, and the revision row is `failed` in the outbox | 200 with `updated_at: null` | 409 |
+
+Each status body holds `quote_id`, `revision`, `reference` (the event ID) and `state`.
+The terminal failure is the status object that Q2 writes for the revision.
+The API reports it and does not change it.
+A failed publication never reaches the function, so the API reports the revision row instead.
+An operator replay of the row makes the revision `pending` again.
+
+**Checks before the API serves bytes.**
+
+1. The status object is at most 64 KiB, has version 1 and names the event ID, the quote, the revision and the PDF key of the recorded revision. A `ready` status also names the snapshot hash of the revision. Any other status counts as no status.
+2. The PDF has the generation that the `ready` status names.
+3. The PDF has the content type `application/pdf`, and its metadata names the same request, snapshot hash and digest.
+4. The API reads that generation, at most 8 MiB. The size and the SHA-256 of the bytes equal the `ready` status.
+
+A failed check gives 409 `The quote document is not available` and an error log with the event ID and the failed check.
+A Cloud Storage error gives 503 `The quote document is temporarily unavailable`.
+The response holds no provider detail.
+
+**Download decision.** The API sends the bytes itself, with `Content-Disposition: attachment`, `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`.
+It does not give a signed URL.
+The plan gives only the API read access to the documents (Proposed contract for Q1–Q4), and architecture §2.1 keeps the bucket private.
+A signed URL is a bearer credential that gives direct object access to any holder until it expires.
+It also needs a signing permission for the API identity.
+The API reads the whole PDF before it sends the first byte, so it can check the digest.
+The 8 MiB bound of Q2 limits the memory of one download.
+
+**Not found.** A quote that does not exist and a quote of another buyer get the same 404, `Quote id not found: <id>`.
+A quote of the caller without a sent revision gets 404 `Quote document not found: <id>`.
+No 404 holds document metadata or bytes.
+
+**Direct object access.** The API gives out no bucket name, object key, generation or URL.
+The suite checks the headers and bodies of each refused request for the bucket name, the `quotes/` prefix and PDF bytes.
+fake-gcs-server `1.56.1` has no IAM.
+On 1 December 2026 an anonymous JSON API read of an object on the emulator returned 200.
+So the emulator cannot show that the bucket refuses an anonymous read.
+The team accepted this split on 1 December 2026.
+Q3 shows the API refusals and the private writes locally.
+Q5 shows that the deployed bucket refuses a raw anonymous read and gives read access to the API only, as the [integration matrix](10-integration.md) records.
+
+Two local checks stop a change that makes a document public or gives out its location:
+
+- The functions emulator suite reads the ACL of each object that the function writes: the PDF, the `ready` and `failed` statuses and the rejection records. No ACL entry may name `allUsers` or `allAuthenticatedUsers`. A control object with `predefinedAcl: publicRead` gets `allUsers READER` on the emulator, so the check can fail.
+- The HTTP suite checks the Store and Admin responses through the routes. The requests follow no redirect. Each refused response and each `ready` status and download response must have no 3xx status and no `Location` header. Its headers, and its body unless the body is the expected PDF, must not hold a storage host (`storage.googleapis.com`, `storage.cloud.google.com` or the emulator host), the bucket name, a `quotes/` key or a signed URL parameter (`X-Goog-Signature`, `X-Goog-Credential`, `X-Goog-Algorithm`, `X-Goog-Expires`, `GoogleAccessId` or `Signature=`).
+
+With `predefinedAcl: "publicRead"` added to the write of the function, the emulator check failed with `allUsers READER`.
+With a signed-style `url` added to the `ready` status body, both ready tests of the HTTP suite failed on `storage.googleapis.com`.
+With a 302 and a `Location` to the object from the file route, both ready tests failed on the redirect status.
+With the routes restored, the suite passed.
+
+**Observed at runtime, 1 December 2026.** The suite `integration-tests/http/quote-documents/quote-documents.spec.ts` ran against PostgreSQL 16 and fake-gcs-server `1.56.1`.
+It writes the PDF and status objects with the keys, metadata and fields of Q2.
+The functions unit suite checks that the Q2 function writes the statuses of the shared cases, and the backend unit suite reads the same cases.
+The suite passed 17 tests, with the response checks above.
+
+| Case | Observed result |
+| --- | --- |
+| Owner and merchant, `ready` | 200. The bytes equal the stored PDF, with the headers above. The status has the size and the SHA-256 of the PDF. |
+| After the send, with no status | 202 `pending` for the buyer and the merchant. The file route gave 409. A PDF without a status stayed `pending`. |
+| A status with another event ID | `pending`, and the file route gave 409. |
+| A `failed` status | 200 with `INVALID_SNAPSHOT` and its reason. The file route gave 409. |
+| A revision row `failed` in the outbox | `failed` with `PUBLICATION_FAILED`. |
+| PDF bytes replaced after `ready`, and bytes that do not match their digest | 409 `The quote document is not available`, with no bytes. |
+| A quote without a sent revision, and an unknown quote | 404 with the messages above, on the Store and Admin routes. |
+| A buyer of the same company and a buyer of another company | 404 `Quote id not found` on both Store routes. |
+| No customer token, no Admin token, a buyer token and an invalid token on the Admin routes | 401 with no document data. |
+| The other buyer's quote ID, its object key as the ID, and a key or revision in the query | 404 for the other quote and the key. The query gave the caller's own PDF only. |
+| Revision 1 ready, then a reject and the send of revision 2 | 202 `pending` for revision 2 and 409 for the file, with the revision 1 PDF still in the bucket. After the revision 2 objects, the file route gave the revision 2 bytes. |
+| Cloud Storage unreachable | 503 on both Store routes, with no provider detail. |
+| The ACL of each object that the function wrote on the emulator (functions emulator suite) | No `allUsers` or `allAuthenticatedUsers` entry on the PDF, the statuses or the rejection records. The public-read control object had `allUsers READER`. |

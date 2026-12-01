@@ -84,7 +84,7 @@ describe("buildCloudStorageConfig", () => {
   it("names no emulator and no bucket by default", () => {
     expect(buildCloudStorageConfig({})).toEqual({
       client: {},
-      buckets: { originals: undefined },
+      buckets: { originals: undefined, quoteDocuments: undefined },
     });
   });
 
@@ -96,8 +96,29 @@ describe("buildCloudStorageConfig", () => {
       })
     ).toEqual({
       client: { emulatorHost: "127.0.0.1:4443" },
-      buckets: { originals: "b2b-product-originals" },
+      buckets: { originals: "b2b-product-originals", quoteDocuments: undefined },
     });
+  });
+
+  it("reads the quote documents bucket", () => {
+    expect(
+      buildCloudStorageConfig({
+        CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET: " b2b-quote-documents ",
+      }).buckets
+    ).toEqual({ originals: undefined, quoteDocuments: "b2b-quote-documents" });
+    expect(() =>
+      buildCloudStorageConfig({
+        CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET: "Quote_Documents",
+      })
+    ).toThrow(
+      "CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET must be a Cloud Storage bucket name"
+    );
+    expect(() =>
+      buildCloudStorageConfig({
+        STORAGE_EMULATOR_HOST: "http://127.0.0.1:4443",
+        CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET: "b2b-quote-documents",
+      })
+    ).toThrow("Unset STORAGE_EMULATOR_HOST");
   });
 
   it("accepts a host name and an IPv6 loopback address", () => {
@@ -156,7 +177,7 @@ describe("buildCloudStorageConfig", () => {
       buildCloudStorageConfig({
         STORAGE_EMULATOR_HOST: "http://127.0.0.1:4443",
       })
-    ).toEqual({ client: {}, buckets: { originals: undefined } });
+    ).toEqual({ client: {}, buckets: { originals: undefined, quoteDocuments: undefined } });
   });
 });
 

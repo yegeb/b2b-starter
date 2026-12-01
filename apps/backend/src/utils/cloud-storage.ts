@@ -19,6 +19,7 @@ import { MedusaError } from "@medusajs/framework/utils";
  * | `CLOUD_STORAGE_ORIGINALS_BUCKET` | Private bucket of the product image originals. Unset: no merchant image uploads. |
  * | `CLOUD_STORAGE_CATALOG_BUCKET`   | Public catalog bucket. The File Module writes stock Admin uploads to it (I5). |
  * | `CLOUD_STORAGE_FILES_BUCKET`     | Private bucket of the other File Module files, such as product imports and exports (I5). |
+ * | `CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET` | Private bucket of the quote documents (Q2, Q3). Unset: no document downloads. |
  *
  * Set the catalog bucket and the files bucket together. Unset, every File
  * Module operation fails, and no file reaches the local disk. Every set
@@ -42,6 +43,8 @@ export const CLOUD_STORAGE_ORIGINALS_BUCKET_ENV =
   "CLOUD_STORAGE_ORIGINALS_BUCKET";
 export const CLOUD_STORAGE_CATALOG_BUCKET_ENV = "CLOUD_STORAGE_CATALOG_BUCKET";
 export const CLOUD_STORAGE_FILES_BUCKET_ENV = "CLOUD_STORAGE_FILES_BUCKET";
+export const CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET_ENV =
+  "CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET";
 const CLIENT_EMULATOR_HOST_ENV = "STORAGE_EMULATOR_HOST";
 
 /**
@@ -77,6 +80,8 @@ export type CloudStorageConfig = {
     catalog?: string;
     /** The private bucket of the other File Module files. */
     files?: string;
+    /** The private bucket of the quote documents. */
+    quoteDocuments?: string;
   };
 };
 
@@ -137,6 +142,10 @@ export function buildCloudStorageConfig(
     files: parseBucket(
       CLOUD_STORAGE_FILES_BUCKET_ENV,
       env[CLOUD_STORAGE_FILES_BUCKET_ENV]
+    ),
+    quoteDocuments: parseBucket(
+      CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET_ENV,
+      env[CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET_ENV]
     ),
   };
   if (Boolean(buckets.catalog) !== Boolean(buckets.files)) {
@@ -292,6 +301,22 @@ const errorCode = (error: unknown) => (error as { code?: unknown })?.code;
 
 const isNotFound = (error: unknown) => errorCode(error) === 404;
 
+/** The generation that a read names does not exist. */
+export class ObjectNotFoundError extends Error {
+  constructor(bucket: string, key: string, generation: string) {
+    super(`gs://${bucket}/${key}#${generation} does not exist`);
+    this.name = "ObjectNotFoundError";
+  }
+}
+
+/** The content of an object exceeds the bound of the read. */
+export class ObjectTooLargeError extends Error {
+  constructor(readonly maxBytes: number) {
+    super(`the object is larger than ${maxBytes} bytes`);
+    this.name = "ObjectTooLargeError";
+  }
+}
+
 /**
  * Object operations on one bucket. Every write creates a new object and
  * never replaces an existing one.
@@ -343,5 +368,40 @@ export class CloudStorageBucket {
       throw error;
     }
     return storedObject(file);
+  }
+
+  /**
+   * The content of generation `generation` of `key`. A read names the
+   * generation, so it never returns the content of a later write. Throws
+   * `ObjectNotFoundError` when that generation does not exist and
+   * `ObjectTooLargeError` as soon as the content exceeds `maxBytes`.
+   */
+  async readObject(
+    key: string,
+    generation: string,
+    maxBytes: number
+  ): Promise<Buffer> {
+    const stream = this.storage
+      .bucket(this.name)
+      .file(key, { generation })
+      .createReadStream();
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    try {
+      for await (const chunk of stream) {
+        bytes += (chunk as Buffer).length;
+        if (bytes > maxBytes) {
+          stream.destroy();
+          throw new ObjectTooLargeError(maxBytes);
+        }
+        chunks.push(chunk as Buffer);
+      }
+    } catch (error) {
+      if (isNotFound(error)) {
+        throw new ObjectNotFoundError(this.name, key, generation);
+      }
+      throw error;
+    }
+    return Buffer.concat(chunks);
   }
 }

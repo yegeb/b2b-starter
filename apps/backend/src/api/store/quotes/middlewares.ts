@@ -95,6 +95,16 @@ export const storeQuotesMiddlewares: MiddlewareRoute[] = [
     ],
   },
   {
+    method: ["GET"],
+    matcher: "/store/quotes/:id/document",
+    middlewares: [ensureCustomerOwnsQuote],
+  },
+  {
+    method: ["GET"],
+    matcher: "/store/quotes/:id/document/file",
+    middlewares: [ensureCustomerOwnsQuote],
+  },
+  {
     method: ["POST"],
     matcher: "/store/quotes/:id/messages",
     middlewares: [

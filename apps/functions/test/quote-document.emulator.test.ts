@@ -224,6 +224,48 @@ describe("quote document function behind the Pub/Sub and Cloud Storage emulators
     };
   });
 
+  /** The ACL entries of `key` that grant access to every caller. */
+  const publicGrants = async (key: string) => {
+    const [entries] = await storage.bucket(bucketName).file(key).acl.get();
+    return (Array.isArray(entries) ? entries : [entries])
+      .map((entry) => `${entry.entity} ${entry.role}`)
+      .filter((grant) => /^all(Authenticated)?Users /.test(grant));
+  };
+
+  it("writes the PDF, the status and the rejection records without public access (Q3)", async () => {
+    // A control object: the emulator records a public-read ACL, so the check below can fail.
+    const control = `controls/public-${run}.txt`;
+    await storage.bucket(bucketName).file(control).save("control", {
+      resumable: false,
+      predefinedAcl: "publicRead",
+    });
+    expect(await publicGrants(control)).toEqual(["allUsers READER"]);
+    await storage.bucket(bucketName).file(control).delete();
+
+    const request = quoteRequest(`quo_q3acl${run}`, 1);
+    expect((await deliveryOf(await publish(request))).outcome).toBe("processed");
+    const snapshot = structuredClone(A3_FIXTURE.snapshot) as Record<string, any>;
+    snapshot.lines[0].quantity = "two";
+    const invalid = quoteRequest(`quo_q3aclfail${run}`, 1, snapshot);
+    expect((await deliveryOf(await publish(invalid))).outcome).toBe("rejected");
+    expect((await status(invalid.quote_id, 1))?.state).toBe("failed");
+
+    const [files] = await storage.bucket(bucketName).getFiles();
+    const keys = files.map((file) => file.name);
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        `quotes/${request.quote_id}/r1.pdf`,
+        `quotes/${request.quote_id}/r1.status.json`,
+        `quotes/${invalid.quote_id}/r1.status.json`,
+        expect.stringMatching(/^rejections\/quote-document\//),
+      ])
+    );
+    for (const key of keys) {
+      expect({ key, grants: await publicGrants(key) }).toEqual({ key, grants: [] });
+    }
+    summary.private_objects = keys.length;
+  });
+
   it("renders fractional prices, tax and shipping from the snapshot amounts", async () => {
     const request = quoteRequest(`quo_q2frac${run}`, 1, fractionalSnapshot());
     expect((await deliveryOf(await publish(request))).outcome).toBe("processed");
