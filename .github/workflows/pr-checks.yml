@@ -30,6 +30,8 @@ jobs:
           cache: pnpm
       - name: Test the local container preview guide
         run: node --test tests/local-container-preview-doc.test.mjs
+      - name: Test that a CI browser test run needs both emulator hosts
+        run: node --test tests/e2e-document-emulators.test.mjs
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Type-check the backend

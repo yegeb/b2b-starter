@@ -14,8 +14,8 @@
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"])
 
-const loopbackHost = (name) => {
-  const value = process.env[name]?.trim()
+const loopbackHost = (env, name) => {
+  const value = env[name]?.trim()
   if (!value) {
     return undefined
   }
@@ -26,19 +26,39 @@ const loopbackHost = (name) => {
   return value.replace(/^https?:\/\//, "")
 }
 
-/** The emulator hosts, or undefined when the run has no document pipeline. */
-export const documentEmulators = () => {
-  const pubsub = loopbackHost("PUBSUB_EMULATOR_HOST")
-  const storage = loopbackHost("CLOUD_STORAGE_EMULATOR_HOST")
-  if (!pubsub && !storage) {
-    return undefined
+// Playwright and most CI services set CI to "true" or "1".
+const isCi = (env) => {
+  const value = env.CI?.trim().toLowerCase()
+  return Boolean(value) && value !== "false" && value !== "0"
+}
+
+/**
+ * The emulator hosts, or undefined when a local run has no document pipeline.
+ * A CI run must have both hosts, so that it cannot skip the quote document
+ * tests without notice.
+ */
+export const documentEmulators = (env = process.env) => {
+  const pubsub = loopbackHost(env, "PUBSUB_EMULATOR_HOST")
+  const storage = loopbackHost(env, "CLOUD_STORAGE_EMULATOR_HOST")
+  if (pubsub && storage) {
+    return { pubsub, storage }
   }
-  if (!pubsub || !storage) {
+  const missing = [
+    !pubsub && "PUBSUB_EMULATOR_HOST",
+    !storage && "CLOUD_STORAGE_EMULATOR_HOST",
+  ].filter(Boolean)
+  if (isCi(env)) {
+    const one = missing.length === 1
+    throw new Error(
+      `CI is set, so the browser tests must run the quote document tests. Set ${missing.join(" and ")} to ${one ? "a local emulator" : "local emulators"}, and keep ${one ? "it" : "both"} in passThroughEnv of the test:e2e task in turbo.json.`
+    )
+  }
+  if (missing.length === 1) {
     throw new Error(
       "Set both PUBSUB_EMULATOR_HOST and CLOUD_STORAGE_EMULATOR_HOST for the quote document tests, or neither"
     )
   }
-  return { pubsub, storage }
+  return undefined
 }
 
 const call = async (url, method, body) => {

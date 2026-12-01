@@ -38,7 +38,9 @@
         "CI",
         "E2E_DATABASE_URL",
         "E2E_BACKEND_PORT",
-        "E2E_STOREFRONT_PORT"
+        "E2E_STOREFRONT_PORT",
+        "PUBSUB_EMULATOR_HOST",
+        "CLOUD_STORAGE_EMULATOR_HOST"
       ],
       "cache": false
     },

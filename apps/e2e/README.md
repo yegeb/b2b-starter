@@ -46,7 +46,9 @@ It starts the quote document function of `apps/functions` on the port after the 
 The backend worker publishes each sent quote revision, and the function writes the PDF and its status to the bucket.
 Each test pulls the request of its quote and posts it to the function in the push format of Pub/Sub, so the test sees the pending state before the PDF exists.
 The run refuses emulator hosts that are not loopback addresses.
-Without the two hosts, Playwright skips the quote document tests.
+Without the two hosts, a local run skips the quote document tests.
+When `CI` is set, the run stops with an error instead, so CI cannot skip these tests.
+The `test:e2e` task in `turbo.json` passes both hosts through.
 
 The HTML report is written to `apps/e2e/playwright-report`.
 
