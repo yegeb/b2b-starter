@@ -167,7 +167,7 @@ const QuoteDetails: React.FC<QuoteDetailsProps> = ({
           <QuoteDocument
             quoteId={quote.id}
             quoteNumber={quote.draft_order.display_id}
-            resetKey={quote.status}
+            quoteStatus={quote.status}
           />
 
           <Container>

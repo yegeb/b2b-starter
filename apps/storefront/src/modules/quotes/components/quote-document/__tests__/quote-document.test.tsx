@@ -103,9 +103,13 @@ const advance = async (ms = 0) => {
 const panel = () => screen.getByTestId("quote-document")
 const state = () => panel().getAttribute("data-state")
 
-const renderPanel = (resetKey = "pending_customer") =>
+const renderPanel = (quoteStatus = "pending_customer") =>
   render(
-    <QuoteDocument quoteId={QUOTE_ID} quoteNumber={12} resetKey={resetKey} />
+    <QuoteDocument
+      quoteId={QUOTE_ID}
+      quoteNumber={12}
+      quoteStatus={quoteStatus}
+    />
   )
 
 describe("interpretDocumentStatus", () => {
@@ -281,13 +285,62 @@ describe("QuoteDocument", () => {
       <QuoteDocument
         quoteId={QUOTE_ID}
         quoteNumber={12}
-        resetKey="customer_rejected"
+        quoteStatus="customer_rejected"
       />
     )
     await advance()
     expect(statusCalls()).toBe(2)
     expect(state()).toBe("pending")
     expect(panel().textContent).toContain("Revision 2")
+  })
+
+  it("tells the buyer that the PDF of a reopened quote is the sent revision", async () => {
+    mockApi([ready(1)])
+    renderPanel("customer_rejected")
+
+    await advance()
+    expect(state()).toBe("ready")
+    expect(panel().textContent).toContain(
+      "The PDF shows revision 1. Changes after it appear when the merchant sends the quote again."
+    )
+  })
+
+  it("does not show the reopen note for a quote that waits for the buyer", async () => {
+    mockApi([ready(1)])
+    renderPanel("pending_customer")
+
+    await advance()
+    expect(panel().textContent).not.toContain("Changes after it appear")
+  })
+
+  it("keeps polling a pending PDF after a failed or hanging read", async () => {
+    const answers = [
+      () => Promise.resolve(jsonResponse(pending())),
+      () => Promise.resolve(jsonResponse({ status: 503 })),
+      (signal: AbortSignal) =>
+        new Promise<Response>((_, reject) =>
+          signal.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError"))
+          )
+        ),
+      () => Promise.resolve(jsonResponse(ready())),
+    ]
+    const fetchMock = vi.fn((_: RequestInfo | URL, init?: RequestInit) =>
+      answers.shift()!(init!.signal!)
+    )
+    vi.stubGlobal("fetch", fetchMock)
+    renderPanel()
+
+    await advance()
+    await advance(pollDelayMs(1))
+    expect(state()).toBe("pending")
+    await advance(pollDelayMs(2))
+    expect(state()).toBe("pending")
+    await advance(DOCUMENT_POLL.requestTimeoutMs)
+    expect(state()).toBe("pending")
+    await advance(pollDelayMs(3))
+    expect(state()).toBe("ready")
+    expect(fetchMock).toHaveBeenCalledTimes(4)
   })
 
   it("stops polling when the page closes", async () => {

@@ -15,9 +15,12 @@ type QuoteDocumentProps = {
   quoteId: string
   /** The quote number that the buyer sees, used in the file name. */
   quoteNumber?: string | number
-  /** A change, such as a new quote status, reads the state again. */
-  resetKey: string
+  /** A new status, such as after a send or a rejection, reads the state again. */
+  quoteStatus: string
 }
+
+/** The statuses in which the merchant can edit the draft and send again. */
+const REOPENED_STATUSES = ["pending_merchant", "customer_rejected"]
 
 const dateFormat = new Intl.DateTimeFormat("en-US", {
   dateStyle: "medium",
@@ -41,10 +44,10 @@ const revisionOf = (view: QuoteDocumentView) =>
 const QuoteDocument = ({
   quoteId,
   quoteNumber,
-  resetKey,
+  quoteStatus,
 }: QuoteDocumentProps) => {
   const base = `/api/quotes/${encodeURIComponent(quoteId)}/document`
-  const { view, recheck } = useQuoteDocument(base, "same-origin", resetKey)
+  const { view, recheck } = useQuoteDocument(base, "same-origin", quoteStatus)
   const [isDownloading, setIsDownloading] = useState(false)
   const [downloadError, setDownloadError] = useState<string>()
   const revision = revisionOf(view)
@@ -118,6 +121,14 @@ const QuoteDocument = ({
           {view.kind === "unavailable" && (
             <Text>The PDF is temporarily unavailable.</Text>
           )}
+
+          {revision !== undefined &&
+            REOPENED_STATUSES.includes(quoteStatus) && (
+              <Text>
+                The PDF shows revision {revision}. Changes after it appear when
+                the merchant sends the quote again.
+              </Text>
+            )}
         </div>
 
         {view.kind === "ready" && (
