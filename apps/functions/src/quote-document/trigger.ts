@@ -1,5 +1,5 @@
 import { RejectionCode, Topic } from "../shared/contract.ts";
-import type { ProcessedEventStore, RejectionRecord } from "../shared/stores.ts";
+import { everyDeliveryRuns, type RejectionRecord } from "../shared/stores.ts";
 import {
   createPubSubTrigger,
   type PubSubTriggerOptions,
@@ -18,20 +18,11 @@ import { createQuoteDocumentHandler } from "./handler.ts";
  * The trigger of the quote document function (CMPE 48A task Q2).
  *
  * The objects of the revision are the duplicate guard, so the trigger keeps
- * no receipts: every delivery runs the handler. The create-once PDF and the
- * conditional status writes make a duplicate delivery a check without a
- * second effect, also across function instances. A duplicate therefore logs
- * the outcome `processed`, not `duplicate`.
+ * no receipts: `everyDeliveryRuns` runs the handler on every delivery. The
+ * create-once PDF and the conditional status writes make a duplicate
+ * delivery a check without a second effect, also across function instances.
+ * A duplicate therefore logs the outcome `processed`, not `duplicate`.
  */
-export const everyDeliveryRuns: ProcessedEventStore = {
-  async claim() {
-    return { state: "claimed" };
-  },
-  async complete() {
-    return true;
-  },
-  async release() {},
-};
 
 /**
  * Records a rejection. An `EXPIRED` request of a known revision also gets

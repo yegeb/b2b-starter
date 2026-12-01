@@ -200,6 +200,22 @@ export class FileProcessedEventStore implements ProcessedEventStore {
   }
 }
 
+/**
+ * A guard that never reports a duplicate: every delivery runs the handler.
+ * A function uses it when its effect is its own duplicate guard, for
+ * example a create-once object in Cloud Storage, so the guard holds across
+ * function instances. A duplicate then logs the outcome `processed`.
+ */
+export const everyDeliveryRuns: ProcessedEventStore = {
+  async claim() {
+    return { state: "claimed" };
+  },
+  async complete() {
+    return true;
+  },
+  async release() {},
+};
+
 export class InMemoryRejectionStore implements RejectionStore {
   readonly records: RejectionRecord[] = [];
 

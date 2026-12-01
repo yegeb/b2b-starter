@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   buildCloudStorageClientConfig,
   CloudStorageBucket,
@@ -12,6 +12,7 @@ import {
   type ObjectStore,
   type StoredObject,
 } from "../shared/cloud-storage.ts";
+import { ObjectRejectionStore } from "../shared/object-rejections.ts";
 import type { RejectionRecord } from "../shared/stores.ts";
 
 /**
@@ -165,10 +166,12 @@ export type PdfCheck =
 export class QuoteDocumentStore {
   readonly bucket: ObjectStore;
   private readonly now: () => number;
+  private readonly rejections: ObjectRejectionStore;
 
   constructor(bucket: ObjectStore, options: { now?: () => number } = {}) {
     this.bucket = bucket;
     this.now = options.now ?? Date.now;
+    this.rejections = new ObjectRejectionStore(bucket);
   }
 
   /** The time for `updated_at` and rejection records. */
@@ -321,16 +324,7 @@ export class QuoteDocumentStore {
    * redelivery of a rejected message does not add a second record.
    */
   async recordRejection(record: RejectionRecord): Promise<void> {
-    const name = record.message_id ?? randomUUID();
-    try {
-      await this.bucket.createObject(
-        `rejections/${record.function}/${name}.json`,
-        Buffer.from(JSON.stringify(record)),
-        { contentType: STATUS_CONTENT_TYPE }
-      );
-    } catch (error) {
-      if (!(error instanceof ObjectExistsError)) throw error;
-    }
+    await this.rejections.record(record);
   }
 }
 
