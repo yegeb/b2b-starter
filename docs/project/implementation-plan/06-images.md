@@ -161,7 +161,7 @@ Each File Module operation of Medusa 2.22.7 has one implementation:
 
 In GKE, the client signs a URL with the IAM Credentials `signBlob` method of the API service account, so G3 must grant that account `iam.serviceAccounts.signBlob` on itself, with the object roles of both buckets.
 The emulator checks no signature, so its client signs with a fixed placeholder and needs no key.
-fake-gcs-server answers a signed URL only on its public host, so the CI action, the test README and the local setup start it with `-public-host 127.0.0.1`.
+fake-gcs-server answers a signed URL only on its public host, so the CI action, the test README and the local container preview start it with `-public-host 127.0.0.1`, and `pnpm dev` starts it with the hostname of `CLOUD_STORAGE_EMULATOR_HOST`.
 The storefront sets `images.unoptimized`, so Next.js loads an image URL without the `remotePatterns` check, and the host rules stay unchanged.
 Product images keep their URL in the product, so a later CDN or another public host needs a data migration of the stored URLs.
 The default `pnpm dev` setup and the [local container preview](../../local-container-preview.md) start fake-gcs-server with the catalog and files buckets, so Admin uploads, media dialogs, import and export work there too.

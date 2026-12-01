@@ -176,7 +176,7 @@ The repo is a pnpm workspace orchestrated by [Turborepo](https://turborepo.com).
 | `COOKIE_SECRET` | Secret used to sign session cookies |
 | `STORE_CORS` / `ADMIN_CORS` / `AUTH_CORS` | Allowed origins for the store, admin, and auth APIs |
 | `CLOUD_STORAGE_CATALOG_BUCKET` / `CLOUD_STORAGE_FILES_BUCKET` | Public catalog bucket for product images uploaded in the Admin, and private bucket for the other File Module files, such as product imports and exports. Set both, or leave both empty to turn file uploads off. |
-| `CLOUD_STORAGE_EMULATOR_HOST` | `host:port` of a local Cloud Storage emulator. `pnpm dev` starts one at a loopback host. Unset: Cloud Storage with Application Default Credentials. |
+| `CLOUD_STORAGE_EMULATOR_HOST` | `host:port` of a local Cloud Storage emulator. `pnpm dev` starts one when its host is `127.0.0.1` or `localhost`. Unset: Cloud Storage with Application Default Credentials. |
 
 ### Storefront (`apps/storefront/.env.local`)
 
