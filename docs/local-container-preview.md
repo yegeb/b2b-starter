@@ -4,6 +4,8 @@ This demo runs a seeded Medusa store on one machine.
 It uses a dedicated PostgreSQL container and does not connect to Google Cloud.
 The backend uses in-memory coordination and the images include development dependencies.
 They are for local inspection, not a production deployment.
+The preview starts no Cloud Storage emulator, so Admin file uploads and product imports and exports fail in it.
+The seeded catalog images load from their external URLs.
 
 Run these commands from the repository root with Docker Desktop or another Docker engine running.
 The commands use ports 18000 and 19000 and create containers, a network and images with the `b2b-preview-` prefix.

@@ -89,42 +89,66 @@ cp apps/backend/.env.template apps/backend/.env
 DATABASE_URL=postgres://postgres:@localhost:5432/medusa-b2b-starter
 ```
 
-4. Run migrations:
+4. Start a local Cloud Storage emulator for Admin file uploads, and create its two buckets:
+
+```bash
+docker run --detach --name b2b-storage-emulator --publish 127.0.0.1:4443:4443 \
+  fsouza/fake-gcs-server:1.56.1 \
+  -scheme http -port 4443 -backend memory -external-url http://127.0.0.1:4443 -public-host 127.0.0.1
+for bucket in b2b-catalog b2b-files; do
+  curl --fail -X POST -H 'content-type: application/json' -d "{\"name\":\"$bucket\"}" \
+    http://127.0.0.1:4443/storage/v1/b
+done
+```
+
+Then set them in `apps/backend/.env`:
+
+```bash
+CLOUD_STORAGE_EMULATOR_HOST=127.0.0.1:4443
+CLOUD_STORAGE_CATALOG_BUCKET=b2b-catalog
+CLOUD_STORAGE_FILES_BUCKET=b2b-files
+```
+
+The backend stores product images that you upload in the Admin, and product imports and exports, in these buckets.
+The emulator keeps its objects in memory, so they disappear when its container stops.
+Without the buckets, the backend starts, but every file upload fails.
+
+5. Run migrations:
 
 ```bash
 cd apps/backend
 pnpm medusa db:migrate
 ```
 
-5. Add admin user:
+6. Add admin user:
 
 ```bash
 cd apps/backend
 pnpm medusa user -e admin@test.com -p supersecret
 ```
 
-6. Start Medusa backend:
+7. Start Medusa backend:
 
 ```bash
 cd apps/backend
 pnpm dev
 ```
 
-7. Open the admin dashboard at `localhost:9000/app` and log in. Retrieve your publishable API key at Settings > Publishable API key.
+8. Open the admin dashboard at `localhost:9000/app` and log in. Retrieve your publishable API key at Settings > Publishable API key.
 
-8. Set up environment variables for the storefront:
+9. Set up environment variables for the storefront:
 
 ```bash
 cp apps/storefront/.env.template apps/storefront/.env.local
 ```
 
-9. Update `apps/storefront/.env.local` with your Medusa publishable API key:
+10. Update `apps/storefront/.env.local` with your Medusa publishable API key:
 
 ```bash
 NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY=pk_6c3...
 ```
 
-10. Start storefront:
+11. Start storefront:
 
 ```bash
 cd apps/storefront
@@ -162,6 +186,8 @@ The repo is a pnpm workspace orchestrated by [Turborepo](https://turborepo.com).
 | `JWT_SECRET` | Secret used to sign JWT tokens |
 | `COOKIE_SECRET` | Secret used to sign session cookies |
 | `STORE_CORS` / `ADMIN_CORS` / `AUTH_CORS` | Allowed origins for the store, admin, and auth APIs |
+| `CLOUD_STORAGE_CATALOG_BUCKET` / `CLOUD_STORAGE_FILES_BUCKET` | Public catalog bucket for product images uploaded in the Admin, and private bucket for the other File Module files, such as product imports and exports. Set both, or leave both empty to turn file uploads off. |
+| `CLOUD_STORAGE_EMULATOR_HOST` | `host:port` of a local Cloud Storage emulator. Unset: Cloud Storage with Application Default Credentials. |
 
 ### Storefront (`apps/storefront/.env.local`)
 
