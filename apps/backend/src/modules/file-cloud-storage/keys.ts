@@ -77,6 +77,13 @@ export const createFileKey = (filename: string, access: FileAccess): string =>
     safeFileName(filename),
   ].join("/");
 
+/** The error of a key that names no file of this provider. */
+export const fileNotFound = (key: string) =>
+  new MedusaError(
+    MedusaError.Types.NOT_FOUND,
+    `File with key ${JSON.stringify(key)} not found`
+  );
+
 /**
  * The access of a key that `createFileKey` made. Any other key, such as a
  * catalog derivative, an original or a path with `..`, is not a file of this
@@ -94,10 +101,7 @@ export const parseFileKey = (key: string): FileAccess => {
     !FILE_NAME.test(parts[2]) ||
     /^\.+$/.test(parts[2])
   ) {
-    throw new MedusaError(
-      MedusaError.Types.NOT_FOUND,
-      `File with key ${JSON.stringify(key)} not found`
-    );
+    throw fileNotFound(key);
   }
   return access;
 };

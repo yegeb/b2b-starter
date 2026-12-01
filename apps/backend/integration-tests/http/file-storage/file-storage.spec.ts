@@ -34,7 +34,7 @@ import {
  * of a private object. The suite checks the parts that the application
  * controls: a private file is only in the private bucket, the public URL
  * form does not reach it, and only an authenticated Admin request gets a
- * signed URL. The deployed check of the bucket permissions belongs to I5's
+ * signed URL from the download route. The deployed check of the bucket permissions belongs to I5's
  * cluster verification.
  */
 
@@ -75,6 +75,41 @@ const eventually = async <T>(
 
 const FILE_ID = "file_[0-9A-HJKMNP-TV-Z]{26}";
 const emulatorOrigin = `http://${emulatorHost}`;
+
+/** The documented lifetime of a signed download URL: five minutes. */
+const SIGNED_URL_TTL_MS = 5 * 60 * 1000;
+
+/** The time of `X-Goog-Date`, such as `20261201T081339Z`, in milliseconds. */
+const signedAt = (signed: URL): number => {
+  const date = signed.searchParams.get("X-Goog-Date") ?? "";
+  return Date.parse(
+    `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}T` +
+      `${date.slice(9, 11)}:${date.slice(11, 13)}:${date.slice(13, 15)}Z`
+  );
+};
+
+/** Fakes only `Date`, so the clock reads `now` and then moves on in real time. */
+const setClock = (now: number) =>
+  jest.useFakeTimers({
+    now,
+    advanceTimers: true,
+    doNotFake: [
+      "hrtime",
+      "nextTick",
+      "performance",
+      "queueMicrotask",
+      "requestAnimationFrame",
+      "cancelAnimationFrame",
+      "requestIdleCallback",
+      "cancelIdleCallback",
+      "setImmediate",
+      "clearImmediate",
+      "setInterval",
+      "clearInterval",
+      "setTimeout",
+      "clearTimeout",
+    ],
+  });
 
 medusaIntegrationTestRunner({
   testSuite: ({ api, getContainer }) => {
@@ -153,7 +188,7 @@ medusaIntegrationTestRunner({
           .bucket(catalogBucketName)
           .file(file.id)
           .getMetadata();
-        expect(metadata.cacheControl).toBe("public, max-age=31536000, immutable");
+        expect(metadata.cacheControl).toBe("public, max-age=3600");
         expect(await keys(files)).toEqual([]);
 
         // An anonymous browser loads the image from its URL.
@@ -281,7 +316,19 @@ medusaIntegrationTestRunner({
         return { key, url: notification.data.file.url as string };
       };
 
-      it("writes the export to the private files bucket and links it with a signed URL", async () => {
+      /** Requests `path` without following a redirect. */
+      const download = (path: string, headers: object = admin()) =>
+        api.get(path, { ...headers, maxRedirects: 0, validateStatus: () => true });
+
+      /** Follows the download route of `path` to the signed URL of the file. */
+      const signedDownload = async (path: string) => {
+        const response = await download(path);
+        expect(response.status).toBe(302);
+        expect(response.headers["cache-control"]).toBe("private, no-store");
+        return new URL(response.headers.location);
+      };
+
+      it("writes the export to the private files bucket and links it through the Admin download route", async () => {
         const { key, url } = await exportProducts();
 
         expect(await keys(catalog)).not.toContain(key);
@@ -296,7 +343,10 @@ medusaIntegrationTestRunner({
         const csv = (await files.download(key)).toString("utf8");
         expect(csv.split("\n")[0]).toContain("Product Id");
 
-        const signed = new URL(url);
+        // The notification keeps a stable link, not a signed URL.
+        expect(url).toBe(`/admin/file-downloads?key=${encodeURIComponent(key)}`);
+
+        const signed = await signedDownload(url);
         expect(`${signed.origin}${signed.pathname}`).toBe(
           `${emulatorOrigin}/${filesBucketName}/${key
             .split("/")
@@ -304,12 +354,14 @@ medusaIntegrationTestRunner({
             .join("/")}`
         );
         expect(signed.searchParams.get("X-Goog-Algorithm")).toBe("GOOG4-RSA-SHA256");
-        expect(signed.searchParams.get("X-Goog-Expires")).toBe("3600");
+        expect(signed.searchParams.get("X-Goog-Expires")).toBe(
+          String(SIGNED_URL_TTL_MS / 1000)
+        );
         expect(signed.searchParams.get("X-Goog-Signature")).toBeTruthy();
         expect(signed.searchParams.get("response-content-disposition")).toBe(
           `attachment; filename="${key.split("/").pop()}"`
         );
-        expect(await (await fetch(url)).text()).toBe(csv);
+        expect(await (await fetch(signed)).text()).toBe(csv);
 
         // The public URL form of the catalog does not reach the export.
         const publicForm = await fetch(`${emulatorOrigin}/${catalogBucketName}/${key}`);
@@ -327,7 +379,52 @@ medusaIntegrationTestRunner({
           ).status
         ).toBe(401);
         const retrieved = await api.get(path, admin());
-        expect(new URL(retrieved.data.file.url).searchParams.get("X-Goog-Signature")).toBeTruthy();
+        expect(retrieved.data.file).toEqual({ id: key, url });
+      });
+
+      it("keeps the export link working after a signed URL expires", async () => {
+        const { key, url } = await exportProducts();
+        const csv = (await files.download(key)).toString("utf8");
+
+        const first = await signedDownload(url);
+        const firstExpiry = signedAt(first) + SIGNED_URL_TTL_MS;
+
+        // A merchant opens the notification after the first URL expired.
+        setClock(firstExpiry + 60_000);
+        try {
+          const later = await signedDownload(url);
+          expect(signedAt(later)).toBeGreaterThan(firstExpiry);
+          expect(later.searchParams.get("X-Goog-Expires")).toBe(
+            String(SIGNED_URL_TTL_MS / 1000)
+          );
+          expect(await (await fetch(later)).text()).toBe(csv);
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
+      it("refuses the download route without Admin credentials and for keys outside the private prefix", async () => {
+        const { key, url } = await exportProducts();
+
+        expect((await download(url, {})).status).toBe(401);
+        expect((await download(url, store.adminHeaders(buyerToken))).status).toBe(401);
+
+        const stock = (await uploadStock("public.png", pngImage(), "image/png")).body
+          .files[0].id;
+        const missing = key.replace(/file_[0-9A-Z]+/, "file_01J00000000000000000000000");
+        for (const other of [
+          stock,
+          `private-files/../${stock}`,
+          "products/prod_1/uploads/imgup_1/1/320.webp",
+          missing,
+        ]) {
+          const refused = await download(
+            `/admin/file-downloads?key=${encodeURIComponent(other)}`
+          );
+          expect(refused.status).toBe(404);
+          expect(refused.headers.location).toBeUndefined();
+        }
+        expect((await download("/admin/file-downloads")).status).toBe(400);
       });
 
       it("reads a private file through the File Module as a buffer and as a stream", async () => {

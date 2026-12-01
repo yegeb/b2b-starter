@@ -4,11 +4,11 @@ This demo runs a seeded Medusa store on one machine.
 It uses a dedicated PostgreSQL container and does not connect to Google Cloud.
 The backend uses in-memory coordination and the images include development dependencies.
 They are for local inspection, not a production deployment.
-The preview starts no Cloud Storage emulator, so Admin file uploads and product imports and exports fail in it.
+A Cloud Storage emulator holds the files that you upload in the Admin and the product imports and exports.
 The seeded catalog images load from their external URLs.
 
 Run these commands from the repository root with Docker Desktop or another Docker engine running.
-The commands use ports 18000 and 19000 and create containers, a network and images with the `b2b-preview-` prefix.
+The commands use ports 18000, 19000 and 19443 and create containers, a network and images with the `b2b-preview-` prefix.
 Use different names and ports if those are already in use.
 The database is stored in the PostgreSQL container, so preserve that container while you need its data.
 
@@ -43,18 +43,33 @@ The migration runs the initial seed, which creates eight products and a European
 Run these commands only against the new demo database.
 The `sslmode=disable` option applies to this local database, which does not support TLS.
 
-3. Start the backend.
+3. Start the backend and its storage emulator.
 
 ```sh
 docker run -d --name b2b-preview-api --network b2b-preview-net \
-  -p 127.0.0.1:19000:9000 \
+  -p 127.0.0.1:19000:9000 -p 127.0.0.1:19443:19443 \
   -e NODE_ENV=development \
   -e 'DATABASE_URL=postgres://demo:demo-local-only@b2b-preview-db:5432/medusa_demo?sslmode=disable' \
   -e JWT_SECRET=local-demo-only-jwt -e COOKIE_SECRET=local-demo-only-cookie \
   -e STORE_CORS=http://localhost:18000 -e ADMIN_CORS=http://localhost:19000 \
   -e AUTH_CORS=http://localhost:18000,http://localhost:19000 \
+  -e CLOUD_STORAGE_EMULATOR_HOST=127.0.0.1:19443 \
+  -e CLOUD_STORAGE_CATALOG_BUCKET=b2b-preview-catalog \
+  -e CLOUD_STORAGE_FILES_BUCKET=b2b-preview-files \
   b2b-preview-backend
+docker run -d --name b2b-preview-storage --network container:b2b-preview-api \
+  fsouza/fake-gcs-server:1.56.1 \
+  -scheme http -port 19443 -external-url http://127.0.0.1:19443 -public-host 127.0.0.1
+for bucket in b2b-preview-catalog b2b-preview-files; do
+  curl --silent --show-error --fail --retry 30 --retry-all-errors --retry-delay 1 \
+    -X POST -H 'content-type: application/json' -d "{\"name\":\"$bucket\"}" \
+    http://127.0.0.1:19443/storage/v1/b > /dev/null
+done
 ```
+
+The emulator shares the network of the backend container, so the backend and your browser both reach it at `http://127.0.0.1:19443`.
+The Admin uploads product images to the public catalog bucket and keeps product imports and exports in the private files bucket.
+The emulator keeps the files in its container, so preserve `b2b-preview-storage` while you need them.
 
 Check `http://localhost:19000/health` before building the storefront.
 The backend must be reachable while Next.js builds the product pages.
@@ -77,7 +92,7 @@ preview_build_network=host
 preview_build_backend=http://127.0.0.1:19000
 ```
 
-The `Linux container build networking check` job in the pull request checks runs steps 1 to 6 with the host network on a Linux engine, except the admin user creation in step 2.
+The `Linux container build networking check` job in the pull request checks runs steps 1 to 6 with the host network on a Linux engine, except the admin user creation in step 2 and the storage emulator in step 3.
 To run it on your own Linux engine, use `node scripts/check-linux-container-build.mjs`.
 It uses new names and free ports, and removes the containers, network, and images that it creates.
 
@@ -135,14 +150,14 @@ The pull request checks run the same test against the browser test storefront, a
 7. Remove the preview.
 
 Remove the containers, network and images when you no longer need the demo.
-Removing `b2b-preview-db` permanently deletes the demo database.
+Removing `b2b-preview-db` permanently deletes the demo database, and removing `b2b-preview-storage` deletes the uploaded files.
 
 ```sh
-docker rm -f b2b-preview-storefront b2b-preview-api b2b-preview-db
+docker rm -f b2b-preview-storefront b2b-preview-storage b2b-preview-api b2b-preview-db
 docker network rm b2b-preview-net
 docker rmi b2b-preview-storefront b2b-preview-backend
 ```
 
 The migration and admin user commands use `--rm`, so Docker removes those containers when they stop.
-These commands keep the `postgres:16-alpine` image and the Docker build cache, because other projects can use them.
-To remove the image too, run `docker rmi postgres:16-alpine` when no other container uses it.
+These commands keep the `postgres:16-alpine` and `fsouza/fake-gcs-server:1.56.1` images and the Docker build cache, because other projects can use them.
+To remove the images too, run `docker rmi postgres:16-alpine fsouza/fake-gcs-server:1.56.1` when no other container uses them.

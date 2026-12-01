@@ -36,12 +36,16 @@ const fail = (message) => {
   process.exit(1)
 }
 
-const parse = (rest, valueFlags, booleanFlags) => {
+// With stopAtImage, the words after the first positional word are the
+// container command, as docker run reads them.
+const parse = (rest, valueFlags, booleanFlags, stopAtImage = false) => {
   const flags = {}
   const positional = []
   for (let i = 0; i < rest.length; i++) {
     const word = rest[i]
-    if (valueFlags.includes(word)) {
+    if (stopAtImage && positional.length > 0) {
+      positional.push(word)
+    } else if (valueFlags.includes(word)) {
       if (i + 1 >= rest.length) fail("missing value for " + word)
       ;(flags[word] ??= []).push(rest[++i])
     } else if (booleanFlags.includes(word)) {
@@ -79,12 +83,18 @@ if (command === "network" && rest[0] === "create") {
   const { flags, positional } = parse(
     rest,
     ["--name", "--network", "-e", "-p"],
-    ["-d", "--rm"]
+    ["-d", "--rm"],
+    true
   )
   const [image] = positional
   if (!image) fail("run needs an image")
   const network = flags["--network"]?.[0]
-  if (network && !state.networks.includes(network)) {
+  if (network?.startsWith("container:")) {
+    const owner = network.slice("container:".length)
+    if (!state.containers.some((container) => container.name === owner)) {
+      fail("no such container " + owner)
+    }
+  } else if (network && !state.networks.includes(network)) {
     fail("no such network " + network)
   }
   if (!imageExists(image)) {
@@ -160,7 +170,7 @@ after(() => rmSync(workDir, { recursive: true, force: true }))
 const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`
 
 // Runs the guide's shell blocks in order, as one shell session, with stub
-// docker, pnpm and node commands first on PATH.
+// docker, curl, pnpm and node commands first on PATH.
 const runGuide = (guide) => {
   const dir = mkdtempSync(join(workDir, "run-"))
   const binDir = join(dir, "bin")
@@ -183,6 +193,10 @@ const runGuide = (guide) => {
   executable(
     "docker",
     `exec ${quote(process.execPath)} ${quote(stubPath)} ${quote(statePath)} ${quote(logPath)} "$@"`
+  )
+  executable(
+    "curl",
+    `exec ${quote(process.execPath)} -e 'require("node:fs").appendFileSync(process.argv[1], JSON.stringify(["curl", ...process.argv.slice(2)]) + "\\n")' ${quote(logPath)} "$@"`
   )
   for (const name of ["pnpm", "node"]) {
     executable(
@@ -215,10 +229,14 @@ test("the guide's commands run in order without an error", () => {
   assert.equal(run.status, 0, run.stderr)
 })
 
-test("the guide creates the preview containers, network and images", () => {
-  const dockerCalls = run.calls
+const jsonCalls = (calls, tool) =>
+  calls
     .filter((line) => line.startsWith("["))
     .map((line) => JSON.parse(line))
+    .filter(([name]) => name === tool)
+
+test("the guide creates the preview containers, network and images", () => {
+  const dockerCalls = jsonCalls(run.calls, "docker")
   const named = (command, flag) =>
     dockerCalls
       .filter(([, sub]) => sub === command)
@@ -231,6 +249,7 @@ test("the guide creates the preview containers, network and images", () => {
   assert.deepEqual(named("run", "--name"), [
     "b2b-preview-api",
     "b2b-preview-db",
+    "b2b-preview-storage",
     "b2b-preview-storefront",
   ])
   assert.deepEqual(named("network", "create"), ["b2b-preview-net"])
@@ -240,14 +259,43 @@ test("the guide creates the preview containers, network and images", () => {
   ])
 })
 
+test("the guide creates the File Module buckets that the backend uses on its emulator", () => {
+  const api = jsonCalls(run.calls, "docker").find(
+    (call) => call[1] === "run" && call.includes("b2b-preview-api")
+  )
+  const env = Object.fromEntries(
+    api
+      .flatMap((word, index) => (api[index - 1] === "-e" ? [word] : []))
+      .map((pair) => pair.split(/=(.*)/s).slice(0, 2))
+  )
+  const emulator = `http://${env.CLOUD_STORAGE_EMULATOR_HOST}`
+  assert.ok(
+    api.includes(`127.0.0.1:${new URL(emulator).port}:${new URL(emulator).port}`),
+    "the backend container publishes the emulator port on loopback"
+  )
+
+  const created = jsonCalls(run.calls, "curl").map((call) => {
+    assert.equal(call[call.indexOf("-X") + 1], "POST")
+    assert.equal(call.at(-1), `${emulator}/storage/v1/b`)
+    return JSON.parse(call[call.indexOf("-d") + 1]).name
+  })
+  assert.deepEqual(created.sort(), [
+    env.CLOUD_STORAGE_CATALOG_BUCKET,
+    env.CLOUD_STORAGE_FILES_BUCKET,
+  ].sort())
+})
+
 test("the cleanup leaves no preview container, network or image", () => {
   assert.deepEqual(run.state.containers, [])
   assert.deepEqual(run.state.networks, [])
   assert.deepEqual(run.state.images, [])
 })
 
-test("the guide keeps the shared PostgreSQL image", () => {
-  assert.deepEqual(run.state.pulled, ["postgres:16-alpine"])
+test("the guide keeps the shared PostgreSQL and storage emulator images", () => {
+  assert.deepEqual(run.state.pulled.sort(), [
+    "fsouza/fake-gcs-server:1.56.1",
+    "postgres:16-alpine",
+  ])
 })
 
 test("the guide runs the browser check against the preview", () => {
@@ -266,6 +314,7 @@ test("a guide without the cleanup step leaves the preview resources", () => {
   assert.deepEqual(leftover.state.containers.map(({ name }) => name).sort(), [
     "b2b-preview-api",
     "b2b-preview-db",
+    "b2b-preview-storage",
     "b2b-preview-storefront",
   ])
   assert.deepEqual(leftover.state.networks, ["b2b-preview-net"])

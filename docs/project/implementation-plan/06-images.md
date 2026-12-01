@@ -133,10 +133,11 @@ Two more variables name its buckets:
 
 | Variable | Bucket | Access | Key | Cache |
 | --- | --- | --- | --- | --- |
-| `CLOUD_STORAGE_CATALOG_BUCKET` | Public catalog | A File Module call with `access: "public"`, which is the stock `POST /admin/uploads` route | `stock-uploads/<file id>/<file name>` | `public, max-age=31536000, immutable` |
+| `CLOUD_STORAGE_CATALOG_BUCKET` | Public catalog | A File Module call with `access: "public"`, which is the stock `POST /admin/uploads` route | `stock-uploads/<file id>/<file name>` | `public, max-age=3600` |
 | `CLOUD_STORAGE_FILES_BUCKET` | Private files | Every other call, such as product exports, import CSVs and import chunks | `private-files/<file id>/<file name>` | `private, no-store` |
 
 The file ID is `file_<ULID>`, so two uploads with the same name get different objects, and every write is create-only with `ifGenerationMatch: 0`.
+A stock upload can be deleted with `DELETE /admin/uploads/:id`, and a cache can serve a deleted public object until its `max-age` ends, so the catalog cache policy is one hour and not `immutable`.
 The file name keeps letters, digits, `.`, `_` and `-` of the last path segment, at most 100 characters.
 The image function writes derivatives under `products/`, and the originals trigger watches only the originals bucket, so a stock upload starts no image job.
 The key also selects the bucket, because the File Module passes only the key.
@@ -151,7 +152,10 @@ Each File Module operation of Medusa 2.22.7 has one implementation:
 - `getUploadStream` (product export) writes with a resumable upload, so an export needs no memory buffer and no local file.
 - `getPresignedUploadUrl` (the Admin import dialog) returns a V4 signed `PUT` URL that expires after 15 minutes.
   The browser sends the CSV directly to the private bucket, so that bucket needs a CORS rule for the Admin origin with the `PUT` method and the `Content-Type` header.
-- `getPresignedDownloadUrl` (`GET /admin/uploads/:id` and the export notification) returns the public URL of a catalog object, or a V4 signed `GET` URL of a private object that expires after one hour and downloads as an attachment.
+- `getPresignedDownloadUrl` (`GET /admin/uploads/:id` and the export notification) returns the public URL of a catalog object, or the stable path `/admin/file-downloads?key=<key>` of a private object.
+  Medusa keeps that URL in the persisted export notification, so it must not expire.
+  At each request, the Admin route checks the Admin session or token, refuses with `404` a key outside the `private-files/` prefix or a missing file, and redirects with `302` to a new V4 signed `GET` URL that expires after 5 minutes and downloads as an attachment.
+  The Admin serves its dashboard from the API origin, so the notification link sends the Admin session cookie.
 - `getDownloadStream` and `getAsBuffer` (the import steps) read the object, and a missing object rejects with `NOT_FOUND` before the caller reads the stream.
 - `delete` deletes each object and ignores an object that does not exist.
 
@@ -160,21 +164,24 @@ The emulator checks no signature, so its client signs with a fixed placeholder a
 fake-gcs-server answers a signed URL only on its public host, so the CI action, the test README and the local setup start it with `-public-host 127.0.0.1`.
 The storefront sets `images.unoptimized`, so Next.js loads an image URL without the `remotePatterns` check, and the host rules stay unchanged.
 Product images keep their URL in the product, so a later CDN or another public host needs a data migration of the stored URLs.
-[Provider](../../../apps/backend/src/modules/file-cloud-storage/service.ts) · [Keys](../../../apps/backend/src/modules/file-cloud-storage/keys.ts) · [Storage adapter](../../../apps/backend/src/utils/cloud-storage.ts)
+The default `pnpm dev` setup and the [local container preview](../../local-container-preview.md) start fake-gcs-server with the catalog and files buckets, so Admin uploads, media dialogs, import and export work there too.
+[Provider](../../../apps/backend/src/modules/file-cloud-storage/service.ts) · [Downloads](../../../apps/backend/src/modules/file-cloud-storage/downloads.ts) · [Keys](../../../apps/backend/src/modules/file-cloud-storage/keys.ts) · [Storage adapter](../../../apps/backend/src/utils/cloud-storage.ts)
 
 **I5 evidence, observed at runtime on 1 December 2026.**
 The local runs used Node 22.23.4, pnpm 9.15.0, PostgreSQL 16 and fake-gcs-server 1.56.1 with `-public-host 127.0.0.1` in disposable containers.
 `pnpm --filter @b2b-starter/backend test:unit` passed 16 suites with 309 tests, including the key layout, URL, configuration and unconfigured provider tests in `src/utils/__tests__/file-cloud-storage.unit.spec.ts`.
-`apps/backend/integration-tests/http/file-storage/file-storage.spec.ts` passed 9 tests against the emulator.
+`apps/backend/integration-tests/http/file-storage/file-storage.spec.ts` passed 11 tests against the emulator after the download route and the one-hour catalog cache policy were added.
 It covers a stock upload with its object, type, cache policy and anonymous read, two uploads with the same name, product create and update with uploaded images, refused uploads without credentials and with a buyer token, a repeated delete, and a refused read and delete of a derivative key and a key with `..`.
-It also covers an export in the private bucket with its signed URL, `401` for `GET /admin/uploads/:id` without Admin credentials, a buffer and a stream read, `NOT_FOUND` for a missing file, and an import through a signed `PUT` URL whose chunks the import deletes.
-`pnpm test:integration:http` with `CLOUD_STORAGE_EMULATOR_HOST` and `PUBSUB_EMULATOR_HOST` passed 22 suites with 214 tests, so the I1 upload suite also passes against the emulator with the public host.
+It also covers an export in the private bucket with its stable notification link and the signed URL of its redirect, `401` for `GET /admin/uploads/:id` without Admin credentials, a buffer and a stream read, `NOT_FOUND` for a missing file, and an import through a signed `PUT` URL whose chunks the import deletes.
+For the download route, it moves the clock past the expiry of the first signed URL and checks that the same notification link redirects to a newly signed URL that downloads the export.
+It also checks `401` without Admin credentials and with a buyer token, and `404` for a stock upload key, a key with `..`, a derivative key and a missing file.
+Before the download route, `pnpm test:integration:http` with `CLOUD_STORAGE_EMULATOR_HOST` and `PUBSUB_EMULATOR_HOST` passed 22 suites with 214 tests, so the I1 upload suite also passes against the emulator with the public host.
 fake-gcs-server has no access control, so it cannot refuse an anonymous read of a private object.
 The suite checks that the export exists only in the private bucket and that the public URL form of the catalog does not reach it.
 The anonymous read of the deployed private bucket remains part of the cluster check.
 In that emulator version, a resumable upload takes the type of its last data request, so the export object has `application/octet-stream` there, and the suite checks only its cache policy.
 
-An end-to-end run through the Admin of a local stack (`medusa develop` and `next dev`) used the same emulator:
+An end-to-end run through the Admin of a local stack (`medusa develop` and `next dev`) used the same emulator, before the download route and the cache policy change:
 
 - Product create with an image stored `stock-uploads/file_01M8R8Q2PBWDETM0Y3N3HK03VF/i5-gradient.png` (121,753 bytes) in the catalog bucket, and the Admin loaded it from the emulator URL.
 - The media dialog added `stock-uploads/file_01M8R8R8XDSAP3DSXKDCBW3A6V/i5-media-dialog.png`.

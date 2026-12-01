@@ -89,19 +89,7 @@ cp apps/backend/.env.template apps/backend/.env
 DATABASE_URL=postgres://postgres:@localhost:5432/medusa-b2b-starter
 ```
 
-4. Start a local Cloud Storage emulator for Admin file uploads, and create its two buckets:
-
-```bash
-docker run --detach --name b2b-storage-emulator --publish 127.0.0.1:4443:4443 \
-  fsouza/fake-gcs-server:1.56.1 \
-  -scheme http -port 4443 -backend memory -external-url http://127.0.0.1:4443 -public-host 127.0.0.1
-for bucket in b2b-catalog b2b-files; do
-  curl --fail -X POST -H 'content-type: application/json' -d "{\"name\":\"$bucket\"}" \
-    http://127.0.0.1:4443/storage/v1/b
-done
-```
-
-Then set them in `apps/backend/.env`:
+4. Keep the Cloud Storage emulator settings of the template in `apps/backend/.env`:
 
 ```bash
 CLOUD_STORAGE_EMULATOR_HOST=127.0.0.1:4443
@@ -110,8 +98,9 @@ CLOUD_STORAGE_FILES_BUCKET=b2b-files
 ```
 
 The backend stores product images that you upload in the Admin, and product imports and exports, in these buckets.
-The emulator keeps its objects in memory, so they disappear when its container stops.
-Without the buckets, the backend starts, but every file upload fails.
+`pnpm dev` starts the [fake-gcs-server](https://github.com/fsouza/fake-gcs-server) emulator in Docker, in the `b2b-dev-storage-emulator` container, and creates the buckets before the backend starts.
+The emulator keeps its objects in the `b2b-dev-storage` Docker volume, so uploaded images stay after a restart.
+Without Docker, the backend starts with a warning, and every file upload fails.
 
 5. Run migrations:
 
@@ -187,7 +176,7 @@ The repo is a pnpm workspace orchestrated by [Turborepo](https://turborepo.com).
 | `COOKIE_SECRET` | Secret used to sign session cookies |
 | `STORE_CORS` / `ADMIN_CORS` / `AUTH_CORS` | Allowed origins for the store, admin, and auth APIs |
 | `CLOUD_STORAGE_CATALOG_BUCKET` / `CLOUD_STORAGE_FILES_BUCKET` | Public catalog bucket for product images uploaded in the Admin, and private bucket for the other File Module files, such as product imports and exports. Set both, or leave both empty to turn file uploads off. |
-| `CLOUD_STORAGE_EMULATOR_HOST` | `host:port` of a local Cloud Storage emulator. Unset: Cloud Storage with Application Default Credentials. |
+| `CLOUD_STORAGE_EMULATOR_HOST` | `host:port` of a local Cloud Storage emulator. `pnpm dev` starts one at a loopback host. Unset: Cloud Storage with Application Default Credentials. |
 
 ### Storefront (`apps/storefront/.env.local`)
 

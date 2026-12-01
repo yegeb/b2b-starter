@@ -13,10 +13,12 @@ import {
   createCloudStorageClient,
   type CloudStorageConfig,
 } from "../../utils/cloud-storage";
+import { privateFileDownloadPath } from "./downloads";
 import {
   createFileKey,
   decodeFileContent,
   FileAccess,
+  fileNotFound,
   parseFileKey,
   resolveFileAccess,
 } from "./keys";
@@ -31,8 +33,9 @@ import {
  *   catalog bucket under `stock-uploads/`. Its URL is the public object URL,
  *   so the storefront and the Admin load it without the API.
  * - Any other file, such as a product import or export, goes to the private
- *   files bucket under `private-files/`. Only a signed URL from an
- *   authenticated Admin request, or the API itself, can read it.
+ *   files bucket under `private-files/`. Its download URL is the Admin route
+ *   of `downloads.ts`, which redirects an authenticated Admin request to a
+ *   short-lived signed URL. Only that route, or the API itself, reads it.
  *
  * `keys.ts` describes the key layout. The client is the official
  * `@google-cloud/storage` client of `src/utils/cloud-storage.ts`, with
@@ -48,23 +51,17 @@ export type CloudStorageFileProviderOptions = {
   storage: CloudStorageConfig;
 };
 
-/** The lifetime of a signed download URL, as the S3 provider's default. */
-export const SIGNED_DOWNLOAD_URL_TTL_SECONDS = 60 * 60;
-
 /** The default lifetime of a signed upload URL. */
 export const SIGNED_UPLOAD_URL_TTL_SECONDS = 15 * 60;
 
-/** Stock upload keys are never reused, so a cache may keep them. */
-const PUBLIC_CACHE_CONTROL = "public, max-age=31536000, immutable";
+/**
+ * A cache may keep a stock upload for one hour. A deleted upload can stay
+ * readable from a cache for that long, so the lifetime stays short.
+ */
+const PUBLIC_CACHE_CONTROL = "public, max-age=3600";
 const PRIVATE_CACHE_CONTROL = "private, no-store";
 
 const errorCode = (error: unknown) => (error as { code?: unknown })?.code;
-
-const notFound = (key: string) =>
-  new MedusaError(
-    MedusaError.Types.NOT_FOUND,
-    `File with key ${JSON.stringify(key)} not found`
-  );
 
 type Buckets = Record<FileAccess, string>;
 
@@ -132,7 +129,8 @@ class CloudStorageFileService extends AbstractFileProviderService {
   /**
    * The URL that `createFiles` and `getUploadStream` return. A public file
    * has its public object URL. A private file has the object URL too, which
-   * needs credentials. `getPresignedDownloadUrl` signs a readable URL.
+   * needs credentials. `getPresignedDownloadUrl` gives the Admin a readable
+   * URL.
    */
   protected fileUrl(key: string): string {
     return cloudStorageObjectUrl(
@@ -245,7 +243,7 @@ class CloudStorageFileService extends AbstractFileProviderService {
       await target.getMetadata();
     } catch (error) {
       if (errorCode(error) === 404) {
-        throw notFound(key);
+        throw fileNotFound(key);
       }
       throw error;
     }
@@ -254,24 +252,18 @@ class CloudStorageFileService extends AbstractFileProviderService {
 
   /**
    * A readable URL of the file. A public file has its public object URL. A
-   * private file has a V4 signed URL that expires after one hour and makes
-   * the browser save the file.
+   * private file has the path of the Admin download route, which signs a
+   * new short-lived URL at each request. The URL does not expire, so the
+   * link that Medusa keeps in the export notification stays usable.
    */
   async getPresignedDownloadUrl(
     fileData: FileTypes.ProviderGetFileDTO
   ): Promise<string> {
-    const target = await this.existing(fileData.fileKey);
+    await this.existing(fileData.fileKey);
     if (parseFileKey(fileData.fileKey) === FileAccess.PUBLIC) {
       return this.fileUrl(fileData.fileKey);
     }
-    const name = fileData.fileKey.split("/").pop();
-    const [url] = await target.getSignedUrl({
-      version: "v4",
-      action: "read",
-      expires: Date.now() + SIGNED_DOWNLOAD_URL_TTL_SECONDS * 1000,
-      responseDisposition: `attachment; filename="${name}"`,
-    });
-    return url;
+    return privateFileDownloadPath(fileData.fileKey);
   }
 
   /**
@@ -319,7 +311,7 @@ class CloudStorageFileService extends AbstractFileProviderService {
       return content;
     } catch (error) {
       if (errorCode(error) === 404) {
-        throw notFound(fileData.fileKey);
+        throw fileNotFound(fileData.fileKey);
       }
       throw error;
     }
