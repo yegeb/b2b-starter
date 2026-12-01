@@ -395,7 +395,16 @@ The suite checks the headers and bodies of each refused request for the bucket n
 fake-gcs-server `1.56.1` has no IAM.
 On 1 December 2026 an anonymous JSON API read of an object on the emulator returned 200.
 So the emulator cannot show that the bucket refuses an anonymous read.
-The deployed check of the bucket policy and the API-only read access stays with Q5, as the [integration matrix](10-integration.md) records.
+The team accepted this split on 1 December 2026.
+Q3 shows the API refusals and the private writes locally.
+Q5 shows that the deployed bucket refuses a raw anonymous read and gives read access to the API only, as the [integration matrix](10-integration.md) records.
+
+Two local checks stop a change that makes a document public:
+
+- The functions emulator suite reads the ACL of each object that the function writes: the PDF, the `ready` and `failed` statuses and the rejection records. No ACL entry may name `allUsers` or `allAuthenticatedUsers`. A control object with `predefinedAcl: publicRead` gets `allUsers READER` on the emulator, so the check can fail.
+- A backend unit test reads the source of the quote document writer, reader, routes and storage adapters. It fails for a signed URL, a public URL, `makePublic`, a predefined ACL, an ACL change or a direct object URL.
+
+With `predefinedAcl: "publicRead"` added to the write of the function, the emulator check failed with `allUsers READER`. With a `getSignedUrl` call added to the routes, the unit test failed and named the line.
 
 **Observed at runtime, 1 December 2026.** The suite `integration-tests/http/quote-documents/quote-documents.spec.ts` ran against PostgreSQL 16 and fake-gcs-server `1.56.1`.
 It writes the PDF and status objects with the keys, metadata and fields of Q2.
@@ -416,3 +425,4 @@ The suite passed 17 tests.
 | The other buyer's quote ID, its object key as the ID, and a key or revision in the query | 404 for the other quote and the key. The query gave the caller's own PDF only. |
 | Revision 1 ready, then a reject and the send of revision 2 | 202 `pending` for revision 2 and 409 for the file, with the revision 1 PDF still in the bucket. After the revision 2 objects, the file route gave the revision 2 bytes. |
 | Cloud Storage unreachable | 503 on both Store routes, with no provider detail. |
+| The ACL of each object that the function wrote on the emulator (functions emulator suite) | No `allUsers` or `allAuthenticatedUsers` entry on the PDF, the statuses or the rejection records. The public-read control object had `allUsers READER`. |
