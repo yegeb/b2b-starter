@@ -47,8 +47,8 @@ import { publishProductImageUploadWorkflow } from "./workflows/publish-product-i
  *   - A result that is not valid for the upload, or whose derivatives are
  *     not the stored objects: the upload becomes `failed`.
  *   - A valid `succeeded` result: `publishProductImageUploadWorkflow`
- *     publishes the derivatives to the product, and the upload becomes
- *     `published`.
+ *     publishes the 1024 px derivative to the product, and the upload
+ *     becomes `published`.
  *
  * Every state is in PostgreSQL and in Cloud Storage, so a pass after a
  * worker restart repeats the same decisions. An error on one upload, such
@@ -230,7 +230,7 @@ const reconcileUpload = async (
     return fail(result.code, result.reason, stored.generation);
   }
 
-  for (const derivative of [result.thumbnail, result.image]) {
+  for (const derivative of [result.small, result.image]) {
     const mismatch = await derivativeMismatch(images.catalog, derivative);
     if (mismatch) {
       return fail(
@@ -255,14 +255,12 @@ const reconcileUpload = async (
     );
   }
 
-  const thumbnailUrl = images.catalogUrl(result.thumbnail.key);
   const imageUrl = images.catalogUrl(result.image.key);
   await publishProductImageUploadWorkflow(container).run({
     input: {
       upload_id: current.id,
       product_id: current.product_id,
       result_generation: stored.generation,
-      thumbnail_url: thumbnailUrl,
       image_url: imageUrl,
       derivative_url_prefix: images.catalogUrl(
         productDerivativeKeyPrefix(current.product_id)

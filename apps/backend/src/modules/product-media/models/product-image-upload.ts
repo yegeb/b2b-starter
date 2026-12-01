@@ -45,7 +45,7 @@ export type ProductImageUploadStatus =
  * older upload. The product images and thumbnail stay unchanged until then.
  *
  * The worker reads the result of each `pending` row (I4). The row then ends
- * `published` with the catalog URLs, `failed` with an error code, or
+ * `published` with the catalog URL, `failed` with an error code, or
  * `superseded` with the newer upload. `processed_at` records that time.
  * See `src/workflows/product-media/reconcile-results.ts`.
  *
@@ -88,9 +88,10 @@ export const ProductImageUpload = model
     processing_error: model.text().nullable(),
     /** The newer upload that replaced a `superseded` row (I4). */
     superseded_by: model.text().nullable(),
-    /** The catalog URL of the 320 px derivative, the product thumbnail (I4). */
-    thumbnail_url: model.text().nullable(),
-    /** The catalog URL of the 1024 px derivative, a product image (I4). */
+    /**
+     * The catalog URL of the 1024 px derivative of a `published` row: the
+     * product thumbnail and its first image (I4).
+     */
     image_url: model.text().nullable(),
   })
   .indexes([

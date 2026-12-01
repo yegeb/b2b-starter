@@ -252,7 +252,6 @@ medusaIntegrationTestRunner({
           processing_error_code: null,
           processing_error: null,
           superseded_by: null,
-          thumbnail_url: null,
           image_url: null,
           created_at: expect.any(String),
           updated_at: expect.any(String),

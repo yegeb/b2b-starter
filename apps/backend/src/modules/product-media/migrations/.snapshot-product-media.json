@@ -303,22 +303,6 @@
           "enumItems": [],
           "mappedType": "text"
         },
-        "thumbnail_url": {
-          "name": "thumbnail_url",
-          "type": "text",
-          "unsigned": false,
-          "autoincrement": false,
-          "primary": false,
-          "nullable": true,
-          "unique": false,
-          "length": null,
-          "precision": null,
-          "scale": null,
-          "default": null,
-          "comment": null,
-          "enumItems": [],
-          "mappedType": "text"
-        },
         "image_url": {
           "name": "image_url",
           "type": "text",

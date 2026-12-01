@@ -153,10 +153,14 @@ medusaIntegrationTestRunner({
       return response.data.product_image_upload;
     };
 
-    /** The image function output that the result of `upload` names. */
+    /**
+     * The catalog URLs of the derivatives of `upload`. The 1024 px derivative
+     * is the thumbnail and the first image of the product.
+     */
     const derivativeUrls = (upload: Upload) => ({
-      thumbnail: catalogUrl(imageDerivativeKey(upload, 320)),
+      thumbnail: catalogUrl(imageDerivativeKey(upload, 1024)),
       image: catalogUrl(imageDerivativeKey(upload, 1024)),
+      small: catalogUrl(imageDerivativeKey(upload, 320)),
     });
 
     /**
@@ -308,7 +312,6 @@ medusaIntegrationTestRunner({
       expect(await readUpload(first)).toMatchObject({
         status: "published",
         result_generation: result.generation,
-        thumbnail_url: urls.thumbnail,
         image_url: urls.image,
         processed_at: expect.any(String),
         processing_error_code: null,
@@ -323,7 +326,7 @@ medusaIntegrationTestRunner({
       );
       expect(storeProduct.data.product.thumbnail).toBe(urls.thumbnail);
       expect(storeProduct.data.product.images[0].url).toBe(urls.image);
-      for (const url of [urls.thumbnail, urls.image]) {
+      for (const url of [urls.small, urls.image]) {
         const response = await fetch(url);
         expect(response.status).toBe(200);
         expect(Buffer.from(await response.arrayBuffer()).equals(WEBP_IMAGE)).toBe(
@@ -361,7 +364,7 @@ medusaIntegrationTestRunner({
         status: "superseded",
         superseded_by: newer.id,
         result_generation: null,
-        thumbnail_url: null,
+        image_url: null,
       });
 
       // The older result arrives late. No pass reads it, also after a worker
@@ -517,7 +520,6 @@ medusaIntegrationTestRunner({
         result_generation: result.generation,
         processing_error_code: "DECODED_TOO_LARGE",
         processing_error: reason,
-        thumbnail_url: null,
         image_url: null,
       });
       expect(await productMediaState()).toEqual({

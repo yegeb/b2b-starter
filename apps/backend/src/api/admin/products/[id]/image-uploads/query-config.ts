@@ -18,7 +18,6 @@ export const PRODUCT_IMAGE_UPLOAD_FIELDS = [
   "processing_error_code",
   "processing_error",
   "superseded_by",
-  "thumbnail_url",
   "image_url",
   "created_at",
   "updated_at",

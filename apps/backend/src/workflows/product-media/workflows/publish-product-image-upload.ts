@@ -12,8 +12,6 @@ export type PublishProductImageUploadInput = {
   product_id: string;
   /** The generation of the `succeeded` result. */
   result_generation: string;
-  /** The catalog URL of the 320 px derivative. */
-  thumbnail_url: string;
   /** The catalog URL of the 1024 px derivative. */
   image_url: string;
   /** The catalog URL prefix of every derivative of the product. */
@@ -27,9 +25,9 @@ export type PublishProductImageUploadInput = {
  *
  * 1. Read the product images.
  * 2. Update the product through the core `updateProductsWorkflow`: the
- *    320 px derivative becomes the thumbnail, and the 1024 px derivative
- *    becomes the first image. The derivatives of earlier uploads leave the
- *    images, and every other image stays in its order.
+ *    1024 px derivative becomes the thumbnail and the first image. The
+ *    derivatives of earlier uploads leave the images, and every other image
+ *    stays in its order.
  * 3. Mark the upload `published`.
  *
  * The product update is idempotent, so a pass after a worker restart
@@ -53,7 +51,7 @@ export const publishProductImageUploadWorkflow = createWorkflow(
       return {
         selector: { id: input.product_id },
         update: {
-          thumbnail: input.thumbnail_url,
+          thumbnail: input.image_url,
           images: publishedProductImages(
             current,
             input.image_url,
@@ -68,7 +66,6 @@ export const publishProductImageUploadWorkflow = createWorkflow(
     const upload = markProductImageUploadPublishedStep({
       id: input.upload_id,
       result_generation: input.result_generation,
-      thumbnail_url: input.thumbnail_url,
       image_url: input.image_url,
     });
     return new WorkflowResponse(upload);

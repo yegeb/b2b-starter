@@ -48,7 +48,6 @@ export type ProductImageUploadRecord = {
   processing_error_code: string | null;
   processing_error: string | null;
   superseded_by: string | null;
-  thumbnail_url: string | null;
   image_url: string | null;
   created_at: Date;
   updated_at: Date;
@@ -82,7 +81,6 @@ export type ListPendingProductImageUploadsInput = {
 export type MarkProductImageUploadPublishedInput = {
   id: string;
   result_generation: string;
-  thumbnail_url: string;
   image_url: string;
 };
 
@@ -122,7 +120,7 @@ const COLUMNS = `"id", "product_id", "expected_media_version", "status",
   "content_type", "object_bucket", "object_key", "object_generation", "size",
   "created_by", "stored_at", "failed_at", "failure", "processed_at",
   "result_generation", "processing_error_code", "processing_error",
-  "superseded_by", "thumbnail_url", "image_url", "created_at", "updated_at"`;
+  "superseded_by", "image_url", "created_at", "updated_at"`;
 
 type Row = Omit<
   ProductImageUploadRecord,
@@ -528,7 +526,6 @@ class ProductMediaModuleService extends MedusaService({
       {
         status: ProductImageUploadStatus.PUBLISHED,
         result_generation: input.result_generation,
-        thumbnail_url: input.thumbnail_url,
         image_url: input.image_url,
       },
       sharedContext
@@ -607,7 +604,6 @@ class ProductMediaModuleService extends MedusaService({
          "status" = ?,
          "processed_at" = NULL,
          "result_generation" = NULL,
-         "thumbnail_url" = NULL,
          "image_url" = NULL,
          "updated_at" = now()
        WHERE "id" = ? AND "status" = ? AND "deleted_at" IS NULL
@@ -636,7 +632,6 @@ class ProductMediaModuleService extends MedusaService({
       processing_error_code?: string;
       processing_error?: string;
       superseded_by?: string;
-      thumbnail_url?: string;
       image_url?: string;
     },
     @MedusaContext() sharedContext: Context<EntityManager> = {}
@@ -658,7 +653,6 @@ class ProductMediaModuleService extends MedusaService({
          "processing_error_code" = ?,
          "processing_error" = ?,
          "superseded_by" = ?,
-         "thumbnail_url" = ?,
          "image_url" = ?,
          "updated_at" = now()
        WHERE "id" = ? AND "status" = ? AND "deleted_at" IS NULL
@@ -669,7 +663,6 @@ class ProductMediaModuleService extends MedusaService({
         fields.processing_error_code ?? null,
         fields.processing_error ?? null,
         fields.superseded_by ?? null,
-        fields.thumbnail_url ?? null,
         fields.image_url ?? null,
         id,
         ProductImageUploadStatus.PENDING,

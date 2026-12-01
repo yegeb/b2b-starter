@@ -31,8 +31,14 @@ export const DERIVATIVE_CONTENT_TYPE = "image/webp";
 
 /**
  * The derivatives of each original, from the smallest box to the largest,
- * with the byte caps of the image function. The 320 px derivative is the
- * product thumbnail, and the 1024 px derivative is a product image.
+ * with the byte caps of the image function.
+ *
+ * The worker publishes the 1024 px derivative as the product thumbnail and
+ * as the first product image, as the seeded catalog uses one image for both.
+ * The storefront shows a thumbnail at the full width of a product card, up
+ * to 440 CSS pixels, so a 320 px thumbnail would be blurred on a high-density
+ * screen. One URL for both also keeps one entry in the Admin media list. The
+ * 320 px derivative stays in the catalog for a later responsive image.
  */
 export const PRODUCT_IMAGE_DERIVATIVES = [
   { maxDimension: 320, maxBytes: 256 * 1024 },
@@ -78,7 +84,7 @@ export type ParsedImageResult =
   | {
       status: "succeeded";
       /** The 320 px derivative. */
-      thumbnail: ImageResultDerivative;
+      small: ImageResultDerivative;
       /** The 1024 px derivative. */
       image: ImageResultDerivative;
     }
@@ -276,14 +282,14 @@ export const parseImageResult = (
       `derivatives must hold ${PRODUCT_IMAGE_DERIVATIVES.length} derivatives`
     );
   }
-  const [thumbnail, image] = PRODUCT_IMAGE_DERIVATIVES.map((box, index) =>
+  const [small, image] = PRODUCT_IMAGE_DERIVATIVES.map((box, index) =>
     parseDerivative(derivatives[index], {
       bucket: catalogBucket,
       key: imageDerivativeKey(upload, box.maxDimension),
       ...box,
     })
   );
-  return { status: "succeeded", thumbnail, image };
+  return { status: "succeeded", small, image };
 };
 
 /** The fields of an upload row that the publication decision reads. */

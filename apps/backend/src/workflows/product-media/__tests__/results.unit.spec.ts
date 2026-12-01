@@ -111,7 +111,7 @@ describe("parseImageResult", () => {
     );
     expect(result).toEqual({
       status: "succeeded",
-      thumbnail: fixtures.succeeded.derivatives[0],
+      small: fixtures.succeeded.derivatives[0],
       image: fixtures.succeeded.derivatives[1],
     });
   });
