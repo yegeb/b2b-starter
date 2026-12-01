@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  BOUNCE_TEST_DESTINATION,
   CaptureTransport,
   DeliveryReceiptStore,
   type CapturedMessage,
@@ -39,9 +38,7 @@ import { attributesOf, validFixture } from "./fixtures.ts";
  * The Pub/Sub emulator pushes run-specific N1 fixtures to the notification
  * function, which the Functions Framework serves with its transport wrapped
  * in a fault injector (`notification-faults-function.ts`). The capture
- * transport writes to fake-gcs-server. The function runs in recipient mode,
- * so a recipient at the bounce test address gets the refusal of the capture
- * transport itself.
+ * transport writes to fake-gcs-server. The function runs in recipient mode.
  *
  * The variables are those of `notification.emulator.test.ts`.
  */
@@ -119,10 +116,10 @@ describe("notification send keys and receipts behind the Pub/Sub and Cloud Stora
   const timeout = orderFor(`timeout${run}`);
   const olderAccepted = orderFor(`older${run}`);
   const olderLost = orderFor(`lost${run}`);
-  const bounced = orderFor(`bounce${run}`);
-  bounced.recipient.email = BOUNCE_TEST_DESTINATION;
+  const refused = orderFor(`refused${run}`);
   const faults: FaultRule[] = [
     { event_id: timeout.event_id, fault: Fault.TIMEOUT_AFTER_ACCEPTANCE, times: 1 },
+    { event_id: refused.event_id, fault: Fault.REFUSE, times: 1 },
   ];
 
   let outputDir: string;
@@ -343,16 +340,16 @@ describe("notification send keys and receipts behind the Pub/Sub and Cloud Stora
   });
 
   it("records a permanent failure as a distinct terminal outcome without a retry", async () => {
-    const id = await publish(bounced);
+    const id = await publish(refused);
     expect(await outcomeOf(id)).toEqual(
       expect.objectContaining({
         outcome: "rejected",
         code: "RECIPIENT_REJECTED",
         terminal: true,
-        event_id: bounced.event_id,
+        event_id: refused.event_id,
       })
     );
-    const receipt = await receiptOf(bounced);
+    const receipt = await receiptOf(refused);
     expect(receipt).toEqual(
       expect.objectContaining({
         state: "failed",
@@ -361,24 +358,24 @@ describe("notification send keys and receipts behind the Pub/Sub and Cloud Stora
       })
     );
     expect(receipt).not.toHaveProperty("transport_message_id");
-    expect(await messagesOf(bounced)).toEqual([]);
+    expect(await messagesOf(refused)).toEqual([]);
     const rejection = await json<Record<string, string>>(
       `${PREFIX}/rejections/notification/${id}.json`
     );
     expect(rejection?.value).toEqual(
-      expect.objectContaining({ event_id: bounced.event_id, code: "RECIPIENT_REJECTED" })
+      expect.objectContaining({ event_id: refused.event_id, code: "RECIPIENT_REJECTED" })
     );
     // A terminal answer acknowledges the message: no redelivery follows.
     await sleep(3_000);
     expect(logs().filter((entry) => entry.message_id === id)).toHaveLength(1);
 
     // A replay gets the same outcome from the receipt and sends nothing.
-    const replay = await publish(bounced);
+    const replay = await publish(refused);
     expect(await outcomeOf(replay)).toEqual(
       expect.objectContaining({ outcome: "rejected", code: "RECIPIENT_REJECTED" })
     );
-    expect(callsOf(bounced)).toEqual(["send"]);
-    summary.permanent_failure = { code: "RECIPIENT_REJECTED", calls: callsOf(bounced), messages: 0 };
+    expect(callsOf(refused)).toEqual([`send:${Fault.REFUSE}`]);
+    summary.permanent_failure = { code: "RECIPIENT_REJECTED", calls: callsOf(refused), messages: 0 };
   });
 
   it("keeps each object private and the receipts and the log free of addresses and message text", async () => {

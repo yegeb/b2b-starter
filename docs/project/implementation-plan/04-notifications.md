@@ -334,8 +334,8 @@ The adapter gets the send key as `deliveryKey`, and the captured message and the
 
 The capture transport keeps each key while its message object exists, which is longer than the window of a provider.
 Its `lookup` reads the message object of the key, which is the transport's own record.
-It refuses each message to `bounced@notifications.test` with `RECIPIENT_REJECTED` and captures nothing, as a provider refuses its bounce test address.
-In test mode, `NOTIFICATION_TEST_DESTINATION` selects the bounce address for every message. In recipient mode, a resolved address selects it for one recipient.
+The deployed capture transport refuses no recipient.
+The tests drive a refusal with the `REFUSE` fault of the test-only `FaultyTransport`, which throws `RECIPIENT_REJECTED` before the capture.
 
 **Receipt.** The receipt is the object `<prefix>/receipts/<send_key>.json`, version 2.
 Each write has a generation precondition. The intent is create-once, and each later state replaces the generation that the delivery read.
@@ -393,7 +393,7 @@ The [unit suite](../../../apps/functions/src/notification/delivery.test.ts) chec
 - The send key: its form, a pinned value, its stability across a republish, a different key for each recipient and each business event, the ID boundary, and its independence from the address and the content.
 - The classification of each send error as a refusal, a terminal error of the function or an ambiguous send.
 - A simulated provider that keeps each key for 24 hours. As a control, the provider delivers a second message when a send reuses a key after the window. With the handler: a timeout after acceptance, a redelivery and a replay after 30 days of an accepted message, a retry at the 23-hour bound, the reconciliation of an older ambiguous send that the provider accepted and of one that it did not accept, a refusal and its replays, one receipt for each recipient, and the timeline limit.
-- The capture transport: a timeout after acceptance, an older ambiguous capture, a reconciliation conflict, the bounce address in test and recipient mode, six concurrent deliveries, a receipt that changes on each write and a receipt store failure after the capture.
+- The capture transport: a timeout after acceptance, an older ambiguous capture, a reconciliation conflict, a refusal and its replay, six concurrent deliveries, a receipt that changes on each write and a receipt store failure after the capture.
 - The redaction of each receipt state, also for a transport that echoes the address and the subject.
 
 The [emulator suite](../../../apps/functions/test/notification-delivery.emulator.test.ts) publishes run-specific N1 order fixtures through the Pub/Sub emulator.
@@ -406,19 +406,19 @@ The function writes to fake-gcs-server.
 | The same event published twice more | Both deliveries `processed` with no transport call. The message and receipt generations stay. |
 | An intent from 25 hours ago whose capture exists | One `lookup` and no send. The receipt becomes `accepted` with the earlier capture and a `reconciled: accepted` entry. |
 | An intent from 25 hours ago without a capture | One `lookup`, then one send in a new window. One message, and a receipt with 2 attempts and a `reconciled: not_found` entry. |
-| A recipient at `bounced@notifications.test` | Terminal `RECIPIENT_REJECTED` with a `failed` receipt, a rejection record and no message. No redelivery. A replay gets the same outcome without a send. |
+| An order confirmation with a `REFUSE` fault from `NOTIFICATION_TEST_FAULTS` | Terminal `RECIPIENT_REJECTED` with a `failed` receipt, a rejection record and no message. No redelivery. A replay gets the same outcome without a send. |
 | The objects and the function log | No public grant. No address or message text in the receipts or the log. |
 
 The N2 suites run with the send key names.
 
 **Observed at runtime, 1 December 2026.** The N3 branch on main at `ec2e432` ran with Node 22.23.4, pnpm 9.15.0, the Pub/Sub emulator container (`google-cloud-cli:592.0.0-emulators`) and fake-gcs-server 1.56.1 with its public host set.
 The functions typecheck and build passed.
-The function unit suite passed 328 tests across 15 files: 30 in the N3 file and 67 in the N2 notification file.
+The function unit suite passed 327 tests across 15 files: 29 in the N3 file and 67 in the N2 notification file.
 The function emulator suites passed 37 tests across 5 files: 5 in the N3 suite and 5 in the N2 notification suite.
 The emulator suites passed in 3 consecutive runs.
 In the timeout case the function logged one retry with `TRANSPORT_TIMEOUT`, and the transport got two sends with one send key and captured one message.
 The reconciliation cases called `lookup` alone for the earlier accepted send, and `lookup` then one send for the send that the transport never accepted.
-The bounce case recorded `RECIPIENT_REJECTED` twice with one send.
+The refusal case recorded `RECIPIENT_REJECTED` twice with one send.
 The run checked 9 objects under the capture prefix, and none had a public grant.
 The repository guard tests passed, and backend lint passed with no issues.
 N3 changes no backend or storefront file.

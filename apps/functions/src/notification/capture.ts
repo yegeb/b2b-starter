@@ -47,10 +47,6 @@ import {
  * writes the same bytes. The capture keeps each key for as long as the
  * object exists, which is longer than the 24-hour window of a provider.
  *
- * The capture refuses each message to `BOUNCE_TEST_DESTINATION` with the
- * permanent error `RECIPIENT_REJECTED`, as a provider refuses its bounce
- * test address.
- *
  * The receipt starts as an intent before the first send and changes only
  * with a generation precondition (`delivery.ts`).
  *
@@ -67,9 +63,6 @@ export const TEST_DESTINATION_ENV = "NOTIFICATION_TEST_DESTINATION";
 export const DEFAULT_CAPTURE_PREFIX = "notifications";
 /** A reserved `.test` domain (RFC 2606), so no real inbox can receive it. */
 export const DEFAULT_TEST_DESTINATION = "delivered@notifications.test";
-
-/** The capture refuses each message to this address, as a provider bounces it. */
-export const BOUNCE_TEST_DESTINATION = "bounced@notifications.test";
 
 export const CAPTURE_TRANSPORT = "capture";
 export const CAPTURE_VERSION = 1;
@@ -281,12 +274,6 @@ export class CaptureTransport implements EmailAdapter {
   }
 
   async send(email: OutgoingEmail): Promise<DeliveryResult> {
-    if (email.to.toLowerCase() === BOUNCE_TEST_DESTINATION) {
-      throw new PermanentSendError(
-        "RECIPIENT_REJECTED",
-        "the transport refused the recipient address of the message"
-      );
-    }
     const data = CaptureTransport.capture(email);
     const key = this.messageKey(email.deliveryKey);
     const stored = await createOnce(this.bucket, key, data, MAX_CAPTURED_BYTES, {

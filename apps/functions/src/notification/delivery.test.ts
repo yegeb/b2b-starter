@@ -19,7 +19,6 @@ import {
   type TriggerLogEntry,
 } from "../shared/trigger.ts";
 import {
-  BOUNCE_TEST_DESTINATION,
   CaptureTransport,
   MAX_TIMELINE_EVENTS,
   notificationStores,
@@ -447,29 +446,29 @@ describe("delivery receipts with the capture transport", () => {
     expect(receiptOf(order)?.state).toBe("sending");
   });
 
-  it("refuses the bounce test address with a failed receipt and captures nothing", async () => {
-    const { deliver, receiptOf, messageKeys, bucket } = setup({
-      destination: { mode: "test", testDestination: BOUNCE_TEST_DESTINATION },
-    });
-    expect(await deliver(order, "b1")).toEqual(
-      expect.objectContaining({
-        outcome: "rejected",
-        code: "RECIPIENT_REJECTED",
-        reason: "RECIPIENT_REJECTED: the transport refused the recipient address of the message",
-      })
-    );
+  it("records a refusal with a failed receipt, captures nothing and does not send again", async () => {
+    const { deliver, receiptOf, messageKeys, bucket, faulty, clock } = withFaults([
+      { event_id: order.event_id, fault: Fault.REFUSE, times: 1 },
+    ]);
+    const refusal = {
+      outcome: "rejected",
+      code: "RECIPIENT_REJECTED",
+      reason: "RECIPIENT_REJECTED: the transport refused the recipient",
+    };
+    expect(await deliver(order, "r1")).toEqual(expect.objectContaining(refusal));
     expect(messageKeys()).toEqual([]);
     expect(receiptOf(order)).toEqual(
-      expect.objectContaining({ state: "failed", failure: expect.objectContaining({ code: "RECIPIENT_REJECTED" }) })
+      expect.objectContaining({
+        state: "failed",
+        attempts: 1,
+        failure: expect.objectContaining({ code: "RECIPIENT_REJECTED" }),
+      })
     );
-    expect(bucket.keys()).toContain("notifications/rejections/notification/b1.json");
-  });
-
-  it("refuses a resolved bounce address in recipient mode", async () => {
-    const { deliver, messageKeys } = setup({ destination: { mode: "recipient" } });
-    const bounced = structuredClone(order);
-    bounced.recipient.email = "Bounced@Notifications.test";
-    expect((await deliver(bounced)).outcome).toBe("rejected");
+    expect(receiptOf(order)).not.toHaveProperty("transport_message_id");
+    expect(bucket.keys()).toContain("notifications/rejections/notification/r1.json");
+    clock.now += 1000;
+    expect(await deliver(order, "r2")).toEqual(expect.objectContaining(refusal));
+    expect(faulty.calls.map(({ call, fault }) => [call, fault])).toEqual([["send", Fault.REFUSE]]);
     expect(messageKeys()).toEqual([]);
   });
 
@@ -522,7 +521,6 @@ describe("receipt redaction", () => {
   const secrets = (envelope: Notification) => [
     envelope.recipient.email,
     "delivered@notifications.test",
-    BOUNCE_TEST_DESTINATION,
     "Fixture Company",
     "Total",
     "#1001",
@@ -540,10 +538,13 @@ describe("receipt redaction", () => {
         ]),
     });
     await expect(sending.deliver(order)).rejects.toBeInstanceOf(RetryableDeliveryError);
-    const refused = setup({ destination: { mode: "recipient" } });
-    const bounced = structuredClone(order);
-    bounced.recipient.email = BOUNCE_TEST_DESTINATION;
-    await refused.deliver(bounced);
+    const refused = setup({
+      transport: (stores) =>
+        new FaultyTransport(stores.transport, [
+          { event_id: order.event_id, fault: Fault.REFUSE, times: 1 },
+        ]),
+    });
+    await refused.deliver(order);
     const provider = setup({
       transport: () => ({
         transport: "failing",
@@ -558,7 +559,7 @@ describe("receipt redaction", () => {
     const receipts: [DeliveryReceipt | undefined, Notification][] = [
       [accepted.receiptOf(approval), approval],
       [sending.receiptOf(order), order],
-      [refused.receiptOf(bounced), bounced],
+      [refused.receiptOf(order), order],
       [provider.receiptOf(order), order],
     ];
     expect(receipts.map(([receipt]) => receipt?.state)).toEqual([
