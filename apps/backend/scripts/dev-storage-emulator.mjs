@@ -18,7 +18,10 @@ const CONTAINER = "b2b-dev-storage-emulator"
 const VOLUME = "b2b-dev-storage"
 const IMAGE =
   "fsouza/fake-gcs-server:1.56.1@sha256:797ce226d62f947c009dc40246b30cfb456b8473d8241407f9d6f2c04e4d69ef"
-const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"])
+// fake-gcs-server answers object and signed URLs only on its public host,
+// which must be the configured hostname. It does not answer them on an IPv6
+// host, so the script starts it only for these hosts.
+const LOOPBACK = new Set(["127.0.0.1", "localhost"])
 
 const envFile = new URL("../.env", import.meta.url)
 if (existsSync(envFile)) process.loadEnvFile(envFile)
@@ -80,7 +83,7 @@ const start = () => {
           "-external-url",
           origin,
           "-public-host",
-          "127.0.0.1",
+          hostname,
         ])
   if (result.status !== 0) {
     return `Docker could not start ${CONTAINER}: ${result.stderr.trim()}`
