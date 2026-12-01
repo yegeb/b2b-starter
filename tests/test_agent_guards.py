@@ -12,6 +12,27 @@ ROOT = Path(__file__).resolve().parents[1]
 HOOKS = ROOT / ".codex" / "hooks"
 
 
+def path_without(program, shadow_root):
+    """The inherited PATH with `program` hidden and every other program kept.
+
+    Each PATH directory that holds `program` is replaced by a directory of
+    symlinks to its other entries. A `git` wrapper script therefore still
+    finds its interpreter, such as `bash`, and the next `git` on PATH.
+    """
+    entries = []
+    for index, directory in enumerate(os.environ["PATH"].split(os.pathsep)):
+        if not directory or not os.path.exists(os.path.join(directory, program)):
+            entries.append(directory)
+            continue
+        shadow = Path(shadow_root) / f"path-{index}"
+        shadow.mkdir()
+        for name in os.listdir(directory):
+            if name != program:
+                (shadow / name).symlink_to(os.path.join(directory, name))
+        entries.append(str(shadow))
+    return os.pathsep.join(entries)
+
+
 def run_hook(script, payload):
     return subprocess.run(
         [sys.executable, str(HOOKS / script)], input=json.dumps(payload),
@@ -102,10 +123,11 @@ class ScannerIntegrationTests(unittest.TestCase):
             subprocess.run(["git", "init", "-q", "-b", "test-branch", str(root)], check=True)
             (root / "example.txt").write_text("safe\n")
             subprocess.run(["git", "-C", str(root), "add", "example.txt"], check=True)
-            binary_dir = root / "bin"
-            binary_dir.mkdir()
-            (binary_dir / "git").symlink_to(shutil.which("git"))
-            env = dict(os.environ, PATH=str(binary_dir))
+            shadow_root = root / "path"
+            shadow_root.mkdir()
+            env = dict(os.environ, PATH=path_without("gitleaks", shadow_root))
+            self.assertIsNone(shutil.which("gitleaks", path=env["PATH"]))
+            self.assertIsNotNone(shutil.which("git", path=env["PATH"]))
             result = subprocess.run([sys.executable, str(ROOT / "scripts/git_guard.py"), "pre-commit"], cwd=root, env=env, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Gitleaks is unavailable", result.stderr)
