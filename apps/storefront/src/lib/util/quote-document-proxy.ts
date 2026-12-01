@@ -28,6 +28,9 @@ const NO_STORE = {
 /** Quote IDs such as `quo_01J...`. Another value never reaches the API. */
 const QUOTE_ID = /^[A-Za-z0-9_-]{1,64}$/
 
+/** A slower answer of the API becomes 503, so no request hangs. */
+const UPSTREAM_TIMEOUT_MS = 8_000
+
 /** The API answers that the browser gets unchanged. */
 const FORWARDED_STATUSES = new Set([200, 202, 401, 404, 409, 503])
 
@@ -70,6 +73,7 @@ export const forwardQuoteDocument = async (
       },
       cache: "no-store",
       redirect: "manual",
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     })
   } catch {
     return unavailable()

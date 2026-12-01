@@ -11,7 +11,8 @@ import {
 
 /**
  * Reads the state of the PDF from `statusUrl` and polls while it is
- * pending, within the bound of `DOCUMENT_POLL`. A change of `resetKey`, for
+ * pending, within the bound of `DOCUMENT_POLL`. Each read stops after
+ * `DOCUMENT_POLL.requestTimeoutMs`. A change of `resetKey`, for
  * example a new quote status after a send or a rejection, and `recheck`
  * start a new bounded poll. The hook stops its timer on unmount.
  */
@@ -27,36 +28,53 @@ export const useQuoteDocument = (
   useEffect(() => {
     let active = true
     let timer: ReturnType<typeof setTimeout> | undefined
+    let request: AbortController | undefined
 
     const read = async (): Promise<QuoteDocumentStatusResult> => {
+      request = new AbortController()
+      const timeout = setTimeout(
+        () => request?.abort(),
+        DOCUMENT_POLL.requestTimeoutMs
+      )
       try {
         const response = await fetch(statusUrl, {
           credentials,
           cache: "no-store",
           headers: { accept: "application/json" },
+          signal: request.signal,
         })
         const body = await response.json().catch(() => null)
         return interpretDocumentStatus(response.status, body)
       } catch {
         return { kind: "unavailable" }
+      } finally {
+        clearTimeout(timeout)
       }
     }
 
-    const check = async (count: number) => {
+    const check = async (count: number, pendingRevision?: number) => {
       const result = await read()
       if (!active) {
         return
       }
-      if (result.kind !== "pending") {
+      // A failed read while the PDF is pending does not end the poll. The
+      // next check of the same bound reads the state again.
+      const revision =
+        result.kind === "pending"
+          ? result.revision
+          : result.kind === "unavailable"
+          ? pendingRevision
+          : undefined
+      if (revision === undefined) {
         setView(result)
         return
       }
       if (count >= DOCUMENT_POLL.checks) {
-        setView({ kind: "stalled", revision: result.revision })
+        setView({ kind: "stalled", revision })
         return
       }
-      setView(result)
-      timer = setTimeout(() => check(count + 1), pollDelayMs(count))
+      setView({ kind: "pending", revision })
+      timer = setTimeout(() => check(count + 1, revision), pollDelayMs(count))
     }
 
     void check(1)
@@ -64,6 +82,7 @@ export const useQuoteDocument = (
     return () => {
       active = false
       clearTimeout(timer)
+      request?.abort()
     }
   }, [statusUrl, credentials, resetKey, run])
 

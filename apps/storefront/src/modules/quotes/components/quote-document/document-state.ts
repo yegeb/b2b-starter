@@ -80,14 +80,17 @@ export const interpretDocumentStatus = (
 /**
  * The poll bound of a pending PDF. The page reads the state at most
  * `checks` times, with a delay that grows from `firstDelayMs` by `factor`
- * up to `maxDelayMs`. The bound is about one minute. After the last check
- * the page shows that the PDF is still generating and stops polling.
+ * up to `maxDelayMs`. The bound is about one minute. A failed read during
+ * the poll counts as one check. After the last check the page shows that
+ * the PDF is still generating and stops polling.
  */
 export const DOCUMENT_POLL = {
   checks: 8,
   firstDelayMs: 2_000,
   factor: 1.5,
   maxDelayMs: 15_000,
+  /** A read that takes longer counts as a failed read. */
+  requestTimeoutMs: 10_000,
 } as const
 
 /** The delay before check `check + 1`, for `check` from 1. */

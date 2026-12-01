@@ -309,6 +309,36 @@ describe("QuoteDocument", () => {
     expect(panel().textContent).not.toContain("Changes after revision");
   });
 
+  it("keeps polling a pending PDF after a failed or hanging read", async () => {
+    const answers = [
+      () => Promise.resolve(jsonResponse(pending())),
+      () => Promise.resolve(jsonResponse({ status: 503 })),
+      (signal: AbortSignal) =>
+        new Promise<Response>((_, reject) =>
+          signal.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError"))
+          )
+        ),
+      () => Promise.resolve(jsonResponse(ready())),
+    ];
+    const fetchMock = vi.fn((_: RequestInfo | URL, init?: RequestInit) =>
+      answers.shift()!(init!.signal!)
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    renderPanel();
+
+    await advance();
+    await advance(pollDelayMs(1));
+    expect(state()).toBe("pending");
+    await advance(pollDelayMs(2));
+    expect(state()).toBe("pending");
+    await advance(DOCUMENT_POLL.requestTimeoutMs);
+    expect(state()).toBe("pending");
+    await advance(pollDelayMs(3));
+    expect(state()).toBe("ready");
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
   it("stops polling when the page closes", async () => {
     const { statusCalls } = mockApi([pending()]);
     const { unmount } = renderPanel();
