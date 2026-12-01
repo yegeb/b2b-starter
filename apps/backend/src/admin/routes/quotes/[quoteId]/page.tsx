@@ -187,7 +187,7 @@ const QuoteDetails = () => {
           <JsonViewSection data={quote} />
         </div>
 
-        <div className="mt-2 flex w-full max-w-[100%] flex-col gap-y-3 xl:mt-0 xl:max-w-[400px]">
+        <div className="mt-2 flex w-full max-w-[100%] flex-col gap-y-3 lg:mt-0 xl:max-w-[400px]">
           <QuoteDocument
             quoteId={quote.id}
             quoteNumber={quote.draft_order.display_id}

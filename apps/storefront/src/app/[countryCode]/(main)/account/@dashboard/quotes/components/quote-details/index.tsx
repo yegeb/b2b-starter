@@ -176,17 +176,19 @@ const QuoteDetails: React.FC<QuoteDetailsProps> = ({
             </Heading>
 
             <div className="text-sm text-ui-fg-subtle">
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-x-4">
                 <Text>Email</Text>
-                <Text>{quote.customer?.email || "-"}</Text>
+                <Text className="text-right break-all">
+                  {quote.customer?.email || "-"}
+                </Text>
               </div>
 
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-x-4">
                 <Text>Phone</Text>
                 <Text>{quote.customer?.phone || "-"}</Text>
               </div>
 
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-x-4">
                 <Text>Spend Limit</Text>
                 <Text>
                   {(quote.customer?.employee?.spending_limit &&
@@ -206,7 +208,7 @@ const QuoteDetails: React.FC<QuoteDetailsProps> = ({
             </Heading>
 
             <div className="text-sm text-ui-fg-subtle">
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-x-4">
                 <Text>Name</Text>
                 <Text>{quote.customer?.employee?.company?.name || "-"}</Text>
               </div>
