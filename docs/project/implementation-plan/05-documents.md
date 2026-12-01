@@ -486,7 +486,9 @@ With the earlier pages it measured a gap of 0 and an offset of 8 pixels and fail
 In an early local run, one status read through the storefront route took 67 seconds while the development backend compiled the Admin, and the buyer panel stayed `pending`.
 The read timeouts and the rule for failed reads above remove that hang.
 A unit test with a 503 answer and a read that never answers during a poll failed with the earlier hook and passed with the fix.
-For the two download defects, 4 new unit tests in each panel suite failed with the earlier panels and passed with the fix.
+For the two download defects, each panel suite has 3 new tests and 1 changed test that failed with the earlier panels and passed with the fix.
+The changed test now expects no alert after a 409 when the state that was checked again is `failed`.
+One more new test in each suite keeps the 409 message while the state stays the same, and it passed with the earlier panels as well.
 Locally, the storefront panel suite passed 25 tests, and the Admin panel suite passed 27 tests.
 
 **Browser test pipeline.** When `PUBSUB_EMULATOR_HOST` and `CLOUD_STORAGE_EMULATOR_HOST` name loopback emulators, `pnpm test:e2e` creates a private bucket, the publication topics in a new emulator project and a pull subscription on the quote documents topic.
