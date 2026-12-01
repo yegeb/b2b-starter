@@ -72,6 +72,12 @@ test("a pending PDF becomes ready for the buyer and the merchant, who download t
   const sent = await sendQuote(api, quote)
   expect(sent.revision).toBe(1)
 
+  // Open the merchant page first. Its first load is slow on a development
+  // server, and the buyer's poll of about one minute starts after it.
+  const merchant = await merchantPage(browser)
+  await openPage(merchant, merchantQuoteUrl(quote))
+  await expectState(documentPanel(merchant), "pending")
+
   await signInToStorefront(page, buyer)
   await openPage(page, buyerQuoteUrl(quote))
   const buyerPanel = documentPanel(page)
@@ -82,15 +88,14 @@ test("a pending PDF becomes ready for the buyer and the merchant, who download t
     buyerPanel.getByRole("button", { name: "Download PDF" })
   ).toHaveCount(0)
 
-  const merchant = await merchantPage(browser)
-  await openPage(merchant, merchantQuoteUrl(quote))
-  await expectState(documentPanel(merchant), "pending")
-
   await deliverQuoteDocument(quote.id, sent.revision)
 
   // The pages poll the pending state, so they show the PDF without a reload.
   await expectState(buyerPanel, "ready")
   await expect(buyerPanel).toContainText("KB")
+  // The merchant page may have reached the end of its poll bound while the
+  // buyer signed in, so read its state again.
+  await merchant.reload()
   await expectState(documentPanel(merchant), "ready")
 
   const buyerPdf = await downloadPdf(page)
