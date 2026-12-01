@@ -159,6 +159,9 @@ importers:
       '@types/node':
         specifier: ^20.0.0
         version: 20.19.27
+      pdfjs-dist:
+        specifier: 6.4.299
+        version: 6.4.299
       typescript:
         specifier: ^5.5.3
         version: 5.9.3

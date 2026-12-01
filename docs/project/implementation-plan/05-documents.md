@@ -22,7 +22,7 @@ Backend owns the open retention period with infrastructure and the team. Record 
 | Q1 · Backend | A3, A4, E2 | Define which status transitions allow a send. Save the snapshot and publication intent consistently. Treat a repeated request for the same send as the same revision. Test a changed quantity/price and a retry. Compare the frozen fields with the merchant-visible preview. Implemented locally on 30 November 2026, as [Merchant send revisions (Q1)](#merchant-send-revisions-q1) records. |
 | Q2 · Backend | Q1, E4 | Implement the second-generation PDF function and create the private object once per revision. Use object-generation preconditions and validate metadata on replay. Parse the resulting PDF. Assert quote reference, currency, line quantities and total match the fixture. An older replay cannot overwrite a newer revision. Implemented locally on 30 November 2026, as [Quote document function (Q2)](#quote-document-function-q2) records. |
 | Q3 · Backend | Q1, Q2 | Add owner-scoped Store and merchant-authorized Admin document handlers. Use the recorded revision to select the object. Define pending, ready and failed states. Persist a terminal generation failure through a private status object observable by the API. Verify valid access, missing documents, wrong buyer and anonymous access, including direct object access. Implemented locally on 1 December 2026, as [Quote document access (Q3)](#quote-document-access-q3) records. |
-| Q4 · Frontend | Q3 | Add document state and download to buyer quote details and merchant quote details. Poll pending state with a bound. Test pending → ready, failure, and a reopened earlier revision. Compare the downloaded file with the fixture after the live draft changes. |
+| Q4 · Frontend | Q3 | Add document state and download to buyer quote details and merchant quote details. Poll pending state with a bound. Test pending → ready, failure, and a reopened earlier revision. Compare the downloaded file with the fixture after the live draft changes. Implemented locally on 1 December 2026, as [Quote document state and download (Q4)](#quote-document-state-and-download-q4) records. |
 | Q5 · Infrastructure | G3, Q2, Q3, K3 | Deploy the quote-documents topic trigger and PDF function with a dedicated identity, zero minimum and two maximum instances. Use an authorized merchant send. Verify one private PDF per revision, parsed contents and authorized buyer download. Record function and object metadata against the event ID. |
 
 **Handoff.** Record request and response examples for pending, ready, denied and failed cases. Document the private object key convention, permitted identities, versioning rule, size limit and retention. Give 09 timestamps for the original send and first authorized successful download. [Quote model](../../../apps/backend/src/modules/quote/models/quote.ts) · [Quote workflow](../../../apps/backend/src/workflows/quote/workflows/merchant-send-quote.ts) · [Storage preconditions](https://cloud.google.com/storage/docs/request-preconditions)
@@ -429,3 +429,70 @@ The suite passed 17 tests, with the response checks above.
 | Revision 1 ready, then a reject and the send of revision 2 | 202 `pending` for revision 2 and 409 for the file, with the revision 1 PDF still in the bucket. After the revision 2 objects, the file route gave the revision 2 bytes. |
 | Cloud Storage unreachable | 503 on both Store routes, with no provider detail. |
 | The ACL of each object that the function wrote on the emulator (functions emulator suite) | No `allUsers` or `allAuthenticatedUsers` entry on the PDF, the statuses or the rejection records. The public-read control object had `allUsers READER`. |
+
+## Quote document state and download (Q4)
+
+**Observed in source, 1 December 2026.** The inspected base is `985d5c8` with the Q4 changes.
+The buyer's quote details in the storefront and the merchant's quote details in the Admin show a "Quote PDF" panel.
+The panel shows the state of the last sent revision, which the Q3 routes select on the server.
+[Storefront panel](../../../apps/storefront/src/modules/quotes/components/quote-document/index.tsx) · [Storefront routes](../../../apps/storefront/src/lib/util/quote-document-proxy.ts) · [Admin panel](../../../apps/backend/src/admin/routes/quotes/components/quote-document/index.tsx) · [Browser tests](../../../apps/e2e/tests/quote-documents.spec.ts)
+
+| State | Answer of the status route | Panel |
+| --- | --- | --- |
+| `pending` | 202 | The revision and "The PDF is being generated". The panel polls. |
+| `stalled` | 202 at the last check of the bound | "The PDF is still being generated. Refresh the page later." and a "Check again" button. |
+| `ready` | 200 `ready` | The revision, the size, the generation time and a "Download PDF" button. |
+| `failed` | 200 `failed` | The revision and the redacted reason of the API. No download. |
+| `not_sent` | 404 | The PDF is available after the merchant sends the quote. |
+| `signed_out` | 401 or 403 | "Sign in again to see the PDF." |
+| `unavailable` | 503, another status, a malformed body or a network error | "The PDF is temporarily unavailable." and a "Check again" button. |
+
+**Poll bound.** The panel reads the state at most 8 times.
+The delay starts at 2 seconds, grows by a factor of 1.5 and stops at 15 seconds, so the bound is 56.4 seconds.
+Each read stops after 10 seconds.
+A failed or stopped read during the poll counts as one check, and the poll continues.
+After the last check, the panel shows `stalled` and keeps no timer.
+"Check again", a new quote status and a 409 or 404 answer of the file route each start one new bounded poll.
+The panel stops its timer when the page closes.
+
+**Download.** The panel reads the PDF through the file route with the session of the caller, and saves it as `quote-<quote number>-r<revision>.pdf`.
+The revision in the file name is the revision in the `Content-Disposition` of the answer, because the file route selects the revision on the server.
+When that revision is not the revision on the panel, the panel reads the state again.
+It saves only an answer with the content type `application/pdf` and a revision in its file name.
+A 409 shows "The PDF is not ready" and reads the state again, a 401 asks for a new sign-in, and a 503 or a network error asks for a later try.
+The panel removes a download error when the state or the revision on the panel changes.
+The browser never gets a bucket, an object key or a signed URL.
+
+**Storefront routes.** The storefront keeps the buyer token in an HTTP-only cookie, so the browser cannot call the Store API document routes itself.
+`GET /api/quotes/:id/document` and `GET /api/quotes/:id/document/file` read the token on the storefront server and forward the request to the Store routes with the publishable key.
+Without a token they answer 401, and a quote ID with other characters than letters, digits, `_` and `-` gets 404 without a request.
+They forward the answers 200, 202, 401, 404, 409 and 503, and the PDF bytes with the `Content-Disposition` of the API.
+Any other answer, and an API answer that takes longer than 8 seconds, becomes 503.
+Each answer has `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`.
+
+**Reopened quote.** When the quote is `pending_merchant` or `customer_rejected` and has a sent revision, both panels say that the PDF shows that revision.
+Changes to the draft appear in a PDF only after the merchant sends the quote again.
+
+**Defects found.** The storefront quote details page showed a runtime error, not the not found page, for a quote of another buyer ([#168](https://github.com/yegeb/b2b-starter/issues/168)).
+The page now turns the 404 of the Store API into the not found page.
+The label spacing and the Admin column offset of the quote details pages are fixed as well ([#169](https://github.com/yegeb/b2b-starter/issues/169)).
+A review found two defects of the download in both panels.
+The panel named the file after the revision on the panel, so a PDF of a later revision could get the name of an earlier revision.
+A download error stayed on the panel after the state of the PDF changed.
+
+**Observed at runtime, 1 December 2026.** The browser test of another buyer failed with the earlier page and passed with the fix.
+A browser test measures the gap between the email label and the address, and the tops of both Admin columns at 1100 and 1250 pixels.
+With the earlier pages it measured a gap of 0 and an offset of 8 pixels and failed, and with the fix it passed.
+In an early local run, one status read through the storefront route took 67 seconds while the development backend compiled the Admin, and the buyer panel stayed `pending`.
+The read timeouts and the rule for failed reads above remove that hang.
+A unit test with a 503 answer and a read that never answers during a poll failed with the earlier hook and passed with the fix.
+For the two download defects, each panel suite has 3 new tests and 1 changed test that failed with the earlier panels and passed with the fix.
+The changed test now expects no alert after a 409 when the state that was checked again is `failed`.
+One more new test in each suite keeps the 409 message while the state stays the same, and it passed with the earlier panels as well.
+Locally, the storefront panel suite passed 25 tests, and the Admin panel suite passed 25 tests.
+
+**Browser test pipeline.** When `PUBSUB_EMULATOR_HOST` and `CLOUD_STORAGE_EMULATOR_HOST` name loopback emulators, `pnpm test:e2e` creates a private bucket, the publication topics in a new emulator project and a pull subscription on the quote documents topic.
+It starts the backend with the worker publisher and the bucket, and the Q2 function with the Functions Framework.
+Each test pulls the request of its quote and posts it to the function in the push format of Pub/Sub, so the test sees `pending` before the PDF exists.
+The function writes the PDF and the status to the Cloud Storage emulator, as in a deployment.
+The CI job `Backend HTTP and browser tests` sets both hosts for the browser tests.

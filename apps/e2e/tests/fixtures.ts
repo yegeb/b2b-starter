@@ -29,6 +29,22 @@ export type Fixtures = {
   }
   quote: { id: string; draftOrderId: string }
   sendQuote: { id: string; draftOrderId: string; itemId: string }
+  documentQuotes: Record<"ready" | "failed" | "reopened", DocumentQuote>
+  /** The quote document pipeline, or null when the run has no emulators. */
+  documents: {
+    pubsubHost: string
+    subscription: string
+    /** The topic path, which a push endpoint names. */
+    topic: string
+    functionUrl: string
+  } | null
+}
+
+export type DocumentQuote = {
+  id: string
+  draftOrderId: string
+  itemId: string
+  displayId: number
 }
 
 export const fixtures = JSON.parse(

@@ -198,6 +198,28 @@ export const createFixtures = async ({ backendUrl, admin, runId }) => {
     body: { cart_id: sendQuoteCartId },
   })
 
+  // Quotes of the quote document tests (CMPE 48A task Q4). Each test sends
+  // its own quote, so the tests do not depend on each other.
+  const createDocumentQuote = async () => {
+    const cartId = await createCart(buyer)
+    const { quote } = await call("/store/quotes", {
+      store: true,
+      token: buyer.token,
+      body: { cart_id: cartId },
+    })
+    return {
+      id: quote.id,
+      draftOrderId: quote.draft_order_id,
+      itemId: quote.draft_order.items[0].id,
+      displayId: quote.draft_order.display_id,
+    }
+  }
+  const documentQuotes = {
+    ready: await createDocumentQuote(),
+    failed: await createDocumentQuote(),
+    reopened: await createDocumentQuote(),
+  }
+
   const credentials = ({ email, password, customerId }) => ({
     email,
     password,
@@ -230,5 +252,6 @@ export const createFixtures = async ({ backendUrl, admin, runId }) => {
       draftOrderId: sendQuote.draft_order_id,
       itemId: sendQuote.draft_order.items[0].id,
     },
+    documentQuotes,
   }
 }

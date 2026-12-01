@@ -28,6 +28,9 @@ vi.mock("../../components/quote-details", () => ({
 vi.mock("../../components/quote-messages", () => ({
   QuoteMessages: () => null,
 }));
+vi.mock("../../components/quote-document", () => ({
+  QuoteDocument: () => null,
+}));
 
 type Employee = {
   id: string;

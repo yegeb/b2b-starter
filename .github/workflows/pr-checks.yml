@@ -488,6 +488,8 @@ jobs:
       - name: Run the browser regression tests
         env:
           E2E_DATABASE_URL: postgres://postgres:postgres@localhost:5432/medusa_e2e
+          PUBSUB_EMULATOR_HOST: 127.0.0.1:8085
+          CLOUD_STORAGE_EMULATOR_HOST: 127.0.0.1:4443
         run: pnpm test:e2e
       - name: Test that the local preview check fails without a preview
         run: node --test tests/verify-local-preview.test.mjs

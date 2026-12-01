@@ -24,6 +24,7 @@ import {
   QuoteItems,
   QuoteTotal,
 } from "../components/quote-details";
+import { QuoteDocument } from "../components/quote-document";
 import { QuoteMessages } from "../components/quote-messages";
 
 const QuoteDetails = () => {
@@ -186,7 +187,13 @@ const QuoteDetails = () => {
           <JsonViewSection data={quote} />
         </div>
 
-        <div className="mt-2 flex w-full max-w-[100%] flex-col gap-y-3 xl:mt-0 xl:max-w-[400px]">
+        <div className="mt-2 flex w-full max-w-[100%] flex-col gap-y-3 lg:mt-0 xl:max-w-[400px]">
+          <QuoteDocument
+            quoteId={quote.id}
+            quoteNumber={quote.draft_order.display_id}
+            quoteStatus={quote.status}
+          />
+
           <Container className="divide-y p-0">
             <div className="flex items-center justify-between px-6 py-4">
               <Heading level="h2">Customer</Heading>

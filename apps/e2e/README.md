@@ -3,6 +3,8 @@
 These Playwright tests drive the storefront and the Admin against a seeded backend.
 They cover the role-specific account views, the buyer's own approval requests, the Admin quote details and the quote price override.
 They also cover the seeded catalog and its laptop filter, a bulk add of two product variants to the cart, and the Admin sign-in over local HTTP.
+They also cover the quote PDF on the buyer's and the merchant's quote details: a pending PDF that becomes ready, a failed PDF, and a reopened quote whose PDF stays at the sent revision.
+They also measure the label spacing and the column alignment of the quote details pages.
 
 ## Run the tests locally
 
@@ -28,6 +30,23 @@ The storefront server uses `MEDUSA_BACKEND_URL` on the next port, 9101 by defaul
 The bulk cart test uses these records to check that server-side requests use `MEDUSA_BACKEND_URL` and that the browser never receives it.
 The script generates all passwords and secrets for each run.
 Each run uses new fixture names, so you can run it again on the same database.
+
+## Quote document tests
+
+The quote document tests need a local Pub/Sub emulator and a local Cloud Storage emulator.
+Start them as the [functions README](../functions/README.md#checks) shows, and set both hosts for the run:
+
+```sh
+PUBSUB_EMULATOR_HOST=127.0.0.1:8085 CLOUD_STORAGE_EMULATOR_HOST=127.0.0.1:4443 \
+E2E_DATABASE_URL=postgres://<user>:<password>@localhost:5432/<disposable-database> pnpm test:e2e
+```
+
+The command then creates a private bucket, the publication topics in a new emulator project and a pull subscription on the quote documents topic.
+It starts the quote document function of `apps/functions` on the port after the server-side backend URL, 9102 by default.
+The backend worker publishes each sent quote revision, and the function writes the PDF and its status to the bucket.
+Each test pulls the request of its quote and posts it to the function in the push format of Pub/Sub, so the test sees the pending state before the PDF exists.
+The run refuses emulator hosts that are not loopback addresses.
+Without the two hosts, Playwright skips the quote document tests.
 
 The HTML report is written to `apps/e2e/playwright-report`.
 

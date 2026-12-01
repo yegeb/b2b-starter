@@ -10,6 +10,10 @@
 // URL. A proxy on the server-side URL records each request it forwards, so the
 // tests can check which requests the storefront server made.
 //
+// When PUBSUB_EMULATOR_HOST and CLOUD_STORAGE_EMULATOR_HOST name local
+// emulators, the script also starts the quote document function and gives
+// the backend a publisher and a private document bucket (scripts/documents.mjs).
+//
 // E2E_DATABASE_URL must point to a disposable database. Never use a shared
 // or demo database: the run adds data to it.
 
@@ -20,12 +24,14 @@ import { createServer, request } from "node:http"
 import { createInterface } from "node:readline"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { documentEmulators, prepareDocumentPipeline } from "./documents.mjs"
 import { createFixtures } from "./fixtures.mjs"
 
 const e2eDir = join(dirname(fileURLToPath(import.meta.url)), "..")
 const repoDir = join(e2eDir, "..", "..")
 const backendDir = join(repoDir, "apps", "backend")
 const storefrontDir = join(repoDir, "apps", "storefront")
+const functionsDir = join(repoDir, "apps", "functions")
 
 const databaseUrl = process.env.E2E_DATABASE_URL
 if (!databaseUrl) {
@@ -38,10 +44,13 @@ if (!databaseUrl) {
 const backendPort = Number(process.env.E2E_BACKEND_PORT || 9100)
 const storefrontPort = Number(process.env.E2E_STOREFRONT_PORT || 8100)
 const serverBackendPort = backendPort + 1
+const functionPort = backendPort + 2
 const backendUrl = `http://127.0.0.1:${backendPort}`
 const serverBackendUrl = `http://127.0.0.1:${serverBackendPort}`
 const storefrontUrl = `http://localhost:${storefrontPort}`
+const functionUrl = `http://127.0.0.1:${functionPort}`
 const runId = Date.now().toString(36)
+const emulators = documentEmulators()
 const secret = () => randomBytes(24).toString("hex")
 
 const admin = {
@@ -170,6 +179,25 @@ const waitFor = async (url, timeoutMs) => {
   throw new Error(`Timed out waiting for ${url}: ${lastError?.message}`)
 }
 
+// Waits for a line of `child` that starts with `marker`.
+const waitForLine = (child, marker, timeoutMs) =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`Timed out waiting for ${marker}`)),
+      timeoutMs
+    )
+    child.on("exit", (code) => {
+      clearTimeout(timer)
+      reject(new Error(`The process exited with ${code} before ${marker}`))
+    })
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      if (line.startsWith(marker)) {
+        clearTimeout(timer)
+        resolve()
+      }
+    })
+  })
+
 process.on("SIGINT", () => {
   stopAll()
   process.exit(130)
@@ -180,6 +208,48 @@ process.on("SIGTERM", () => {
 })
 
 try {
+  let documents = null
+  if (emulators) {
+    console.log("Preparing the quote document pipeline on the emulators")
+    const pipeline = await prepareDocumentPipeline(emulators, runId)
+    Object.assign(backendEnv, {
+      PUBSUB_EMULATOR_HOST: emulators.pubsub,
+      PUBSUB_PROJECT_ID: pipeline.projectId,
+      PUBSUB_TOPIC_NOTIFICATIONS: pipeline.topics.notifications,
+      PUBSUB_TOPIC_QUOTE_DOCUMENTS: pipeline.topics.quoteDocuments,
+      CLOUD_STORAGE_EMULATOR_HOST: emulators.storage,
+      CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET: pipeline.bucket,
+    })
+
+    console.log(`Starting the quote document function on ${functionUrl}`)
+    const quoteFunction = start(
+      "function",
+      process.execPath,
+      [join(functionsDir, "test", "quote-function.ts")],
+      {
+        cwd: functionsDir,
+        env: {
+          ...process.env,
+          QUOTE_FUNCTION_HOST: "127.0.0.1",
+          QUOTE_FUNCTION_PORT: String(functionPort),
+          CLOUD_STORAGE_EMULATOR_HOST: emulators.storage,
+          CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET: pipeline.bucket,
+        },
+      }
+    )
+    await waitForLine(quoteFunction, "QUOTE_FUNCTION_READY", 60_000)
+    documents = {
+      pubsubHost: emulators.pubsub,
+      subscription: pipeline.subscription,
+      topic: `projects/${pipeline.projectId}/topics/${pipeline.topics.quoteDocuments}`,
+      functionUrl,
+    }
+  } else {
+    console.log(
+      "PUBSUB_EMULATOR_HOST and CLOUD_STORAGE_EMULATOR_HOST are not set, so the quote document tests are skipped"
+    )
+  }
+
   console.log("Migrating and seeding the e2e database")
   await run("pnpm", ["exec", "medusa", "db:migrate"], {
     cwd: backendDir,
@@ -202,6 +272,7 @@ try {
 
   console.log("Creating synthetic fixtures")
   const fixtures = await createFixtures({ backendUrl, admin, runId })
+  fixtures.documents = documents
 
   const stateDir = join(e2eDir, ".e2e")
   mkdirSync(stateDir, { recursive: true })
