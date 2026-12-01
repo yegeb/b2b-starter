@@ -3,7 +3,7 @@
 import { indexedCurrency, priceAttribute } from "@/lib/search-client"
 import { convertToLocale } from "@/lib/util/money"
 import { Text } from "@medusajs/ui"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useRange } from "react-instantsearch"
 
 import FacetSection from "./facet-section"
@@ -61,8 +61,12 @@ const PriceRangeFacet = ({ currencyCode }: { currencyCode: string }) => {
     ])
   }
 
+  // The native change listener below calls the latest commit. Update the ref
+  // when each render commits, before the browser can send another event.
   const commitRef = useRef(commit)
-  commitRef.current = commit
+  useLayoutEffect(() => {
+    commitRef.current = commit
+  })
 
   useEffect(() => {
     const inputs = [minInputRef.current, maxInputRef.current]

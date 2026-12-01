@@ -15,7 +15,7 @@ import { B2BCustomer } from "@/types/global"
 import { PencilSquare as Edit, Trash } from "@medusajs/icons"
 import { HttpTypes } from "@medusajs/types"
 import { Heading, Text, clx } from "@medusajs/ui"
-import React, { useActionState, useEffect, useState } from "react"
+import React, { useActionState, useState } from "react"
 
 type EditAddressProps = {
   region: HttpTypes.StoreRegion
@@ -31,8 +31,7 @@ const EditAddress: React.FC<EditAddressProps> = ({
   isActive = false,
 }) => {
   const [removing, setRemoving] = useState(false)
-  const [successState, setSuccessState] = useState(false)
-  const { state, open, close: closeModal } = useToggleState(false)
+  const { state, open, close } = useToggleState(false)
 
   const [formState, formAction] = useActionState(updateCustomerAddress, {
     success: false,
@@ -40,23 +39,15 @@ const EditAddress: React.FC<EditAddressProps> = ({
     addressId: address.id,
   })
 
-  const close = () => {
-    setSuccessState(false)
-    closeModal()
-  }
-
-  useEffect(() => {
-    if (successState) {
+  // Close the modal when a submission succeeds. Each submission returns a new
+  // state, so compare it with the last state that was handled.
+  const [handledFormState, setHandledFormState] = useState(formState)
+  if (handledFormState !== formState) {
+    setHandledFormState(formState)
+    if (formState.success) {
       close()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [successState])
-
-  useEffect(() => {
-    if (formState.success) {
-      setSuccessState(true)
-    }
-  }, [formState])
+  }
 
   const removeAddress = async () => {
     setRemoving(true)

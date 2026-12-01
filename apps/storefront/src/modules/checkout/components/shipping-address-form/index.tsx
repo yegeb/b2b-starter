@@ -5,7 +5,7 @@ import { B2BCart, B2BCustomer } from "@/types"
 import { HttpTypes } from "@medusajs/types"
 import { Container } from "@medusajs/ui"
 import { mapKeys } from "lodash"
-import React, { useEffect, useMemo, useState } from "react"
+import React, { useMemo, useState } from "react"
 
 const ShippingAddressForm = ({
   customer,
@@ -67,11 +67,15 @@ const ShippingAddressForm = ({
       }))
   }
 
-  useEffect(() => {
+  // Fill the form from each cart that has a shipping address. The last cart
+  // starts unset, so the first render fills the form too.
+  const [formCart, setFormCart] = useState<B2BCart | null>(null)
+  if (formCart !== cart) {
+    setFormCart(cart)
     if (cart && cart.shipping_address) {
-      setFormAddress(cart?.shipping_address)
+      setFormAddress(cart.shipping_address)
     }
-  }, [cart])
+  }
 
   const handleChange = (
     e: React.ChangeEvent<

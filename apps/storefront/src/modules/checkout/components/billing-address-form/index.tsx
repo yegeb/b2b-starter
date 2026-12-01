@@ -1,7 +1,7 @@
 import CountrySelect from "@/modules/checkout/components/country-select"
 import Input from "@/modules/common/components/input"
 import { B2BCart } from "@/types"
-import React, { useEffect, useState } from "react"
+import React, { useState } from "react"
 
 const BillingAddressForm = ({ cart }: { cart: B2BCart | null }) => {
   const [formData, setFormData] = useState<Record<string, any>>({
@@ -16,7 +16,13 @@ const BillingAddressForm = ({ cart }: { cart: B2BCart | null }) => {
     "billing_address.phone": "",
   })
 
-  useEffect(() => {
+  // Fill the form from the cart each time the cart returns a billing address.
+  // The last address starts unset, so the first render fills the form too.
+  const [cartAddress, setCartAddress] = useState<
+    B2BCart["billing_address"] | undefined
+  >(undefined)
+  if (cartAddress !== cart?.billing_address) {
+    setCartAddress(cart?.billing_address)
     if (cart?.billing_address) {
       setFormData({
         "billing_address.first_name": cart.billing_address.first_name || "",
@@ -30,7 +36,7 @@ const BillingAddressForm = ({ cart }: { cart: B2BCart | null }) => {
         "billing_address.phone": cart.billing_address.phone || "",
       })
     }
-  }, [cart?.billing_address])
+  }
 
   const handleChange = (
     e: React.ChangeEvent<

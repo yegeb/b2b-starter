@@ -12,7 +12,7 @@ import { CheckCircleSolid } from "@medusajs/icons"
 import { HttpTypes } from "@medusajs/types"
 import { Container, Heading, Text, clx } from "@medusajs/ui"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { useEffect, useState } from "react"
+import { useState } from "react"
 
 type ShippingProps = {
   cart: B2BCart
@@ -59,9 +59,12 @@ const Shipping: React.FC<ShippingProps> = ({
       })
   }
 
-  useEffect(() => {
+  // Clear the error when the step opens or closes.
+  const [lastIsOpen, setLastIsOpen] = useState(isOpen)
+  if (lastIsOpen !== isOpen) {
+    setLastIsOpen(isOpen)
     setError(null)
-  }, [isOpen])
+  }
 
   return (
     <Container>
