@@ -1,0 +1,27 @@
+{
+  "run_id": "3a14382-p1smoke50b-smoke-u50-r1",
+  "fixture_batch": "p1smoke50b",
+  "locust_exit_code": 0,
+  "users": {
+    "planned": 50,
+    "started": 50,
+    "failed_to_start": 0,
+    "stopped": 50
+  },
+  "journeys": 602,
+  "successful_journeys": 602,
+  "checked_records": {
+    "order": 291,
+    "approval": 84,
+    "quote": 52
+  },
+  "backend_orders": 291,
+  "journal_orders": 291,
+  "orders_of_unfinished_journeys": 0,
+  "side_effects": {
+    "orders": 291,
+    "quote_sends": 52
+  },
+  "problems": [],
+  "result": "pass"
+}

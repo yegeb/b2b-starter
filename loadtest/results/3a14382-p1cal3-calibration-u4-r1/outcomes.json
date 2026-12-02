@@ -1,0 +1,27 @@
+{
+  "run_id": "3a14382-p1cal3-calibration-u4-r1",
+  "fixture_batch": "p1cal3",
+  "locust_exit_code": 0,
+  "users": {
+    "planned": 4,
+    "started": 4,
+    "failed_to_start": 0,
+    "stopped": 4
+  },
+  "journeys": 12,
+  "successful_journeys": 12,
+  "checked_records": {
+    "order": 9,
+    "approval": 3,
+    "quote": 3
+  },
+  "backend_orders": 9,
+  "journal_orders": 9,
+  "orders_of_unfinished_journeys": 0,
+  "side_effects": {
+    "orders": 9,
+    "quote_sends": 3
+  },
+  "problems": [],
+  "result": "pass"
+}

@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Compare the journeys of one run with its run records and the backend.
+
+The script reads manifest.json, summary.json and journeys.jsonl of a run
+directory and the fixture file of its batch. It fails the run when:
+
+* Locust exited with a nonzero code, or the run records are missing;
+* fewer users started than the manifest planned;
+* the journal is empty, or a journey that the run selects has no success;
+* the journal counts differ from the counts in summary.json;
+* a successful journey does not have its expected outcome in the backend:
+  the order exists, is not a draft, belongs to the slot's buyer and holds one
+  line; the approval is approved in the approver's company list; the quote
+  is accepted and belongs to the slot's buyer;
+* the backend holds an order of a batch buyer that the journal cannot
+  account for. An order counts as accounted for when a journal line records
+  its ID, or when a journey that did not finish recorded the completion of
+  its cart or the acceptance of its draft order.
+
+It reports the orders and quote sends of the run, which feed the
+notification and quote document functions (see loadtest/README.md). Use it
+after a run on a fixture batch that no other run used. It writes
+outcomes.json to the run directory and exits with 1 when a check fails.
+
+Example:
+    python3 loadtest/check_outcomes.py --run-dir ~/load/runs/<run-id> \\
+        --fixtures ~/load/fixtures-b1.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from b2b_load.plan import JOURNEYS  # noqa: E402
+from seed_fixtures import Client, SeedError  # noqa: E402
+
+PAGE = 200
+
+
+def sign_in(client, actor: str, account: dict) -> str:
+    return client.call(
+        "POST",
+        f"/auth/{actor}/emailpass",
+        {"email": account["email"], "password": account["password"]},
+    )["token"]
+
+
+def read_json(path: Path) -> dict | None:
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def orders_of(client, token: str, customer_id: str) -> dict[str, str | None]:
+    """Return the order IDs of one customer with the ID of each order's cart."""
+    orders: dict[str, str | None] = {}
+    offset = 0
+    while True:
+        listing = client.call(
+            "GET",
+            f"/admin/orders?customer_id={customer_id}&fields=id,cart.id"
+            f"&limit={PAGE}&offset={offset}",
+            token=token,
+        )
+        for order in listing["orders"]:
+            orders[order["id"]] = (order.get("cart") or {}).get("id")
+        offset += PAGE
+        if offset >= listing["count"]:
+            return orders
+
+
+def selected_journeys(manifest: dict) -> list[str]:
+    """The journeys that the run must complete at least once."""
+    if manifest.get("mode") == "calibration":
+        return list(JOURNEYS[: min(len(JOURNEYS), manifest.get("users", 0))])
+    return [name for name, weight in (manifest.get("mix") or {}).items() if weight > 0]
+
+
+def check_run_records(manifest, summary, entries) -> list[str]:
+    problems: list[str] = []
+    if manifest is None:
+        return ["manifest.json is missing."]
+    if manifest.get("locust_exit_code") != 0:
+        problems.append(f"Locust exited with {manifest.get('locust_exit_code')}.")
+    if summary is None:
+        return [*problems, "summary.json is missing."]
+    users = summary.get("users") or {}
+    if users.get("started") != manifest.get("users") or users.get("failed_to_start"):
+        problems.append(
+            f"{users.get('started')} of {manifest.get('users')} planned users started, "
+            f"{users.get('failed_to_start')} failed to start."
+        )
+    if not entries:
+        problems.append("The journal is empty.")
+    for name in selected_journeys(manifest):
+        if not any(entry["ok"] and entry["journey"] == name for entry in entries):
+            problems.append(f"No {name} journey succeeded.")
+    for name in JOURNEYS:
+        journal = {"ok": 0, "failed": 0, "interrupted": 0}
+        for entry in entries:
+            if entry["journey"] == name:
+                interrupted = (entry.get("error") or "").startswith("interrupted")
+                journal["ok" if entry["ok"] else "interrupted" if interrupted else "failed"] += 1
+        counted = (summary.get("journeys") or {}).get(name)
+        if counted != journal:
+            problems.append(f"The journal counts {name} as {journal}, summary.json as {counted}.")
+    return problems
+
+
+def evaluate(run_dir: Path, fixtures: dict, client) -> dict:
+    manifest = read_json(run_dir / "manifest.json")
+    summary = read_json(run_dir / "summary.json")
+    journal_path = run_dir / "journeys.jsonl"
+    entries = [
+        json.loads(line)
+        for line in (journal_path.read_text().splitlines() if journal_path.exists() else [])
+        if line.strip()
+    ]
+    problems = check_run_records(manifest, summary, entries)
+
+    merchant = sign_in(client, "user", fixtures["merchants"][0])
+    slots = fixtures["slots"]
+    checked = {"order": 0, "approval": 0, "quote": 0}
+    approvals_by_slot: dict[int, dict[str, str]] = {}
+
+    def approvals_of(slot: int) -> dict[str, str]:
+        if slot not in approvals_by_slot:
+            token = sign_in(client, "customer", slots[slot]["gated"]["approver"])
+            listing = client.call("GET", "/store/approvals?status=approved&limit=1000", token=token)
+            approvals_by_slot[slot] = {
+                approval["id"]: approval["status"]
+                for cart in listing.get("carts_with_approvals") or []
+                for approval in cart.get("approvals") or []
+            }
+        return approvals_by_slot[slot]
+
+    for entry in entries:
+        if not entry["ok"]:
+            continue
+        slot = slots[entry["slot"]]
+        ids = entry["ids"]
+        name = entry["journey"]
+        where = f"{name} journey at {entry['start_utc']} (slot {entry['slot']})"
+        buyer = slot["gated" if name == "approval" else "open"]["buyer"]["customer_id"]
+        if name in ("cart", "approval", "quote"):
+            order = client.call(
+                "GET",
+                f"/admin/orders/{ids['order']}?fields=id,customer_id,is_draft_order,*items",
+                token=merchant,
+            )["order"]
+            checked["order"] += 1
+            if order.get("is_draft_order"):
+                problems.append(f"{where}: order {ids['order']} is still a draft")
+            if order.get("customer_id") != buyer:
+                problems.append(
+                    f"{where}: order {ids['order']} belongs to {order.get('customer_id')}"
+                )
+            if len(order.get("items") or []) != 1:
+                problems.append(
+                    f"{where}: order {ids['order']} has {len(order.get('items') or [])} lines"
+                )
+        if name == "approval":
+            checked["approval"] += 1
+            status = approvals_of(entry["slot"]).get(ids["approval"])
+            if status != "approved":
+                problems.append(f"{where}: approval {ids['approval']} is {status}")
+        if name == "quote":
+            quote = client.call("GET", f"/admin/quotes/{ids['quote']}", token=merchant)["quote"]
+            checked["quote"] += 1
+            if quote.get("status") != "accepted":
+                problems.append(f"{where}: quote {ids['quote']} is {quote.get('status')}")
+            if quote.get("customer_id") != buyer:
+                problems.append(
+                    f"{where}: quote {ids['quote']} belongs to {quote.get('customer_id')}"
+                )
+
+    # Every order of the batch buyers must be accounted for. Read every slot,
+    # not only the slots in the journal: a user can stop before its first
+    # journal line.
+    recorded = [entry["ids"]["order"] for entry in entries if "order" in entry["ids"]]
+    if len(recorded) != len(set(recorded)):
+        problems.append("The journal records one order more than once.")
+    backend: dict[str, str | None] = {}
+    for slot in slots:
+        for kind in ("open", "gated"):
+            backend.update(orders_of(client, merchant, slot[kind]["buyer"]["customer_id"]))
+    missing = set(recorded) - set(backend)
+    if missing:
+        problems.append(f"The journal records {len(missing)} orders that the backend lacks.")
+    # A journey that did not finish can still have created its order: match
+    # the order by the cart that it completed, or by the draft order of the
+    # quote that it accepted, which keeps its ID as the order ID.
+    unfinished = [entry["ids"] for entry in entries if "order" not in entry["ids"]]
+    completing_carts = {ids["completing_cart"] for ids in unfinished if "completing_cart" in ids}
+    accepting_drafts = {
+        ids["accepting_draft_order"] for ids in unfinished if "accepting_draft_order" in ids
+    }
+    unrecorded = {order: cart for order, cart in backend.items() if order not in set(recorded)}
+    unaccounted = sorted(
+        order
+        for order, cart in unrecorded.items()
+        if order not in accepting_drafts and cart not in completing_carts
+    )
+    if unaccounted:
+        problems.append(
+            f"The backend holds {len(unaccounted)} orders of the batch buyers that no journal "
+            f"line accounts for: {', '.join(unaccounted[:5])}."
+        )
+
+    quote_sends = sum(1 for entry in entries if "quote_revision" in entry["ids"])
+    report = {
+        "run_id": run_dir.resolve().name,
+        "fixture_batch": fixtures["batch"],
+        "locust_exit_code": (manifest or {}).get("locust_exit_code"),
+        "users": (summary or {}).get("users"),
+        "journeys": len(entries),
+        "successful_journeys": sum(1 for entry in entries if entry["ok"]),
+        "checked_records": checked,
+        "backend_orders": len(backend),
+        "journal_orders": len(set(recorded)),
+        "orders_of_unfinished_journeys": len(unrecorded),
+        "side_effects": {"orders": len(backend), "quote_sends": quote_sends},
+        "problems": problems,
+        "result": "pass" if not problems else "fail",
+    }
+    return report
+
+
+def main(argv: list[str] | None = None, client=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--run-dir", required=True, type=Path)
+    parser.add_argument("--fixtures", required=True, type=Path)
+    parser.add_argument("--api-url", help="Medusa base URL (default: the URL of the fixture file)")
+    args = parser.parse_args(argv)
+
+    fixtures = json.loads(args.fixtures.read_text())
+    if client is None:
+        client = Client(args.api_url or fixtures["api_url"])
+        client.publishable_key = fixtures["publishable_key"]
+    report = evaluate(args.run_dir, fixtures, client)
+    (args.run_dir / "outcomes.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps({k: v for k, v in report.items() if k != "problems"}))
+    for problem in report["problems"][:50]:
+        print(f"FAIL {problem}")
+    return 0 if report["result"] == "pass" else 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except SeedError as error:
+        print(f"Check failed: {error}", file=sys.stderr)
+        sys.exit(1)

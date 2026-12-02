@@ -1,0 +1,27 @@
+{
+  "run_id": "3a14382-p1smoke10b-smoke-u10-r1",
+  "fixture_batch": "p1smoke10b",
+  "locust_exit_code": 0,
+  "users": {
+    "planned": 10,
+    "started": 10,
+    "failed_to_start": 0,
+    "stopped": 10
+  },
+  "journeys": 430,
+  "successful_journeys": 430,
+  "checked_records": {
+    "order": 212,
+    "approval": 56,
+    "quote": 45
+  },
+  "backend_orders": 212,
+  "journal_orders": 212,
+  "orders_of_unfinished_journeys": 0,
+  "side_effects": {
+    "orders": 212,
+    "quote_sends": 45
+  },
+  "problems": [],
+  "result": "pass"
+}

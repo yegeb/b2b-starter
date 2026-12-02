@@ -1,0 +1,6 @@
+# Lint and format settings of the Locust tasks (ruff 0.14).
+line-length = 100
+target-version = "py311"
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP"]
