@@ -35,7 +35,11 @@ if ! [[ "${BACKEND_IMAGE:-}" =~ ^[a-z0-9.-]+/[^@[:space:]]+@sha256:([0-9a-f]{64}
   echo "BACKEND_IMAGE must name an image by digest (<repository>/backend@sha256:<64 hex digits>). Got: ${BACKEND_IMAGE:-<unset>}" >&2
   exit 2
 fi
-RELEASE_ID="${BASH_REMATCH[1]:0:12}"
+DIGEST="${BASH_REMATCH[1]}"
+RELEASE_ID="${DIGEST:0:12}"
+# gcloud names an image by tag or by digest, not by both.
+REPOSITORY="${BACKEND_IMAGE%@*}"
+[[ "${REPOSITORY##*/}" != *:* ]] || REPOSITORY="${REPOSITORY%:*}"
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RECORD="$LOG_DIR/release-$STAMP"
@@ -43,7 +47,7 @@ mkdir -p "$RECORD"
 say "release $RELEASE_ID of $BACKEND_IMAGE; records in $RECORD"
 
 say "checking that the image exists in Artifact Registry"
-gcloud artifacts docker images describe "$BACKEND_IMAGE" --project="$PROJECT" --format='value(image_summary.digest)' >/dev/null
+gcloud artifacts docker images describe "$REPOSITORY@sha256:$DIGEST" --project="$PROJECT" --format='value(image_summary.digest)' >/dev/null
 
 # Values of the manifests, from the persistent root.
 tf "$PERSISTENT_ROOT" init -input=false >/dev/null
