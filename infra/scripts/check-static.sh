@@ -14,7 +14,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 terraform -chdir="$INFRA_DIR/terraform" fmt -check -recursive -diff
 
-for root in bootstrap persistent session; do
+for root in bootstrap persistent session functions; do
   # Validate a copy, so a local .terraform directory with a remote backend
   # stays as it is.
   mkdir -p "$WORK/$root"
