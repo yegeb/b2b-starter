@@ -161,4 +161,4 @@ Every deploy names a dedicated account:
 
 - The function tasks (I2, N4, Q5) set `service_config.service_account_email` to the `b2b-fn-*` runtime account, `event_trigger.service_account_email` to the `b2b-trg-*` trigger account and `build_config.service_account` to `b2b-build`.
   They grant `roles/run.invoker` on each function service to its trigger account, and the build account the access that the function build needs on its source and image repositories.
-- Cloud Build runs (K1) use `--service-account` with `b2b-build`, which can push to the `b2b` repository and write logs.
+- Cloud Build runs (K1) use `--service-account` with `b2b-build`, which can push to the `b2b-starter` repository and write logs.

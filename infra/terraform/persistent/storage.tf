@@ -73,7 +73,7 @@ resource "google_pubsub_topic" "app" {
 }
 
 resource "google_artifact_registry_repository" "images" {
-  repository_id = "b2b"
+  repository_id = "b2b-starter"
   location      = var.region
   format        = "DOCKER"
   description   = "Release images of the backend and the storefront."

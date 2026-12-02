@@ -103,7 +103,7 @@ Raw plan, apply and check outputs are attached to the milestone 4 pull request.
 | Plan peak against quota | Two e2-standard-2 nodes (4 vCPU), the e2-medium and e2-small data VMs (2 vCPU each) and the e2-standard-2 Locust VM (2 vCPU) need 10 vCPU at once. That fits all three CPU limits. Disks peak at 100 GiB node disks, 60 GiB data VM disks and 10 GiB Locust disk. Addresses peak at one NAT address and one global address. No resize is necessary | Calculation |
 | Network ranges | Subnet `10.10.0.0/24`, pods `10.20.0.0/20`, Services `10.30.0.0/22`. The project also has the auto-mode `default` network with its four default firewall rules. The foundation does not use or change it | `persistent/variables.tf` |
 | Public catalog delivery | Permitted: no organization policy blocks `allUsers`, and public access prevention is inherited on the catalog bucket only | Terraform plan |
-| Domain and DNS | Open. The team chooses the HTTPS domain before K4 ([decision](README.md#decisions-needed-before-milestone-4)). Owner: team. Affected tasks: K4, G6 DNS update, D1 | Open |
+| Domain and DNS | One hostname, `b2b-starter-48a.site`, with path routing, as the [K1 section](08-gke.md#k1-release-images) records. DNS records and the certificate are K4 work. Owner: team. Affected tasks: K4, G6 DNS update, D1 | K1 record |
 
 Unit prices on 2 December 2026, read from the Cloud Billing Catalog API in USD for `us-central1`: E2 core USD 0.021812 per hour, E2 RAM USD 0.002924 per GiB-hour, standard persistent disk USD 0.04 per GiB-month, balanced persistent disk USD 0.10 per GiB-month, zonal GKE cluster management USD 0.10 per hour.
 An e2-standard-2 therefore costs USD 0.0670 per hour, an e2-medium USD 0.0335 and an e2-small USD 0.0168, as the PDF assumed.
@@ -121,7 +121,7 @@ Alerts go to the billing account administrators and users and to the project Own
 A repeat plan of the bootstrap root showed no changes.
 
 The state bucket `b2b-starter-48a-tfstate` has uniform access, enforced public access prevention, object versioning and a rule that deletes noncurrent versions after 30 days or beyond five.
-The persistent root created the VPC `b2b-vpc`, the subnet with Private Google Access and no flow logs, three firewall rules, 13 service accounts, six buckets, two topics, the Docker repository `b2b`, 13 secret containers and both data VMs.
+The persistent root created the VPC `b2b-vpc`, the subnet with Private Google Access and no flow logs, three firewall rules, 13 service accounts, six buckets, two topics, the Docker repository `b2b-starter`, 13 secret containers and both data VMs.
 The secret containers have `prevent_destroy`, so a targeted destroy cannot delete the CA certificate or a password.
 The session root created the Cloud Router, Cloud NAT with one automatic address and no logging, and the cluster.
 Repeat plans of the persistent and session roots showed no changes on 2 December 2026.
@@ -161,8 +161,8 @@ Grants are on the named bucket, topic, secret or service account, except the log
 | Trigger identities (`b2b-trg-*`) | Eventarc event receiver. I2, N4 and Q5 grant `run.invoker` on each function |
 | PostgreSQL VM (`b2b-postgres`) | Its TLS key and certificate and both role passwords. Log and metric writer |
 | Redis VM (`b2b-redis`) | The Redis password, its TLS key and certificate and the CA certificate. Log and metric writer |
-| GKE nodes (`b2b-gke-node`) | Pull from the `b2b` repository. `roles/container.defaultNodeServiceAccount`, the single node role that GKE documents |
-| Build (`b2b-build`) | Push to the `b2b` repository. Log writer. Cloud Build runs (K1) and function builds (I2, N4, Q5) name it explicitly |
+| GKE nodes (`b2b-gke-node`) | Pull from the `b2b-starter` repository. `roles/container.defaultNodeServiceAccount`, the single node role that GKE documents |
+| Build (`b2b-build`) | Push to the `b2b-starter` repository. Log writer. Cloud Build runs (K1) and function builds (I2, N4, Q5) name it explicitly |
 | Default Compute Engine and App Engine accounts | No project role. Editor removed |
 | Cloud Storage service agent | Pub/Sub publisher, for object-finalized delivery to Eventarc |
 
@@ -243,7 +243,7 @@ The G3 and G4 checks passed again on the recreated cluster.
 K4 extends the probe with a synthetic quote, order and uploaded image.
 
 **Persistent inventory after a teardown.**
-Both data VMs stopped, their 10 GiB standard boot disks and the 30 GiB and 10 GiB balanced data disks, the two reserved internal addresses, the VPC, subnet and three firewall rules, the 13 service accounts and their grants, the six application buckets and the state bucket, the two topics, the `b2b` Docker repository, the 13 secrets, the custom role `b2bSignBlob` and the budget.
+Both data VMs stopped, their 10 GiB standard boot disks and the 30 GiB and 10 GiB balanced data disks, the two reserved internal addresses, the VPC, subnet and three firewall rules, the 13 service accounts and their grants, the six application buckets and the state bucket, the two topics, the `b2b-starter` Docker repository, the 13 secrets, the custom role `b2bSignBlob` and the budget.
 It costs about USD 0.19 per day, mostly disks ([P4](09-evaluation.md#p4-ledger-and-forecast)).
 Nothing in the session root remains: no cluster, node disk, Cloud Router, NAT address, external address or forwarding rule.
 
