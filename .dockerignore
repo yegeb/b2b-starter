@@ -24,6 +24,7 @@ apps/backend/integration-tests
 **/*.test.tsx
 **/*.spec.ts
 docs
+loadtest
 scripts
 tests
 # Local files that .gitignore also keeps out: keys, uploads and data dumps.
