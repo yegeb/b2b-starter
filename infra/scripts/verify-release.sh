@@ -62,13 +62,13 @@ const pattern = "k3-check-%@b2b-starter.invalid";
 })().catch((e) => { console.error(e.message); process.exit(1); });'
 
 PF_PID=""
-WORKER_SCALED_DOWN=""
+WORKER_REPLICAS=""
 USER_CREATED=""
 # shellcheck disable=SC2329 # called by the EXIT trap
 cleanup() {
-  if [ -n "$WORKER_SCALED_DOWN" ]; then
-    echo "restoring the worker replica"
-    k scale deployment/worker --replicas=1 >/dev/null 2>&1 || true
+  if [ -n "$WORKER_REPLICAS" ]; then
+    echo "restoring $WORKER_REPLICAS worker replicas"
+    k scale deployment/worker --replicas="$WORKER_REPLICAS" >/dev/null 2>&1 || true
   fi
   if [ -n "$USER_CREATED" ]; then
     echo "removed check users: $(k exec deployment/api -- /opt/b2b/entrypoint.sh node -e "$REMOVE_CHECK_USERS" 2>&1 || true)"
@@ -85,6 +85,8 @@ ready_ok() { [[ "$1" =~ ^([1-9][0-9]*)/([0-9]+)\ ([0-9]+)$ ]] && [ "${BASH_REMAT
 email_ok() { [[ "$1" == "b2b-$2@"*.iam.gserviceaccount.com ]]; }
 # shellcheck disable=SC2329
 no_worker_selector() { ! grep -q '"worker"' "$1"; }
+# shellcheck disable=SC2329
+refused() { [[ "$1" =~ ^(timed\ out|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|ECONNRESET)$ ]]; }
 
 echo "== Release"
 RELEASE_ID="$(k get deployment api -o jsonpath='{.metadata.labels.b2b-starter/release}')"
@@ -146,7 +148,9 @@ for pod in k3-probe-storefront k3-probe-unlabeled; do
   for target in "$PG_HOST 5432" "$REDIS_HOST 6379"; do
     # shellcheck disable=SC2086
     result="$(k exec "$pod" -- node -e "$(tcp_probe $target)" 2>/dev/null || true)"
-    expect "$pod cannot reach ${target/ /:} ($result)" test "$result" != open
+    # Only a probe result proves a refused connection: a failed exec prints
+    # nothing and fails the check.
+    expect "$pod cannot reach ${target/ /:} (${result:-no probe result})" refused "$result"
   done
 done
 
@@ -198,15 +202,16 @@ expect "API processed no event" test "$(processed "$SINCE" api)" = 0
 k logs -l app.kubernetes.io/component=worker --since-time="$SINCE" --prefix | grep 'Processing product.updated' | tee "$RECORD/worker-consumption.txt"
 
 echo "== Restart"
-WORKER_SCALED_DOWN=1
+# The EXIT trap restores this count when a step below fails.
+WORKER_REPLICAS="$(k get deployment worker -o jsonpath='{.spec.replicas}')"
 k scale deployment/worker --replicas=0
 k wait --for=delete pod -l app.kubernetes.io/component=worker --timeout=2m || true
 SINCE="$(now)"
 update_product "$STAMP-2"
 echo "updated the product while no worker runs"
-k scale deployment/worker --replicas=1
+k scale deployment/worker --replicas="$WORKER_REPLICAS"
 k rollout status deployment/worker --timeout=5m
-WORKER_SCALED_DOWN=""
+WORKER_REPLICAS=""
 expect "the new worker processed the event emitted while it was stopped" wait_processed "$SINCE"
 k logs -l app.kubernetes.io/component=worker --since-time="$SINCE" --prefix | grep 'Processing product.updated' | tee "$RECORD/worker-restart.txt"
 
