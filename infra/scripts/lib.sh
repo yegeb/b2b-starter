@@ -58,19 +58,23 @@ inventory() {
 }
 
 # Load-balancer resources that the GKE Gateway controller creates carry the
-# gkegw prefix, and their network endpoint groups the k8s1 prefix. Count those
-# that remain.
+# gkegw prefix, and their network endpoint groups the k8s1 prefix. Print how
+# many remain. Return 1 and print nothing when any list request fails, so a
+# failed inventory is never taken for an empty one.
 gateway_leftovers() {
-  {
-    gcloud compute forwarding-rules list --project="$PROJECT" --filter='name~^gkegw' --format='value(name)'
-    gcloud compute target-https-proxies list --project="$PROJECT" --filter='name~^gkegw' --format='value(name)'
-    gcloud compute target-http-proxies list --project="$PROJECT" --filter='name~^gkegw' --format='value(name)'
-    gcloud compute url-maps list --project="$PROJECT" --filter='name~^gkegw' --format='value(name)'
-    gcloud compute backend-services list --project="$PROJECT" --filter='name~^gkegw' --format='value(name)'
-    gcloud compute health-checks list --project="$PROJECT" --filter='name~^gkegw' --format='value(name)'
+  local kind names count=0
+  for kind in forwarding-rules target-https-proxies target-http-proxies url-maps \
+    backend-services health-checks network-endpoint-groups; do
+    local filter='name~^gkegw'
     # Gateway network endpoint groups are named k8s1-<hash>-<namespace>-<service>-...
-    gcloud compute network-endpoint-groups list --project="$PROJECT" --filter='name~^k8s1-' --format='value(name)'
-  } 2>/dev/null | grep -c . || true
+    [ "$kind" = network-endpoint-groups ] && filter='name~^k8s1-'
+    if ! names="$(gcloud compute "$kind" list --project="$PROJECT" --filter="$filter" --format='value(name)' 2>/dev/null)"; then
+      echo "cannot list $kind" >&2
+      return 1
+    fi
+    count=$((count + $(printf '%s' "$names" | grep -c . || true)))
+  done
+  echo "$count"
 }
 
 vm_status() {

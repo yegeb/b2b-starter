@@ -196,7 +196,8 @@ Redis 7 accepts only TLS 1.2 or 1.3 on port 6379, requires a password, keeps an 
 Both startup scripts read every secret before they change the disk or the service. A failed or empty read stops the script, and the ready attribute stays 0.
 `infra/scripts/test-startup-fail-closed.sh` runs both rendered scripts with stub commands that fail or return empty values: all four cases stop without a change. The same test fails on the earlier templates, which formatted the disk before they read a secret. CI runs it.
 `seed-secrets.sh` also reads each password into a variable and stops when the read fails or the value is empty, before it builds a connection string.
-`infra/scripts/test-seed-secrets-fail-closed.sh` checks both failures and the normal run with stub commands. The earlier script stored the three URLs with an empty password in both failure cases. CI runs the test.
+`seed-secrets.sh` also stops when it cannot list the versions of a secret, so a failed lookup never generates a password that replaces one in use.
+`infra/scripts/test-seed-secrets-fail-closed.sh` checks the three failures and the normal run with stub commands. The earlier script stored the three URLs with an empty password after a failed or empty read, and replaced the owner password after a failed lookup. CI runs the test.
 
 `apps/backend/src/utils/database-tls.ts` implements the TLS decision above.
 `DATABASE_CA_CERT_FILE` names the CA certificate. When it is set, Medusa passes `{ ca, rejectUnauthorized: true }` to both database loaders and refuses a `DATABASE_URL` with `sslmode`, because the `pg` client lets that parameter replace the TLS options.
@@ -231,6 +232,7 @@ After the review fixes it passed 26 of 26:
 `infra/scripts/session-teardown.sh` and `infra/scripts/session-recreate.sh` implement the G6 table.
 The persistent root and the session root share the state bucket and keep separate state, so the teardown cannot change a persistent resource.
 The teardown has no Gateway to delete before K4. It already deletes every Gateway and route and waits for the `gkegw` load-balancer resources to disappear before it destroys the cluster.
+It destroys the cluster only after an inventory with no failed list request finds none: a failed request counts as not clean, and `infra/scripts/test-gateway-leftovers.sh` checks this in CI.
 G5 adds its backup check to the teardown when database backups exist.
 K3 and K4 add the release, DNS and smoke steps to the recreate.
 

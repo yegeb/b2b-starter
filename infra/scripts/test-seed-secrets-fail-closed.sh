@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Check that seed-secrets.sh fails closed when it cannot read a password
-# (G4, review finding R2).
+# Check that seed-secrets.sh fails closed when a password read
+# or a version lookup fails (G4, review finding R2 and the Codex review of #181).
 #
 # seed-secrets.sh runs on this machine with stub gcloud, terraform and openssl
 # commands. Every secret already has a version. When the gcloud stub fails or
 # returns an empty value for a secret read, the script must exit nonzero and
 # add no secret version, so a connection string with an empty password never
-# becomes the latest version. When the read works, the script must add the
+# becomes the latest version. When the version lookup fails, the script must
+# also stop, and must not generate a password that replaces one in use. When the read works, the script must add the
 # three connection strings, each with its password.
 set -euo pipefail
 
@@ -16,7 +17,7 @@ trap 'rm -rf "$WORK"' EXIT
 failures=0
 
 make_stubs() {
-  # make_stubs <dir> <read mode: fail|empty|ok>
+  # make_stubs <dir> <read mode: fail|empty|ok|listfail>
   local dir="$1" mode="$2"
   mkdir -p "$dir/bin" "$dir/ca" "$dir/added"
   : > "$dir/ca/ca.key"
@@ -33,12 +34,14 @@ STUB
   cat > "$dir/bin/gcloud" <<STUB
 #!/bin/sh
 case "\$*" in
-  "secrets versions list "*) echo 1 ;;
+  "secrets versions list "*)
+    if [ "$mode" = listfail ]; then echo "UNAVAILABLE" >&2; exit 1; fi
+    echo 1 ;;
   "secrets versions access "*)
     case "$mode" in
       fail) echo "PERMISSION_DENIED" >&2; exit 1 ;;
       empty) exit 0 ;;
-      ok) secret="\${5#--secret=}"; printf 'pw-%s' "\$secret" ;;
+      *) secret="\${5#--secret=}"; printf 'pw-%s' "\$secret" ;;
     esac ;;
   "secrets versions add "*)
     echo "add \$4" >> "$dir/changes"
@@ -68,7 +71,12 @@ run_case() {
       "$dir/added/b2b-redis-url" 2>/dev/null || problems+=("wrong b2b-redis-url")
   else
     [ "$code" -ne 0 ] || problems+=("exit code 0")
-    grep -q 'ERROR: .*b2b-postgres-app-password' "$dir/out" || problems+=("no password error in the log")
+    if [ "$mode" = listfail ]; then
+      grep -q 'ERROR: cannot list the versions of b2b-postgres-owner-password' "$dir/out" \
+        || problems+=("no lookup error in the log")
+    else
+      grep -q 'ERROR: .*b2b-postgres-app-password' "$dir/out" || problems+=("no password error in the log")
+    fi
     [ ! -s "$dir/changes" ] || problems+=("ran: $(tr '\n' ';' < "$dir/changes")")
   fi
   if [ "${#problems[@]}" -eq 0 ]; then
@@ -80,7 +88,7 @@ run_case() {
   fi
 }
 
-for mode in fail empty ok; do
+for mode in fail empty listfail ok; do
   run_case "$mode"
 done
 

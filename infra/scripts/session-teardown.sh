@@ -32,15 +32,21 @@ if gcloud container clusters describe "$CLUSTER" --zone="$ZONE" --project="$PROJ
     kubectl delete gateways.gateway.networking.k8s.io --all --all-namespaces --wait=true --timeout=10m || true
   fi
   say "waiting for the Gateway controller cleanup"
+  # A failed list request counts as "not clean": the loop retries it, and the
+  # script stops before the destroy when it still fails.
+  left=unknown
   for _ in $(seq 1 60); do
-    left=$(gateway_leftovers)
-    [ "$left" -eq 0 ] && break
-    say "$left load-balancer resources remain"
+    if left=$(gateway_leftovers); then
+      [ "$left" -eq 0 ] && break
+      say "$left load-balancer resources remain"
+    else
+      left=unknown
+      say "cannot list the load-balancer resources; retrying"
+    fi
     sleep 15
   done
-  left=$(gateway_leftovers)
-  if [ "$left" -ne 0 ]; then
-    say "ERROR: $left Gateway load-balancer resources remain after 15 minutes. Inspect them before you destroy the cluster."
+  if [ "$left" != 0 ]; then
+    say "ERROR: Gateway load-balancer cleanup is not confirmed after 15 minutes ($left remain). Inspect them before you destroy the cluster."
     exit 1
   fi
 fi

@@ -5,6 +5,7 @@
 # - shellcheck on the scripts and on the rendered VM startup scripts
 # - the fail-closed tests of the VM startup scripts and of seed-secrets.sh
 # - the project guard test of bootstrap.sh
+# - the Gateway inventory test of session-teardown.sh
 set -euo pipefail
 
 INFRA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -44,4 +45,5 @@ done
 "$INFRA_DIR/scripts/test-startup-fail-closed.sh"
 "$INFRA_DIR/scripts/test-seed-secrets-fail-closed.sh"
 "$INFRA_DIR/scripts/test-bootstrap-project-guard.sh"
+"$INFRA_DIR/scripts/test-gateway-leftovers.sh"
 echo "infrastructure static checks passed"

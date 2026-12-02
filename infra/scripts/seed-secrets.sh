@@ -21,9 +21,17 @@ PROJECT="${B2B_PROJECT_ID:-b2b-starter-48a}"
 CA_DIR="${B2B_CA_DIR:-$HOME/.config/b2b-starter-48a/team-ca}"
 PERSISTENT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../terraform/persistent" && pwd)"
 
+# Succeed when the secret has an enabled version. Stop the whole script when
+# the lookup itself fails, so a failed lookup never leads to a new password or
+# signing secret that replaces one in use (review of #181).
 has_version() {
-  [ -n "$(gcloud secrets versions list "$1" --project="$PROJECT" \
-    --filter='state=ENABLED' --limit=1 --format='value(name)' 2>/dev/null)" ]
+  local out
+  if ! out="$(gcloud secrets versions list "$1" --project="$PROJECT" \
+    --filter='state=ENABLED' --limit=1 --format='value(name)' 2>/dev/null)"; then
+    echo "ERROR: cannot list the versions of $1; stopping before any change" >&2
+    exit 1
+  fi
+  [ -n "$out" ]
 }
 
 # Read the value from standard input and store it as a new version.
