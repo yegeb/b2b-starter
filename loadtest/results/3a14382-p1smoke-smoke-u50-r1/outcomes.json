@@ -1,0 +1,15 @@
+{
+  "run_id": "3a14382-p1smoke-smoke-u50-r1",
+  "fixture_batch": "p1smoke",
+  "journeys": 547,
+  "successful_journeys": 547,
+  "checked_records": {
+    "order": 265,
+    "approval": 71,
+    "quote": 59
+  },
+  "backend_orders": 265,
+  "journal_orders": 265,
+  "problems": [],
+  "result": "pass"
+}

@@ -1,0 +1,48 @@
+{
+  "fixture_batch": "p1cal",
+  "mode": "calibration",
+  "seed": 48,
+  "mix_weights": {
+    "browse": 50,
+    "cart": 25,
+    "approval": 15,
+    "quote": 10
+  },
+  "wait_s": [
+    1.0,
+    3.0
+  ],
+  "test_start_utc": "2026-12-02T13:13:51.932Z",
+  "test_stop_utc": "2026-12-02T13:14:06.330Z",
+  "journeys": {
+    "browse": {
+      "ok": 3,
+      "failed": 0
+    },
+    "cart": {
+      "ok": 3,
+      "failed": 0
+    },
+    "approval": {
+      "ok": 3,
+      "failed": 0
+    },
+    "quote": {
+      "ok": 3,
+      "failed": 0
+    }
+  },
+  "journey_failures": {},
+  "actual_mix_percent": {
+    "browse": 25.0,
+    "cart": 25.0,
+    "approval": 25.0,
+    "quote": 25.0
+  },
+  "generator_process_cpu_percent": {
+    "samples": 2,
+    "interval_s": 5,
+    "mean": 1.4,
+    "max": 1.6
+  }
+}
