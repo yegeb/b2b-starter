@@ -46,6 +46,11 @@ When that setting is unset, keep the current behavior, so local development and 
 Rejected alternatives: `sslmode=disable` relies on the private network alone, and TLS without verification does not authenticate the server.
 The private network, the firewall rules and password authentication stay in place.
 
+**Decision update, 2 December 2026: Redis also uses verified TLS.**
+A security review of the milestone 4 pull request found that Redis carried the password, sessions, locks and workflow state in plaintext.
+Redis now listens only for TLS (`port 0`, `tls-port 6379`) with a server certificate from the same team CA.
+Clients send the password over TLS and verify the server certificate: `REDIS_CA_CERT_FILE` gives every Medusa Redis client the CA and `rejectUnauthorized: true`, and `REDIS_URL` uses `rediss://`.
+
 ## Session teardown and recreate (G6)
 
 Section 3.4 of the PDF tells the team to delete the cluster, unused load-balancer resources, addresses and NAT between scheduled sessions.
@@ -116,7 +121,8 @@ Alerts go to the billing account administrators and users and to the project Own
 A repeat plan of the bootstrap root showed no changes.
 
 The state bucket `b2b-starter-48a-tfstate` has uniform access, enforced public access prevention, object versioning and a rule that deletes noncurrent versions after 30 days or beyond five.
-The persistent root created the VPC `b2b-vpc`, the subnet with Private Google Access and no flow logs, three firewall rules, 13 service accounts, six buckets, two topics, the Docker repository `b2b`, 11 secret containers and both data VMs.
+The persistent root created the VPC `b2b-vpc`, the subnet with Private Google Access and no flow logs, three firewall rules, 13 service accounts, six buckets, two topics, the Docker repository `b2b`, 13 secret containers and both data VMs.
+The secret containers have `prevent_destroy`, so a targeted destroy cannot delete the CA certificate or a password.
 The session root created the Cloud Router, Cloud NAT with one automatic address and no logging, and the cluster.
 Repeat plans of the persistent and session roots showed no changes on 2 December 2026.
 `terraform fmt -check -recursive` and `terraform validate` pass for all three roots.
@@ -131,6 +137,14 @@ Repeat plans of the persistent and session roots showed no changes on 2 December
 
 No VM and no node has an external address.
 
+**Control plane.** The cluster has no public IP endpoint (`enablePrivateEndpoint`), and authorized networks are on with no entry and without Google Cloud public ranges.
+Operators use the DNS-based endpoint, which accepts only callers with a Google identity and IAM permission on the cluster: `gcloud container clusters get-credentials b2b-gke --zone us-central1-a --dns-endpoint`.
+`infra/scripts/verify-control-plane.sh` passed 7 of 7 checks on 2 December 2026: kubectl worked through the DNS endpoint, and kubectl with credentials for the IP endpoint (`https://10.10.0.15`) could not reach it from the operator's machine.
+
+**Project defaults.** Terraform removes project Editor from the default Compute Engine and App Engine service accounts (`google_project_default_service_accounts` with `DEPRIVILEGE`) and sets project metadata `enable-oslogin=TRUE`.
+`bootstrap.sh` removes the auto-mode `default` network and its four firewall rules, which allowed SSH, RDP and ICMP from `0.0.0.0/0`. No resource of this project uses that network.
+**Open on 2 December 2026:** the tool policy of the operator's machine refused the deletion, so the `default` network and its four rules still exist, and the project default check of `verify-identities.sh` fails on it. A team member runs the deletion once ([infra README](../../../infra/README.md#first-deployment)).
+
 ### G3 · Identities
 
 Each actor has its own service account.
@@ -138,7 +152,7 @@ Grants are on the named bucket, topic, secret or service account, except the log
 
 | Actor | Resource and permitted operation |
 | --- | --- |
-| API (`b2b-api`, KSA `b2b/api`) | Originals: create and read. Catalog and files: create, read, replace and delete. Quote documents: read. Sign blobs as itself for V4 signed URLs (I5). Secrets: runtime database URL, Redis URL, JWT and cookie secrets, CA certificate |
+| API (`b2b-api`, KSA `b2b/api`) | Originals: create and read. Catalog and files: create, read, replace and delete. Quote documents: read. Sign blobs as itself for V4 signed URLs (I5), through the custom role `b2bSignBlob` that holds only `iam.serviceAccounts.signBlob`. Secrets: runtime database URL, Redis URL, JWT and cookie secrets, CA certificate |
 | Worker (`b2b-worker`, KSA `b2b/worker`) | Publish to `notifications` and `quote-documents`. Read originals, image results and catalog objects (I1, I4). The same runtime secrets as the API |
 | Migration Job (`b2b-migration`, KSA `b2b/migration`) | Secrets: migration database URL and CA certificate |
 | Image function (`b2b-fn-image`) | Originals: read. Catalog and image results: create and read |
@@ -146,17 +160,19 @@ Grants are on the named bucket, topic, secret or service account, except the log
 | Notification function (`b2b-fn-notification`) | Notifications: create, read, replace and delete. No secret |
 | Trigger identities (`b2b-trg-*`) | Eventarc event receiver. I2, N4 and Q5 grant `run.invoker` on each function |
 | PostgreSQL VM (`b2b-postgres`) | Its TLS key and certificate and both role passwords. Log and metric writer |
-| Redis VM (`b2b-redis`) | The Redis password. Log and metric writer |
-| GKE nodes (`b2b-gke-node`) | Pull from the `b2b` repository. Node log, metric and metadata writers |
-| Build (`b2b-build`) | Push to the `b2b` repository. Log writer |
+| Redis VM (`b2b-redis`) | The Redis password, its TLS key and certificate and the CA certificate. Log and metric writer |
+| GKE nodes (`b2b-gke-node`) | Pull from the `b2b` repository. `roles/container.defaultNodeServiceAccount`, the single node role that GKE documents |
+| Build (`b2b-build`) | Push to the `b2b` repository. Log writer. Cloud Build runs (K1) and function builds (I2, N4, Q5) name it explicitly |
+| Default Compute Engine and App Engine accounts | No project role. Editor removed |
 | Cloud Storage service agent | Pub/Sub publisher, for object-finalized delivery to Eventarc |
 
-`infra/scripts/verify-identities.sh` passed 51 of 51 checks on 2 December 2026.
+`infra/scripts/verify-identities.sh` passed 51 of 51 identity checks on 2 December 2026, on the first cluster and on each recreated cluster.
 Pods that run as the api, worker and migration Kubernetes service accounts did 31 live operations, each permitted or denied as the table says.
 For example, the API signed a blob as itself and could not sign as the worker, and the worker published to both topics and could not create an original.
 The IAM Policy Troubleshooter answered 20 questions about the function, trigger, VM and node identities.
 The Troubleshooter reads an empty policy for Pub/Sub topics, so only the live pod checks test the topic boundary.
 No check printed a credential or a secret value.
+After the review fixes, its project default checks found no service account with `roles/editor` or `roles/owner` and project metadata `enable-oslogin=TRUE`.
 
 ### G4 · PostgreSQL and Redis VMs
 
@@ -169,14 +185,17 @@ PostgreSQL 15 accepts only TLS connections from the pods range with a password, 
 Neither role is a superuser or can create databases or roles.
 `seed-secrets.sh` issued the server certificate for `10.10.0.10` from a team CA.
 The CA private key stays on the operator's machine outside the repository, and clients receive only the CA certificate.
-Redis 7 requires a password, keeps an append-only file with `everysec` fsync and uses `noeviction`, because Medusa keeps locks and workflow state in it.
+Redis 7 accepts only TLS 1.2 or 1.3 on port 6379, requires a password, keeps an append-only file with `everysec` fsync and uses `noeviction`, because Medusa keeps locks and workflow state in it.
+Both startup scripts read every secret before they change the disk or the service. A failed or empty read stops the script, and the ready attribute stays 0.
+`infra/scripts/test-startup-fail-closed.sh` runs both rendered scripts with stub commands that fail or return empty values: all four cases stop without a change. The same test fails on the earlier templates, which formatted the disk before they read a secret. CI runs it.
 
 `apps/backend/src/utils/database-tls.ts` implements the TLS decision above.
 `DATABASE_CA_CERT_FILE` names the CA certificate. When it is set, Medusa passes `{ ca, rejectUnauthorized: true }` to both database loaders and refuses a `DATABASE_URL` with `sslmode`, because the `pg` client lets that parameter replace the TLS options.
 When it is unset, Medusa keeps its own behavior.
 Ten unit tests cover the setting.
 
-`infra/scripts/verify-data-services.sh` passed 17 of 17 checks from pods on 2 December 2026:
+`infra/scripts/verify-data-services.sh` passed 17 of 17 checks from pods on 2 December 2026, before Redis TLS.
+After the review fixes it passed 26 of 26:
 
 | Check | Result |
 | --- | --- |
@@ -185,11 +204,17 @@ Ten unit tests cover the setting.
 | libpq client that trusts another CA | Refused: `certificate verify failed` |
 | Node.js `pg` with the application TLS options and the team CA | Connected |
 | Node.js `pg` with the application TLS options and another CA | Refused: `unable to verify the first certificate` |
+| Node.js `pg` when the certificate does not name the host | Refused: `does not match certificate's altnames` |
+| Node.js `ioredis` with the application TLS options and the team CA | `PONG` |
+| Node.js `ioredis` with another CA, and when the certificate does not name the host | Refused: `self-signed certificate in certificate chain`, `does not match certificate's altnames` |
 | Wrong password, and `postgres` over the network | Refused |
 | Owner creates a table, runtime role inserts and reads a row | Done |
 | Runtime role creates a table or a database | Refused: `permission denied for schema public`, `permission denied to create database` |
-| Redis with and without the password | `PONG`, then `NOAUTH Authentication required` |
-| Redis persistence settings | `appendonly yes`, `noeviction` |
+| `redis-cli --tls` with the team CA and the password | `PONG` |
+| Plaintext `redis-cli` with the password | Refused: `I/O error` |
+| `redis-cli --tls` that trusts another CA | Refused: `certificate verify failed` |
+| `redis-cli --tls` without the password | Refused: `NOAUTH Authentication required` |
+| Redis settings | `port 0`, `appendonly yes`, `noeviction` |
 | PostgreSQL and Redis ports from a pod on the node network | Connection timed out |
 
 ### G6 · Session teardown and recreate
@@ -208,15 +233,17 @@ K3 and K4 add the release, DNS and smoke steps to the recreate.
 | Recreate 2, 14:54–15:04 | 583 s | VMs ready 81 s after the start. Repeat plans of both roots: no changes |
 | Teardown 3, 15:05–15:17 | 713 s | Only the persistent inventory remained |
 | Recreate 3, 15:40–15:50 | 573 s | Repeat plans of both roots: no changes. The K2 capacity check with its assertions ran in this session |
-| Teardown 4, 15:54–16:06, the end of the day | 679 s | Only the persistent inventory remained |
+| Teardown 4, 15:54–16:06 | 679 s | Only the persistent inventory remained |
+| Recreate 4, 16:18–16:29, after the security review fixes | 580 s | First boot of Redis with TLS and first cluster without a public endpoint. VMs ready 90 s after the start. Repeat plans of both roots: no changes. The G3, G4, control plane and persistence checks ran in this session |
+| Teardown 5, 16:39–16:51, the end of the day | 708 s | Only the persistent inventory remained |
 
 `infra/scripts/verify-session-persistence.sh` wrote a token to a PostgreSQL row, a Redis key and a private bucket object before teardown 1.
-After recreate 1 and after recreate 2, on a new cluster and restarted VMs, all three still held the token.
+After recreates 1, 2 and 4, on a new cluster and restarted VMs, all three still held the token. Recreate 4 also switched Redis to TLS, and the key survived it.
 The G3 and G4 checks passed again on the recreated cluster.
 K4 extends the probe with a synthetic quote, order and uploaded image.
 
 **Persistent inventory after a teardown.**
-Both data VMs stopped, their 10 GiB standard boot disks and the 30 GiB and 10 GiB balanced data disks, the two reserved internal addresses, the VPC, subnet and three firewall rules, the 13 service accounts and their grants, the six application buckets and the state bucket, the two topics, the `b2b` Docker repository, the 11 secrets with one version each and the budget.
+Both data VMs stopped, their 10 GiB standard boot disks and the 30 GiB and 10 GiB balanced data disks, the two reserved internal addresses, the VPC, subnet and three firewall rules, the 13 service accounts and their grants, the six application buckets and the state bucket, the two topics, the `b2b` Docker repository, the 13 secrets, the custom role `b2bSignBlob` and the budget.
 It costs about USD 0.19 per day, mostly disks ([P4](09-evaluation.md#p4-ledger-and-forecast)).
 Nothing in the session root remains: no cluster, node disk, Cloud Router, NAT address, external address or forwarding rule.
 

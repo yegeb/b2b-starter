@@ -39,6 +39,7 @@ Use columns for resource, SKU, region, unit, estimate, current rate, actual quan
 
 **Account baseline, 2 December 2026.** The team reported about USD 255 of trial credit and 22 trial days left, so the trial ends about 24 December 2026 ([G1](07-foundation.md#g1--account-quota-and-baseline-cost-observed-2-december-2026)).
 The billing account bills in TRY. The G2 budget tracks this project's usage before credits and alerts at USD 50, 100, 150, 200 and 250 (12,709 TRY in total at 50.833 TRY per USD).
+The budget uses a fixed rate, so its alerts fire early if the lira weakens and late if it strengthens. Re-check the rate at each ledger entry and change `usd_exchange_rate` in the bootstrap root when it moves by more than 5 percent.
 The USD 225 working target leaves a USD 30 reserve against the credit. The forecast below stays far below it, so the target does not change.
 
 **Rates.** Rates are the 2 December 2026 Cloud Billing Catalog prices in [G1](07-foundation.md#g1--account-quota-and-baseline-cost-observed-2-december-2026). Cloud NAT uses the PDF rates: USD 0.0014 per VM-hour, USD 0.005 per address-hour and USD 0.045 per GiB.
@@ -52,7 +53,7 @@ The USD 225 working target leaves a USD 30 reserve against the credit. The forec
 | Session | Cloud NAT: address and three VMs | 1 hour | 0.0092 |
 | Session | **One-node session** | **1 hour** | **0.2333** |
 | Persistent | Boot disks 2 × 10 GiB standard, data disks 30 + 10 GiB balanced | 1 day | 0.158 |
-| Persistent | 11 secret versions | 1 day | 0.022 |
+| Persistent | 13 active secret versions | 1 day | 0.026 |
 | Persistent | State and application buckets, topics, internal addresses, service accounts, firewall rules | 1 day | below 0.01 |
 | Persistent | **Persistent inventory after a teardown** | **1 day** | **0.19** |
 
@@ -67,8 +68,9 @@ Registry storage starts with K1. At USD 0.10 per GiB-month above the free 0.5 Gi
 | 2 · G6 recreate 1 and teardown 2 | 2 December 2026 | Cluster and NAT 14:27–14:53 (0.45 h), one node 0.4 h. Data VMs 14:34–14:54 (0.33 h each) | 0.10 |
 | 3 · G6 recreate 2 and teardown 3 | 2 December 2026 | Cluster and NAT 14:55–15:16 (0.35 h), one node 0.3 h. Data VMs 15:02–15:17 (0.25 h each) | 0.07 |
 | 4 · G6 recreate 3, K2 check and teardown 4 | 2 December 2026 | Cluster and NAT 15:41–16:02 (0.35 h), node 1 for 0.35 h, node 2 for 0.1 h. Data VMs 15:49–16:05 (0.27 h each) | 0.09 |
+| 5 · Security review fixes: recreate 4, checks and teardown 5 | 2 December 2026 | Cluster and NAT 16:19–16:48 (0.5 h), one node 0.4 h. Data VMs 16:26–16:50 (0.4 h each) | 0.10 |
 | Persistent inventory | 2 December 2026 | Disks, secrets and buckets for one day | 0.19 |
-| **Total, 2 December 2026** | | | **0.71** |
+| **Total, 2 December 2026** | | | **0.81** |
 
 **Forecast to the end of the trial, 2 December 2026.**
 
@@ -83,7 +85,7 @@ Registry storage starts with K1. At USD 0.10 per GiB-month above the free 0.5 Gi
 | Functions, Pub/Sub, Cloud Storage operations, logging and secrets access | PDF envelope, mostly inside free tiers | 3.00 |
 | **Forecast total** | | **20.75** |
 
-The first day used about USD 0.71. Spent plus forecast is about USD 21, against the USD 225 target and the USD 255 credit.
+The first day used about USD 0.81. Spent plus forecast is about USD 21, against the USD 225 target and the USD 255 credit.
 The budget gate above still applies before each run. Record the credit that the console shows after each session in this ledger.
 
 | ID · owner | Depends on | Task and acceptance evidence |

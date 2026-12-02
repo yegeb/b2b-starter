@@ -160,4 +160,10 @@ For K5, set the HPA maximum to four, so one surge pod of a rollout still fits at
 No repricing is necessary: the measured baseline matches the PDF's one-node assumption.
 The autoscaler removes the second node about ten minutes after the load ends. The P4 ledger books second-node hours.
 
+### K3 inputs from the foundation
+
+- **Data port NetworkPolicy (review finding S2).** The firewall lets the whole pods range reach PostgreSQL 5432 and Redis 6379. K3 adds a default-deny egress NetworkPolicy in namespace `b2b` that allows those ports only from the API, worker and migration pods. Dataplane V2 enforces it. Acceptance includes a refused connection to both ports from a storefront pod.
+- **TLS settings.** Mount `b2b-ca-cert` as a file and set `DATABASE_CA_CERT_FILE` and `REDIS_CA_CERT_FILE` to its path in the API, worker and migration Job. `b2b-redis-url` uses `rediss://`.
+- **Cluster access.** The control plane has no public IP endpoint. Deploy with credentials from `gcloud container clusters get-credentials b2b-gke --zone us-central1-a --dns-endpoint`.
+
 **Recovery and evidence.** Keep previous image digests, resource requests, successful release job and migration compatibility notes. Test a failing readiness probe with an isolated release. Restore the prior application version if its schema remains compatible. Record DNS answers, certificate state, routing status, pod placement and worker isolation. [GKE Gateway](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/deploying-gateways) · [Horizontal autoscaling](https://cloud.google.com/kubernetes-engine/docs/concepts/horizontalpodautoscaler) · [Cluster autoscaler](https://cloud.google.com/kubernetes-engine/docs/concepts/cluster-autoscaler)
