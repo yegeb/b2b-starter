@@ -131,14 +131,16 @@ def parse_args(argv: list[str] | None):
     return args, fixtures, users, rid, profile
 
 
-def main(argv: list[str] | None = None) -> int:
-    args, fixtures, users, rid, profile = parse_args(argv)
-    calibration = args.mode == "calibration"
-    run_dir = args.out_dir / rid
-    run_dir.mkdir(parents=True)
+def locust_env(args, users: int, run_dir: Path, inherited) -> dict[str, str]:
+    """The environment of the Locust process.
 
+    It starts from the caller's environment without its LOAD_* variables, so
+    an inherited value cannot override what the arguments and the manifest
+    say.
+    """
+    calibration = args.mode == "calibration"
     env = {
-        **os.environ,
+        **{key: value for key, value in inherited.items() if not key.startswith("LOAD_")},
         "LOAD_FIXTURES": str(args.fixtures.resolve()),
         "LOAD_OUT_DIR": str(run_dir.resolve()),
         "LOAD_MODE": "calibration" if calibration else "mix",
@@ -153,6 +155,16 @@ def main(argv: list[str] | None = None) -> int:
         env["LOAD_INSECURE_TLS"] = "1"
     if args.api_url:
         env["LOAD_API_URL"] = args.api_url
+    return env
+
+
+def main(argv: list[str] | None = None) -> int:
+    args, fixtures, users, rid, profile = parse_args(argv)
+    calibration = args.mode == "calibration"
+    run_dir = args.out_dir / rid
+    run_dir.mkdir(parents=True)
+
+    env = locust_env(args, users, run_dir, os.environ)
     command = [
         sys.executable,
         "-m",

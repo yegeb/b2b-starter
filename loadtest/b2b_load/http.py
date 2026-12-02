@@ -11,7 +11,12 @@ from __future__ import annotations
 
 import html
 import json
+from collections.abc import Callable
 from typing import Any
+
+# A business assertion on a response body: return why the body is wrong, or
+# None when it is right.
+Check = Callable[[dict], "str | None"]
 
 # Text that Next.js renders when a server component throws. The page can
 # still return HTTP 200 when streaming has started, so the status alone does
@@ -64,8 +69,16 @@ class Api:
         body: Any = None,
         token: str | None = None,
         expect: int = 200,
+        record: Callable[[dict], None] | None = None,
+        check: Check | None = None,
     ) -> dict:
-        """Send one API request and return its JSON body."""
+        """Send one API request and return its JSON body.
+
+        ``record`` keeps record IDs from the body before ``check`` runs, so a
+        failed assertion does not lose them. ``check`` runs inside the response
+        context, so a failed business assertion also fails the request in the
+        Locust statistics, not only the journey.
+        """
         url = self.api_url + template.format(**(path or {}))
         if query:
             url += "?" + query
@@ -89,6 +102,17 @@ class Api:
             except ValueError:
                 response.failure("The response is not JSON.")
                 raise JourneyFailure(f"{method} {template}", "the response is not JSON") from None
+            problem = None
+            try:
+                if record:
+                    record(data)
+                if check:
+                    problem = check(data)
+            except (KeyError, IndexError, TypeError, ValueError) as error:
+                problem = f"unexpected body: {type(error).__name__}: {error}"
+            if problem:
+                response.failure(problem)
+                raise JourneyFailure(f"{method} {template}", problem)
             response.success()
             return data
 
@@ -116,8 +140,3 @@ class Api:
                 response.failure(problem)
                 raise JourneyFailure(f"GET {template}", problem)
             response.success()
-
-    def check(self, condition: bool, step: str, message: str) -> None:
-        """Fail the journey when a business assertion does not hold."""
-        if not condition:
-            raise JourneyFailure(step, message)

@@ -14,8 +14,8 @@ directory and the fixture file of its batch. It fails the run when:
   is accepted and belongs to the slot's buyer;
 * the backend holds an order of a batch buyer that the journal cannot
   account for. An order counts as accounted for when a journal line records
-  it, or when a journey that did not finish recorded the cart completion or
-  the quote acceptance that can have created it.
+  its ID, or when a journey that did not finish recorded the completion of
+  its cart or the acceptance of its draft order.
 
 It reports the orders and quote sends of the run, which feed the
 notification and quote document functions (see loadtest/README.md). Use it
@@ -54,19 +54,22 @@ def read_json(path: Path) -> dict | None:
     return json.loads(path.read_text()) if path.exists() else None
 
 
-def order_ids(client, token: str, customer_id: str) -> set[str]:
-    ids: set[str] = set()
+def orders_of(client, token: str, customer_id: str) -> dict[str, str | None]:
+    """Return the order IDs of one customer with the ID of each order's cart."""
+    orders: dict[str, str | None] = {}
     offset = 0
     while True:
         listing = client.call(
             "GET",
-            f"/admin/orders?customer_id={customer_id}&fields=id&limit={PAGE}&offset={offset}",
+            f"/admin/orders?customer_id={customer_id}&fields=id,cart.id"
+            f"&limit={PAGE}&offset={offset}",
             token=token,
         )
-        ids.update(order["id"] for order in listing["orders"])
+        for order in listing["orders"]:
+            orders[order["id"]] = (order.get("cart") or {}).get("id")
         offset += PAGE
         if offset >= listing["count"]:
-            return ids
+            return orders
 
 
 def selected_journeys(manifest: dict) -> list[str]:
@@ -180,30 +183,31 @@ def evaluate(run_dir: Path, fixtures: dict, client) -> dict:
     recorded = [entry["ids"]["order"] for entry in entries if "order" in entry["ids"]]
     if len(recorded) != len(set(recorded)):
         problems.append("The journal records one order more than once.")
-    backend: set[str] = set()
+    backend: dict[str, str | None] = {}
     for slot in slots:
         for kind in ("open", "gated"):
-            backend |= order_ids(client, merchant, slot[kind]["buyer"]["customer_id"])
-    missing = set(recorded) - backend
+            backend.update(orders_of(client, merchant, slot[kind]["buyer"]["customer_id"]))
+    missing = set(recorded) - set(backend)
     if missing:
         problems.append(f"The journal records {len(missing)} orders that the backend lacks.")
-    unrecorded = backend - set(recorded)
-    # A lost acceptance response: the draft order ID is the order ID.
-    pending_quotes = {
-        entry["ids"]["accepting_draft_order"]
-        for entry in entries
-        if "accepting_draft_order" in entry["ids"] and "order" not in entry["ids"]
+    # A journey that did not finish can still have created its order: match
+    # the order by the cart that it completed, or by the draft order of the
+    # quote that it accepted, which keeps its ID as the order ID.
+    unfinished = [entry["ids"] for entry in entries if "order" not in entry["ids"]]
+    completing_carts = {ids["completing_cart"] for ids in unfinished if "completing_cart" in ids}
+    accepting_drafts = {
+        ids["accepting_draft_order"] for ids in unfinished if "accepting_draft_order" in ids
     }
-    lost_quote_orders = unrecorded & pending_quotes
-    # A lost completion response: the order ID is unknown, so count them.
-    pending_carts = sum(
-        1 for entry in entries if "completing_cart" in entry["ids"] and "order" not in entry["ids"]
+    unrecorded = {order: cart for order, cart in backend.items() if order not in set(recorded)}
+    unaccounted = sorted(
+        order
+        for order, cart in unrecorded.items()
+        if order not in accepting_drafts and cart not in completing_carts
     )
-    other = unrecorded - lost_quote_orders
-    if len(other) > pending_carts:
+    if unaccounted:
         problems.append(
-            f"The backend holds {len(other)} orders of the batch buyers that no journal line "
-            f"accounts for. {pending_carts} journeys did not finish their cart completion."
+            f"The backend holds {len(unaccounted)} orders of the batch buyers that no journal "
+            f"line accounts for: {', '.join(unaccounted[:5])}."
         )
 
     quote_sends = sum(1 for entry in entries if "quote_revision" in entry["ids"])

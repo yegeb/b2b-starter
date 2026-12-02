@@ -31,7 +31,7 @@ class FakeBackend:
     """Answer the outcome check's Admin and Store calls from Python data."""
 
     def __init__(self, orders, approvals=None, quotes=None):
-        self.orders = orders  # order ID -> customer ID
+        self.orders = orders  # order ID -> (customer ID, cart ID)
         self.approvals = approvals or {}
         self.quotes = quotes or {}
 
@@ -41,15 +41,16 @@ class FakeBackend:
         if path.startswith("/admin/orders?"):
             customer = path.split("customer_id=")[1].split("&")[0]
             offset = int(path.split("offset=")[1])
-            ids = sorted(o for o, c in self.orders.items() if c == customer)
+            ids = sorted(o for o, (c, _cart) in self.orders.items() if c == customer)
             page = ids[offset : offset + check_outcomes.PAGE]
-            return {"orders": [{"id": i} for i in page], "count": len(ids)}
+            orders = [{"id": i, "cart": {"id": self.orders[i][1]}} for i in page]
+            return {"orders": orders, "count": len(ids)}
         if path.startswith("/admin/orders/"):
             order_id = path.split("/")[3].split("?")[0]
             return {
                 "order": {
                     "id": order_id,
-                    "customer_id": self.orders[order_id],
+                    "customer_id": self.orders[order_id][0],
                     "is_draft_order": False,
                     "items": [{}],
                 }
@@ -94,7 +95,7 @@ GOOD = [
         "quote", cart="c3", quote="q1", quote_revision="r1", accepting_draft_order="o3", order="o3"
     ),
 ]
-GOOD_ORDERS = {"o1": "cus_open", "o2": "cus_gated", "o3": "cus_open"}
+GOOD_ORDERS = {"o1": ("cus_open", "c1"), "o2": ("cus_gated", "c2"), "o3": ("cus_open", None)}
 
 
 class OutcomeCheckTest(unittest.TestCase):
@@ -132,7 +133,7 @@ class OutcomeCheckTest(unittest.TestCase):
 
     def test_a_selected_journey_without_success_fails(self):
         entries = [*GOOD[:3], entry("quote", ok=False, error="POST /store/quotes: HTTP 500")]
-        report = self.run_check(entries, {"o1": "cus_open", "o2": "cus_gated"})
+        report = self.run_check(entries, {"o1": ("cus_open", "c1"), "o2": ("cus_gated", "c2")})
         self.assertEqual(report["problems"], ["No quote journey succeeded."])
 
     def test_a_nonzero_locust_exit_code_fails(self):
@@ -152,15 +153,31 @@ class OutcomeCheckTest(unittest.TestCase):
         self.assertIn("The journal counts cart", report["problems"][0])
 
     def test_an_order_that_no_journey_accounts_for_fails(self):
-        report = self.run_check(GOOD, {**GOOD_ORDERS, "o9": "cus_gated"})
-        self.assertEqual(len(report["problems"]), 1)
-        self.assertIn("1 orders of the batch buyers that no journal line", report["problems"][0])
+        report = self.run_check(GOOD, {**GOOD_ORDERS, "o9": ("cus_gated", "c9")})
+        self.assertEqual(
+            report["problems"],
+            [
+                "The backend holds 1 orders of the batch buyers that no journal line "
+                "accounts for: o9."
+            ],
+        )
+
+    def test_an_unfinished_completion_accounts_only_for_the_order_of_its_own_cart(self):
+        unfinished = entry("cart", ok=False, error="x", cart="c9", completing_cart="c9")
+        report = self.run_check([*GOOD, unfinished], {**GOOD_ORDERS, "o8": ("cus_gated", "c8")})
+        self.assertEqual(
+            report["problems"],
+            [
+                "The backend holds 1 orders of the batch buyers that no journal line "
+                "accounts for: o8."
+            ],
+        )
 
     def test_an_order_of_an_interrupted_completion_is_accounted_for(self):
         interrupted = entry(
             "cart", ok=False, error="interrupted: stopped", cart="c9", completing_cart="c9"
         )
-        report = self.run_check([*GOOD, interrupted], {**GOOD_ORDERS, "o9": "cus_open"})
+        report = self.run_check([*GOOD, interrupted], {**GOOD_ORDERS, "o9": ("cus_open", "c9")})
         self.assertEqual(report["problems"], [])
         self.assertEqual(report["orders_of_unfinished_journeys"], 1)
 
@@ -173,7 +190,7 @@ class OutcomeCheckTest(unittest.TestCase):
             quote_revision="r2",
             accepting_draft_order="o8",
         )
-        report = self.run_check([*GOOD, lost], {**GOOD_ORDERS, "o8": "cus_open"})
+        report = self.run_check([*GOOD, lost], {**GOOD_ORDERS, "o8": ("cus_open", None)})
         self.assertEqual(report["problems"], [])
         self.assertEqual(report["side_effects"], {"orders": 4, "quote_sends": 2})
 

@@ -123,6 +123,35 @@ class RunArgumentsTest(unittest.TestCase):
         self.assertIn("--wait-min", self.rejects(*base, "--wait-min", "3", "--wait-max", "1"))
         self.assertIn("negative", self.rejects(*base, "--stop-timeout", "-1"))
 
+    def test_inherited_load_variables_do_not_reach_locust(self):
+        args, _fixtures, users, rid, _profile = self.parse(
+            "smoke", "--users", "4", "--async-triggers", "absent"
+        )
+        inherited = {
+            "PATH": "/bin",
+            "LOAD_API_URL": "https://other.example",
+            "LOAD_INSECURE_TLS": "1",
+            "LOAD_PROFILE": "staged",
+        }
+        env = run_load.locust_env(args, users, self.dir / rid, inherited)
+        self.assertEqual(env["PATH"], "/bin")
+        self.assertNotIn("LOAD_API_URL", env)
+        self.assertNotIn("LOAD_INSECURE_TLS", env)
+        self.assertNotIn("LOAD_PROFILE", env)
+        args, *_rest = self.parse(
+            "smoke",
+            "--repeat",
+            "2",
+            "--api-url",
+            "https://api.example",
+            "--insecure-tls",
+            "--async-triggers",
+            "absent",
+        )
+        env = run_load.locust_env(args, users, self.dir / rid, inherited)
+        self.assertEqual(env["LOAD_API_URL"], "https://api.example")
+        self.assertEqual(env["LOAD_INSECURE_TLS"], "1")
+
     def test_refuses_an_existing_run_directory(self):
         (self.dir / "runs" / "3a14382-b1-smoke-u4-r1").mkdir(parents=True)
         self.assertIn("exists", self.rejects("smoke", "--users", "4", "--async-triggers", "absent"))

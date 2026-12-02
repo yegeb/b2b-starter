@@ -111,6 +111,18 @@ class ApiTest(unittest.TestCase):
         api.call("GET", "/admin/quotes/{quote}", path={"quote": "quo_1"}, token="t")
         self.assertNotIn("x-publishable-api-key", client.sent[0][2]["headers"])
 
+    def test_unexpected_body_fails_the_request(self):
+        client = FakeClient({("GET", "/store/quotes/{quote}"): (200, {})})
+        api = Api(client, "https://shop.example", "https://shop.example", "pk_test")
+        with self.assertRaisesRegex(JourneyFailure, "unexpected body: KeyError"):
+            api.call(
+                "GET",
+                "/store/quotes/{quote}",
+                path={"quote": "q"},
+                check=lambda body: body["quote"]["status"],
+            )
+        self.assertTrue(client.sent[0][3].result.startswith("failure: unexpected body"))
+
     def test_unexpected_status_fails_the_request_and_the_journey(self):
         client = FakeClient({("POST", "/store/carts"): (403, {"message": "Forbidden"})})
         api = Api(client, "https://shop.example", "https://shop.example", "pk_test")
@@ -168,6 +180,9 @@ class CheckoutJourneyTest(unittest.TestCase):
         # The completion was attempted, so the outcome check can attribute
         # an order that the backend created anyway.
         self.assertEqual(out.ids["completing_cart"], "cart_1")
+        # The endpoint request fails too, not only the journey.
+        complete = next(x for x in client.sent if x[2]["name"] == "/store/carts/{cart}/complete")
+        self.assertEqual(complete[3].result, "failure: no order: Cart requires approval")
 
     def test_order_total_that_differs_from_the_cart_fails_the_journey(self):
         quantity = self.quantity(1)
@@ -176,8 +191,11 @@ class CheckoutJourneyTest(unittest.TestCase):
             "order": {"id": "order_1", "total": 1, "items": [{"quantity": quantity}]},
         }
         client = FakeClient(checkout_routes(quantity, complete))
+        out = Outcome()
         with self.assertRaisesRegex(JourneyFailure, "differs from the cart total"):
-            journeys(client).cart(Outcome())
+            journeys(client).cart(out)
+        # The order exists, so the journal keeps its ID for the outcome check.
+        self.assertEqual(out.ids["order"], "order_1")
 
 
 class ApprovalJourneyTest(unittest.TestCase):
@@ -314,6 +332,8 @@ class BrowseJourneyTest(unittest.TestCase):
         client = FakeClient(self.routes([{"id": "prod_other"}]))
         with self.assertRaisesRegex(JourneyFailure, "no hit for webcam among 1 hits"):
             journeys(client).browse(Outcome())
+        search = next(x for x in client.sent if x[2]["name"] == "/store/search")
+        self.assertEqual(search[3].result, "failure: no hit for webcam among 1 hits")
 
 
 class PendingApprovalTest(unittest.TestCase):

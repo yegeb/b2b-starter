@@ -12,7 +12,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field
 
-from .http import Api, JourneyFailure
+from .http import Api
 
 PAYMENT_PROVIDER = "pp_system_default"
 
@@ -71,16 +71,18 @@ class Journeys:
         )
         # The product listing runs the search in the browser.
         search = self.fx["search"]
-        result = api.call(
+
+        def finds_product(result: dict) -> str | None:
+            hits = search_hits(result)
+            if any(hit.get("id") == search["product_id"] for hit in hits):
+                return None
+            return f"no hit for {search['handle']} among {len(hits)} hits"
+
+        api.call(
             "POST",
             "/store/search",
             body={"queries": [search_query(search["term"])]},
-        )
-        hits = search_hits(result)
-        api.check(
-            any(hit.get("id") == search["product_id"] for hit in hits),
-            "POST /store/search",
-            f"no hit for {search['handle']} among {len(hits)} hits",
+            check=finds_product,
         )
         # The search box of the header opens the server-rendered results.
         api.page(
@@ -126,27 +128,30 @@ class Journeys:
         # The approver finds the request of this cart in the pending list of
         # the company. Other slots use other companies, so the list holds
         # only this slot's carts.
-        pending = api.call(
-            "GET", "/store/approvals", query="status=pending", token=self.s.approver_token
+        def keep_approval(listing: dict) -> None:
+            approval_id = _pending_approval(listing, cart_id)
+            if approval_id:
+                out.ids["approval"] = approval_id
+
+        api.call(
+            "GET",
+            "/store/approvals",
+            query="status=pending",
+            token=self.s.approver_token,
+            record=keep_approval,
+            check=lambda _listing: (
+                None
+                if "approval" in out.ids
+                else f"the pending list has no approval for cart {cart_id}"
+            ),
         )
-        approval_id = _pending_approval(pending, cart_id)
-        api.check(
-            approval_id is not None,
-            "GET /store/approvals",
-            f"the pending list has no approval for cart {cart_id}",
-        )
-        out.ids["approval"] = approval_id
-        approved = api.call(
+        api.call(
             "POST",
             "/store/approvals/{approval}",
-            path={"approval": approval_id},
+            path={"approval": out.ids["approval"]},
             body={"status": "approved"},
             token=self.s.approver_token,
-        )
-        api.check(
-            approved.get("approval", {}).get("status") == "approved",
-            "POST /store/approvals/{approval}",
-            f"status is {approved.get('approval', {}).get('status')!r}",
+            check=lambda body: status_is(body["approval"], "approved"),
         )
         self._checkout(token, cart_id, quantity, out)
 
@@ -160,20 +165,27 @@ class Journeys:
         cart_id, quantity = self._fill_cart(
             token, self.s.open_buyer_email, self.s.open_company_id, out
         )
-        created = api.call("POST", "/store/quotes", body={"cart_id": cart_id}, token=token)
-        quote = created.get("quote") or {}
-        quote_id = quote.get("id")
-        api.check(bool(quote_id), "POST /store/quotes", "the response has no quote")
-        out.ids["quote"] = quote_id
-        api.check(
-            quote.get("status") == "pending_merchant",
-            "POST /store/quotes",
-            f"status is {quote.get('status')!r}",
-        )
+
+        def keep_quote(body: dict) -> None:
+            out.ids["quote"] = body["quote"]["id"]
+
+        def requested(body: dict) -> str | None:
+            items = body["quote"]["draft_order"]["items"]
+            if len(items) != 1:
+                return f"the draft has {len(items)} items"
+            return status_is(body["quote"], "pending_merchant")
+
+        quote = api.call(
+            "POST",
+            "/store/quotes",
+            body={"cart_id": cart_id},
+            token=token,
+            record=keep_quote,
+            check=requested,
+        )["quote"]
+        quote_id = quote["id"]
         draft_order_id = quote["draft_order_id"]
-        items = (quote.get("draft_order") or {}).get("items") or []
-        api.check(len(items) == 1, "POST /store/quotes", f"the draft has {len(items)} items")
-        item = items[0]
+        item = quote["draft_order"]["items"][0]
 
         merchant = self.s.merchant_token
         api.call("GET", "/admin/quotes/{quote}/preview", path={"quote": quote_id}, token=merchant)
@@ -186,54 +198,59 @@ class Journeys:
             token=merchant,
         )
         preview = api.call(
-            "GET", "/admin/quotes/{quote}/preview", path={"quote": quote_id}, token=merchant
+            "GET",
+            "/admin/quotes/{quote}/preview",
+            path={"quote": quote_id},
+            token=merchant,
+            check=lambda body: (
+                None if isinstance(body.get("edit_version"), int) else "no edit version"
+            ),
         )
-        edit_version = preview.get("edit_version")
-        api.check(
-            isinstance(edit_version, int),
-            "GET /admin/quotes/{quote}/preview",
-            "the preview has no edit version",
-        )
-        sent = api.call(
+
+        def keep_revision(body: dict) -> None:
+            out.ids["quote_revision"] = (body.get("revision") or {}).get("id") or "unknown"
+
+        api.call(
             "POST",
             "/admin/quotes/{quote}/send",
             path={"quote": quote_id},
-            body={"edit_version": edit_version},
+            body={"edit_version": preview["edit_version"]},
             token=merchant,
+            record=keep_revision,
+            check=lambda body: status_is(body["quote"], "pending_customer"),
         )
-        out.ids["quote_revision"] = (sent.get("revision") or {}).get("id") or "unknown"
-        api.check(
-            sent.get("quote", {}).get("status") == "pending_customer",
-            "POST /admin/quotes/{quote}/send",
-            f"status is {sent.get('quote', {}).get('status')!r}",
+        api.call(
+            "GET",
+            "/store/quotes/{quote}",
+            path={"quote": quote_id},
+            token=token,
+            check=lambda body: status_is(body["quote"], "pending_customer"),
         )
 
-        detail = api.call("GET", "/store/quotes/{quote}", path={"quote": quote_id}, token=token)
-        api.check(
-            detail.get("quote", {}).get("status") == "pending_customer",
-            "GET /store/quotes/{quote}",
-            f"status is {detail.get('quote', {}).get('status')!r}",
-        )
-        buyer_preview = api.call(
-            "GET", "/store/quotes/{quote}/preview", path={"quote": quote_id}, token=token
-        )
-        prices = _preview_unit_prices(buyer_preview)
-        api.check(
-            prices == [offered],
-            "GET /store/quotes/{quote}/preview",
-            f"unit prices are {prices}, expected [{offered}]",
+        def shows_offer(body: dict) -> str | None:
+            prices = _preview_unit_prices(body)
+            return (
+                None if prices == [offered] else f"unit prices are {prices}, expected [{offered}]"
+            )
+
+        api.call(
+            "GET",
+            "/store/quotes/{quote}/preview",
+            path={"quote": quote_id},
+            token=token,
+            check=shows_offer,
         )
         # Acceptance turns the draft order into an order. Record its ID first,
         # so the outcome check can attribute the order when the response is
         # lost.
         out.ids["accepting_draft_order"] = draft_order_id
-        accepted = api.call(
-            "POST", "/store/quotes/{quote}/accept", path={"quote": quote_id}, body={}, token=token
-        )
-        api.check(
-            accepted.get("quote", {}).get("status") == "accepted",
-            "POST /store/quotes/{quote}/accept",
-            f"status is {accepted.get('quote', {}).get('status')!r}",
+        api.call(
+            "POST",
+            "/store/quotes/{quote}/accept",
+            path={"quote": quote_id},
+            body={},
+            token=token,
+            check=lambda body: status_is(body["quote"], "accepted"),
         )
         out.ids["order"] = draft_order_id
 
@@ -253,34 +270,36 @@ class Journeys:
                 "metadata": {"company_id": company_id},
             },
             token=token,
+            record=lambda body: out.ids.__setitem__("cart", body["cart"]["id"]),
         )
         cart_id = created["cart"]["id"]
-        out.ids["cart"] = cart_id
         quantity = self.rng.randint(1, 3)
-        filled = api.call(
+
+        def holds_line(body: dict) -> str | None:
+            items = body["cart"].get("items") or []
+            if len(items) == 1 and items[0].get("quantity") == quantity:
+                return None
+            return f"the cart holds {[(i.get('variant_id'), i.get('quantity')) for i in items]}"
+
+        api.call(
             "POST",
             "/store/carts/{cart}/line-items",
             path={"cart": cart_id},
             body={"variant_id": self.fx["variant"]["id"], "quantity": quantity},
             token=token,
-        )
-        items = filled["cart"].get("items") or []
-        api.check(
-            len(items) == 1 and items[0].get("quantity") == quantity,
-            "POST /store/carts/{cart}/line-items",
-            f"the cart holds {[(i.get('variant_id'), i.get('quantity')) for i in items]}",
+            check=holds_line,
         )
         return cart_id, quantity
 
     def _checkout(self, token: str, cart_id: str, quantity: int, out: Outcome) -> None:
         api = self.api
-        options = (
-            api.call("GET", "/store/shipping-options", query=f"cart_id={cart_id}", token=token).get(
-                "shipping_options"
-            )
-            or []
-        )
-        api.check(bool(options), "GET /store/shipping-options", "the cart has no shipping option")
+        options = api.call(
+            "GET",
+            "/store/shipping-options",
+            query=f"cart_id={cart_id}",
+            token=token,
+            check=lambda body: None if body.get("shipping_options") else "no shipping option",
+        )["shipping_options"]
         shipped = api.call(
             "POST",
             "/store/carts/{cart}/shipping-methods",
@@ -302,30 +321,42 @@ class Journeys:
         # Mark the completion before the call, so the outcome check can
         # attribute an order whose response was lost.
         out.ids["completing_cart"] = cart_id
-        completed = api.call(
-            "POST", "/store/carts/{cart}/complete", path={"cart": cart_id}, body={}, token=token
+
+        def keep_order(body: dict) -> None:
+            if body.get("type") == "order":
+                out.ids["order"] = body["order"]["id"]
+
+        def placed(body: dict) -> str | None:
+            # A completion that fails a business rule still returns HTTP 200
+            # with type "cart" and an error.
+            if body.get("type") != "order":
+                error = body.get("error") or {}
+                return f"no order: {error.get('message') or body.get('type')}"
+            order = body["order"]
+            quantities = [item.get("quantity") for item in order.get("items") or []]
+            if quantities != [quantity]:
+                return f"the order has quantities {quantities}, expected [{quantity}]"
+            if order.get("total") != expected_total:
+                return (
+                    f"the order total {order.get('total')} differs from "
+                    f"the cart total {expected_total}"
+                )
+            return None
+
+        api.call(
+            "POST",
+            "/store/carts/{cart}/complete",
+            path={"cart": cart_id},
+            body={},
+            token=token,
+            record=keep_order,
+            check=placed,
         )
-        # A completion that fails a business rule still returns HTTP 200 with
-        # type "cart" and an error.
-        if completed.get("type") != "order":
-            error = completed.get("error") or {}
-            raise JourneyFailure(
-                "POST /store/carts/{cart}/complete",
-                f"no order: {error.get('message') or completed.get('type')}",
-            )
-        order = completed["order"]
-        out.ids["order"] = order["id"]
-        quantities = [item.get("quantity") for item in order.get("items") or []]
-        api.check(
-            quantities == [quantity],
-            "POST /store/carts/{cart}/complete",
-            f"the order has quantities {quantities}, expected [{quantity}]",
-        )
-        api.check(
-            order.get("total") == expected_total,
-            "POST /store/carts/{cart}/complete",
-            f"the order total {order.get('total')} differs from the cart total {expected_total}",
-        )
+
+
+def status_is(record: dict, expected: str) -> str | None:
+    status = record.get("status")
+    return None if status == expected else f"status is {status!r}, expected {expected!r}"
 
 
 def search_query(term: str) -> dict:
