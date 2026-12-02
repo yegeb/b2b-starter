@@ -101,7 +101,7 @@ Raw plan, apply and check outputs are attached to the milestone 4 pull request.
 | CPU quota | `CPUS_ALL_REGIONS` 32, `us-central1` `CPUS` 200 and `E2_CPUS` 24, all unused before the work | `compute regions describe`, `project-info describe` |
 | Other quota | `us-central1`: `INSTANCES` 24, `IN_USE_ADDRESSES` 8, `STATIC_ADDRESSES` 8, `DISKS_TOTAL_GB` 4096, `SSD_TOTAL_GB` 500. Global: `IN_USE_ADDRESSES` 8, `STATIC_ADDRESSES` 8, `GLOBAL_EXTERNAL_MANAGED_FORWARDING_RULES` 15, `SSL_CERTIFICATES` 10 | Same |
 | Plan peak against quota | Two e2-standard-2 nodes (4 vCPU), the e2-medium and e2-small data VMs (2 vCPU each) and the e2-standard-2 Locust VM (2 vCPU) need 10 vCPU at once. That fits all three CPU limits. Disks peak at 100 GiB node disks, 60 GiB data VM disks and 10 GiB Locust disk. Addresses peak at one NAT address and one global address. No resize is necessary | Calculation |
-| Network ranges | Subnet `10.10.0.0/24`, pods `10.20.0.0/20`, Services `10.30.0.0/22`. The project also has the auto-mode `default` network with its four default firewall rules. The foundation does not use or change it | `persistent/variables.tf` |
+| Network ranges | Subnet `10.10.0.0/24`, pods `10.20.0.0/20`, Services `10.30.0.0/22`. `b2b-vpc` is the only network of the project: the auto-mode `default` network and its four default firewall rules are removed | `persistent/variables.tf` |
 | Public catalog delivery | Permitted: no organization policy blocks `allUsers`, and public access prevention is inherited on the catalog bucket only | Terraform plan |
 | Domain and DNS | One hostname, `b2b-starter-48a.site`, with path routing, as the [K1 section](08-gke.md#k1-release-images) records. DNS records and the certificate are K4 work. Owner: team. Affected tasks: K4, G6 DNS update, D1 | K1 record |
 
@@ -143,7 +143,8 @@ Operators use the DNS-based endpoint, which accepts only callers with a Google i
 
 **Project defaults.** Terraform removes project Editor from the default Compute Engine and App Engine service accounts (`google_project_default_service_accounts` with `DEPRIVILEGE`) and sets project metadata `enable-oslogin=TRUE`.
 `bootstrap.sh` removes the auto-mode `default` network and its four firewall rules, which allowed SSH, RDP and ICMP from `0.0.0.0/0`. No resource of this project uses that network.
-**Open on 2 December 2026:** the tool policy of the operator's machine refused the deletion, so the `default` network and its four rules still exist, and the project default check of `verify-identities.sh` fails on it. A team member runs the deletion once ([infra README](../../../infra/README.md#first-deployment)).
+On 2 December 2026 a team member ran the deletion by hand ([infra README](../../../infra/README.md#first-deployment)), because the tool policy of the operator's machine refused it.
+At 18:24 UTC `gcloud compute networks list` showed only `b2b-vpc`, `gcloud compute networks describe default` failed, and the only firewall rules were the three `b2b-vpc` rules.
 
 ### G3 · Identities
 
@@ -173,6 +174,7 @@ The IAM Policy Troubleshooter answered 20 questions about the function, trigger,
 The Troubleshooter reads an empty policy for Pub/Sub topics, so only the live pod checks test the topic boundary.
 No check printed a credential or a secret value.
 After the review fixes, its project default checks found no service account with `roles/editor` or `roles/owner` and project metadata `enable-oslogin=TRUE`.
+The same checks, run with `gcloud` after the default network removal at 18:24 UTC, also found no `default` network.
 
 ### G4 · PostgreSQL and Redis VMs
 
