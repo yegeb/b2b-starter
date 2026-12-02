@@ -77,12 +77,12 @@ render() {
   render_manifest "$1" | tee "$RECORD/$1"
 }
 
-[ "${B2B_SKIP_CREDENTIALS:-}" = 1 ] || kube_credentials >/dev/null 2>&1
+[ "${B2B_SKIP_CREDENTIALS:-}" = 1 ] || kube_credentials
 kubectl config current-context > "$RECORD/context.txt"
 
 say "applying the namespace, identities, secret mounts, network policies and configuration"
 render namespace.yaml | kubectl apply -f -
-for manifest in service-accounts.yaml secrets.yaml network-policies.yaml config.yaml; do
+for manifest in namespace-guards.yaml service-accounts.yaml secrets.yaml network-policies.yaml config.yaml; do
   render "$manifest" | kubectl apply -f -
 done
 

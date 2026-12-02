@@ -17,6 +17,11 @@
 #   the database through the API pod, and checks that the sign-in fails.
 # - The worker consumes an event emitted while it was stopped, after it starts
 #   again, and the API serves again after a restart.
+# - Every namespace other than the GKE system namespaces has a default-deny
+#   egress policy. The firewall lets the whole pods range reach PostgreSQL and
+#   Redis, so a namespace without one could reach both ports.
+#
+# The full output goes to output.txt in the session record.
 #
 # No check prints a secret. The check password goes to the API pod on stdin,
 # so it is not in a Kubernetes API request or in a local process list. It is
@@ -31,12 +36,13 @@ API="http://127.0.0.1:$PORT"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RECORD="$LOG_DIR/verify-release-$STAMP"
 mkdir -p "$RECORD"
+exec > >(tee "$RECORD/output.txt") 2>&1
 failures=0
 pass() { printf 'PASS %s\n' "$*"; }
 fail() { printf 'FAIL %s\n' "$*"; failures=$((failures + 1)); }
 expect() { if "${@:2}"; then pass "$1"; else fail "$1"; fi; }
 
-[ "${B2B_SKIP_CREDENTIALS:-}" = 1 ] || kube_credentials >/dev/null 2>&1
+[ "${B2B_SKIP_CREDENTIALS:-}" = 1 ] || kube_credentials
 k() { kubectl -n "$NS" "$@"; }
 
 # Remove every check user: its email and password identity, its auth identity
@@ -113,6 +119,17 @@ selectors="$(k get services -o jsonpath='{range .items[*]}{.metadata.name}={.spe
 echo "$selectors" > "$RECORD/service-selectors.txt"
 expect "no Service selects the worker" no_worker_selector "$RECORD/service-selectors.txt"
 
+echo "== Namespaces"
+# A namespace is guarded when one of its policies selects every pod, lists
+# Egress and allows no egress. GKE system namespaces are not checked.
+unguarded="$(kubectl get namespaces -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' |
+  grep -v -E '^(kube-|gke-|gmp-)' | while read -r ns; do
+    kubectl -n "$ns" get networkpolicies -o json |
+      jq -e 'any(.items[]; .spec.podSelector == {} and (.spec.policyTypes | index("Egress")) and ((.spec.egress // []) | length) == 0)' >/dev/null ||
+      echo "$ns"
+  done)"
+expect "every application namespace denies egress by default${unguarded:+ (missing: $(echo "$unguarded" | tr '\n' ' '))}" test -z "$unguarded"
+
 echo "== Data ports"
 PG_HOST="$(tf "$PERSISTENT_ROOT" output -raw postgres_host)"
 REDIS_HOST="$(tf "$PERSISTENT_ROOT" output -raw redis_host)"
@@ -183,9 +200,12 @@ update_product() {
 }
 # processed <since> <component>: count of product.updated lines in the logs of
 # the component's pods since the time.
+# It fails when the logs cannot be read, so a check never passes on missing
+# logs.
 processed() {
-  k logs -l "app.kubernetes.io/component=$2" --since-time="$1" --tail=-1 --prefix 2>/dev/null |
-    grep -c 'Processing product.updated' || true
+  local logs
+  logs="$(k logs -l "app.kubernetes.io/component=$2" --since-time="$1" --tail=-1 --prefix)" || return 1
+  grep -c 'Processing product.updated' <<<"$logs" || true
 }
 # shellcheck disable=SC2329 # called through expect
 wait_processed() {

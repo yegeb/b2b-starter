@@ -42,8 +42,14 @@ now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 # Write kubectl credentials for the DNS-based control-plane endpoint. The
 # cluster has no public IP endpoint (B2 in 07-foundation.md, G2).
+# It prints nothing on success and the gcloud error on failure.
 kube_credentials() {
-  gcloud container clusters get-credentials "$CLUSTER" --zone="$ZONE" --project="$PROJECT" --dns-endpoint
+  local out
+  if ! out="$(gcloud container clusters get-credentials "$CLUSTER" --zone="$ZONE" --project="$PROJECT" --dns-endpoint 2>&1)"; then
+    echo "$out" >&2
+    echo "cannot write the kubectl credentials of $CLUSTER" >&2
+    return 1
+  fi
 }
 say() { echo "[$(now)] $*"; }
 

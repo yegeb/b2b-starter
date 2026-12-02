@@ -208,17 +208,21 @@ After the review fixes it passed 27 of 27 on release 3, with the two checks of t
 | Worker consumption | An Admin product update gave `Processing product.updated` in the worker log and nothing in the API log |
 | Worker restart | With the worker scaled to zero, the API emitted an event. The new worker processed it after it started |
 | API restart | `/health` and the Admin session token worked after `rollout restart`, and the worker processed an event from the new API pod |
-
 | Check user | The script removed the three check users of the three runs, and the sign-in of the last one failed |
 
 The check signs in to the Admin with a new user and a random password, which goes to the API pod on stdin.
 Medusa does not let a user delete itself, so the script removes every check user from the database through the API pod at the end, also after a failure.
-It also scales the worker back to one replica when a failure stops it during the restart check.
+It also restores the earlier replica count of the worker when a failure stops it during the restart check.
 
 **Independent security review.** It found no high-severity issue. Fixed: the check password left the Kubernetes API request, the check users are removed, the worker is restored after a failure, cluster values are no longer shell code in the checks, and `DATABASE_URL` with `ssl`, `sslcert`, `sslkey` or `sslrootcert` is refused like `sslmode`, because `pg` lets each of them replace the verified TLS options.
-Accepted for now:
-the HTTPS egress rule of the API and the worker allows every public address, not only Google APIs ([#185](https://github.com/yegeb/b2b-starter/issues/185)).
-The network policies cover namespace `b2b` only, and the firewall lets the whole pods range reach the data VMs, so a pod in another namespace still needs only the password. No other application namespace exists, and `verify-data-services.sh` deletes its namespace after use.
+The HTTPS egress rule of the API and the worker allows every public address, not only Google APIs. K4 narrows it before the Gateway is public ([#185](https://github.com/yegeb/b2b-starter/issues/185)).
+
+**Second review, of head `44e78a0`.** It approved with fixes. Done in the code, to verify in the next session:
+
+- `verify-identities.sh` failed once the K3 namespace existed, because Pod Security `restricted` refused its probe pods and the default-deny policy blocked them. Its pods now have a restricted security context and the label `b2b-starter/check=g3`, and a temporary network policy lets only them reach DNS, HTTPS and the metadata server. The script removes both at exit.
+- The firewall lets the whole pods range reach the data VMs, so the network policies of `b2b` protect only that namespace. Every application workload, the K4 storefront included, runs in `b2b`. The release also applies a default-deny egress policy to namespace `default`, and `verify-release.sh` fails when a namespace other than the GKE system namespaces has no default-deny egress policy. `verify-data-services.sh` and `k2-capacity-check.sh` make namespaces without one, so run `verify-release.sh` after them, when they have deleted their namespace.
+- `verify-release.sh` fails when it cannot read the logs, keeps its full output in `output.txt` of the session record, and the scripts print the `gcloud` error when the cluster credentials fail.
+- With one replica, a node drain stops the API. K5 adds a PodDisruptionBudget with `minAvailable: 1` when the API has at least two replicas; with one replica it would block the drain.
 
 **Measured use, one node.** Requests on the node were 1345m CPU (69 %) and 2.8 GiB memory (47 %) with the API, the worker and the two check pods.
 At rest the API used about 160m CPU and 250 MiB, and the worker about 50m and 215 MiB. Each process used up to about 0.9 CPU for its first minute.

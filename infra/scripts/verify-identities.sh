@@ -9,6 +9,14 @@
 # defaults: no service account with a primitive role, no default network and
 # OS Login for every VM.
 #
+# Namespace b2b enforces Pod Security restricted and denies all traffic by
+# default (K3). The probe pods therefore run as a non-root user with a
+# restricted security context and carry the label b2b-starter/check=g3. A
+# temporary NetworkPolicy lets only those pods reach DNS, HTTPS and the GKE
+# metadata server. The script removes the pods and the policy at exit. Each
+# pod has allow checks next to its deny checks, so a network failure shows as
+# a failed allow check, not as a passed deny check.
+#
 # No credential or secret value is printed: secret reads go to /dev/null.
 set -euo pipefail
 # shellcheck source=lib.sh source-path=SCRIPTDIR
@@ -33,7 +41,7 @@ check() {
   fi
 }
 
-kube_credentials >/dev/null 2>&1
+kube_credentials
 # Create the namespace and the Kubernetes service accounts only when the K3
 # manifests have not created them, and remove only what this script created.
 created_ns=0
@@ -43,6 +51,47 @@ if ! kubectl get namespace "$NS" >/dev/null 2>&1; then
 fi
 created_ksas=()
 
+# Remove the probe pods, the temporary policy and what this script created.
+# shellcheck disable=SC2329 # called by the EXIT trap
+cleanup() {
+  kubectl -n "$NS" delete pod g3-api g3-worker g3-migration --ignore-not-found --wait=false >/dev/null 2>&1 || true
+  kubectl -n "$NS" delete networkpolicy g3-probe-egress --ignore-not-found >/dev/null 2>&1 || true
+  if [ "$created_ns" -eq 1 ]; then
+    kubectl delete namespace "$NS" --wait=false >/dev/null 2>&1 || true
+  elif [ "${#created_ksas[@]}" -gt 0 ]; then
+    kubectl -n "$NS" delete serviceaccount "${created_ksas[@]}" >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup EXIT
+
+kubectl -n "$NS" apply -f - >/dev/null <<EOF
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: g3-probe-egress
+spec:
+  podSelector:
+    matchLabels:
+      b2b-starter/check: g3
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to:
+        - ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]}
+      ports: [{protocol: TCP, port: 443}]
+    - to: [{ipBlock: {cidr: 169.254.169.254/32}}]
+      ports: [{protocol: TCP, port: 80}]
+    - to: [{ipBlock: {cidr: 169.254.169.252/32}}]
+      ports: [{protocol: TCP, port: 988}]
+EOF
+
 for ksa in api worker migration; do
   if ! kubectl -n "$NS" get serviceaccount "$ksa" >/dev/null 2>&1; then
     kubectl -n "$NS" create serviceaccount "$ksa" >/dev/null
@@ -51,9 +100,16 @@ for ksa in api worker migration; do
     created_ksas+=("$ksa")
   fi
   kubectl -n "$NS" delete pod "g3-$ksa" --ignore-not-found --wait=true >/dev/null
-  kubectl -n "$NS" run "g3-$ksa" --image="$IMAGE" --restart=Never \
-    --overrides="{\"spec\":{\"serviceAccountName\":\"$ksa\",\"nodeSelector\":{\"iam.gke.io/gke-metadata-server-enabled\":\"true\"}}}" \
-    --command -- sleep 1800 >/dev/null
+  kubectl -n "$NS" apply -f - >/dev/null <<EOF
+{"apiVersion": "v1", "kind": "Pod",
+ "metadata": {"name": "g3-$ksa", "labels": {"b2b-starter/check": "g3"}},
+ "spec": {"serviceAccountName": "$ksa", "restartPolicy": "Never", "automountServiceAccountToken": false,
+  "nodeSelector": {"iam.gke.io/gke-metadata-server-enabled": "true"},
+  "securityContext": {"runAsNonRoot": true, "runAsUser": 1000, "runAsGroup": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
+  "containers": [{"name": "g3", "image": "$IMAGE", "command": ["sleep", "1800"],
+   "env": [{"name": "HOME", "value": "/tmp"}],
+   "securityContext": {"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}}}]}}
+EOF
 done
 for ksa in api worker migration; do
   kubectl -n "$NS" wait --for=condition=Ready "pod/g3-$ksa" --timeout=10m >/dev/null
@@ -161,11 +217,5 @@ items = json.load(sys.stdin).get("commonInstanceMetadata", {}).get("items", [])
 print(next((i["value"] for i in items if i["key"] == "enable-oslogin"), ""))')
 check "project metadata enable-oslogin=TRUE (got ${oslogin:-none})" allow "$([ "$oslogin" = TRUE ] && echo 0 || echo 1)"
 
-kubectl -n "$NS" delete pod g3-api g3-worker g3-migration --ignore-not-found --wait=false >/dev/null
-if [ "$created_ns" -eq 1 ]; then
-  kubectl delete namespace "$NS" --wait=false >/dev/null
-elif [ "${#created_ksas[@]}" -gt 0 ]; then
-  kubectl -n "$NS" delete serviceaccount "${created_ksas[@]}" >/dev/null
-fi
 echo "failures=$failures"
 exit "$failures"

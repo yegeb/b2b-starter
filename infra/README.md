@@ -151,6 +151,7 @@ It runs the Job `migrate-<first 12 digits of the digest>`, which runs `medusa db
 If the Job fails or runs longer than 15 minutes, the script stops: the API and the worker keep their earlier image.
 After the Job succeeds, it rolls out the API and then the worker, one surge pod at a time.
 A Job that already succeeded for the digest does not run again; `B2B_RERUN_MIGRATION=1` runs it again on the existing data.
+The pods read the Secret Manager files once, at start. After a secret rotation, restart them: `kubectl -n b2b rollout restart deployment/api deployment/worker`.
 To return to the previous image, deploy its digest from the git history of `release.env`, or run `kubectl -n b2b rollout undo deployment/api` and the same for the worker.
 Before a release, check that the earlier image works with the new schema, because the earlier pods serve while the Job migrates.
 The script writes the rendered manifests, the Job log and the rollout state to `~/.local/state/b2b-starter-48a/sessions/release-<time>`.
@@ -182,7 +183,10 @@ The network policies of namespace `b2b` refuse every connection that they do not
 | API, worker | Redis, TCP 6379. HTTPS to public addresses (Google APIs). The GKE metadata server (Workload Identity) |
 | API, incoming | TCP 9000 from storefront pods and from the Google load balancer ranges `130.211.0.0/22` and `35.191.0.0/16` |
 
-The policies apply to namespace `b2b` only. Check scripts that make their own namespace, such as `verify-data-services.sh`, delete it at the end.
+The VPC firewall lets the whole pods range reach the data VMs, so the policies of `b2b` protect that namespace only.
+Every application workload runs in `b2b`, and the release applies a default-deny egress policy to namespace `default` (`kubernetes/namespace-guards.yaml`).
+`verify-release.sh` fails when a namespace other than the GKE system namespaces has no default-deny egress policy.
+Check scripts that make their own namespace, such as `verify-data-services.sh`, delete it at the end; run `verify-release.sh` after them.
 
 The HTTPS rule allows every public address, not only Google APIs ([#185](https://github.com/yegeb/b2b-starter/issues/185)).
 
