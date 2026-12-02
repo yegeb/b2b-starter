@@ -1,0 +1,58 @@
+{
+  "run_id": "3a14382-p1smoke50-smoke-u50-r1",
+  "mode": "smoke",
+  "application_revision": "3a14382",
+  "loadtest_revision": "2f0ba01d18f559e3c1b87e41e982df7a1efa7cfb",
+  "fixture_batch": "p1smoke50",
+  "fixture_created_at": "2026-12-02T14:18:42+00:00",
+  "host": "http://localhost:26500",
+  "api_url": "http://localhost:26500",
+  "users": 50,
+  "repeat": 1,
+  "spawn_rate": 2.0,
+  "phases_s": [
+    [
+      "ramp",
+      0.0,
+      25.0
+    ],
+    [
+      "warmup",
+      25.0,
+      55.0
+    ],
+    [
+      "measure",
+      55.0,
+      175.0
+    ],
+    [
+      "cooldown",
+      175.0,
+      205.0
+    ]
+  ],
+  "iterations_per_user": null,
+  "seed": 48,
+  "mix": {
+    "browse": 50,
+    "cart": 25,
+    "approval": 15,
+    "quote": 10
+  },
+  "think_time_s": [
+    1.0,
+    3.0
+  ],
+  "stop_timeout_s": 60,
+  "async_triggers": "absent",
+  "tls_verified": true,
+  "locust": "2.47.0",
+  "python": "3.14.5",
+  "generator_platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+  "generator_cpus": 10,
+  "csv_stats_interval_s": 1,
+  "started_utc": "2026-12-02T14:18:42+00:00",
+  "finished_utc": "2026-12-02T14:22:32+00:00",
+  "locust_exit_code": 0
+}

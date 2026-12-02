@@ -1,10 +1,10 @@
 {
-  "run_id": "3a14382-p1cal-calibration-u4-r1",
+  "run_id": "3a14382-p1cal2-calibration-u4-r1",
   "mode": "calibration",
   "application_revision": "3a14382",
-  "loadtest_revision": "9e43e6407f681c5bfe3765546dd975c831be3a85",
-  "fixture_batch": "p1cal",
-  "fixture_created_at": "2026-12-02T13:13:50+00:00",
+  "loadtest_revision": "2f0ba01d18f559e3c1b87e41e982df7a1efa7cfb",
+  "fixture_batch": "p1cal2",
+  "fixture_created_at": "2026-12-02T14:14:57+00:00",
   "host": "http://localhost:26500",
   "api_url": "http://localhost:26500",
   "users": 4,
@@ -24,12 +24,14 @@
     3.0
   ],
   "stop_timeout_s": 60,
+  "async_triggers": "absent",
+  "tls_verified": true,
   "locust": "2.47.0",
   "python": "3.14.5",
   "generator_platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
   "generator_cpus": 10,
   "csv_stats_interval_s": 1,
-  "started_utc": "2026-12-02T13:13:51+00:00",
-  "finished_utc": "2026-12-02T13:14:06+00:00",
+  "started_utc": "2026-12-02T14:14:57+00:00",
+  "finished_utc": "2026-12-02T14:15:10+00:00",
   "locust_exit_code": 0
 }

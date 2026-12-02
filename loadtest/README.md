@@ -172,11 +172,29 @@ Every order stages an `order.placed` notification, every approval request stages
 The project caps the async jobs at 1,000 quote PDFs and 10,000 notifications in total (P3 in the [evaluation brief](../docs/project/implementation-plan/09-evaluation.md)).
 Each order or approval request produces at least one notification, one for each recipient.
 
-SIDE_EFFECTS_TABLE
+The local runs at load test revision `2f0ba01` give these rates per user-minute of load (from the test start to the cooldown start):
+
+| Source | Orders | Quote sends | Approval requests |
+| --- | ---: | ---: | ---: |
+| Local 10-user run `3a14382-p1smoke10-smoke-u10-r1` | 8.1 | 1.7 | 2.1 |
+| Local 50-user run `3a14382-p1smoke50-smoke-u50-r1`, with the backend saturated | 1.1 | 0.2 | 0.3 |
+| Estimate for a backend that is not saturated: calibration journey medians and a mean think time of 2 s give 23 journeys per user-minute | 11.6 | 2.3 | 3.5 |
+
+The documented P2 matrix is 3 repeats of the fixed and the HPA configuration at 10, 25 and 50 users.
+Each run has a ramp at 2 users per second, 2 minutes of warm-up and 5 minutes of measurement, so the matrix has about 3,730 user-minutes of load.
+
+| Rate | Orders | Quote sends (PDFs) | Notifications, at least orders plus approval requests |
+| --- | ---: | ---: | ---: |
+| Local 10-user rate | 30,200 | 6,300 | 38,000 |
+| Local 50-user rate | 4,300 | 700 | 5,400 |
+| Estimate without saturation | 43,300 | 8,700 | 56,300 |
+| Project cap (P3) | - | 1,000 | 10,000 |
+
+Only a saturated backend keeps the matrix under the caps, and the deployed system should not be saturated.
 
 P2 measures the synchronous API under the fixed and the autoscaling configuration.
 So during P2 the notification and quote document function triggers are paused on the consumer side, and P3 measures the async processing separately.
-Pausing the triggers belongs to the deployment tasks, not to this directory.
+Pausing the triggers, and keeping the paused backlog from reaching the functions afterwards, belongs to the deployment tasks, not to this directory.
 Each P2 run records the choice in `manifest.json` as `async_triggers`, and `run_load.py` refuses `fixed` and `hpa` runs with `active` triggers.
 `summary.json` and `outcomes.json` report the orders and quote sends of each run, so P4 can track them against the caps.
 
