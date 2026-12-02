@@ -145,7 +145,7 @@ GKE creates no default node pool. The Filestore CSI driver is off, because no wo
 
 **Request budget.** Storefront 250m / 512Mi, API 300m / 768Mi, worker 200m / 512Mi and migration Job 200m / 512Mi.
 K3 sets these requests, or measures the workloads and changes the budget with this check.
-`infra/scripts/k2-capacity-check.sh` runs pause containers with these requests:
+`infra/scripts/k2-capacity-check.sh` runs pause containers with these requests and exits nonzero when a step schedules differently. It passed all six assertions on 2 December 2026:
 
 | Step | Node 1 CPU requests | Node 2 | Result |
 | --- | ---: | --- | --- |

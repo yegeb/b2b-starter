@@ -206,7 +206,9 @@ K3 and K4 add the release, DNS and smoke steps to the recreate.
 | Recreate 1, 14:26–14:36 | Interrupted, then 76 s | The session root applied. An edit of the running script stopped it, and the rerun showed two faults: the VMs reported ready from the previous boot, and the persistent plan showed the edited startup templates. Both are fixed |
 | Teardown 2, 14:43–14:54 | 672 s | Only the persistent inventory remained |
 | Recreate 2, 14:54–15:04 | 583 s | VMs ready 81 s after the start. Repeat plans of both roots: no changes |
-| Teardown 3, 15:05–15:17, the end of the session | 713 s | Only the persistent inventory remained |
+| Teardown 3, 15:05–15:17 | 713 s | Only the persistent inventory remained |
+| Recreate 3, 15:40–15:50 | 573 s | Repeat plans of both roots: no changes. The K2 capacity check with its assertions ran in this session |
+| Teardown 4, 15:54–16:06, the end of the day | 679 s | Only the persistent inventory remained |
 
 `infra/scripts/verify-session-persistence.sh` wrote a token to a PostgreSQL row, a Redis key and a private bucket object before teardown 1.
 After recreate 1 and after recreate 2, on a new cluster and restarted VMs, all three still held the token.

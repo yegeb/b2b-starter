@@ -64,16 +64,25 @@ The budget exists before every other billable resource.
    terraform -chdir=infra/terraform/session apply
    ```
 
-   Cloud NAT comes first, so the data VMs can install their packages.
-   Each VM sets the guest attribute `b2b/ready` to the Unix time at which its service accepts connections.
-
 5. Apply the persistent root again with the Workload Identity bindings:
 
    ```sh
    terraform -chdir=infra/terraform/persistent apply
    ```
 
-6. Run the checks:
+6. Restart the data VMs through the recreate script:
+
+   ```sh
+   gcloud compute instances stop b2b-postgres b2b-redis --zone us-central1-a
+   infra/scripts/session-recreate.sh
+   ```
+
+   The VMs booted in step 2, before Cloud NAT existed. Their startup scripts retry package installation for about five minutes and then stop.
+   This restart runs both startup scripts again with Cloud NAT in place.
+   Each VM sets the guest attribute `b2b/ready` to the Unix time at which its service accepts connections, and the recreate waits for a value from this start.
+   It also checks that a repeat plan of both roots shows no changes.
+
+7. Run the checks:
 
    ```sh
    infra/scripts/verify-identities.sh

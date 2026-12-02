@@ -66,8 +66,9 @@ Registry storage starts with K1. At USD 0.10 per GiB-month above the free 0.5 Gi
 | 1 · G2–G4, K2 and the first G6 teardown | 2 December 2026 | Data VMs 13:09–14:25 (1.27 h each). Cluster 13:23–14:20 (1.0 h). Node 1 for 0.8 h, node 2 for 0.35 h during the K2 peak check. NAT 13:23–14:15 (0.9 h) | 0.26 |
 | 2 · G6 recreate 1 and teardown 2 | 2 December 2026 | Cluster and NAT 14:27–14:53 (0.45 h), one node 0.4 h. Data VMs 14:34–14:54 (0.33 h each) | 0.10 |
 | 3 · G6 recreate 2 and teardown 3 | 2 December 2026 | Cluster and NAT 14:55–15:16 (0.35 h), one node 0.3 h. Data VMs 15:02–15:17 (0.25 h each) | 0.07 |
+| 4 · G6 recreate 3, K2 check and teardown 4 | 2 December 2026 | Cluster and NAT 15:41–16:02 (0.35 h), node 1 for 0.35 h, node 2 for 0.1 h. Data VMs 15:49–16:05 (0.27 h each) | 0.09 |
 | Persistent inventory | 2 December 2026 | Disks, secrets and buckets for one day | 0.19 |
-| **Total, 2 December 2026** | | | **0.62** |
+| **Total, 2 December 2026** | | | **0.71** |
 
 **Forecast to the end of the trial, 2 December 2026.**
 
@@ -82,7 +83,7 @@ Registry storage starts with K1. At USD 0.10 per GiB-month above the free 0.5 Gi
 | Functions, Pub/Sub, Cloud Storage operations, logging and secrets access | PDF envelope, mostly inside free tiers | 3.00 |
 | **Forecast total** | | **20.75** |
 
-The first day used about USD 0.62. Spent plus forecast is about USD 21, against the USD 225 target and the USD 255 credit.
+The first day used about USD 0.71. Spent plus forecast is about USD 21, against the USD 225 target and the USD 255 credit.
 The budget gate above still applies before each run. Record the credit that the console shows after each session in this ledger.
 
 | ID · owner | Depends on | Task and acceptance evidence |
