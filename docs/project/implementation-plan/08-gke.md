@@ -196,7 +196,8 @@ A new unit test connects the application's `pg` client to a TLS server with a ce
 | 2, 20:20, empty database | `backend:6694adace1d1`, `sha256:9ac024dd…` | Job succeeded in 81 s: 211 migrations, the seed and the links. API and worker ready 20 s after their rollout started |
 | 3, 20:27, repeat on existing data | `backend:39d7ade4eb5e`, `sha256:9072e2a0…` | Job succeeded in 33 s. Eight products, one region, one publishable key and the check marker of release 2 unchanged. The earlier API pod served until the new pod was ready |
 
-`infra/scripts/verify-release.sh` passed 25 of 25 checks after release 2 and again after release 3:
+`infra/scripts/verify-release.sh` passed 25 of 25 checks after release 2 and again after release 3.
+After the review fixes it passed 27 of 27 on release 3, with the two checks of the check user removal:
 
 | Check | Result |
 | --- | --- |
@@ -208,7 +209,16 @@ A new unit test connects the application's `pg` client to a TLS server with a ce
 | Worker restart | With the worker scaled to zero, the API emitted an event. The new worker processed it after it started |
 | API restart | `/health` and the Admin session token worked after `rollout restart`, and the worker processed an event from the new API pod |
 
-The check signs in to the Admin with a new user and a random password that only the script holds. Medusa does not let a user delete itself, so two such users remain, and nobody can sign in as them.
+| Check user | The script removed the three check users of the three runs, and the sign-in of the last one failed |
+
+The check signs in to the Admin with a new user and a random password, which goes to the API pod on stdin.
+Medusa does not let a user delete itself, so the script removes every check user from the database through the API pod at the end, also after a failure.
+It also scales the worker back to one replica when a failure stops it during the restart check.
+
+**Independent security review.** It found no high-severity issue. Fixed: the check password left the Kubernetes API request, the check users are removed, the worker is restored after a failure, cluster values are no longer shell code in the checks, and `DATABASE_URL` with `ssl`, `sslcert`, `sslkey` or `sslrootcert` is refused like `sslmode`, because `pg` lets each of them replace the verified TLS options.
+Accepted for now:
+the HTTPS egress rule of the API and the worker allows every public address, not only Google APIs ([#185](https://github.com/yegeb/b2b-starter/issues/185)).
+The network policies cover namespace `b2b` only, and the firewall lets the whole pods range reach the data VMs, so a pod in another namespace still needs only the password. No other application namespace exists, and `verify-data-services.sh` deletes its namespace after use.
 
 **Measured use, one node.** Requests on the node were 1345m CPU (69 %) and 2.8 GiB memory (47 %) with the API, the worker and the two check pods.
 At rest the API used about 160m CPU and 250 MiB, and the worker about 50m and 215 MiB. Each process used up to about 0.9 CPU for its first minute.

@@ -184,9 +184,11 @@ The network policies of namespace `b2b` refuse every connection that they do not
 
 The policies apply to namespace `b2b` only. Check scripts that make their own namespace, such as `verify-data-services.sh`, delete it at the end.
 
+The HTTPS rule allows every public address, not only Google APIs ([#185](https://github.com/yegeb/b2b-starter/issues/185)).
+
 `verify-release.sh` checks the release.
-It signs in to the Admin with a new user, `k3-check-<time>@b2b-starter.invalid`, and a random password that only the script holds.
-Medusa does not let a user delete itself, so the user stays after the check, and nobody can sign in as it.
+It signs in to the Admin with a new user, `k3-check-<time>@b2b-starter.invalid`, and a random password that it sends to the API pod on stdin.
+Medusa does not let a user delete itself, so at the end, also after a failure, the script removes every `k3-check` user from the database through the API pod and checks that the sign-in fails.
 
 ## Cluster access
 
@@ -226,7 +228,7 @@ The API and the worker read `b2b-database-url`, `b2b-redis-url`, `b2b-jwt-secret
 The migration Job reads `b2b-database-migration-url` and `b2b-ca-cert`.
 Mount the CA certificate as a file and set both `DATABASE_CA_CERT_FILE` and `REDIS_CA_CERT_FILE` to its path.
 Every database and Redis connection then verifies the server certificate ([database TLS](../apps/backend/src/utils/database-tls.ts), [Redis TLS](../apps/backend/src/utils/redis-config.ts)).
-Do not add `sslmode` to a database URL. The Redis URL uses `rediss://`, because Redis accepts only TLS.
+Do not add `ssl`, `sslmode`, `sslcert`, `sslkey` or `sslrootcert` to a database URL. The Redis URL uses `rediss://`, because Redis accepts only TLS.
 The network policies of namespace `b2b` let only the API, worker and migration pods reach ports 5432 and 6379 ([Backend release](#backend-release-k3)).
 
 The default Compute Engine and App Engine service accounts have no project role.

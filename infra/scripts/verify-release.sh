@@ -12,14 +12,15 @@
 # - The worker consumes an event that the API emits: an Admin product update
 #   gives "Processing product.updated" in the worker log and not in the API
 #   log. The check signs in with a new Admin user, k3-check-<time>@b2b-starter.invalid,
-#   with a random password that only this shell holds. Medusa does not let a
-#   user delete itself, so the user stays, and nobody can sign in as it after
-#   the check.
+#   with a random password. Medusa does not let a user delete itself, so at
+#   the end, also after a failure, the script removes every k3-check user from
+#   the database through the API pod, and checks that the sign-in fails.
 # - The worker consumes an event emitted while it was stopped, after it starts
 #   again, and the API serves again after a restart.
 #
-# No check prints a secret. The check password exists only in this shell and
-# in the argument list of one short command in the API pod.
+# No check prints a secret. The check password goes to the API pod on stdin,
+# so it is not in a Kubernetes API request or in a local process list. It is
+# in the argument list of the short `medusa user` process in the pod.
 set -euo pipefail
 # shellcheck source=lib.sh source-path=SCRIPTDIR
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -38,13 +39,52 @@ expect() { if "${@:2}"; then pass "$1"; else fail "$1"; fi; }
 [ "${B2B_SKIP_CREDENTIALS:-}" = 1 ] || kube_credentials >/dev/null 2>&1
 k() { kubectl -n "$NS" "$@"; }
 
+# Remove every check user: its email and password identity, its auth identity
+# and the user row. The API pod runs it with the runtime role, which has
+# DML rights only. It prints the number of users removed.
+# JavaScript, not shell code.
+# shellcheck disable=SC2016
+REMOVE_CHECK_USERS='const { Client } = require("pg");
+const tls = require("tls"), fs = require("fs");
+const host = new URL(process.env.DATABASE_URL).hostname;
+const c = new Client({ connectionString: process.env.DATABASE_URL, ssl: { ca: fs.readFileSync(process.env.DATABASE_CA_CERT_FILE, "utf8"),
+  rejectUnauthorized: true, checkServerIdentity: (_n, cert) => tls.checkServerIdentity(host, cert) } });
+const pattern = "k3-check-%@b2b-starter.invalid";
+(async () => {
+  await c.connect();
+  await c.query("begin");
+  const ids = await c.query("delete from provider_identity where provider = $1 and entity_id like $2 returning auth_identity_id", ["emailpass", pattern]);
+  await c.query("delete from auth_identity where id = any($1)", [ids.rows.map((r) => r.auth_identity_id)]);
+  const users = await c.query("delete from \"user\" where email like $1", [pattern]);
+  await c.query("commit");
+  console.log(users.rowCount);
+  await c.end();
+})().catch((e) => { console.error(e.message); process.exit(1); });'
+
 PF_PID=""
+WORKER_SCALED_DOWN=""
+USER_CREATED=""
 # shellcheck disable=SC2329 # called by the EXIT trap
 cleanup() {
+  if [ -n "$WORKER_SCALED_DOWN" ]; then
+    echo "restoring the worker replica"
+    k scale deployment/worker --replicas=1 >/dev/null 2>&1 || true
+  fi
+  if [ -n "$USER_CREATED" ]; then
+    echo "removed check users: $(k exec deployment/api -- /opt/b2b/entrypoint.sh node -e "$REMOVE_CHECK_USERS" 2>&1 || true)"
+  fi
   [ -z "$PF_PID" ] || kill "$PF_PID" 2>/dev/null || true
   k delete pod k3-probe-storefront k3-probe-unlabeled --ignore-not-found --wait=false >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
+
+# Checks with values from the cluster, without putting them in shell code.
+# shellcheck disable=SC2329 # called through expect
+ready_ok() { [[ "$1" =~ ^([1-9][0-9]*)/([0-9]+)\ ([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ] && [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[3]}" ]; }
+# shellcheck disable=SC2329
+email_ok() { [[ "$1" == "b2b-$2@"*.iam.gserviceaccount.com ]]; }
+# shellcheck disable=SC2329
+no_worker_selector() { ! grep -q '"worker"' "$1"; }
 
 echo "== Release"
 RELEASE_ID="$(k get deployment api -o jsonpath='{.metadata.labels.b2b-starter/release}')"
@@ -58,18 +98,18 @@ echo "== Workloads"
 k get deployments,pods,services -o wide | tee "$RECORD/workloads.txt"
 for workload in api worker; do
   ready="$(k get deployment "$workload" -o jsonpath='{.status.readyReplicas}/{.spec.replicas} {.status.updatedReplicas}')"
-  expect "$workload ready replicas $ready" bash -c "[[ '$ready' =~ ^([1-9][0-9]*)/\\1\ \\1$ ]]"
+  expect "$workload ready replicas $ready" ready_ok "$ready"
   expect "$workload runs the release image" \
     test "$(k get deployment "$workload" -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$IMAGE"
   expect "$workload uses service account $workload" \
     test "$(k get deployment "$workload" -o jsonpath='{.spec.template.spec.serviceAccountName}')" = "$workload"
   email="$(k exec "deployment/$workload" -- node -e \
     'fetch("http://169.254.169.254/computeMetadata/v1/instance/service-accounts/default/email",{headers:{"Metadata-Flavor":"Google"}}).then(r=>r.text()).then(t=>console.log(t))' 2>&1 || true)"
-  expect "$workload acts as Google service account $email" bash -c "[[ '$email' == b2b-$workload@*.iam.gserviceaccount.com ]]"
+  expect "$workload acts as Google service account $email" email_ok "$email" "$workload"
 done
 selectors="$(k get services -o jsonpath='{range .items[*]}{.metadata.name}={.spec.selector}{"\n"}{end}')"
 echo "$selectors" > "$RECORD/service-selectors.txt"
-expect "no Service selects the worker" bash -c "! grep -q '\"worker\"' '$RECORD/service-selectors.txt'"
+expect "no Service selects the worker" no_worker_selector "$RECORD/service-selectors.txt"
 
 echo "== Data ports"
 PG_HOST="$(tf "$PERSISTENT_ROOT" output -raw postgres_host)"
@@ -118,7 +158,11 @@ expect "API /health through the Service" curl -fsS -o /dev/null "$API/health"
 
 EMAIL="k3-check-$(date +%s)@b2b-starter.invalid"
 PASSWORD="$(openssl rand -hex 24)"
-k exec deployment/api -- /opt/b2b/entrypoint.sh medusa user -e "$EMAIL" -p "$PASSWORD" > "$RECORD/create-user.log" 2>&1
+USER_CREATED=1
+# The command line is shell code for the pod: $1 and $p expand there.
+# shellcheck disable=SC2016
+printf '%s\n' "$PASSWORD" | k exec -i deployment/api -- /opt/b2b/entrypoint.sh /bin/sh -c \
+  'IFS= read -r p; exec medusa user -e "$1" -p "$p"' sh "$EMAIL" > "$RECORD/create-user.log" 2>&1
 login() {
   curl -fsS -H 'content-type: application/json' \
     -d "$(jq -n --arg e "$EMAIL" --arg p "$PASSWORD" '{email: $e, password: $p}')" \
@@ -154,6 +198,7 @@ expect "API processed no event" test "$(processed "$SINCE" api)" = 0
 k logs -l app.kubernetes.io/component=worker --since-time="$SINCE" --prefix | grep 'Processing product.updated' | tee "$RECORD/worker-consumption.txt"
 
 echo "== Restart"
+WORKER_SCALED_DOWN=1
 k scale deployment/worker --replicas=0
 k wait --for=delete pod -l app.kubernetes.io/component=worker --timeout=2m || true
 SINCE="$(now)"
@@ -161,6 +206,7 @@ update_product "$STAMP-2"
 echo "updated the product while no worker runs"
 k scale deployment/worker --replicas=1
 k rollout status deployment/worker --timeout=5m
+WORKER_SCALED_DOWN=""
 expect "the new worker processed the event emitted while it was stopped" wait_processed "$SINCE"
 k logs -l app.kubernetes.io/component=worker --since-time="$SINCE" --prefix | grep 'Processing product.updated' | tee "$RECORD/worker-restart.txt"
 
@@ -177,6 +223,13 @@ SINCE="$(now)"
 update_product "$STAMP-3"
 expect "worker processed an event from the restarted API" wait_processed "$SINCE"
 k get pods -o wide | tee "$RECORD/pods-after-restart.txt"
+
+removed="$(k exec deployment/api -- /opt/b2b/entrypoint.sh node -e "$REMOVE_CHECK_USERS")"
+USER_CREATED=""
+expect "removed the check users ($removed)" test "$removed" -ge 1
+# shellcheck disable=SC2329 # called through expect
+login_fails() { ! login >/dev/null 2>&1; }
+expect "the check user can no longer sign in" login_fails
 
 echo "failures=$failures" | tee "$RECORD/summary.txt"
 exit "$failures"
