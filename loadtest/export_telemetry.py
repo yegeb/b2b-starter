@@ -94,9 +94,9 @@ def run_window(
     return bounds[0], bounds[1]
 
 
-def read_cluster_samples(path: Path) -> tuple[list[dict], float | None]:
-    """The sample records and the sampling interval of a sampler file."""
-    samples, interval = [], None
+def read_cluster_samples(path: Path) -> tuple[list[dict], float | None, bool]:
+    """The sample records, the sampling interval and whether the sampler wrote its stop record."""
+    samples, interval, stopped = [], None, False
     for line in path.read_text().splitlines():
         if not line.strip():
             continue
@@ -105,7 +105,9 @@ def read_cluster_samples(path: Path) -> tuple[list[dict], float | None]:
             interval = float(record["interval_s"])
         elif record.get("kind") == "sample":
             samples.append(record)
-    return samples, interval
+        elif record.get("kind") == "stop":
+            stopped = True
+    return samples, interval, stopped
 
 
 def generator_period(path: Path) -> float:
@@ -138,9 +140,9 @@ def collect_series(args, targets: dict, start: float, end: float, interval: int,
         ]
 
     samples_path = args.cluster_samples or run_dir / "cluster_samples.jsonl"
-    samples, sample_interval = ([], None)
+    samples, sample_interval, stopped = ([], None, False)
     if samples_path.exists():
-        samples, sample_interval = read_cluster_samples(samples_path)
+        samples, sample_interval, stopped = read_cluster_samples(samples_path)
     sample_interval = sample_interval or float(targets["cluster_sample_interval_s"])
     # A sample stays valid until two later samples are missing.
     max_age = 2 * sample_interval
@@ -155,8 +157,21 @@ def collect_series(args, targets: dict, start: float, end: float, interval: int,
         "interval_s": sample_interval,
         "valid_for_s": max_age,
         "failed_requests": errors,
+        "first_sample_utc": samples[0]["utc"] if samples else None,
+        "last_sample_utc": samples[-1]["utc"] if samples else None,
+        "stop_record": stopped,
         "file_bytes": samples_path.stat().st_size if samples_path.exists() else 0,
     }
+    if samples_path.exists():
+        if not samples or samples[0]["ts"] > start or samples[-1]["ts"] < end - sample_interval:
+            report["warnings"].append(
+                "The cluster samples do not cover the whole window, so the sampler started late "
+                "or stopped early. The cluster series have gaps there."
+            )
+        if not stopped:
+            report["warnings"].append(
+                "The sampler file has no stop record. The sampler did not stop normally."
+            )
 
     if args.no_monitoring:
         sources["cloud_monitoring"] = "skipped"
@@ -168,7 +183,14 @@ def collect_series(args, targets: dict, start: float, end: float, interval: int,
     )
     for query in monitoring.build_queries(targets):
         pages = client.pages(query, start, end, period)
-        series.append(monitoring.response_series(query, pages, period))
+        result = monitoring.response_series(query, pages, period)
+        if query.absent_is_zero and result.absent_value is None:
+            report["warnings"].append(
+                f"{query.series}: no point in the window or the {query.lookback_s // 3600} h "
+                "before it. The function was idle or the name in the targets file is wrong, "
+                "so the series stays a gap."
+            )
+        series.append(result)
     ingested = {}
     for query in monitoring.volume_queries():
         pages = client.pages(query, start, end, period)
@@ -236,6 +258,11 @@ def export(args) -> dict:
     history = read_locust_history(history_path) if history_path.exists() else []
     report["alignment"] = check_alignment([r["ts"] for r in history], ticks, interval)
     report["series"] = [coverage(s, rows, interval) for s, rows in sampled]
+    # Each value must sit on grid timestamps no farther from its source time
+    # than the time that one source value covers.
+    misplaced = [item["series"] for item in report["series"] if not item["lag_within_resolution"]]
+    report["alignment"]["series_outside_resolution"] = misplaced
+    report["alignment"]["passed"] = report["alignment"]["passed"] and not misplaced
     report["volume"]["export_csv_bytes"] = (args.out / "telemetry.csv").stat().st_size
     (args.out / "telemetry_report.json").write_text(json.dumps(report, indent=2) + "\n")
     return report
@@ -247,7 +274,8 @@ def print_report(report: dict, out: Path) -> None:
     verdict = "passed" if alignment["passed"] else "FAILED"
     print(f"Alignment with the Locust history: {verdict} ({alignment})")
     for item in report["series"]:
-        edges = []
+        zero = item["no_point_zero_seconds"]
+        edges = [f"{zero} s zero without a point"] if zero else []
         if not item["covers_window_start"]:
             edges.append("no value at the start")
         if not item["covers_window_end"]:

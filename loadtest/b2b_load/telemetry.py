@@ -22,6 +22,8 @@ from pathlib import Path
 
 OK = "ok"
 GAP = "gap"
+# A period without a point of a source that writes no point for zero.
+NO_POINT_ZERO = "no_point_zero"
 
 # A cluster sample describes the instant of its request. The observation
 # starts just before that instant, so the grid timestamp of the sample
@@ -87,6 +89,9 @@ class Series:
     observations: list[Observation] = field(default_factory=list)
     # The longest time that one observation covers, used for the edge checks.
     resolution_s: float = 0.0
+    # The value of a grid timestamp that no observation covers, when the
+    # source writes no point for that value. None makes it a gap.
+    absent_value: float | None = None
 
 
 def grid(start: float, end: float, interval: int) -> list[int]:
@@ -108,7 +113,9 @@ def sample(series: Series, ticks: Iterable[int]) -> list[tuple[int, float | None
 
     For each timestamp, the export uses the latest observation that starts
     before it. If that observation ended before the timestamp, the row is a
-    gap. Return ``(timestamp, value, source_ts)`` rows; a gap has ``None``.
+    gap. Return ``(timestamp, value, source_ts)`` rows. A gap has the value
+    ``None``. A series with ``absent_value`` gives that value with the
+    source time ``None`` instead of a gap.
     """
     observations = sorted(series.observations, key=lambda o: (o.start, o.source_ts))
     starts = [o.start for o in observations]
@@ -119,8 +126,14 @@ def sample(series: Series, ticks: Iterable[int]) -> list[tuple[int, float | None
             chosen = observations[index]
             rows.append((tick, chosen.value, chosen.source_ts))
         else:
-            rows.append((tick, None, None))
+            rows.append((tick, series.absent_value, None))
     return rows
+
+
+def row_status(value: float | None, source_ts: float | None) -> str:
+    if value is None:
+        return GAP
+    return OK if source_ts is not None else NO_POINT_ZERO
 
 
 def gaps(rows: list[tuple[int, float | None, float | None]], interval: int) -> list[dict]:
@@ -156,7 +169,12 @@ def coverage(series: Series, rows, interval: int) -> dict:
     value.
     """
     total = len(rows)
-    present = [row for row in rows if row[1] is not None]
+    present = [row for row in rows if row[1] is not None and row[2] is not None]
+    zeros = sum(1 for row in rows if row[1] is not None and row[2] is None)
+    # The lag is the grid timestamp minus the time of the source value. A
+    # Monitoring point ends after the timestamps it covers, so its lag is
+    # negative. A sample comes before the timestamps that it covers.
+    lags = [tick - source_ts for tick, _, source_ts in present]
     return {
         "series": series.name,
         "unit": series.unit,
@@ -165,10 +183,13 @@ def coverage(series: Series, rows, interval: int) -> dict:
         "samples": len(present),
         "grid_points": total,
         "coverage_percent": round(100 * len(present) / total, 1) if total else 0.0,
+        "no_point_zero_seconds": zeros * interval,
         "covers_window_start": bool(rows) and rows[0][1] is not None,
         "covers_window_end": bool(rows) and rows[-1][1] is not None,
-        "gap_seconds": (total - len(present)) * interval,
+        "gap_seconds": (total - len(present) - zeros) * interval,
         "gaps": gaps(rows, interval),
+        "lag_s": [round(min(lags), 3), round(max(lags), 3)] if lags else None,
+        "lag_within_resolution": all(abs(lag) <= series.resolution_s for lag in lags),
     }
 
 
@@ -338,6 +359,98 @@ def parse_duration(text: str) -> float:
     return sum(float(number) * _DURATION_UNIT[unit] for number, unit in parts)
 
 
+def _summarize_objects(objects: dict, deployments: dict[str, str], hpa: str) -> dict:
+    summary: dict = {}
+    items = objects.get("items", [])
+    nodes = [i for i in items if i.get("kind") == "Node"]
+    summary["nodes"] = {
+        "count": len(nodes),
+        "ready": sum(
+            1 for n in nodes if _condition(n.get("status", {}).get("conditions"), "Ready") == "True"
+        ),
+    }
+    by_name = {d["metadata"]["name"]: d for d in items if d.get("kind") == "Deployment"}
+    summary["deployments"] = {}
+    for key, name in deployments.items():
+        item = by_name.get(name)
+        if item is None:
+            continue
+        status = item.get("status", {})
+        summary["deployments"][key] = {
+            "spec": item.get("spec", {}).get("replicas", 0),
+            "ready": status.get("readyReplicas", 0),
+            "available": status.get("availableReplicas", 0),
+            "updated": status.get("updatedReplicas", 0),
+        }
+    for item in items:
+        if item.get("kind") == "HorizontalPodAutoscaler" and item["metadata"]["name"] == hpa:
+            status = item.get("status", {})
+            cpu = None
+            for metric in status.get("currentMetrics") or []:
+                resource = metric.get("resource") or {}
+                if resource.get("name") == "cpu":
+                    cpu = resource.get("current", {}).get("averageUtilization")
+            summary["hpa"] = {
+                "desired": status.get("desiredReplicas"),
+                "current": status.get("currentReplicas"),
+                "min": item.get("spec", {}).get("minReplicas"),
+                "max": item.get("spec", {}).get("maxReplicas"),
+                "cpu_utilization_percent": cpu,
+                "able_to_scale": _condition(status.get("conditions"), "AbleToScale"),
+                "scaling_active": _condition(status.get("conditions"), "ScalingActive"),
+                "scaling_limited": _condition(status.get("conditions"), "ScalingLimited"),
+            }
+    return summary
+
+
+def _summarize_pending(pending: dict, deployments: dict[str, str], namespace: str) -> dict:
+    """Count Pending pods, split into unschedulable pods and pods that are starting.
+
+    A pod is unschedulable when its ``PodScheduled`` condition is ``False``:
+    no node has room for it. A Pending pod that has a node pulls its image or
+    creates its containers.
+    """
+    counts = {"total": 0, "unschedulable": 0, "starting": 0}
+    by_deployment = {key: 0 for key in deployments}
+    unschedulable_by_deployment = {key: 0 for key in deployments}
+    for pod in pending.get("items", []):
+        if pod.get("status", {}).get("phase") != "Pending":
+            continue
+        unschedulable = _condition(pod["status"].get("conditions"), "PodScheduled") == "False"
+        counts["total"] += 1
+        counts["unschedulable" if unschedulable else "starting"] += 1
+        if pod["metadata"].get("namespace") != namespace:
+            continue
+        key = deployment_of(pod["metadata"]["name"], deployments)
+        if key is not None:
+            by_deployment[key] += 1
+            unschedulable_by_deployment[key] += unschedulable
+    return {
+        **counts,
+        "by_deployment": by_deployment,
+        "unschedulable_by_deployment": unschedulable_by_deployment,
+    }
+
+
+def _summarize_usage(usage: dict, deployments: dict[str, str]) -> dict:
+    per_deployment: dict[str, dict] = {}
+    for pod in usage.get("items", []):
+        key = deployment_of(pod["metadata"]["name"], deployments)
+        if key is None:
+            continue
+        entry = per_deployment.setdefault(
+            key,
+            {"cpu_cores": 0.0, "memory_bytes": 0.0, "pods": 0, "ts": 0.0, "window_s": 0.0},
+        )
+        entry["pods"] += 1
+        entry["ts"] = max(entry["ts"], parse_utc(pod["timestamp"]))
+        entry["window_s"] = max(entry["window_s"], parse_duration(pod["window"]))
+        for container in pod.get("containers", []):
+            entry["cpu_cores"] += parse_quantity(container["usage"]["cpu"])
+            entry["memory_bytes"] += parse_quantity(container["usage"]["memory"])
+    return per_deployment
+
+
 def summarize_cluster(
     objects: dict | None,
     pending: dict | None,
@@ -345,6 +458,7 @@ def summarize_cluster(
     deployments: dict[str, str],
     hpa: str,
     namespace: str,
+    errors: dict[str, str] | None = None,
 ) -> dict:
     """Summarize one cluster sample.
 
@@ -354,83 +468,32 @@ def summarize_cluster(
     A source that failed is ``None``. Its fields stay out of the summary,
     so the export marks them as gaps.
 
+    An answer in an unexpected form also leaves its fields out. The reason
+    goes into ``errors`` under the source name, and the other sources still
+    give their fields.
+
     The usage of a Deployment keeps the time and the window of its newest
     pod measurement. A Deployment without pod measurements has no usage
     entry, so the export marks a gap instead of an idle Deployment.
     """
     summary: dict = {}
-    if objects is not None:
-        items = objects.get("items", [])
-        nodes = [i for i in items if i.get("kind") == "Node"]
-        summary["nodes"] = {
-            "count": len(nodes),
-            "ready": sum(
-                1
-                for n in nodes
-                if _condition(n.get("status", {}).get("conditions"), "Ready") == "True"
-            ),
-        }
-        by_name = {d["metadata"]["name"]: d for d in items if d.get("kind") == "Deployment"}
-        summary["deployments"] = {}
-        for key, name in deployments.items():
-            item = by_name.get(name)
-            if item is None:
-                continue
-            status = item.get("status", {})
-            summary["deployments"][key] = {
-                "spec": item.get("spec", {}).get("replicas", 0),
-                "ready": status.get("readyReplicas", 0),
-                "available": status.get("availableReplicas", 0),
-                "updated": status.get("updatedReplicas", 0),
-            }
-        for item in items:
-            if item.get("kind") == "HorizontalPodAutoscaler" and item["metadata"]["name"] == hpa:
-                status = item.get("status", {})
-                cpu = None
-                for metric in status.get("currentMetrics") or []:
-                    resource = metric.get("resource") or {}
-                    if resource.get("name") == "cpu":
-                        cpu = resource.get("current", {}).get("averageUtilization")
-                summary["hpa"] = {
-                    "desired": status.get("desiredReplicas"),
-                    "current": status.get("currentReplicas"),
-                    "min": item.get("spec", {}).get("minReplicas"),
-                    "max": item.get("spec", {}).get("maxReplicas"),
-                    "cpu_utilization_percent": cpu,
-                    "able_to_scale": _condition(status.get("conditions"), "AbleToScale"),
-                    "scaling_active": _condition(status.get("conditions"), "ScalingActive"),
-                    "scaling_limited": _condition(status.get("conditions"), "ScalingLimited"),
-                }
-    if pending is not None:
-        by_deployment = {key: 0 for key in deployments}
-        total = 0
-        for pod in pending.get("items", []):
-            if pod.get("status", {}).get("phase") != "Pending":
-                continue
-            total += 1
-            if pod["metadata"].get("namespace") != namespace:
-                continue
-            key = deployment_of(pod["metadata"]["name"], deployments)
-            if key is not None:
-                by_deployment[key] += 1
-        summary["pending"] = {"total": total, "by_deployment": by_deployment}
-    if usage is not None:
-        per_deployment: dict[str, dict] = {}
-        for pod in usage.get("items", []):
-            key = deployment_of(pod["metadata"]["name"], deployments)
-            if key is None:
-                continue
-            entry = per_deployment.setdefault(
-                key,
-                {"cpu_cores": 0.0, "memory_bytes": 0.0, "pods": 0, "ts": 0.0, "window_s": 0.0},
-            )
-            entry["pods"] += 1
-            entry["ts"] = max(entry["ts"], parse_utc(pod["timestamp"]))
-            entry["window_s"] = max(entry["window_s"], parse_duration(pod["window"]))
-            for container in pod.get("containers", []):
-                entry["cpu_cores"] += parse_quantity(container["usage"]["cpu"])
-                entry["memory_bytes"] += parse_quantity(container["usage"]["memory"])
-        summary["usage"] = per_deployment
+    parts = (
+        ("objects", objects, lambda: _summarize_objects(objects, deployments, hpa)),
+        (
+            "pending",
+            pending,
+            lambda: {"pending": _summarize_pending(pending, deployments, namespace)},
+        ),
+        ("usage", usage, lambda: {"usage": _summarize_usage(usage, deployments)}),
+    )
+    for name, answer, summarize in parts:
+        if answer is None:
+            continue
+        try:
+            summary.update(summarize())
+        except (KeyError, TypeError, ValueError, AttributeError) as error:
+            if errors is not None:
+                errors[name] = f"unexpected answer: {type(error).__name__}: {error}"[:300]
     return summary
 
 
@@ -452,12 +515,19 @@ def cluster_series(
         ("cluster_nodes", "count", ("nodes", "count")),
         ("cluster_nodes_ready", "count", ("nodes", "ready")),
         ("pending_pods", "count", ("pending", "total")),
+        ("pending_pods_unschedulable", "count", ("pending", "unschedulable")),
+        ("pending_pods_starting", "count", ("pending", "starting")),
     ]
     for key in deployments:
         paths += [
             (f"{key}_replicas_spec", "count", ("deployments", key, "spec")),
             (f"{key}_replicas_ready", "count", ("deployments", key, "ready")),
             (f"{key}_pods_pending", "count", ("pending", "by_deployment", key)),
+            (
+                f"{key}_pods_unschedulable",
+                "count",
+                ("pending", "unschedulable_by_deployment", key),
+            ),
             (f"{key}_cpu_cores_metrics_api", "cores", ("usage", key, "cpu_cores")),
             (f"{key}_memory_bytes_metrics_api", "bytes", ("usage", key, "memory_bytes")),
         ]
@@ -494,7 +564,9 @@ def write_series_csv(path: Path, ticks: list[int], sampled: list[tuple[Series, l
     """Write the long CSV: one row for each grid timestamp and series.
 
     ``phases`` maps a timestamp to its run phase. A gap row has an empty
-    value, the status ``gap`` and no source timestamp.
+    value, the status ``gap`` and no source timestamp. A zero that stands
+    for a period without a point has the status ``no_point_zero`` and no
+    source timestamp.
     """
     with path.open("w", newline="") as handle:
         writer = csv.writer(handle)
@@ -514,7 +586,7 @@ def write_series_csv(path: Path, ticks: list[int], sampled: list[tuple[Series, l
                         series.name,
                         series.unit,
                         "" if value is None else _number(value),
-                        GAP if value is None else OK,
+                        row_status(value, source_ts),
                         "" if source_ts is None else format_utc(source_ts),
                     ]
                 )

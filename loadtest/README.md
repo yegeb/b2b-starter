@@ -180,10 +180,10 @@ The export writes one CSV file of series on the grid of the Locust history, so t
 
 | Source | Series | Resolution |
 | --- | --- | --- |
-| Cluster API, through `sample_cluster.py` | Desired and current API replicas, the HPA CPU utilization, the specified and ready replicas of each Deployment, the pending pods of the cluster and of each Deployment in the namespace, the nodes and the ready nodes, and the CPU and memory of each Deployment from the metrics API | One sample every 5 s. A status value stays valid for 10 s. A metrics API value covers its measurement window, about 15 s, and 10 s after it. |
+| Cluster API, through `sample_cluster.py` | Desired and current API replicas, the HPA CPU utilization, the specified and ready replicas of each Deployment, the pending pods of the cluster and of each Deployment in the namespace, split into unschedulable pods and pods that are starting, the nodes and the ready nodes, and the CPU and memory of each Deployment from the metrics API | One sample every 5 s. A status value stays valid for 10 s. A metrics API value covers its measurement window, about 15 s, and 10 s after it. |
 | Cloud Monitoring, GKE system metrics | CPU and memory of each Deployment, node count, node CPU and memory, and the highest CPU and memory use of a node as a percentage of its allocatable capacity | 60 s |
 | Cloud Monitoring, Compute Engine and the G4 Ops Agent | CPU of the PostgreSQL, Redis and generator VMs, and the memory of the PostgreSQL and Redis VMs | 60 s |
-| Cloud Monitoring, Cloud Run | Instances and billable instance time of each function | 60 s |
+| Cloud Monitoring, Cloud Run | Active instances, idle instances and billable instance time of each function | 60 s |
 | `generator_cpu.csv` of the run | CPU of the Locust process and of the generator host | 5 s |
 | `locust_stats_history.csv` of the run | User count, requests per second and failures per second | 1 s |
 
@@ -195,8 +195,10 @@ It does not enable log exports, VPC Flow Logs or Managed Service for Prometheus 
 
 `telemetry_targets.json` names the project, the cluster, the namespace, the Deployments, the HPA, the VMs and the functions.
 The cluster name and zone come from the cluster credentials of the foundation work, and the VM names from the PostgreSQL and Redis VMs.
-The namespace, the Deployment, HPA and generator VM names and the function service names are proposals.
+The namespace `b2b` and the Deployment names `api` and `worker` match the namespace and the workload service accounts of the foundation Terraform.
+The storefront Deployment `storefront`, the HPA `api`, the generator VM `b2b-locust` and the function service names `notification`, `quote-document` and `image` are proposals. The function names follow the function service accounts `fn-notification`, `fn-quote-document` and `fn-image`.
 Change them in the file when the K3, K5, P5 and function deployments name them differently.
+A wrong name gives a series of gaps, and for a function also a warning in the report.
 The export selects the pods of a Deployment by their names, `<deployment>-<template hash>-<suffix>`.
 Kubernetes builds the hash and the suffix without vowels, so the pod of a Job such as `api-migrate` is not counted as an `api` pod.
 
@@ -205,6 +207,12 @@ Kubernetes builds the hash and the suffix without vowels, so the pod of a Job su
 `run_load.py --sample-cluster` starts the sampler before Locust and stops it after Locust.
 The sampler writes `cluster_samples.jsonl` and `cluster_sampler.log` in the run directory.
 If the first sample fails, `run_load.py` records the error in `manifest.json` and starts no load.
+A failed request or an answer in an unexpected form during the run costs only the fields of that source in that sample. The sampler records the reason in the sample and continues.
+After Locust, `manifest.json` records the samples, the samples with errors, the last sample time and whether the sampler stopped before Locust ended. `run_load.py` prints a warning in those cases.
+
+A pending pod is unschedulable when its `PodScheduled` condition is `False`: no node has room for it, so the cluster autoscaler must add a node or the node pool is at its limit.
+Other pending pods have a node and are pulling their image or creating their containers.
+The export gives both counts, so the report can separate a capacity limit from the start time of new replicas.
 
 ```sh
 python loadtest/run_load.py hpa --users 25 --repeat 1 --async-triggers paused --sample-cluster \
@@ -227,6 +235,7 @@ Then give the file to the export with `--cluster-samples` if it is not in the ru
 ### Export
 
 Cloud Monitoring shows a point a few minutes after its period ends.
+The export retries a rate limit, a server error and a network error up to four times, after 1, 2, 4 and 8 s. Any other error ends the export with a message and exit code 2.
 Export at least 5 minutes after the run:
 
 ```sh
@@ -253,10 +262,16 @@ The export uses the measurement time of the metrics API, not the request time, s
 A Deployment without pod measurements gets a gap, not a zero.
 A row that no value covers has the status `gap` and no value.
 The report lists each gap with its start, end and length, and says whether each series has a value at the start and at the end of the window.
-A function that reported no point in the window, for example while its triggers are paused, gives a series of gaps.
+Cloud Run writes no instance or billable time point while a function has no instance.
+So for the function series, a period without a point counts as zero, with the status `no_point_zero` and no source time.
+The export applies this only when the function reported a point in the window or in the 6 hours before it.
+Otherwise it cannot tell an idle function from a wrong name, so the series stays a gap and the report gives a warning.
 
 The export checks the grid against `locust_stats_history.csv`.
 Every history timestamp must be within one interval of a grid timestamp, and the history must start and end within one interval of the window.
+The report also gives the lag of each series: the grid timestamp minus the time of the source value, from the smallest to the largest.
+A Monitoring value has a lag from -60 s to 0 s, because its point ends its period. A status sample has a lag from 0 s to 10 s.
+The check fails when a value sits farther from its source time than the time that one value covers.
 The export exits with 1 when the check fails.
 `--replay <run dir>/telemetry/monitoring` exports again from the recorded responses without Google Cloud, and `--no-monitoring` exports a local run.
 
@@ -267,11 +282,11 @@ The GKE system metrics and the Compute Engine metrics are not chargeable.
 The Ops Agent metrics and logs of the two VMs are chargeable, and so are other logs that the project ingests.
 So the report records two kinds of volume for the P4 ledger:
 
-- `volume.monitoring_reads`: the API calls, response bytes, time series and points of the export. A P2 run of about 10 minutes needs one call for each of the 26 queries, with about 12 points for each series.
+- `volume.monitoring_reads`: the API calls, response bytes, time series and points of the export. A P2 run of about 10 minutes needs one call for each of the 29 queries. Each series has about 12 points, and a function series up to 370 points, because it also reads the 6 hours before the window.
 - `volume.ingested_bytes`: the chargeable log and metric bytes that the project ingested during the window, by monitored resource type, from `logging.googleapis.com/billing/bytes_ingested` and `monitoring.googleapis.com/billing/bytes_ingested`. A 60 s period that lies partly in the window adds the part of its bytes that matches the overlap. These billing metrics can lag by hours, so export the run again before P4 records the final figure.
 
 The sampler file of a 10-minute run holds about 120 samples of about 0.8 KB each.
-`telemetry.csv` holds about 600 rows for each of the 50 series, about 2.5 MB for a 10-minute run.
+`telemetry.csv` holds about 600 rows for each of the 58 series, about 3 MB for a 10-minute run.
 The deployed calibration run gives the first measured figures.
 
 ## Side effects

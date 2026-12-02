@@ -64,21 +64,23 @@ def take_sample(targets: dict, pool: ThreadPoolExecutor, timeout: float) -> dict
         for name, args in requests_for(targets["cluster"]["namespace"]).items()
     }
     answers = {name: future.result() for name, future in futures.items()}
+    errors = {name: error for name, (_, error) in answers.items() if error}
+    summary = summarize_cluster(
+        answers["objects"][0],
+        answers["pending"][0],
+        answers["usage"][0],
+        targets["deployments"],
+        targets["hpa"],
+        targets["cluster"]["namespace"],
+        errors,
+    )
     record = {
         "kind": "sample",
         "ts": round(ts, 3),
         "utc": format_utc(ts),
         "duration_s": round(time.time() - ts, 3),
-        "summary": summarize_cluster(
-            answers["objects"][0],
-            answers["pending"][0],
-            answers["usage"][0],
-            targets["deployments"],
-            targets["hpa"],
-            targets["cluster"]["namespace"],
-        ),
+        "summary": summary,
     }
-    errors = {name: error for name, (_, error) in answers.items() if error}
     if errors:
         record["errors"] = errors
     return record
@@ -117,7 +119,18 @@ def main(argv: list[str] | None = None) -> int:
         samples = 0
         next_at = started
         while not stop.is_set():
-            record = take_sample(targets, pool, timeout=max(interval, 10))
+            try:
+                record = take_sample(targets, pool, timeout=max(interval, 10))
+            except Exception as error:
+                # One bad sample must not end the sampling. Record it and go on.
+                now = time.time()
+                record = {
+                    "kind": "sample",
+                    "ts": round(now, 3),
+                    "utc": format_utc(now),
+                    "summary": {},
+                    "errors": {"sample": f"{type(error).__name__}: {error}"[:300]},
+                }
             out.write(json.dumps(record) + "\n")
             out.flush()
             samples += 1

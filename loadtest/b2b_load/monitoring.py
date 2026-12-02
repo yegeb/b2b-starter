@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import math
 import subprocess
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -46,6 +47,17 @@ class MetricQuery:
     # Factor applied to each value, for example 100 for a ratio in percent.
     scale: float = 1.0
     group_by: tuple[str, ...] = ()
+    # Seconds before the window that the request also reads. A point in
+    # them shows that the source reports this metric.
+    lookback_s: int = 0
+    # The source writes no point while the value is zero. A period without a
+    # point then counts as zero, if the source reported a point in the
+    # lookback or the window.
+    absent_is_zero: bool = False
+
+
+# Cloud Run writes no instance point while a function has no instance.
+FUNCTION_LOOKBACK_S = 6 * 3600
 
 
 def _quote(value: str) -> str:
@@ -166,22 +178,33 @@ def build_queries(targets: dict) -> list[MetricQuery]:
             ]
     for key, name in targets["functions"].items():
         revision = f'resource.type="cloud_run_revision" resource.labels.service_name={_quote(name)}'
-        queries += [
-            MetricQuery(
-                f"{key}_function_instances",
-                "count",
-                f'metric.type="run.googleapis.com/container/instance_count" {revision}',
-                "ALIGN_MAX",
-                "REDUCE_SUM",
-            ),
+        # One series for each instance state. The maximum of each state in a
+        # period is added only across revisions, so an instance that changes
+        # from idle to active in a period is not counted twice.
+        for state in ("active", "idle"):
+            queries.append(
+                MetricQuery(
+                    f"{key}_function_instances_{state}",
+                    "count",
+                    f'metric.type="run.googleapis.com/container/instance_count" {revision} '
+                    f'metric.labels.state="{state}"',
+                    "ALIGN_MAX",
+                    "REDUCE_SUM",
+                    lookback_s=FUNCTION_LOOKBACK_S,
+                    absent_is_zero=True,
+                )
+            )
+        queries.append(
             MetricQuery(
                 f"{key}_function_billable_instance_s_per_s",
                 "s/s",
                 f'metric.type="run.googleapis.com/container/billable_instance_time" {revision}',
                 "ALIGN_RATE",
                 "REDUCE_SUM",
-            ),
-        ]
+                lookback_s=FUNCTION_LOOKBACK_S,
+                absent_is_zero=True,
+            )
+        )
     return queries
 
 
@@ -210,12 +233,13 @@ def request_params(
 
     The request interval starts one period before the window and ends one
     period after it, rounded up to whole periods, so the first and the last
-    grid timestamps fall inside an aligned point.
+    grid timestamps fall inside an aligned point. A query with a lookback
+    starts that much earlier.
     """
     end_time = math.ceil(end / period_s) * period_s + period_s
     params = [
         ("filter", query.filter),
-        ("interval.startTime", format_utc(start - period_s)),
+        ("interval.startTime", format_utc(start - max(period_s, query.lookback_s))),
         ("interval.endTime", format_utc(end_time)),
         ("aggregation.alignmentPeriod", f"{period_s}s"),
         ("aggregation.perSeriesAligner", query.aligner),
@@ -244,6 +268,11 @@ def response_series(query: MetricQuery, pages: list[dict], period_s: int) -> Ser
     A reduced query returns at most one time series. No time series means
     that the source reported no point in the interval: every grid timestamp
     becomes a gap.
+
+    For a query with ``absent_is_zero``, a grid timestamp without a point
+    gets zero, but only when the response has a point in the lookback or
+    the window. Without any point, the export cannot tell an idle function
+    from a wrong name, so the timestamps stay gaps.
     """
     series = Series(query.series, query.unit, "cloud_monitoring", resolution_s=period_s)
     time_series = [ts for page in pages for ts in page.get("timeSeries", [])]
@@ -258,6 +287,8 @@ def response_series(query: MetricQuery, pages: list[dict], period_s: int) -> Ser
                 continue
             end = parse_utc(point["interval"]["endTime"])
             series.observations.append(window_observation(end, period_s, value * query.scale))
+    if query.absent_is_zero and series.observations:
+        series.absent_value = 0.0
     return series
 
 
@@ -376,11 +407,28 @@ class MonitoringClient:
         }
 
 
-def _https_get(url: str, headers: dict) -> bytes:
+RETRY_STATUS = {429, 500, 502, 503, 504}
+RETRY_DELAYS_S = (1, 2, 4, 8)
+
+
+def _https_get(url: str, headers: dict, sleep: Callable[[float], None] = time.sleep) -> bytes:
+    """Send one GET request. Retry a rate limit, a server error or a network error.
+
+    The request is sent at most ``len(RETRY_DELAYS_S) + 1`` times. Any other
+    HTTP error, or the last failure, raises ``TelemetryError``.
+    """
     request = urllib.request.Request(url, headers=headers)
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            return response.read()
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode(errors="replace")[:500]
-        raise TelemetryError(f"Cloud Monitoring returned HTTP {error.code}: {detail}") from None
+    for attempt in range(len(RETRY_DELAYS_S) + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode(errors="replace")[:500]
+            failure = f"Cloud Monitoring returned HTTP {error.code}: {detail}"
+            if error.code not in RETRY_STATUS:
+                raise TelemetryError(failure) from None
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            failure = f"Cannot reach Cloud Monitoring: {error}"
+        if attempt < len(RETRY_DELAYS_S):
+            sleep(RETRY_DELAYS_S[attempt])
+    raise TelemetryError(f"{failure} (after {len(RETRY_DELAYS_S) + 1} attempts)")

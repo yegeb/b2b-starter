@@ -10,12 +10,14 @@ import csv
 import json
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 import time
 import unittest
+import urllib.error
 from contextlib import redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from unittest import mock
 
@@ -31,6 +33,7 @@ from b2b_load.telemetry import (  # noqa: E402
     check_alignment,
     cluster_series,
     deployment_of,
+    format_utc,
     gaps,
     grid,
     instant_observation,
@@ -38,6 +41,7 @@ from b2b_load.telemetry import (  # noqa: E402
     parse_quantity,
     parse_utc,
     phase_lookup,
+    row_status,
     sample,
     summarize_cluster,
     window_observation,
@@ -215,9 +219,16 @@ class ClusterSummaryTest(unittest.TestCase):
         )
         self.assertEqual(summary["deployments"]["storefront"]["ready"], 0)
         # The cluster has three Pending pods. Only one is an API pod of the namespace.
+        # That pod has no node. The other two have a node and are starting.
         self.assertEqual(
             summary["pending"],
-            {"total": 3, "by_deployment": {"api": 1, "worker": 0, "storefront": 0}},
+            {
+                "total": 3,
+                "unschedulable": 1,
+                "starting": 2,
+                "by_deployment": {"api": 1, "worker": 0, "storefront": 0},
+                "unschedulable_by_deployment": {"api": 1, "worker": 0, "storefront": 0},
+            },
         )
         self.assertAlmostEqual(summary["usage"]["api"]["cpu_cores"], 0.431234567)
         self.assertEqual(summary["usage"]["api"]["memory_bytes"], 556 * 2**20)
@@ -274,7 +285,8 @@ class MonitoringTest(unittest.TestCase):
         self.assertIn("generator_vm_cpu_percent", names)
         self.assertNotIn("generator_vm_memory_percent", names)
         for function in TARGETS["functions"]:
-            self.assertIn(f"{function}_function_instances", names)
+            self.assertIn(f"{function}_function_instances_active", names)
+            self.assertIn(f"{function}_function_instances_idle", names)
             self.assertIn(f"{function}_function_billable_instance_s_per_s", names)
 
     def test_filters_select_the_deployment_pods_and_the_ops_agent_memory(self):
@@ -331,8 +343,28 @@ class MonitoringTest(unittest.TestCase):
         self.assertEqual(nodes.observations[0].value, 2.0)
 
     def test_an_empty_response_is_a_series_of_gaps(self):
-        series = monitoring.response_series(self.query("image_function_instances"), [{}], 60)
+        series = monitoring.response_series(self.query("node_count"), [{}], 60)
         self.assertEqual([v for _, v, _ in sample(series, [FIRST])], [None])
+
+    def test_instance_counts_are_split_by_state(self):
+        # An instance that is idle and then active in one minute is in both
+        # series, but no series adds the two states.
+        for state in ("active", "idle"):
+            query = self.query(f"image_function_instances_{state}")
+            self.assertIn(f'metric.labels.state="{state}"', query.filter)
+            self.assertEqual((query.aligner, query.reducer), ("ALIGN_MAX", "REDUCE_SUM"))
+
+    def test_a_function_without_a_point_is_zero_only_when_it_reported_before(self):
+        query = self.query("image_function_instances_active")
+        params = dict(monitoring.request_params(query, FIRST, LAST, 60))
+        self.assertEqual(params["interval.startTime"], format_utc(FIRST - 6 * 3600))
+        earlier = page([("2026-12-02T12:00:00Z", {"int64Value": "1"})])
+        idle = monitoring.response_series(query, [earlier], 60)
+        rows = sample(idle, [FIRST, LAST])
+        self.assertEqual(rows, [(FIRST, 0.0, None), (LAST, 0.0, None)])
+        self.assertEqual(row_status(*rows[0][1:]), "no_point_zero")
+        unknown = monitoring.response_series(query, [{}], 60)
+        self.assertEqual(row_status(*sample(unknown, [FIRST])[0][1:]), "gap")
 
     def test_more_than_one_reduced_series_is_an_error(self):
         two = page([("2026-12-02T14:42:00Z", {"doubleValue": 1})])
@@ -391,14 +423,17 @@ def fake_monitoring(url, headers):
     """Answer each Monitoring request like the API would for the calibration window.
 
     The image function reported no point, and the Redis Ops Agent stopped
-    after 14:41:00, so those series have gaps.
+    after 14:41:00, so those series have gaps. The notification function
+    last had an instance at 13:00, so it was idle during the run.
     """
     from urllib.parse import parse_qs, urlparse
 
     query = parse_qs(urlparse(url).query)
     flt = query["filter"][0]
-    if "image" in flt or 'product-image"' in flt:
+    if 'service_name="image"' in flt:
         return b"{}"
+    if 'service_name="notification"' in flt:
+        return json.dumps(page([("2026-12-02T13:00:00Z", {"int64Value": "1"})])).encode()
     if "agent.googleapis.com" in flt and "b2b-redis" in flt:
         return json.dumps(page([("2026-12-02T14:41:00Z", {"doubleValue": 31.5})])).encode()
     if "billing/bytes_ingested" in flt:
@@ -504,8 +539,21 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(by_series["postgres_vm_cpu_percent"]["resolution_s"], 60)
         self.assertEqual(self.values("postgres_vm_cpu_percent")[0][1], "25")
         self.assertEqual(by_series["redis_vm_memory_percent"]["coverage_percent"], 0.0)
-        self.assertEqual(by_series["image_function_instances"]["gap_seconds"], 11)
-        gap_row = next(r for r in self.rows() if r["series"] == "image_function_instances")
+        self.assertEqual(by_series["image_function_instances_active"]["gap_seconds"], 11)
+        self.assertTrue(
+            any("image_function_instances_active: no point" in w for w in report["warnings"])
+        )
+        idle = by_series["notification_function_instances_active"]
+        self.assertEqual((idle["gap_seconds"], idle["no_point_zero_seconds"]), (0, 11))
+        self.assertEqual(
+            self.values("notification_function_billable_instance_s_per_s")[0],
+            (FIRST, "0", "no_point_zero"),
+        )
+        # Every value sits within its resolution of its source time.
+        self.assertEqual(report["alignment"]["series_outside_resolution"], [])
+        self.assertEqual(by_series["node_cpu_cores"]["lag_s"], [-17, -7])
+        self.assertTrue(report["sources"]["cluster_samples"]["stop_record"])
+        gap_row = next(r for r in self.rows() if r["series"] == "image_function_instances_active")
         self.assertEqual(
             (gap_row["value"], gap_row["status"], gap_row["source_utc"]), ("", "gap", "")
         )
@@ -558,6 +606,11 @@ class SamplerTest(unittest.TestCase):
             "    sys.exit(1)\n"
             "args = ' '.join(sys.argv[1:])\n"
             "name = 'usage' if '--raw' in args else 'pending' if 'Pending' in args else 'objects'\n"
+            "bad = os.environ.get('FAKE_KUBECTL_BAD_ONCE')\n"
+            "if bad and name == 'usage' and not os.path.exists(bad):\n"
+            "    open(bad, 'w').close()\n"
+            '    sys.stdout.write(\'{"items": [{"metadata": {"name": "api-7d9f8c6b5-k2m8p"}}]}\')\n'
+            "    sys.exit(0)\n"
             f"fixtures = {str(FIXTURES / 'kubectl')!r}\n"
             "sys.stdout.write(open(os.path.join(fixtures, name + '.json')).read())\n"
         )
@@ -591,14 +644,47 @@ class SamplerTest(unittest.TestCase):
         self.assertIsNone(process)
         self.assertIn("Unauthorized", error)
 
+    def test_an_unexpected_answer_is_recorded_and_sampling_goes_on(self):
+        marker = self.dir / "bad-answer-sent"
+        with mock.patch.dict(os.environ, {**self.env, "FAKE_KUBECTL_BAD_ONCE": str(marker)}):
+            process = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(HERE.parent / "sample_cluster.py"),
+                    "--out",
+                    str(self.dir / "samples.jsonl"),
+                    "--targets",
+                    str(self.targets),
+                    "--duration",
+                    "0.7",
+                ]
+            )
+            self.assertEqual(process.wait(timeout=30), 0)
+        samples = [
+            r for r in run_load.read_records(self.dir / "samples.jsonl") if r["kind"] == "sample"
+        ]
+        self.assertGreaterEqual(len(samples), 2)
+        # The pod measurement without a timestamp cost only the usage of the first sample.
+        self.assertIn("unexpected answer: KeyError", samples[0]["errors"]["usage"])
+        self.assertNotIn("usage", samples[0]["summary"])
+        self.assertEqual(samples[0]["summary"]["hpa"]["desired"], 3)
+        self.assertIn("usage", samples[-1]["summary"])
+        self.assertNotIn("errors", samples[-1])
+
+    def test_the_manifest_says_when_the_sampler_stopped_before_locust(self):
+        with mock.patch.dict(os.environ, self.env):
+            process, _ = run_load.start_sampler(self.args, self.dir)
+            process.kill()
+            process.wait()
+            outcome = run_load.sampler_outcome(process, self.dir)
+        self.assertTrue(outcome["stopped_before_locust_ended"])
+        self.assertGreaterEqual(outcome["samples"], 1)
+        self.assertIn("stopped before Locust ended", outcome["warning"])
+
     def test_read_records_ignores_a_line_that_is_still_being_written(self):
         path = self.dir / "partial.jsonl"
         path.write_text('{"kind": "start"}\n{"kind": "sam')
         self.assertEqual(run_load.read_records(path), [{"kind": "start"}])
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class WindowTest(unittest.TestCase):
@@ -613,3 +699,41 @@ class WindowTest(unittest.TestCase):
             export_telemetry.run_window(
                 {"started_utc": "2026-12-02T14:41:00+00:00"}, None, None, None
             )
+
+
+class RetryTest(unittest.TestCase):
+    def response(self, body=b"{}"):
+        answer = mock.MagicMock()
+        answer.__enter__.return_value.read.return_value = body
+        return answer
+
+    def http_error(self, code):
+        return urllib.error.HTTPError("https://x", code, "error", {}, BytesIO(b'{"error": 1}'))
+
+    def test_retries_a_rate_limit_and_a_server_error(self):
+        sleeps = []
+        answers = [self.http_error(429), self.http_error(503), self.response(b'{"ok": 1}')]
+        with mock.patch("urllib.request.urlopen", side_effect=answers):
+            body = monitoring._https_get("https://x", {}, sleep=sleeps.append)
+        self.assertEqual((body, sleeps), (b'{"ok": 1}', [1, 2]))
+
+    def test_does_not_retry_a_client_error(self):
+        sleeps = []
+        with mock.patch("urllib.request.urlopen", side_effect=[self.http_error(403)]):
+            with self.assertRaisesRegex(TelemetryError, "HTTP 403"):
+                monitoring._https_get("https://x", {}, sleep=sleeps.append)
+        self.assertEqual(sleeps, [])
+
+    def test_a_network_error_ends_with_a_clear_error_after_bounded_retries(self):
+        sleeps = []
+        failure = urllib.error.URLError("Name or service not known")
+        with mock.patch("urllib.request.urlopen", side_effect=failure) as urlopen:
+            with self.assertRaisesRegex(
+                TelemetryError, "Cannot reach Cloud Monitoring.*5 attempts"
+            ):
+                monitoring._https_get("https://x", {}, sleep=sleeps.append)
+        self.assertEqual((urlopen.call_count, sleeps), (5, [1, 2, 4, 8]))
+
+
+if __name__ == "__main__":
+    unittest.main()

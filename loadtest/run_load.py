@@ -231,6 +231,39 @@ def stop_sampler(process: subprocess.Popen) -> int:
     return process.returncode
 
 
+def sampler_outcome(process: subprocess.Popen, run_dir: Path) -> dict:
+    """Stop the sampler and summarize its run for the manifest.
+
+    The summary says when the sampler stopped before Locust ended or exited
+    with an error, and how many samples had a failed source.
+    """
+    stopped_early = process.poll() is not None
+    exit_code = stop_sampler(process)
+    samples = [
+        r for r in read_records(run_dir / "cluster_samples.jsonl") if r.get("kind") == "sample"
+    ]
+    outcome = {
+        "exit_code": exit_code,
+        "stopped_before_locust_ended": stopped_early,
+        "samples": len(samples),
+        "samples_with_errors": sum(1 for r in samples if r.get("errors")),
+        "last_sample_utc": samples[-1]["utc"] if samples else None,
+        "warning": None,
+    }
+    if stopped_early or exit_code != 0:
+        outcome["warning"] = (
+            f"the cluster sampler stopped before Locust ended (exit code {exit_code}, last sample "
+            f"{outcome['last_sample_utc']}). The cluster series have gaps after it. "
+            "See cluster_sampler.log."
+        )
+    elif outcome["samples_with_errors"]:
+        outcome["warning"] = (
+            f"{outcome['samples_with_errors']} of {len(samples)} cluster samples had a failed "
+            "source. See cluster_samples.jsonl."
+        )
+    return outcome
+
+
 def main(argv: list[str] | None = None) -> int:
     args, fixtures, users, rid, profile = parse_args(argv)
     calibration = args.mode == "calibration"
@@ -322,7 +355,9 @@ def main(argv: list[str] | None = None) -> int:
         status = subprocess.run(command, env=env).returncode
     finally:
         if sampler is not None:
-            manifest["cluster_sampler"]["exit_code"] = stop_sampler(sampler)
+            manifest["cluster_sampler"].update(sampler_outcome(sampler, run_dir))
+            if manifest["cluster_sampler"]["warning"]:
+                print(f"Run {rid}: {manifest['cluster_sampler']['warning']}", file=sys.stderr)
 
     manifest["finished_utc"] = datetime.now(UTC).isoformat(timespec="seconds")
     manifest["locust_exit_code"] = status
