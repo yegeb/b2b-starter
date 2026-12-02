@@ -1,0 +1,113 @@
+# The one public entry point (K4): a global external Application Load
+# Balancer that the GKE Gateway controller creates, on the reserved address
+# b2b-gateway, with the Google-managed certificate of the certificate map
+# b2b-gateway. Both come from the edge Terraform root. One hostname with path
+# routing: the Medusa prefixes go to the API, every other path to the shop.
+# HTTPS only: a second listener on port 80 would add a forwarding rule.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: b2b
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+  annotations:
+    networking.gke.io/certmap: b2b-gateway
+spec:
+  gatewayClassName: gke-l7-global-external-managed
+  addresses:
+    - type: NamedAddress
+      value: b2b-gateway
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: b2b
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+spec:
+  parentRefs:
+    - name: b2b
+      sectionName: https
+  hostnames:
+    - "${PUBLIC_HOSTNAME}"
+  rules:
+    # Medusa: Store and Admin APIs, authentication, the Admin dashboard,
+    # webhooks, the health check, static files and the Medusa Cloud and role
+    # routes (08-gke.md, K1 build-time public values). PathPrefix matches
+    # whole path segments, so /app does not match /apple.
+    - matches:
+        - path: {type: PathPrefix, value: /store}
+        - path: {type: PathPrefix, value: /admin}
+        - path: {type: PathPrefix, value: /auth}
+        - path: {type: PathPrefix, value: /app}
+        - path: {type: PathPrefix, value: /hooks}
+        - path: {type: PathPrefix, value: /health}
+        - path: {type: PathPrefix, value: /static}
+        - path: {type: PathPrefix, value: /cloud}
+        - path: {type: PathPrefix, value: /rbac}
+      backendRefs:
+        - name: api
+          port: 9000
+    # The shop: /, the country paths and the storefront's own /api routes.
+    - matches:
+        - path: {type: PathPrefix, value: /}
+      backendRefs:
+        - name: storefront
+          port: 8000
+---
+# The load balancer does not read pod readiness, so each Service gets its
+# own health check (08-gke.md, routing decision).
+apiVersion: networking.gke.io/v1
+kind: HealthCheckPolicy
+metadata:
+  name: api
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+spec:
+  default:
+    checkIntervalSec: 10
+    timeoutSec: 5
+    healthyThreshold: 1
+    unhealthyThreshold: 3
+    config:
+      type: HTTP
+      httpHealthCheck:
+        port: 9000
+        requestPath: /health
+  targetRef:
+    group: ""
+    kind: Service
+    name: api
+---
+apiVersion: networking.gke.io/v1
+kind: HealthCheckPolicy
+metadata:
+  name: storefront
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+spec:
+  default:
+    checkIntervalSec: 10
+    timeoutSec: 5
+    healthyThreshold: 1
+    unhealthyThreshold: 3
+    config:
+      type: HTTP
+      httpHealthCheck:
+        port: 8000
+        requestPath: /robots.txt
+  targetRef:
+    group: ""
+    kind: Service
+    name: storefront

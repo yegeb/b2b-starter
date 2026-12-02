@@ -42,6 +42,26 @@ done
 if (export PROJECT_ID="" && render_manifest secrets.yaml >/dev/null 2>&1); then
   fail "render_manifest accepted an empty PROJECT_ID"
 fi
+# A backend release without a storefront image renders the backend
+# manifests, and refuses the storefront manifest.
+if ! STOREFRONT_IMAGE="" STOREFRONT_RELEASE_ID="" render_manifest api.yaml >/dev/null; then
+  fail "render_manifest refused api.yaml without a storefront image"
+fi
+if STOREFRONT_IMAGE="" render_manifest storefront.yaml >/dev/null 2>&1; then
+  fail "render_manifest accepted storefront.yaml without a storefront image"
+fi
+
+# The route sends every Medusa prefix to the API and the rest to the shop.
+if ! ruby -ryaml -e '
+  route = YAML.load_stream(File.read(ARGV[0])).compact.find { |d| d["kind"] == "HTTPRoute" }
+  api, shop = route["spec"]["rules"]
+  paths = api["matches"].map { |m| m["path"]["value"] }.sort
+  want = %w[/admin /app /auth /cloud /health /hooks /rbac /static /store]
+  abort "API paths #{paths}" unless paths == want && api["backendRefs"] == [{"name" => "api", "port" => 9000}]
+  abort "shop rule" unless shop["matches"] == [{"path" => {"type" => "PathPrefix", "value" => "/"}}] &&
+    shop["backendRefs"] == [{"name" => "storefront", "port" => 8000}]' "$WORK/gateway.yaml"; then
+  fail "gateway.yaml: wrong path routing"
+fi
 
 # The entrypoint script, run outside a container with a temporary directory.
 ruby -ryaml -e 'puts YAML.load_stream(File.read(ARGV[0])).find { |d| d["metadata"]["name"] == "backend-entrypoint" }["data"]["entrypoint.sh"]' \

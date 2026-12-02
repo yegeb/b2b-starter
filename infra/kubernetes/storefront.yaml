@@ -1,0 +1,126 @@
+# Next.js storefront (K4): the standalone server of the storefront image on
+# port 8000. The image holds the public build values of
+# https://b2b-starter-48a.site. At run time the server reaches the API through
+# its Service, inside the cluster. It reads no secret, so its service account
+# has no Google identity.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: storefront
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+    app.kubernetes.io/component: storefront
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: storefront
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+    app.kubernetes.io/component: storefront
+    b2b-starter/release: "${STOREFRONT_RELEASE_ID}"
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: b2b-starter
+      app.kubernetes.io/component: storefront
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: b2b-starter
+        app.kubernetes.io/component: storefront
+        b2b-starter/release: "${STOREFRONT_RELEASE_ID}"
+    spec:
+      serviceAccountName: storefront
+      automountServiceAccountToken: false
+      # The standalone server exits at once on SIGTERM (K1). The preStop
+      # delay keeps it serving while the load balancer removes the endpoint.
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: storefront
+          image: ${STOREFRONT_IMAGE}
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            # Kubernetes sets HOSTNAME to the pod name, and the standalone
+            # server listens on HOSTNAME. Listen on every address instead.
+            - name: HOSTNAME
+              value: 0.0.0.0
+            - name: PORT
+              value: "8000"
+            - name: MEDUSA_BACKEND_URL
+              value: http://api.b2b.svc.cluster.local:9000
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          startupProbe:
+            httpGet:
+              path: /robots.txt
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /robots.txt
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /robots.txt
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 15
+          # Next.js writes regenerated pages and its data cache under .next,
+          # so the root filesystem stays writable. The image gives the node
+          # user only that directory (K1).
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: storefront
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+    app.kubernetes.io/component: storefront
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/part-of: b2b-starter
+    app.kubernetes.io/component: storefront
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

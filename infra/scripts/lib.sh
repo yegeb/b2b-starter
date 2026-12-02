@@ -18,24 +18,26 @@ mkdir -p "$LOG_DIR"
 # Variables that deploy-release.sh renders in the manifests of
 # infra/kubernetes. Every other ${...} in a manifest is shell code that must
 # stay as it is. test-manifests.sh checks both.
-MANIFEST_VARS=(BACKEND_IMAGE RELEASE_ID PUBLIC_ORIGIN PROJECT_ID POSTGRES_HOST REDIS_HOST
+MANIFEST_VARS=(BACKEND_IMAGE RELEASE_ID PUBLIC_ORIGIN PUBLIC_HOSTNAME PROJECT_ID POSTGRES_HOST REDIS_HOST
   API_GSA WORKER_GSA MIGRATION_GSA
   CLOUD_STORAGE_ORIGINALS_BUCKET CLOUD_STORAGE_CATALOG_BUCKET CLOUD_STORAGE_FILES_BUCKET
   CLOUD_STORAGE_IMAGE_RESULTS_BUCKET CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET
-  PUBSUB_PROJECT_ID PUBSUB_TOPIC_NOTIFICATIONS PUBSUB_TOPIC_QUOTE_DOCUMENTS)
+  PUBSUB_PROJECT_ID PUBSUB_TOPIC_NOTIFICATIONS PUBSUB_TOPIC_QUOTE_DOCUMENTS
+  STOREFRONT_IMAGE STOREFRONT_RELEASE_ID)
 
 # render_manifest <file>: print a manifest of infra/kubernetes with the
-# exported values of MANIFEST_VARS. Stop when one of them is empty.
+# exported values of MANIFEST_VARS. Stop when a variable that the manifest
+# uses is empty.
 render_manifest() {
-  local name list=""
+  local name list="" file="$INFRA_DIR/kubernetes/$1"
   for name in "${MANIFEST_VARS[@]}"; do
-    if [ -z "${!name:-}" ]; then
+    if grep -qF "\${$name}" "$file" && [ -z "${!name:-}" ]; then
       echo "render_manifest: $name is empty" >&2
       return 1
     fi
     list="$list \${$name}"
   done
-  envsubst "$list" < "$INFRA_DIR/kubernetes/$1"
+  envsubst "$list" < "$file"
 }
 
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }

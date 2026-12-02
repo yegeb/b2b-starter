@@ -82,6 +82,7 @@ The Gateway sends these path prefixes to the Medusa API Service and every other 
 | `/app` | Admin dashboard and its assets |
 | `/hooks` | Medusa webhook routes, such as payment webhooks |
 | `/health` | API health check |
+| `/static` | Files of the local File Module provider. The release uses Cloud Storage, so it serves nothing, but Medusa registers it. |
 | `/cloud`, `/rbac` | Medusa Cloud sign-in and role routes. This deployment does not use them, but Medusa 2.22.7 registers them. |
 
 The storefront owns `/`, the country paths such as `/gb/store` and its own `/api` routes.
@@ -242,5 +243,40 @@ The API and the worker therefore could not reach Cloud Storage, Pub/Sub or the I
 **Measured use, one node.** Requests on the node were 1345m CPU (69 %) and 2.8 GiB memory (47 %) with the API, the worker and the two check pods.
 At rest the API used about 160m CPU and 250 MiB, and the worker about 50m and 215 MiB. Each process used up to about 0.9 CPU for its first minute.
 Memory is well under the requests, so the K2 budget stays.
+
+## K4 inputs, prepared 3 December 2026
+
+These parts exist in the code. The cluster checks run in the next shared session.
+
+**Edge root.** `infra/terraform/edge` has its own state prefix, so a persistent or session plan from another branch cannot remove these resources.
+The teardown keeps all of them.
+
+| Resource | Name | State |
+| --- | --- | --- |
+| Global external address of the Gateway | `b2b-gateway`, 136.68.239.28 | Applied on 2 December. About USD 0.24 per day while no forwarding rule uses it |
+| Certificate Manager DNS authorization | `b2b-starter-48a-site` | Applied on 2 December |
+| Google-managed certificate, certificate map and map entry | `b2b-starter-48a-site`, map `b2b-gateway` | In the code, not applied |
+| Private Cloud DNS zone `googleapis.com` for `b2b-vpc` | `googleapis-private` | In the code, not applied |
+
+The domain needs two records at the registrar: `A @ 136.68.239.28` and `CNAME _acme-challenge` to the target of the DNS authorization (`terraform output dns_records`).
+Certificate Manager issues and renews the certificate through the CNAME, without a load balancer.
+
+**Gateway.** `infra/kubernetes/gateway.yaml` has one Gateway of class `gke-l7-global-external-managed` on the named address `b2b-gateway`, with the certificate map in the `networking.gke.io/certmap` annotation.
+It has one HTTPS listener only: a listener on port 80 would add a second forwarding rule.
+One HTTPRoute sends the prefixes above to the API Service and every other path to the storefront Service.
+A `HealthCheckPolicy` for each Service checks `/health` on the API and `/robots.txt` on the storefront.
+`deploy-release.sh` applies them after the workloads and waits until the Gateway is programmed.
+
+**Storefront.** `infra/kubernetes/storefront.yaml` runs the standalone server in namespace `b2b` with `HOSTNAME=0.0.0.0`, port 8000, a 15 s `preStop` sleep and 45 s of grace.
+At run time it calls the API through the in-cluster Service.
+Its service account has no Google identity, and its network policies allow only the load balancer ranges in and the API on port 9000 out.
+`deploy-release.sh` rolls it out when `STOREFRONT_IMAGE` is set, so the first release can make the API public for the storefront build.
+
+**HTTPS egress of the API and the worker (#185).** Choice: Private Google Access through `private.googleapis.com`.
+The private zone resolves every `*.googleapis.com` name in `b2b-vpc` to 199.36.153.8/30, and the network policy allows HTTPS to that range only.
+The other options were the `restricted.googleapis.com` range, which serves only the APIs that VPC Service Controls supports and needs a perimeter to add protection, and FQDN network policies, which need GKE Enterprise.
+The application calls only Cloud Storage, Pub/Sub, IAM Credentials and Secret Manager, which all have `googleapis.com` names.
+The nodes and the data VMs use the same zone and reach the range through the subnet's Private Google Access.
+`verify-release.sh` checks the name resolution, a connection to `storage.googleapis.com:443` and a timed-out connection to a public address outside Google.
 
 **Recovery and evidence.** Keep previous image digests, resource requests, successful release job and migration compatibility notes. Test a failing readiness probe with an isolated release. Restore the prior application version if its schema remains compatible. Record DNS answers, certificate state, routing status, pod placement and worker isolation. [GKE Gateway](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/deploying-gateways) · [Horizontal autoscaling](https://cloud.google.com/kubernetes-engine/docs/concepts/horizontalpodautoscaler) · [Cluster autoscaler](https://cloud.google.com/kubernetes-engine/docs/concepts/cluster-autoscaler)

@@ -43,3 +43,79 @@ resource "google_certificate_manager_dns_authorization" "domain" {
   description = "Google-managed certificate of ${var.domain} (K4)."
   labels      = var.labels
 }
+
+# Google-managed certificate of the domain, issued through the DNS
+# authorization, and the certificate map that the Gateway names in its
+# networking.gke.io/certmap annotation. Certificate Manager renews it without
+# a load balancer, so it survives the session teardown.
+resource "google_certificate_manager_certificate" "domain" {
+  name        = "b2b-starter-48a-site"
+  description = "Public certificate of ${var.domain} (K4)."
+  labels      = var.labels
+
+  managed {
+    domains            = [var.domain]
+    dns_authorizations = [google_certificate_manager_dns_authorization.domain.id]
+  }
+}
+
+resource "google_certificate_manager_certificate_map" "gateway" {
+  name        = "b2b-gateway"
+  description = "Certificates of the K4 Gateway."
+  labels      = var.labels
+}
+
+resource "google_certificate_manager_certificate_map_entry" "domain" {
+  name         = "b2b-starter-48a-site"
+  map          = google_certificate_manager_certificate_map.gateway.name
+  hostname     = var.domain
+  certificates = [google_certificate_manager_certificate.domain.id]
+  labels       = var.labels
+}
+
+# Google APIs through the private.googleapis.com range (#185). In b2b-vpc,
+# every *.googleapis.com name resolves to 199.36.153.8/30, which Private
+# Google Access serves without the internet. The network policies of the API
+# and the worker then allow HTTPS to that range only, not to every public
+# address. The nodes and the data VMs use the same range.
+data "terraform_remote_state" "persistent" {
+  backend = "gcs"
+  config = {
+    bucket = "b2b-starter-48a-tfstate"
+    prefix = "persistent"
+  }
+}
+
+locals {
+  private_google_access_ips = ["199.36.153.8", "199.36.153.9", "199.36.153.10", "199.36.153.11"]
+}
+
+resource "google_dns_managed_zone" "googleapis" {
+  name        = "googleapis-private"
+  dns_name    = "googleapis.com."
+  description = "Google APIs through private.googleapis.com for b2b-vpc (#185)."
+  visibility  = "private"
+  labels      = var.labels
+
+  private_visibility_config {
+    networks {
+      network_url = data.terraform_remote_state.persistent.outputs.network_id
+    }
+  }
+}
+
+resource "google_dns_record_set" "private_googleapis" {
+  managed_zone = google_dns_managed_zone.googleapis.name
+  name         = "private.googleapis.com."
+  type         = "A"
+  ttl          = 300
+  rrdatas      = local.private_google_access_ips
+}
+
+resource "google_dns_record_set" "googleapis_wildcard" {
+  managed_zone = google_dns_managed_zone.googleapis.name
+  name         = "*.googleapis.com."
+  type         = "CNAME"
+  ttl          = 300
+  rrdatas      = ["private.googleapis.com."]
+}

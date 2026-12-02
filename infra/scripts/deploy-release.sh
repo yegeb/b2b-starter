@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Release the backend to the cluster (K3). It needs a running session.
+# Release the application to the cluster (K3, K4). It needs a running session.
 #
 # 1. Check that the backend image exists in Artifact Registry, by digest.
 # 2. Render the manifests in infra/kubernetes with the persistent Terraform
@@ -9,10 +9,16 @@
 #    late Job stops the release: the API and the worker keep their earlier
 #    version.
 # 4. Roll out the API, then the worker, and wait for each rollout.
+# 5. Roll out the storefront when a storefront image is set.
+# 6. Apply the Gateway, its route and health checks, and wait until the
+#    Gateway is programmed. Before the storefront exists, only the API paths
+#    answer: the storefront build needs that public API (08-gke.md, step 3).
+#    Set B2B_SKIP_GATEWAY=1 to keep the release private.
 #
-# The image comes from BACKEND_IMAGE, or else from infra/kubernetes/release.env.
-# It must name a digest: <registry>/backend@sha256:<digest>, with or without a
-# tag before the @.
+# The images come from BACKEND_IMAGE and STOREFRONT_IMAGE, or else from
+# infra/kubernetes/release.env. Each must name a digest:
+# <registry>/<name>@sha256:<digest>, with or without a tag before the @. The
+# storefront image is optional.
 # A Job that already succeeded for the digest is not run again, unless
 # B2B_RERUN_MIGRATION=1, which deletes it and runs it again on the existing
 # data. Set B2B_SKIP_CREDENTIALS=1 to keep the current kubectl context.
@@ -28,26 +34,47 @@ PUBLIC_ORIGIN="${B2B_PUBLIC_ORIGIN:-https://b2b-starter-48a.site}"
 MIGRATION_TIMEOUT=900
 ROLLOUT_TIMEOUT=10m
 
-if [ -z "${BACKEND_IMAGE:-}" ] && [ -f "$MANIFESTS/release.env" ]; then
-  BACKEND_IMAGE="$(sed -n 's/^BACKEND_IMAGE=//p' "$MANIFESTS/release.env")"
-fi
-if ! [[ "${BACKEND_IMAGE:-}" =~ ^[a-z0-9.-]+/[^@[:space:]]+@sha256:([0-9a-f]{64})$ ]]; then
+PUBLIC_HOSTNAME="${PUBLIC_ORIGIN#https://}"
+for name in BACKEND_IMAGE STOREFRONT_IMAGE; do
+  if [ -z "${!name:-}" ] && [ -f "$MANIFESTS/release.env" ]; then
+    printf -v "$name" '%s' "$(sed -n "s/^$name=//p" "$MANIFESTS/release.env")"
+  fi
+done
+
+# digest_ref <image>: print <repository>@sha256:<digest>, which gcloud accepts
+# (it names an image by tag or by digest, not by both). Fail for an image
+# without a digest.
+digest_ref() {
+  [[ "$1" =~ ^[a-z0-9.-]+/[^@[:space:]]+@sha256:([0-9a-f]{64})$ ]] || return 1
+  local repository="${1%@*}"
+  [[ "${repository##*/}" != *:* ]] || repository="${repository%:*}"
+  echo "$repository@sha256:${BASH_REMATCH[1]}"
+}
+if ! BACKEND_REF="$(digest_ref "${BACKEND_IMAGE:-}")"; then
   echo "BACKEND_IMAGE must name an image by digest (<repository>/backend@sha256:<64 hex digits>). Got: ${BACKEND_IMAGE:-<unset>}" >&2
   exit 2
 fi
-DIGEST="${BASH_REMATCH[1]}"
-RELEASE_ID="${DIGEST:0:12}"
-# gcloud names an image by tag or by digest, not by both.
-REPOSITORY="${BACKEND_IMAGE%@*}"
-[[ "${REPOSITORY##*/}" != *:* ]] || REPOSITORY="${REPOSITORY%:*}"
+RELEASE_ID="${BACKEND_REF##*sha256:}"
+RELEASE_ID="${RELEASE_ID:0:12}"
+STOREFRONT_REF=""
+if [ -n "${STOREFRONT_IMAGE:-}" ]; then
+  if ! STOREFRONT_REF="$(digest_ref "$STOREFRONT_IMAGE")"; then
+    echo "STOREFRONT_IMAGE must name an image by digest. Got: $STOREFRONT_IMAGE" >&2
+    exit 2
+  fi
+  STOREFRONT_RELEASE_ID="${STOREFRONT_REF##*sha256:}"
+  STOREFRONT_RELEASE_ID="${STOREFRONT_RELEASE_ID:0:12}"
+fi
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RECORD="$LOG_DIR/release-$STAMP"
 mkdir -p "$RECORD"
 say "release $RELEASE_ID of $BACKEND_IMAGE; records in $RECORD"
 
-say "checking that the image exists in Artifact Registry"
-gcloud artifacts docker images describe "$REPOSITORY@sha256:$DIGEST" --project="$PROJECT" --format='value(image_summary.digest)' >/dev/null
+say "checking that the images exist in Artifact Registry"
+for ref in "$BACKEND_REF" ${STOREFRONT_REF:+"$STOREFRONT_REF"}; do
+  gcloud artifacts docker images describe "$ref" --project="$PROJECT" --format='value(image_summary.digest)' >/dev/null
+done
 
 # Values of the manifests, from the persistent root.
 tf "$PERSISTENT_ROOT" init -input=false >/dev/null
@@ -121,7 +148,9 @@ if ! kubectl -n "$NS" get job "$JOB" >/dev/null 2>&1; then
 fi
 kubectl -n "$NS" get job "$JOB" -o wide | tee "$RECORD/migration-job.txt"
 
-for workload in api worker; do
+workloads=(api worker)
+[ -z "$STOREFRONT_REF" ] || workloads+=(storefront)
+for workload in "${workloads[@]}"; do
   say "rolling out $workload"
   render "$workload.yaml" | kubectl apply -f -
   if ! kubectl -n "$NS" rollout status "deployment/$workload" --timeout="$ROLLOUT_TIMEOUT"; then
@@ -132,8 +161,20 @@ for workload in api worker; do
   fi
 done
 
+if [ "${B2B_SKIP_GATEWAY:-}" != 1 ]; then
+  say "applying the Gateway, the route and the health checks"
+  render gateway.yaml | kubectl apply -f -
+  if ! kubectl -n "$NS" wait --for=condition=Programmed gateway/b2b --timeout=20m; then
+    kubectl -n "$NS" describe gateway b2b > "$RECORD/gateway-describe.txt" 2>&1 || true
+    say "ERROR: the Gateway is not programmed. Read $RECORD/gateway-describe.txt."
+    exit 1
+  fi
+  kubectl -n "$NS" get gateway,httproute -o wide | tee "$RECORD/gateway.txt"
+fi
+
 kubectl -n "$NS" get deployments,pods -o wide | tee "$RECORD/workloads.txt"
 {
+  echo "storefront_image=${STOREFRONT_IMAGE:-}"
   echo "backend_image=$BACKEND_IMAGE"
   echo "release_id=$RELEASE_ID"
   echo "migration_job=$JOB"

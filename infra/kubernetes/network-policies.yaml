@@ -97,8 +97,10 @@ spec:
 ---
 # Google APIs (Cloud Storage, Pub/Sub, IAM Credentials) over HTTPS, and the
 # GKE metadata server that gives a pod the tokens of its Google service
-# account (Workload Identity). Private addresses stay refused, so this rule
-# opens no path to the data VMs.
+# account (Workload Identity). The private Cloud DNS zone of the edge root
+# resolves every *.googleapis.com name to private.googleapis.com,
+# 199.36.153.8/30, which Private Google Access serves. No other public
+# address is allowed (#185), so a pod cannot send data to another host.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -115,12 +117,7 @@ spec:
   egress:
     - to:
         - ipBlock:
-            cidr: 0.0.0.0/0
-            except:
-              - 10.0.0.0/8
-              - 172.16.0.0/12
-              - 192.168.0.0/16
-              - 169.254.0.0/16
+            cidr: 199.36.153.8/30
       ports:
         - protocol: TCP
           port: 443
@@ -159,6 +156,52 @@ spec:
             cidr: 130.211.0.0/22
         - ipBlock:
             cidr: 35.191.0.0/16
+      ports:
+        - protocol: TCP
+          port: 9000
+---
+# The storefront serves port 8000 to the Google load balancer proxies and
+# health checks (K4).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-storefront-ingress
+  namespace: b2b
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: storefront
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 130.211.0.0/22
+        - ipBlock:
+            cidr: 35.191.0.0/16
+      ports:
+        - protocol: TCP
+          port: 8000
+---
+# The storefront server reaches only the API, on port 9000. The browser loads
+# the catalog images from Cloud Storage itself, and Next.js does not optimize
+# images, so the server needs no other address.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-storefront-to-api
+  namespace: b2b
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: storefront
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: api
       ports:
         - protocol: TCP
           port: 9000

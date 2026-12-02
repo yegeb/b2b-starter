@@ -27,3 +27,11 @@ output "dns_records" {
     },
   ]
 }
+
+output "certificate_map" {
+  value = google_certificate_manager_certificate_map.gateway.name
+}
+
+output "private_google_access_cidr" {
+  value = "199.36.153.8/30"
+}
