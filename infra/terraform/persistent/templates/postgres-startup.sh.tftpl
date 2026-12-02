@@ -1,0 +1,164 @@
+#!/bin/bash
+# PostgreSQL VM startup script (G4). It runs on every boot and is idempotent.
+# It never prints a secret value. Terraform renders this template: a doubled
+# dollar sign is one dollar sign in the script.
+set -euo pipefail
+
+PODS_CIDR='${pods_cidr}'
+DATA_DEV=/dev/disk/by-id/google-b2b-data
+MNT=/mnt/b2b-data
+DB_NAME=medusa
+MD=http://metadata.google.internal/computeMetadata/v1
+
+# Log to standard error, so a log line never enters captured secret output.
+log() { echo "b2b-startup: $*" >&2; }
+
+attr() {
+  curl -fsS -X PUT --data "$2" -H 'Metadata-Flavor: Google' \
+    "$MD/instance/guest-attributes/b2b/$1" >/dev/null || true
+}
+
+retry() {
+  local n
+  for n in $(seq 1 30); do
+    if "$@"; then return 0; fi
+    log "retry $n: $1"
+    sleep 10
+  done
+  return 1
+}
+
+# Print the latest version of a secret. Retry while the secret has no version
+# yet, on the first boot.
+secret() {
+  local n
+  for n in $(seq 1 30); do
+    if gcloud secrets versions access latest --secret="$1" --project="$PROJECT" --quiet 2>/dev/null; then
+      return 0
+    fi
+    log "waiting for secret $1"
+    sleep 10
+  done
+  return 1
+}
+
+attr ready 0
+PROJECT=$(curl -fsS -H 'Metadata-Flavor: Google' "$MD/project/project-id")
+
+# Data disk: format once, mount by UUID, keep the PostgreSQL configuration and
+# data on it, so they survive a boot disk replacement.
+if ! blkid "$DATA_DEV" >/dev/null 2>&1; then
+  log "formatting the data disk"
+  mkfs.ext4 -q -m 0 -E lazy_itable_init=0,lazy_journal_init=0,discard "$DATA_DEV"
+fi
+mkdir -p "$MNT"
+UUID=$(blkid -s UUID -o value "$DATA_DEV")
+grep -q "UUID=$UUID" /etc/fstab || echo "UUID=$UUID $MNT ext4 discard,defaults,nofail 0 2" >> /etc/fstab
+mountpoint -q "$MNT" || mount "$MNT"
+
+for pair in "postgresql-lib:/var/lib/postgresql" "postgresql-etc:/etc/postgresql"; do
+  src="$MNT/$${pair%%:*}"
+  dst="$${pair#*:}"
+  mkdir -p "$src" "$dst"
+  grep -q " $dst none bind" /etc/fstab || \
+    echo "$src $dst none bind,nofail,x-systemd.requires-mounts-for=$MNT 0 0" >> /etc/fstab
+  mountpoint -q "$dst" || mount "$dst"
+done
+
+export DEBIAN_FRONTEND=noninteractive
+if ! dpkg -s postgresql >/dev/null 2>&1; then
+  log "installing PostgreSQL"
+  retry apt-get update -q
+  retry apt-get install -y -q postgresql
+fi
+
+if ! dpkg -s google-cloud-ops-agent >/dev/null 2>&1; then
+  log "installing the Ops Agent"
+  retry curl -fsSo /tmp/add-ops-agent-repo.sh https://dl.google.com/cloudagents/add-google-cloud-ops-agent-repo.sh
+  retry bash /tmp/add-ops-agent-repo.sh --also-install
+fi
+
+PGV=$(find /etc/postgresql -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -1)
+CONF=/etc/postgresql/$PGV/main
+chown -R postgres:postgres /var/lib/postgresql /etc/postgresql
+
+# TLS: the server key and certificate come from Secret Manager. Clients get
+# only the team CA certificate.
+install -d -m 0700 -o postgres -g postgres "$CONF/tls"
+umask 077
+secret b2b-postgres-server-cert > "$CONF/tls/server.crt.new"
+secret b2b-postgres-server-key > "$CONF/tls/server.key.new"
+umask 022
+mv "$CONF/tls/server.crt.new" "$CONF/tls/server.crt"
+mv "$CONF/tls/server.key.new" "$CONF/tls/server.key"
+chown postgres:postgres "$CONF/tls/server.crt" "$CONF/tls/server.key"
+chmod 0600 "$CONF/tls/server.key"
+
+install -d -m 0755 -o postgres -g postgres "$CONF/conf.d"
+cat > "$CONF/conf.d/b2b.conf" <<EOF
+# Managed by the b2b startup script (infra/terraform/persistent).
+listen_addresses = '*'
+ssl = on
+ssl_cert_file = '$CONF/tls/server.crt'
+ssl_key_file = '$CONF/tls/server.key'
+ssl_min_protocol_version = 'TLSv1.2'
+password_encryption = 'scram-sha-256'
+max_connections = 150
+shared_buffers = 1GB
+effective_cache_size = 2GB
+EOF
+chown postgres:postgres "$CONF/conf.d/b2b.conf"
+
+# Only TLS connections from the GKE pods range, with a password. Everything
+# else on the network is rejected.
+cat > "$CONF/pg_hba.conf" <<EOF
+# Managed by the b2b startup script (infra/terraform/persistent).
+local   all       postgres                    peer
+local   all       all                         peer
+hostnossl all     all        0.0.0.0/0        reject
+hostssl $DB_NAME  b2b_owner,b2b_app $PODS_CIDR scram-sha-256
+host    all       all        0.0.0.0/0        reject
+host    all       all        ::/0             reject
+EOF
+chown postgres:postgres "$CONF/pg_hba.conf"
+chmod 0640 "$CONF/pg_hba.conf"
+
+systemctl enable postgresql >/dev/null
+systemctl restart "postgresql@$PGV-main"
+retry runuser -u postgres -- psql -qtAc 'select 1' >/dev/null
+
+# Roles: b2b_owner owns the schema and runs migrations. b2b_app has DML only.
+# Neither is a superuser or can create databases or roles. The passwords go
+# to psql on standard input, never on a command line.
+{
+  printf '\\set owner_pw %s\n' "'$(secret b2b-postgres-owner-password)'"
+  printf '\\set app_pw %s\n' "'$(secret b2b-postgres-app-password)'"
+  cat <<'SQL'
+SELECT 'CREATE ROLE b2b_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION'
+  WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'b2b_owner') \gexec
+SELECT 'CREATE ROLE b2b_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION'
+  WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'b2b_app') \gexec
+ALTER ROLE b2b_owner PASSWORD :'owner_pw';
+ALTER ROLE b2b_app PASSWORD :'app_pw';
+SELECT 'CREATE DATABASE medusa OWNER b2b_owner'
+  WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'medusa') \gexec
+\c medusa
+REVOKE ALL ON DATABASE medusa FROM PUBLIC;
+GRANT CONNECT, TEMPORARY ON DATABASE medusa TO b2b_owner, b2b_app;
+ALTER SCHEMA public OWNER TO b2b_owner;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO b2b_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO b2b_app;
+GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO b2b_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE b2b_owner IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO b2b_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE b2b_owner IN SCHEMA public
+  GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO b2b_app;
+SQL
+} | runuser -u postgres -- psql -q -v ON_ERROR_STOP=1 >/dev/null
+
+log "PostgreSQL $PGV ready"
+# The ready value is the time of this boot's readiness, in Unix seconds. The
+# attribute survives a stop and start, so the recreate script waits for a
+# value newer than the start it requested.
+attr ready "$(date +%s)"

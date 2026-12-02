@@ -1,0 +1,108 @@
+#!/bin/bash
+# Redis VM startup script (G4). It runs on every boot and is idempotent.
+# It never prints a secret value. Terraform renders this template: a doubled
+# dollar sign is one dollar sign in the script.
+set -euo pipefail
+
+MAXMEMORY_MB='${maxmemory_mb}'
+DATA_DEV=/dev/disk/by-id/google-b2b-data
+MNT=/mnt/b2b-data
+MD=http://metadata.google.internal/computeMetadata/v1
+
+# Log to standard error, so a log line never enters captured secret output.
+log() { echo "b2b-startup: $*" >&2; }
+
+attr() {
+  curl -fsS -X PUT --data "$2" -H 'Metadata-Flavor: Google' \
+    "$MD/instance/guest-attributes/b2b/$1" >/dev/null || true
+}
+
+retry() {
+  local n
+  for n in $(seq 1 30); do
+    if "$@"; then return 0; fi
+    log "retry $n: $1"
+    sleep 10
+  done
+  return 1
+}
+
+attr ready 0
+PROJECT=$(curl -fsS -H 'Metadata-Flavor: Google' "$MD/project/project-id")
+
+if ! blkid "$DATA_DEV" >/dev/null 2>&1; then
+  log "formatting the data disk"
+  mkfs.ext4 -q -m 0 -E lazy_itable_init=0,lazy_journal_init=0,discard "$DATA_DEV"
+fi
+mkdir -p "$MNT"
+UUID=$(blkid -s UUID -o value "$DATA_DEV")
+grep -q "UUID=$UUID" /etc/fstab || echo "UUID=$UUID $MNT ext4 discard,defaults,nofail 0 2" >> /etc/fstab
+mountpoint -q "$MNT" || mount "$MNT"
+
+mkdir -p "$MNT/redis" /var/lib/redis
+grep -q " /var/lib/redis none bind" /etc/fstab || \
+  echo "$MNT/redis /var/lib/redis none bind,nofail,x-systemd.requires-mounts-for=$MNT 0 0" >> /etc/fstab
+mountpoint -q /var/lib/redis || mount /var/lib/redis
+
+export DEBIAN_FRONTEND=noninteractive
+if ! dpkg -s redis-server >/dev/null 2>&1; then
+  log "installing Redis"
+  retry apt-get update -q
+  retry apt-get install -y -q redis-server
+fi
+
+if ! dpkg -s google-cloud-ops-agent >/dev/null 2>&1; then
+  log "installing the Ops Agent"
+  retry curl -fsSo /tmp/add-ops-agent-repo.sh https://dl.google.com/cloudagents/add-google-cloud-ops-agent-repo.sh
+  retry bash /tmp/add-ops-agent-repo.sh --also-install
+fi
+
+chown -R redis:redis /var/lib/redis
+chmod 0750 /var/lib/redis
+
+# The password comes from Secret Manager into a file that only root and the
+# redis group can read.
+umask 027
+{
+  printf 'requirepass '
+  retry gcloud secrets versions access latest --secret=b2b-redis-password --project="$PROJECT" --quiet
+  printf '\n'
+} > /etc/redis/b2b-secret.conf.new
+umask 022
+mv /etc/redis/b2b-secret.conf.new /etc/redis/b2b-secret.conf
+chown root:redis /etc/redis/b2b-secret.conf
+chmod 0640 /etc/redis/b2b-secret.conf
+
+cat > /etc/redis/b2b.conf <<EOF
+# Managed by the b2b startup script (infra/terraform/persistent).
+bind 0.0.0.0
+protected-mode yes
+port 6379
+dir /var/lib/redis
+appendonly yes
+appendfsync everysec
+maxmemory $${MAXMEMORY_MB}mb
+# Medusa keeps locks, workflow state and events in Redis. Never evict them.
+maxmemory-policy noeviction
+include /etc/redis/b2b-secret.conf
+EOF
+chown root:redis /etc/redis/b2b.conf
+chmod 0640 /etc/redis/b2b.conf
+grep -qx 'include /etc/redis/b2b.conf' /etc/redis/redis.conf || \
+  echo 'include /etc/redis/b2b.conf' >> /etc/redis/redis.conf
+
+systemctl enable redis-server >/dev/null
+systemctl restart redis-server
+
+REDISCLI_AUTH=$(sed -n 's/^requirepass //p' /etc/redis/b2b-secret.conf)
+export REDISCLI_AUTH
+# The inner shell expands the command substitution.
+# shellcheck disable=SC2016
+retry bash -c '[ "$(redis-cli -h 127.0.0.1 ping)" = PONG ]'
+unset REDISCLI_AUTH
+
+log "Redis ready"
+# The ready value is the time of this boot's readiness, in Unix seconds. The
+# attribute survives a stop and start, so the recreate script waits for a
+# value newer than the start it requested.
+attr ready "$(date +%s)"
