@@ -23,6 +23,7 @@ import os
 import platform
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -96,6 +97,17 @@ def parse_args(argv: list[str] | None):
         "paused (P2), active, or absent (no functions, as in the local stack)",
     )
     parser.add_argument(
+        "--sample-cluster",
+        action="store_true",
+        help="run sample_cluster.py beside Locust for the P6 telemetry export",
+    )
+    parser.add_argument(
+        "--telemetry-targets",
+        type=Path,
+        default=HERE / "telemetry_targets.json",
+        help="cluster namespace, Deployments and HPA that --sample-cluster reads",
+    )
+    parser.add_argument(
         "--insecure-tls",
         action="store_true",
         help="skip TLS certificate checks, only for a local stack with a self-signed certificate",
@@ -156,6 +168,100 @@ def locust_env(args, users: int, run_dir: Path, inherited) -> dict[str, str]:
     if args.api_url:
         env["LOAD_API_URL"] = args.api_url
     return env
+
+
+SAMPLER_START_TIMEOUT_S = 60
+
+
+def start_sampler(args, run_dir: Path) -> tuple[subprocess.Popen | None, str | None]:
+    """Start the cluster sampler and wait for its first sample.
+
+    The cluster API keeps no history, so the sampler must run during the
+    whole Locust run. Return the sampler process, or None and the reason
+    when the sampler cannot read the cluster.
+    """
+    samples = run_dir / "cluster_samples.jsonl"
+    with (run_dir / "cluster_sampler.log").open("w") as log:
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                str(HERE / "sample_cluster.py"),
+                "--out",
+                str(samples),
+                "--targets",
+                str(args.telemetry_targets),
+            ],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+    deadline = time.monotonic() + SAMPLER_START_TIMEOUT_S
+    while time.monotonic() < deadline and process.poll() is None:
+        for record in read_records(samples):
+            if record.get("kind") == "sample":
+                if not record.get("errors"):
+                    return process, None
+                stop_sampler(process)
+                return None, f"the first sample failed: {record['errors']}"
+        time.sleep(0.5)
+    stop_sampler(process)
+    return None, "the sampler wrote no sample (see cluster_sampler.log)"
+
+
+def read_records(path: Path) -> list[dict]:
+    """The complete JSON lines of a file that another process appends to."""
+    if not path.exists():
+        return []
+    records = []
+    for line in path.read_text().splitlines():
+        try:
+            records.append(json.loads(line))
+        except json.JSONDecodeError:
+            break
+    return records
+
+
+def stop_sampler(process: subprocess.Popen) -> int:
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+    return process.returncode
+
+
+def sampler_outcome(process: subprocess.Popen, run_dir: Path) -> dict:
+    """Stop the sampler and summarize its run for the manifest.
+
+    The summary says when the sampler stopped before Locust ended or exited
+    with an error, and how many samples had a failed source.
+    """
+    stopped_early = process.poll() is not None
+    exit_code = stop_sampler(process)
+    samples = [
+        r for r in read_records(run_dir / "cluster_samples.jsonl") if r.get("kind") == "sample"
+    ]
+    outcome = {
+        "exit_code": exit_code,
+        "stopped_before_locust_ended": stopped_early,
+        "samples": len(samples),
+        "samples_with_errors": sum(1 for r in samples if r.get("errors")),
+        "last_sample_utc": samples[-1]["utc"] if samples else None,
+        "warning": None,
+    }
+    if stopped_early or exit_code != 0:
+        outcome["warning"] = (
+            f"the cluster sampler stopped before Locust ended (exit code {exit_code}, last sample "
+            f"{outcome['last_sample_utc']}). The cluster series have gaps after it. "
+            "See cluster_sampler.log."
+        )
+    elif outcome["samples_with_errors"]:
+        outcome["warning"] = (
+            f"{outcome['samples_with_errors']} of {len(samples)} cluster samples had a failed "
+            "source. See cluster_samples.jsonl."
+        )
+    return outcome
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -228,13 +334,30 @@ def main(argv: list[str] | None = None) -> int:
         "generator_platform": platform.platform(),
         "generator_cpus": os.cpu_count(),
         "csv_stats_interval_s": 1,
+        "cluster_sampler": (
+            {"targets": str(args.telemetry_targets)} if args.sample_cluster else None
+        ),
         "started_utc": datetime.now(UTC).isoformat(timespec="seconds"),
     }
     manifest_path = run_dir / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"Run {rid}: writing {run_dir}", flush=True)
 
-    status = subprocess.run(command, env=env).returncode
+    sampler = None
+    if args.sample_cluster:
+        sampler, error = start_sampler(args, run_dir)
+        if sampler is None:
+            manifest["cluster_sampler"]["error"] = error
+            manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+            print(f"Run {rid}: no load started, because {error}.", file=sys.stderr)
+            return 2
+    try:
+        status = subprocess.run(command, env=env).returncode
+    finally:
+        if sampler is not None:
+            manifest["cluster_sampler"].update(sampler_outcome(sampler, run_dir))
+            if manifest["cluster_sampler"]["warning"]:
+                print(f"Run {rid}: {manifest['cluster_sampler']['warning']}", file=sys.stderr)
 
     manifest["finished_utc"] = datetime.now(UTC).isoformat(timespec="seconds")
     manifest["locust_exit_code"] = status

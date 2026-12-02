@@ -1,0 +1,30 @@
+{
+  "project": "b2b-starter-48a",
+  "cluster": {
+    "name": "b2b-gke",
+    "location": "us-central1-a",
+    "namespace": "b2b"
+  },
+  "deployments": {
+    "api": "api",
+    "worker": "worker",
+    "storefront": "storefront"
+  },
+  "hpa": "api",
+  "vms": {
+    "postgres": "b2b-postgres",
+    "redis": "b2b-redis",
+    "generator": "b2b-locust"
+  },
+  "ops_agent_vms": [
+    "postgres",
+    "redis"
+  ],
+  "functions": {
+    "notification": "notification",
+    "quote_document": "quote-document",
+    "image": "image"
+  },
+  "alignment_period_s": 60,
+  "cluster_sample_interval_s": 5
+}
