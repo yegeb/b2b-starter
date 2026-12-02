@@ -258,6 +258,8 @@ The teardown keeps all of them.
 | Google-managed certificate, certificate map and map entry | `b2b-starter-48a-site`, map `b2b-gateway` | In the code, not applied |
 | Private Cloud DNS zone `googleapis.com` for `b2b-vpc` | `googleapis-private` | In the code, not applied |
 
+The teardown reads the kept address from the `gateway_address_name` output of the edge root and fails when that output or an address list fails.
+
 The domain needs two records at the registrar: `A @ 136.68.239.28` and `CNAME _acme-challenge` to the target of the DNS authorization (`terraform output dns_records`).
 Certificate Manager issues and renews the certificate through the CNAME, without a load balancer.
 
@@ -278,5 +280,10 @@ The other options were the `restricted.googleapis.com` range, which serves only 
 The application calls only Cloud Storage, Pub/Sub, IAM Credentials and Secret Manager, which all have `googleapis.com` names.
 The nodes and the data VMs use the same zone and reach the range through the subnet's Private Google Access.
 `verify-release.sh` checks the name resolution, a connection to `storage.googleapis.com:443` and a timed-out connection to a public address outside Google.
+
+**Known limit of the namespace guard.** `verify-release.sh` proves that each application namespace has a default-deny egress policy, not that its pods cannot reach PostgreSQL and Redis.
+Network policies add up, so a namespace with default-deny and a second policy that allows egress to the data VMs still passes.
+Only `b2b` and `default` hold workloads, and their policies are reviewed.
+The data port probes of `verify-release.sh` prove the block inside `b2b` only.
 
 **Recovery and evidence.** Keep previous image digests, resource requests, successful release job and migration compatibility notes. Test a failing readiness probe with an isolated release. Restore the prior application version if its schema remains compatible. Record DNS answers, certificate state, routing status, pod placement and worker isolation. [GKE Gateway](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/deploying-gateways) · [Horizontal autoscaling](https://cloud.google.com/kubernetes-engine/docs/concepts/horizontalpodautoscaler) · [Cluster autoscaler](https://cloud.google.com/kubernetes-engine/docs/concepts/cluster-autoscaler)

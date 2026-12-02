@@ -25,7 +25,7 @@ inventory "$RECORD/inventory-before.txt"
 # G5 adds its backup check here once database backups exist (07-foundation.md).
 
 if gcloud container clusters describe "$CLUSTER" --zone="$ZONE" --project="$PROJECT" >/dev/null 2>&1; then
-  kube_credentials >/dev/null 2>&1
+  kube_credentials
   if kubectl api-resources --api-group=gateway.networking.k8s.io -o name 2>/dev/null | grep -q '^gateways'; then
     say "deleting Gateways and HTTPRoutes"
     kubectl delete httproutes.gateway.networking.k8s.io --all --all-namespaces --wait=true --timeout=5m || true
@@ -69,12 +69,19 @@ clusters=$(gcloud container clusters list --project="$PROJECT" --format='value(n
 [ -n "$clusters" ] && { say "ERROR: clusters remain: $clusters"; problems=1; }
 routers=$(gcloud compute routers list --project="$PROJECT" --format='value(name)')
 [ -n "$routers" ] && { say "ERROR: Cloud Routers remain: $routers"; problems=1; }
-# The edge root keeps the global address b2b-gateway between sessions (K4).
-external=$(gcloud compute addresses list --project="$PROJECT" --filter='addressType=EXTERNAL' --format='value(name)' | grep -v -x b2b-gateway || true)
+# The edge root keeps the global address of the Gateway between sessions
+# (K4). Each list runs on its own, so a failed list stops the script and is
+# never read as an empty list.
+tf "$EDGE_ROOT" init -input=false >/dev/null
+kept_address=$(tf "$EDGE_ROOT" output -raw gateway_address_name)
+[ -n "$kept_address" ] || { say "ERROR: the edge root names no Gateway address"; exit 1; }
+addresses=$(gcloud compute addresses list --project="$PROJECT" --filter='addressType=EXTERNAL' --format='value(name)')
+external=$(grep -v -x -F "$kept_address" <<<"$addresses" || true)
 [ -n "$external" ] && { say "ERROR: external addresses remain: $external"; problems=1; }
 rules=$(gcloud compute forwarding-rules list --project="$PROJECT" --format='value(name)')
 [ -n "$rules" ] && { say "ERROR: forwarding rules remain: $rules"; problems=1; }
-disks=$(gcloud compute disks list --project="$PROJECT" --format='value(name)' | grep -v -x -E 'b2b-postgres|b2b-redis|b2b-postgres-data|b2b-redis-data' || true)
+all_disks=$(gcloud compute disks list --project="$PROJECT" --format='value(name)')
+disks=$(grep -v -x -E 'b2b-postgres|b2b-redis|b2b-postgres-data|b2b-redis-data' <<<"$all_disks" || true)
 [ -n "$disks" ] && { say "ERROR: session disks remain: $disks"; problems=1; }
 
 {

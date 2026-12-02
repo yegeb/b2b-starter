@@ -122,6 +122,7 @@ The recreate applies the session root, starts both data VMs, waits until both re
 It then deploys the release that `kubernetes/release.env` records, as the next section describes. Set `B2B_SKIP_RELEASE=1` to start a session without the workloads.
 The teardown deletes every Gateway and route, waits until the Gateway controller deletes its load-balancer resources, destroys the session root and stops both data VMs.
 It then checks that only the persistent inventory remains and exits with an error if it finds a session resource.
+The edge root (`terraform/edge`) stays too: the Gateway address, the DNS authorization and the certificate. The teardown reads the kept address from that root.
 Both scripts write the inventory, the start and stop times and the elapsed time to `~/.local/state/b2b-starter-48a/sessions` for the P4 ledger.
 Set `B2B_SESSION_LOG_DIR` to change that directory.
 

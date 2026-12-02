@@ -6,6 +6,7 @@
 INFRA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PERSISTENT_ROOT="$INFRA_DIR/terraform/persistent"
 SESSION_ROOT="$INFRA_DIR/terraform/session"
+EDGE_ROOT="$INFRA_DIR/terraform/edge"
 PROJECT="${B2B_PROJECT_ID:-b2b-starter-48a}"
 ZONE="${B2B_ZONE:-us-central1-a}"
 DATA_VMS=(b2b-postgres b2b-redis)
