@@ -112,7 +112,17 @@ describe("buildDatabaseDriverOptions", () => {
     );
   });
 
-  it.each(["sslmode=disable", "sslmode=require", "SSLMODE=no-verify"])(
+  it.each([
+    "sslmode=disable",
+    "sslmode=require",
+    "SSLMODE=no-verify",
+    "ssl=false",
+    "ssl=0",
+    "connect_timeout=5&ssl=true",
+    "sslrootcert=/tmp/other.crt",
+    "sslcert=/tmp/c.crt",
+    "sslkey=/tmp/c.key",
+  ])(
     "refuses %s in DATABASE_URL, which would replace the verified TLS settings",
     (param) => {
       const path = join(dir, "ca.crt");
@@ -123,7 +133,9 @@ describe("buildDatabaseDriverOptions", () => {
           DATABASE_CA_CERT_FILE: path,
           DATABASE_URL: `postgres://b2b_app:pw@10.10.0.10:5432/medusa?${param}`,
         })
-      ).toThrow("Remove sslmode from DATABASE_URL when DATABASE_CA_CERT_FILE is set");
+      ).toThrow(
+        "Remove the ssl, sslmode, sslcert, sslkey and sslrootcert parameters from DATABASE_URL when DATABASE_CA_CERT_FILE is set"
+      );
     }
   );
 });

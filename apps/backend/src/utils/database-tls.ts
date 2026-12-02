@@ -47,12 +47,12 @@ export function buildDatabaseDriverOptions(env: Env = process.env): DatabaseDriv
     return undefined;
   }
 
-  if (/sslmode=/i.test(env.DATABASE_URL ?? "")) {
-    // The pg client lets sslmode in the connection string replace the ssl
-    // object, which could turn verification off.
+  if (/[?&](ssl|sslmode|sslcert|sslkey|sslrootcert)=/i.test(env.DATABASE_URL ?? "")) {
+    // The pg client lets these parameters of the connection string replace
+    // the ssl object, which could turn verification off.
     throw new MedusaError(
       MedusaError.Types.INVALID_DATA,
-      "Remove sslmode from DATABASE_URL when DATABASE_CA_CERT_FILE is set"
+      "Remove the ssl, sslmode, sslcert, sslkey and sslrootcert parameters from DATABASE_URL when DATABASE_CA_CERT_FILE is set"
     );
   }
 
