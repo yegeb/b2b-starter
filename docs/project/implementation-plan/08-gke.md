@@ -34,59 +34,97 @@
 
 The repository [`Dockerfile`](../../../Dockerfile) has two release targets.
 Both runtime stages start from `node:22.23.5-bookworm-slim`, pinned by digest, and run as the unprivileged `node` user.
-They hold the production build and its production dependencies only, not the workspace sources, tests or development dependencies.
+They hold the production build and its runtime dependencies only, not the workspace sources, tests or development dependencies.
+They also remove `npm`, `yarn` and `corepack`, which no process needs at run time.
 
 | Target | Contents | Start command | Health check |
 | --- | --- | --- | --- |
 | `backend` | `.medusa/server`, with the Admin assets, and the production dependencies from `pnpm deploy --prod` | API: `MEDUSA_WORKER_MODE=server`, `medusa start`. Worker: `MEDUSA_WORKER_MODE=worker`, `medusa start`. Release job: `medusa db:migrate`. | `GET /health` returns 200 on port 9000 for the API and the worker. |
-| `storefront` | `.next` without its build cache, `public`, `next.config.js` and the production dependencies | `next start -p 8000` | `GET /gb` or `GET /robots.txt` returns 200 on port 8000. |
+| `storefront` | The Next.js standalone server with the dependencies that the build traced, `.next/static` and `public` | `node start-standalone.js`. It runs the environment check of `next.config.js`, then the standalone `server.js` on port 8000 (`PORT=8000`, `HOSTNAME=0.0.0.0`). | `GET /gb` or `GET /robots.txt` returns 200 on port 8000. |
+
+The image build sets `NEXT_OUTPUT_STANDALONE=1`, which selects `output: "standalone"` in [`next.config.js`](../../../apps/storefront/next.config.js).
+Other builds keep the default output, so `next start` for development and the browser tests does not change.
 
 **Build.** Run `node scripts/build-release-images.mjs backend storefront`.
 The script builds linux/amd64 images with `docker buildx`, because the GKE nodes are x86-64.
 It names them `us-central1-docker.pkg.dev/b2b-starter-48a/b2b-starter/<target>:<commit>`.
 `RELEASE_REGION`, `RELEASE_PROJECT`, `RELEASE_REPOSITORY`, `RELEASE_REGISTRY` and `RELEASE_TAG` change the name.
-The script loads the images into the local engine. `RELEASE_PUSH=1` pushes them instead, for K3.
+The script loads each image into the local engine and checks it. With `RELEASE_PUSH=1`, it then pushes the same build, for K3.
 It writes the digest, size, revision and public build values of each image to `release-images.json`.
 Image attestations are off, so each recorded digest is one plain linux/amd64 manifest. Automatic vulnerability scanning stays off.
 
-**Build-time public values.** The storefront build reaches the API to prerender the catalog, so build it after the API is seeded and reachable.
+The script stops a release that would be wrong:
+
+| Condition | Result | Override |
+| --- | --- | --- |
+| `RELEASE_PUSH=1` from a checkout with uncommitted changes | Exit 2 before any build | `RELEASE_ALLOW_DIRTY=1` |
+| The public API URL does not answer `/store/regions` with the publishable key, or no region serves the default country | Exit 1 before the storefront build | `RELEASE_SKIP_API_PROBE=1` |
+| Next.js could not generate the static pages from the API during the build | Exit 1. No push. | `RELEASE_ALLOW_STATIC_PATH_FAILURES=1` |
+
+**Build-time public values.** The deployment uses one hostname, `https://b2b-starter-48a.site`, with path routing.
+The storefront build reaches the API to prerender the catalog, so build it after the API is seeded and reachable at that hostname.
 
 | Value | Meaning | K4 value |
 | --- | --- | --- |
-| `NEXT_PUBLIC_MEDUSA_BACKEND_URL` | Public API URL used by the browser | The HTTPS API hostname |
+| `NEXT_PUBLIC_MEDUSA_BACKEND_URL` | Public API URL used by the browser | `https://b2b-starter-48a.site` |
 | `NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY` | Publishable key of the seeded sales channel. It is a browser value, not a secret. | Key from the release database |
-| `NEXT_PUBLIC_BASE_URL` | Public storefront URL for canonical URLs and the sitemap | The HTTPS shop hostname |
+| `NEXT_PUBLIC_BASE_URL` | Public storefront URL for canonical URLs and the sitemap | `https://b2b-starter-48a.site` |
 | `NEXT_PUBLIC_DEFAULT_REGION` | Default country code, `gb` when unset | `gb` |
-| `MEDUSA_BACKEND_URL` | API address for the build. At run time, each Deployment sets it to the in-cluster API Service. | The HTTPS API hostname |
+| `MEDUSA_BACKEND_URL` | API address for the build. At run time, each Deployment sets it to the in-cluster API Service. | `https://b2b-starter-48a.site` for the build |
+
+The Gateway sends these path prefixes to the Medusa API Service and every other path to the storefront Service:
+
+| Prefix | Serves |
+| --- | --- |
+| `/store` | Store API, including the custom company, approval, quote and search routes |
+| `/admin` | Admin API, including the custom routes |
+| `/auth` | Customer and Admin user authentication |
+| `/app` | Admin dashboard and its assets |
+| `/hooks` | Medusa webhook routes, such as payment webhooks |
+| `/health` | API health check |
+| `/cloud`, `/rbac` | Medusa Cloud sign-in and role routes. This deployment does not use them, but Medusa 2.22.7 registers them. |
+
+The storefront owns `/`, the country paths such as `/gb/store` and its own `/api` routes.
+No storefront path starts with one of the API prefixes.
+With one origin, `STORE_CORS`, `ADMIN_CORS` and `AUTH_CORS` are `https://b2b-starter-48a.site`.
+The other plan rows that name two hostnames (the K4 row and the routing decision) change in a separate documentation update.
 
 No secret is a build argument or an image layer.
 `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `COOKIE_SECRET` and `REVALIDATE_SECRET` come from the container environment at run time.
-`.dockerignore` keeps `.env` files, tests and other applications out of the build context.
+`.dockerignore` keeps `.env` files, keys, uploads, data dumps, tests and other applications out of the build context.
 
-**Local verification, 2 December 2026, commit `fc75e72`.** The images were built for linux/amd64 on an arm64 Mac and run under emulation.
+**Local verification, 2 December 2026, commit `42517e6`.** The images were built for linux/amd64 on an arm64 Mac and run under emulation.
 The local stack was PostgreSQL 16, Redis 7 with a generated password, fake-gcs-server 1.56.1 with its public host set, and the Pub/Sub emulator.
 Every password and secret was generated at run time.
 
 | Image | Digest | Size |
 | --- | --- | --- |
-| `backend:fc75e72788ab` | `sha256:b0c177872ac590264ddf912f0d5658782c44e8a2f06011bb1ef8020206e270fa` | 199.5 MB compressed, 1.31 GB unpacked |
-| `storefront:fc75e72788ab` | `sha256:693b40de598e52f84e2acc8d34abdec80d7b165fcbb5ead4e9f73f3819102508` | 274.8 MB compressed |
+| `backend:42517e62440e` | `sha256:575a12aa72290c671400eeae38a2ee4cee29a845d0774fab47d7ec07e8149f14` | 199.5 MB compressed, 1.31 GB unpacked |
+| `storefront:42517e62440e` | `sha256:f6d25fcbb3c7a8a3bf7f5d806d24fd6189a31781e614917f13eca80b809115d2` | 116.2 MB compressed, 513 MB unpacked (57 MB of traced dependencies) |
+
+The first storefront image, with the whole production dependency tree and `next start`, was 274.8 MB compressed.
 
 | Check | Result |
 | --- | --- |
 | `medusa db:migrate` on an empty database | Exit 0. The seed created eight products, the Europe region and the publishable key. |
-| `medusa db:migrate` again on that data | Exit 0 in 34 s. Still eight products. |
+| `medusa db:migrate` again on that data | Exit 0 in 24 s. Still eight products. |
 | `medusa exec ./src/scripts/demo-fixtures.js` | Exit 0. The demo accounts were created. |
-| API, `MEDUSA_WORKER_MODE=server` | `/health` 200 within 8 s. `/app` and an Admin asset 200. The merchant logged in and uploaded a stock image, which reached the catalog bucket of the emulator. |
+| API, `MEDUSA_WORKER_MODE=server` | `/health` 200 within 10 s. `/app` and an Admin asset 200. The merchant logged in and uploaded a stock image, which reached the catalog bucket of the emulator. |
 | Worker, `MEDUSA_WORKER_MODE=worker` | `/health` 200. `/app` and `/store/regions` 404. It connected to Redis and the Pub/Sub emulator. It processed the `product.updated` event of an Admin edit on the API. The API processed no event. |
-| Storefront build against the seeded API | 56 prerendered product pages. No static path failure. |
-| Storefront, `next start -p 8000` | `/gb`, `/gb/store`, a product page, `/sitemap.xml` and `/robots.txt` 200. Ready within 3 s. |
+| Storefront build against the seeded API | The API probe passed. 56 prerendered product pages. No static path failure. |
+| Storefront, `node start-standalone.js` | `/gb`, `/gb/store`, a product page, `/sitemap.xml` and `/robots.txt` 200. Ready within 3 s. |
+| Storefront without `NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY` | The environment check stops the start with exit 1. |
 | Catalog browser check (`scripts/verify-local-preview.mjs`) | Passed: eight products, and the Laptops filter leaves the laptop. |
-| Process user and stop | All three run as `node`. `docker stop` ended the API and worker with exit 0 and the storefront with exit 143 (SIGTERM), each within 1 s. |
+| Build script checks | A wrong publishable key (HTTP 400) and an unserved default region `us` each stop the build with exit 1. A build that cannot reach the API fails with exit 1 and names the collection, category and product pages. `RELEASE_PUSH=1` with an uncommitted file exits 2. |
+| Process user, tools and stop | All three run as `node`. No `npm`, `npx`, `yarn`, `yarnpkg` or `corepack` in either image. `docker stop` ended the API and worker with exit 0 and the storefront with exit 143 (SIGTERM), each within 1 s. |
 | Secrets in the images | No secret variable in the image configuration or the storefront build history. |
+
+The storefront exits at once on SIGTERM and does not drain open requests.
+K3 and K4 add a short `preStop` delay and a matching `terminationGracePeriodSeconds`, so the Gateway stops routing before the process exits.
 
 **CI evidence.** The `Linux container build networking check` job builds both images with the build script on a Linux engine.
 It runs the release migration, the API and the worker with Redis, checks the role routes, builds the storefront against the loopback API and runs the catalog browser check.
+It then checks that both images run as `node` and that the API and the worker exit with status 0 within 10 s of `docker stop --time 10`.
 `summary.json` in its uploaded logs records the digest and size of both images.
 
 **Recovery and evidence.** Keep previous image digests, resource requests, successful release job and migration compatibility notes. Test a failing readiness probe with an isolated release. Restore the prior application version if its schema remains compatible. Record DNS answers, certificate state, routing status, pod placement and worker isolation. [GKE Gateway](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/deploying-gateways) · [Horizontal autoscaling](https://cloud.google.com/kubernetes-engine/docs/concepts/horizontalpodautoscaler) · [Cluster autoscaler](https://cloud.google.com/kubernetes-engine/docs/concepts/cluster-autoscaler)
