@@ -299,10 +299,10 @@ async function prerenderedRoutes() {
 }
 
 // Run a Node script of this repository and keep its output in `log`.
-function runScript(script, env, log, description) {
+function runScript(script, args, env, log, description) {
   ensureNotInterrupted()
   return new Promise((done, fail) => {
-    const child = spawn(process.execPath, [join(checkout, "scripts", script)], {
+    const child = spawn(process.execPath, [join(checkout, "scripts", script), ...args], {
       cwd: checkout,
       env: { ...process.env, ...env },
       stdio: ["ignore", "pipe", "pipe"],
@@ -332,6 +332,7 @@ async function releaseImage(target, buildEnv = {}) {
   const dir = join(outputDir, `${target}-image`)
   await runScript(
     "build-release-images.mjs",
+    [target],
     {
       ...buildEnv,
       RELEASE_REGISTRY: prefix,
@@ -351,6 +352,7 @@ async function releaseImage(target, buildEnv = {}) {
 function catalogBrowserCheck(previewUrl) {
   return runScript(
     "verify-local-preview.mjs",
+    [],
     { PREVIEW_URL: previewUrl },
     join(outputDir, "catalog-browser-check.log"),
     "catalog browser check"
