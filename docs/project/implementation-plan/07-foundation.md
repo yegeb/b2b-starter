@@ -50,6 +50,8 @@ The private network, the firewall rules and password authentication stay in plac
 A security review of the milestone 4 pull request found that Redis carried the password, sessions, locks and workflow state in plaintext.
 Redis now listens only for TLS (`port 0`, `tls-port 6379`) with a server certificate from the same team CA.
 Clients send the password over TLS and verify the server certificate: `REDIS_CA_CERT_FILE` gives every Medusa Redis client the CA and `rejectUnauthorized: true`, and `REDIS_URL` uses `rediss://`.
+Version 1 of `b2b-redis-url`, the earlier `redis://` URL, is disabled. Every reader uses `latest`, which is version 2 with `rediss://`.
+The CA certificate keeps the subject `CN=b2b-starter PostgreSQL CA` from before this change. It signs both server certificates; a CA from a later rotation is named `CN=b2b-starter team CA`.
 
 ## Session teardown and recreate (G6)
 
@@ -142,7 +144,10 @@ Operators use the DNS-based endpoint, which accepts only callers with a Google i
 `infra/scripts/verify-control-plane.sh` passed 7 of 7 checks on 2 December 2026: kubectl worked through the DNS endpoint, and kubectl with credentials for the IP endpoint (`https://10.10.0.15`) could not reach it from the operator's machine.
 
 **Project defaults.** Terraform removes project Editor from the default Compute Engine and App Engine service accounts (`google_project_default_service_accounts` with `DEPRIVILEGE`) and sets project metadata `enable-oslogin=TRUE`.
+Its `restore_policy` is `NONE`, so a destroy of that resource keeps the accounts without Editor.
 `bootstrap.sh` removes the auto-mode `default` network and its four firewall rules, which allowed SSH, RDP and ICMP from `0.0.0.0/0`. No resource of this project uses that network.
+The script works only on `b2b-starter-48a`: it stops when `B2B_PROJECT_ID` or the active gcloud project names another project, every `gcloud` command names the project, and it asks for the project ID before the deletion.
+`infra/scripts/test-bootstrap-project-guard.sh` runs it with stub commands in six cases and checks that it never touches another project and deletes only after confirmation. The earlier script failed all six cases. CI runs the test.
 On 2 December 2026 a team member ran the deletion by hand ([infra README](../../../infra/README.md#first-deployment)), because the tool policy of the operator's machine refused it.
 At 18:24 UTC `gcloud compute networks list` showed only `b2b-vpc`, `gcloud compute networks describe default` failed, and the only firewall rules were the three `b2b-vpc` rules.
 
@@ -190,6 +195,8 @@ The CA private key stays on the operator's machine outside the repository, and c
 Redis 7 accepts only TLS 1.2 or 1.3 on port 6379, requires a password, keeps an append-only file with `everysec` fsync and uses `noeviction`, because Medusa keeps locks and workflow state in it.
 Both startup scripts read every secret before they change the disk or the service. A failed or empty read stops the script, and the ready attribute stays 0.
 `infra/scripts/test-startup-fail-closed.sh` runs both rendered scripts with stub commands that fail or return empty values: all four cases stop without a change. The same test fails on the earlier templates, which formatted the disk before they read a secret. CI runs it.
+`seed-secrets.sh` also reads each password into a variable and stops when the read fails or the value is empty, before it builds a connection string.
+`infra/scripts/test-seed-secrets-fail-closed.sh` checks both failures and the normal run with stub commands. The earlier script stored the three URLs with an empty password in both failure cases. CI runs the test.
 
 `apps/backend/src/utils/database-tls.ts` implements the TLS decision above.
 `DATABASE_CA_CERT_FILE` names the CA certificate. When it is set, Medusa passes `{ ca, rejectUnauthorized: true }` to both database loaders and refuses a `DATABASE_URL` with `sslmode`, because the `pg` client lets that parameter replace the TLS options.
