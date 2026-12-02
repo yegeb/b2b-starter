@@ -2,8 +2,9 @@
 
 This demo runs a seeded Medusa store on one machine.
 It uses a dedicated PostgreSQL container and does not connect to Google Cloud.
-The backend uses in-memory coordination and the images include development dependencies.
-They are for local inspection, not a production deployment.
+The commands build the release images from the repository `Dockerfile` for the platform of your machine.
+The backend runs as one process with in-memory coordination, so this demo is for local inspection, not a production deployment.
+To build the release images for the cluster, see [Release images](project/implementation-plan/08-gke.md#k1-release-images).
 A Cloud Storage emulator holds the files that you upload in the Admin and the product imports and exports.
 The seeded catalog images load from their external URLs.
 
@@ -32,11 +33,11 @@ docker build --target backend -t b2b-preview-backend .
 docker run --rm --network b2b-preview-net \
   -e 'DATABASE_URL=postgres://demo:demo-local-only@b2b-preview-db:5432/medusa_demo?sslmode=disable' \
   -e JWT_SECRET=local-demo-only-jwt -e COOKIE_SECRET=local-demo-only-cookie \
-  b2b-preview-backend pnpm exec medusa db:migrate
+  b2b-preview-backend medusa db:migrate
 docker run --rm --network b2b-preview-net \
   -e 'DATABASE_URL=postgres://demo:demo-local-only@b2b-preview-db:5432/medusa_demo?sslmode=disable' \
   -e JWT_SECRET=local-demo-only-jwt -e COOKIE_SECRET=local-demo-only-cookie \
-  b2b-preview-backend pnpm exec medusa user -e admin@demo.local -p demo-admin-2026
+  b2b-preview-backend medusa user -e admin@demo.local -p demo-admin-2026
 ```
 
 The migration runs the initial seed, which creates eight products and a European region.

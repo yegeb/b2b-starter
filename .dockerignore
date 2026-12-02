@@ -1,7 +1,11 @@
+# The release images need only the workspace manifests and the backend and
+# storefront sources. Keep everything else out of the build context.
 .git
 .github
 .agents
+.claude
 .codex
+.githooks
 .pnpm-store
 **/node_modules
 **/.medusa
@@ -10,6 +14,15 @@
 **/.env
 **/.env.*
 !**/.env.template
-coverage
+**/coverage
+**/*.log
+apps/e2e
+apps/functions
+apps/backend/integration-tests
+**/__tests__
+**/*.test.ts
+**/*.test.tsx
+**/*.spec.ts
 docs
+scripts
 tests

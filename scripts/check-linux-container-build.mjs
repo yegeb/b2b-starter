@@ -2,12 +2,17 @@
 //
 // The check runs the Linux path of docs/local-container-preview.md on a Linux
 // Docker engine:
-//   1. Start a disposable PostgreSQL container on a new Docker network.
-//   2. Build the backend image from the repository Dockerfile, migrate and
-//      seed the database, and start the backend with its port published only
-//      on host loopback (127.0.0.1).
-//   3. Build the storefront image with `--network host` against the loopback
-//      API, as the documentation tells Linux users to do.
+//   1. Start a disposable PostgreSQL container and a password-protected Redis
+//      container on a new Docker network.
+//   2. Build the release backend image with scripts/build-release-images.mjs,
+//      migrate and seed the database with the release job command
+//      (`medusa db:migrate`), and start the API (`MEDUSA_WORKER_MODE=server`)
+//      with its port published only on host loopback (127.0.0.1). Start the
+//      worker (`MEDUSA_WORKER_MODE=worker`) from the same image. Both run the
+//      production start command of the image. The API serves `/health` and
+//      the Admin at `/app`. The worker serves `/health` and not `/app`.
+//   3. Build the release storefront image with `--network host` against the
+//      loopback API, as the documentation tells Linux users to do.
 //   4. Confirm that the build reached the API: the image must contain a
 //      prerendered page for each seeded product. The storefront build succeeds
 //      without the API and renders the pages on demand, so a successful build
@@ -35,12 +40,13 @@
 // container, network and image with a random `b2b-lbc-<id>` prefix. When it
 // ends, also on failure or on SIGINT, SIGTERM or SIGHUP, it removes only those
 // containers, the network and the two images. It leaves the shared Docker
-// build cache and the pulled base images in place.
+// build cache and the pulled base images in place. summary.json records the
+// digest and size of both images.
 
 import { spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { createWriteStream } from "node:fs"
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -57,20 +63,29 @@ const prefix = `b2b-lbc-${id}`
 const names = {
   network: `${prefix}-net`,
   database: `${prefix}-db`,
+  redis: `${prefix}-redis`,
   api: `${prefix}-api`,
+  worker: `${prefix}-worker`,
   storefront: `${prefix}-storefront`,
   migrate: `${prefix}-migrate`,
   manifest: `${prefix}-manifest`,
-  backendImage: `${prefix}-backend:check`,
-  storefrontImage: `${prefix}-storefront:check`,
+  backendImage: `${prefix}/backend:check`,
+  storefrontImage: `${prefix}/storefront:check`,
 }
 const region = "gb"
 const secret = () => randomBytes(24).toString("hex")
 const database = { user: "check", password: secret(), name: "medusa_check" }
+const redisPassword = secret()
 const backendSecrets = {
   DATABASE_URL: `postgres://${database.user}:${database.password}@${names.database}:5432/${database.name}?sslmode=disable`,
   JWT_SECRET: secret(),
   COOKIE_SECRET: secret(),
+}
+// The API and the worker share Redis. The migration job runs without it, as
+// the release job does (see docs/project/implementation-plan/02-runtime.md).
+const runtimeSecrets = {
+  ...backendSecrets,
+  REDIS_URL: `redis://:${redisPassword}@${names.redis}:6379`,
 }
 
 const delay = (ms) => new Promise((done) => setTimeout(done, ms))
@@ -283,21 +298,15 @@ async function prerenderedRoutes() {
   return Object.keys(JSON.parse(json).routes ?? {})
 }
 
-// Run the catalog browser check against the running preview and keep its
-// output in the check's log directory.
-function catalogBrowserCheck(previewUrl) {
+// Run a Node script of this repository and keep its output in `log`.
+function runScript(script, env, log, description) {
   ensureNotInterrupted()
-  const log = join(outputDir, "catalog-browser-check.log")
   return new Promise((done, fail) => {
-    const child = spawn(
-      process.execPath,
-      [join(checkout, "scripts", "verify-local-preview.mjs")],
-      {
-        cwd: checkout,
-        env: { ...process.env, PREVIEW_URL: previewUrl },
-        stdio: ["ignore", "pipe", "pipe"],
-      }
-    )
+    const child = spawn(process.execPath, [join(checkout, "scripts", script)], {
+      cwd: checkout,
+      env: { ...process.env, ...env },
+      stdio: ["ignore", "pipe", "pipe"],
+    })
     children.add(child)
     const stream = createWriteStream(log)
     child.stdout.pipe(stream, { end: false })
@@ -311,10 +320,41 @@ function catalogBrowserCheck(previewUrl) {
       children.delete(child)
       stream.end(() => {
         if (code === 0) done()
-        else fail(new Error(`The catalog browser check failed with status ${code}. See ${log}.`))
+        else fail(new Error(`The ${description} failed with status ${code}. See ${log}.`))
       })
     })
   })
+}
+
+// Build one release image with scripts/build-release-images.mjs, under the
+// local name of this check, and return its recorded digest and size.
+async function releaseImage(target, buildEnv = {}) {
+  const dir = join(outputDir, `${target}-image`)
+  await runScript(
+    "build-release-images.mjs",
+    {
+      ...buildEnv,
+      RELEASE_REGISTRY: prefix,
+      RELEASE_TAG: "check",
+      RELEASE_PLATFORM: "linux/amd64",
+      RELEASE_OUTPUT_DIR: dir,
+    },
+    join(outputDir, `${target}-image.log`),
+    `${target} image build`
+  )
+  const { images } = JSON.parse(await readFile(join(dir, "release-images.json"), "utf8"))
+  return images[0]
+}
+
+// Run the catalog browser check against the running preview and keep its
+// output in the check's log directory.
+function catalogBrowserCheck(previewUrl) {
+  return runScript(
+    "verify-local-preview.mjs",
+    { PREVIEW_URL: previewUrl },
+    join(outputDir, "catalog-browser-check.log"),
+    "catalog browser check"
+  )
 }
 
 async function saveLogs(name) {
@@ -369,7 +409,7 @@ for (const [signal, status] of [
 try {
   summary.engine = await ensureLinuxEngine()
 
-  // 1. Disposable database on an isolated network.
+  // 1. Disposable database and Redis on an isolated network.
   created.network = true
   await step("network-create", ["network", "create", names.network])
   created.containers.push(names.database)
@@ -394,22 +434,33 @@ try {
       POSTGRES_DB: database.name,
     },
   })
+  created.containers.push(names.redis)
+  await step("redis-start", [
+    "run",
+    "--detach",
+    "--name",
+    names.redis,
+    "--network",
+    names.network,
+    "--env",
+    "REDIS_PASSWORD",
+    "redis:7-alpine",
+    "sh",
+    "-c",
+    'exec redis-server --requirepass "$REDIS_PASSWORD"',
+  ], { env: { REDIS_PASSWORD: redisPassword } })
 
-  // 2. Backend image, migration with the initial seed, and the API published
-  // only on host loopback.
+  // 2. Release backend image, release migration job with the initial seed,
+  // then the API and the worker from the same image.
   created.images.push(names.backendImage)
-  await step("backend-image", [
-    "build",
-    "--progress",
-    "plain",
-    "--target",
-    "backend",
-    "--tag",
-    names.backendImage,
-    checkout,
-  ])
+  const backendImage = await releaseImage("backend")
+  if (backendImage?.image !== names.backendImage) {
+    throw new Error(`The backend build did not produce ${names.backendImage}.`)
+  }
+  record("backend-image", backendImage)
   await waitForDatabase()
   const backendEnv = ["--env", "DATABASE_URL", "--env", "JWT_SECRET", "--env", "COOKIE_SECRET"]
+  const runtimeEnv = [...backendEnv, "--env", "REDIS_URL"]
   created.containers.push(names.migrate)
   await step("backend-migrate", [
     "run",
@@ -420,17 +471,24 @@ try {
     names.network,
     ...backendEnv,
     names.backendImage,
-    "pnpm",
-    "exec",
     "medusa",
     "db:migrate",
   ], { env: backendSecrets })
   const key = await publishableKey()
 
   const apiPort = await freePort()
+  const workerPort = await freePort()
   const storefrontPort = await freePort()
   const browserApiUrl = `http://localhost:${apiPort}`
   const storefrontUrl = `http://localhost:${storefrontPort}`
+  const cors = [
+    "--env",
+    `STORE_CORS=${storefrontUrl}`,
+    "--env",
+    `ADMIN_CORS=${browserApiUrl}`,
+    "--env",
+    `AUTH_CORS=${storefrontUrl},${browserApiUrl}`,
+  ]
   created.containers.push(names.api)
   await step("backend-start", [
     "run",
@@ -442,62 +500,82 @@ try {
     "--publish",
     `127.0.0.1:${apiPort}:9000`,
     "--env",
-    "NODE_ENV=development",
-    ...backendEnv,
-    "--env",
-    `STORE_CORS=${storefrontUrl}`,
-    "--env",
-    `ADMIN_CORS=${browserApiUrl}`,
-    "--env",
-    `AUTH_CORS=${storefrontUrl},${browserApiUrl}`,
+    "MEDUSA_WORKER_MODE=server",
+    ...runtimeEnv,
+    ...cors,
     names.backendImage,
-  ], { env: backendSecrets })
+  ], { env: runtimeSecrets })
+  created.containers.push(names.worker)
+  await step("worker-start", [
+    "run",
+    "--detach",
+    "--name",
+    names.worker,
+    "--network",
+    names.network,
+    "--publish",
+    `127.0.0.1:${workerPort}:9000`,
+    "--env",
+    "MEDUSA_WORKER_MODE=worker",
+    ...runtimeEnv,
+    ...cors,
+    names.backendImage,
+  ], { env: runtimeSecrets })
   if ((await loopbackPort(names.api, 9000)) !== apiPort) {
     throw new Error(`${names.api} is not published on 127.0.0.1:${apiPort}.`)
   }
+  if ((await loopbackPort(names.worker, 9000)) !== workerPort) {
+    throw new Error(`${names.worker} is not published on 127.0.0.1:${workerPort}.`)
+  }
   const apiUrl = `http://127.0.0.1:${apiPort}`
-  await waitForContainer(names.api, "backend", 180_000, async () => {
-    const response = await fetch(`${apiUrl}/health`)
-    return response.ok
-  })
+  const workerUrl = `http://127.0.0.1:${workerPort}`
+  const ok = async (url) => (await fetch(url)).ok
+  await waitForContainer(names.api, "backend", 180_000, () => ok(`${apiUrl}/health`))
+  await waitForContainer(names.worker, "worker", 180_000, () => ok(`${workerUrl}/health`))
+  const status = async (url) => (await fetch(url, { redirect: "manual" })).status
+  const roles = {
+    apiAdmin: await status(`${apiUrl}/app`),
+    workerAdmin: await status(`${workerUrl}/app`),
+    workerStore: await status(`${workerUrl}/store/regions`),
+  }
   const products = await seededProducts(apiUrl, key)
-  record("backend", { published: `127.0.0.1:${apiPort}`, products: products.length })
+  record("backend", {
+    published: `127.0.0.1:${apiPort}`,
+    worker: `127.0.0.1:${workerPort}`,
+    roles,
+    products: products.length,
+  })
+  if (roles.apiAdmin !== 200) {
+    throw new Error(`The API returned HTTP ${roles.apiAdmin} for /app, not 200.`)
+  }
+  if (roles.workerAdmin !== 404 || roles.workerStore !== 404) {
+    throw new Error("The worker must serve only /health, not /app or /store/regions.")
+  }
 
-  // 3. Storefront image built on the host network against the loopback API.
+  // 3. Release storefront image built on the host network against the
+  // loopback API.
   created.images.push(names.storefrontImage)
-  const buildLog = await step("storefront-image", [
-    "build",
-    "--progress",
-    "plain",
-    "--target",
-    "storefront",
-    "--network",
-    "host",
-    "--build-arg",
-    `MEDUSA_BACKEND_URL=${apiUrl}`,
-    "--build-arg",
-    `NEXT_PUBLIC_MEDUSA_BACKEND_URL=${browserApiUrl}`,
-    "--build-arg",
-    `NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY=${key}`,
-    "--build-arg",
-    `NEXT_PUBLIC_DEFAULT_REGION=${region}`,
-    "--build-arg",
-    `NEXT_PUBLIC_BASE_URL=${storefrontUrl}`,
-    "--tag",
-    names.storefrontImage,
-    checkout,
-  ])
+  const storefrontImage = await releaseImage("storefront", {
+    RELEASE_BUILD_NETWORK: "host",
+    MEDUSA_BACKEND_URL: apiUrl,
+    NEXT_PUBLIC_MEDUSA_BACKEND_URL: browserApiUrl,
+    NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: key,
+    NEXT_PUBLIC_DEFAULT_REGION: region,
+    NEXT_PUBLIC_BASE_URL: storefrontUrl,
+  })
+  if (storefrontImage?.image !== names.storefrontImage) {
+    throw new Error(`The storefront build did not produce ${names.storefrontImage}.`)
+  }
+  record("storefront-image", storefrontImage)
 
   // 4. The build must have reached the API and prerendered every product.
-  const staticPathFailures = [
-    ...buildLog.matchAll(/Failed to generate static paths for ([^:]+):/g),
-  ].map((match) => match[1])
+  const { staticPathFailures } = storefrontImage
   const routes = await prerenderedRoutes()
   const productRoutes = routes.filter((route) => route.startsWith(`/${region}/products/`))
   const missing = products.filter(
     (product) => !routes.includes(`/${region}/products/${product.handle}`)
   )
-  record("storefront-image", {
+  record("storefront-prerender", {
     network: "host",
     buildBackend: apiUrl,
     staticPathFailures,
@@ -592,6 +670,8 @@ if (summary.errors.length) {
   process.exit(1)
 }
 console.log(
-  "PASS: the storefront image built with --network host against the loopback API, " +
-    "served a seeded product page and sitemap, and passed the catalog browser check."
+  "PASS: the release backend image migrated the database and ran the API and the " +
+    "worker. The release storefront image built with --network host against the " +
+    "loopback API, served a seeded product page and sitemap, and passed the catalog " +
+    "browser check."
 )
