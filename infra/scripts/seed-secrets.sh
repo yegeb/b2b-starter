@@ -65,7 +65,7 @@ if [ ! -f "$CA_DIR/ca.key" ]; then
   (umask 077 && mkdir -p "$CA_DIR")
   (umask 077 && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
     -keyout "$CA_DIR/ca.key" -out "$CA_DIR/ca.crt" -days 365 \
-    -subj "/O=b2b-starter/CN=b2b-starter PostgreSQL CA" \
+    -subj "/O=b2b-starter/CN=b2b-starter team CA" \
     -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
     -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null)
   echo "created the team CA in $CA_DIR"
@@ -116,6 +116,28 @@ set_value() {
 # from DATABASE_CA_CERT_FILE (apps/backend/src/utils/database-tls.ts). Redis
 # accepts only TLS, so its URL uses rediss://, and the application verifies
 # the server with REDIS_CA_CERT_FILE (apps/backend/src/utils/redis-config.ts).
-(umask 077 && printf 'postgres://b2b_app:%s@%s:5432/medusa' "$(latest b2b-postgres-app-password)" "$PG_HOST" | set_value b2b-database-url)
-(umask 077 && printf 'postgres://b2b_owner:%s@%s:5432/medusa' "$(latest b2b-postgres-owner-password)" "$PG_HOST" | set_value b2b-database-migration-url)
-(umask 077 && printf 'rediss://default:%s@%s:6379' "$(latest b2b-redis-password)" "$REDIS_HOST" | set_value b2b-redis-url)
+#
+# Read each password into a variable first (review finding R2). A failed read
+# stops the script under set -e, and an empty value stops it too, so a URL
+# with an empty password never becomes the latest version.
+# infra/scripts/test-seed-secrets-fail-closed.sh checks this.
+password() {
+  local value
+  # Bash clears set -e inside a command substitution, so check the status here.
+  if ! value="$(latest "$1")"; then
+    echo "ERROR: cannot read $1; stopping before any connection string changes" >&2
+    return 1
+  fi
+  if [ -z "$value" ]; then
+    echo "ERROR: $1 is empty; stopping before any connection string changes" >&2
+    return 1
+  fi
+  printf '%s' "$value"
+}
+APP_PW="$(password b2b-postgres-app-password)"
+OWNER_PW="$(password b2b-postgres-owner-password)"
+REDIS_PW="$(password b2b-redis-password)"
+(umask 077 && printf 'postgres://b2b_app:%s@%s:5432/medusa' "$APP_PW" "$PG_HOST" | set_value b2b-database-url)
+(umask 077 && printf 'postgres://b2b_owner:%s@%s:5432/medusa' "$OWNER_PW" "$PG_HOST" | set_value b2b-database-migration-url)
+(umask 077 && printf 'rediss://default:%s@%s:6379' "$REDIS_PW" "$REDIS_HOST" | set_value b2b-redis-url)
+unset APP_PW OWNER_PW REDIS_PW

@@ -198,10 +198,12 @@ resource "google_service_account_iam_member" "workload_identity" {
 # accounts lose their project Editor role, so a deploy or VM that falls back
 # to a default account has no broad access. Every workload, function and
 # build in this project uses its own account from local.service_accounts.
+# restore_policy NONE: destroying this resource keeps the accounts
+# deprivileged, so Editor never comes back (review finding R4).
 resource "google_project_default_service_accounts" "deprivilege" {
   project        = var.project_id
   action         = "DEPRIVILEGE"
-  restore_policy = "REVERT_AND_IGNORE_FAILURE"
+  restore_policy = "NONE"
 }
 
 # OS Login for every VM in the project, also a VM created outside Terraform.

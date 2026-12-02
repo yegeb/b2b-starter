@@ -44,7 +44,11 @@ The budget exists before every other billable resource.
    infra/scripts/bootstrap.sh
    ```
 
-   The script then removes the auto-mode `default` network that a new project gets, with its firewall rules that allow SSH, RDP and ICMP from `0.0.0.0/0`.
+   The script works only on `b2b-starter-48a`.
+   It stops when `B2B_PROJECT_ID` or the active gcloud project names another project, and every `gcloud` command in it names the project.
+   It then removes the auto-mode `default` network that a new project gets, with its firewall rules that allow SSH, RDP and ICMP from `0.0.0.0/0`.
+   Before the deletion it lists the rules and asks you to type the project ID.
+   Without a terminal, set `B2B_CONFIRM_DEFAULT_NETWORK_REMOVAL=b2b-starter-48a` to confirm; any other value keeps the network.
    To remove them by hand, run:
 
    ```sh
@@ -133,6 +137,9 @@ Every script in `infra/scripts` writes its credentials this way.
 ## Certificates
 
 The team CA signs the PostgreSQL and Redis server certificates.
+The current CA certificate has the subject `CN=b2b-starter PostgreSQL CA`, because it was created before Redis used TLS.
+The name is only a label: the Redis certificate chains to the same CA, and renaming it would need a CA rotation.
+A CA that `seed-secrets.sh` creates after a rotation has the subject `CN=b2b-starter team CA`.
 The CA certificate is valid until 2 December 2027 and both server certificates until 31 May 2027.
 To re-issue a server certificate before it expires, disable the current versions of its `-server-key` and `-server-cert` secrets, run `seed-secrets.sh`, and restart the VM in the next session.
 To replace the CA, also disable the versions of `b2b-ca-cert`, move the old CA directory away, run `seed-secrets.sh`, and restart the workloads, so they read the new CA certificate.
