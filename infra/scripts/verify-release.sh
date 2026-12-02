@@ -105,7 +105,7 @@ k wait --for=condition=Ready pod/k3-probe-storefront pod/k3-probe-unlabeled --ti
 for pod in k3-probe-storefront k3-probe-unlabeled; do
   for target in "$PG_HOST 5432" "$REDIS_HOST 6379"; do
     # shellcheck disable=SC2086
-    result="$(k exec "$pod" -- node -e "$(tcp_probe $target)" 2>&1 || true)"
+    result="$(k exec "$pod" -- node -e "$(tcp_probe $target)" 2>/dev/null || true)"
     expect "$pod cannot reach ${target/ /:} ($result)" test "$result" != open
   done
 done
