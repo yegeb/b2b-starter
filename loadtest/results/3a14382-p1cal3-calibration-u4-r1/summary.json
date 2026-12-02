@@ -1,5 +1,5 @@
 {
-  "fixture_batch": "p1cal2",
+  "fixture_batch": "p1cal3",
   "mode": "calibration",
   "seed": 48,
   "mix_weights": {
@@ -12,8 +12,8 @@
     1.0,
     3.0
   ],
-  "test_start_utc": "2026-12-02T14:14:57.819Z",
-  "test_stop_utc": "2026-12-02T14:15:10.318Z",
+  "test_start_utc": "2026-12-02T14:41:43.154Z",
+  "test_stop_utc": "2026-12-02T14:41:53.761Z",
   "users": {
     "planned": 4,
     "started": 4,
@@ -56,7 +56,7 @@
   "generator_process_cpu_percent": {
     "samples": 2,
     "interval_s": 5,
-    "mean": 1.6,
+    "mean": 1.4,
     "max": 1.6
   }
 }

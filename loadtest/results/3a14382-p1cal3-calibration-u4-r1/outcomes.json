@@ -1,6 +1,6 @@
 {
-  "run_id": "3a14382-p1cal2-calibration-u4-r1",
-  "fixture_batch": "p1cal2",
+  "run_id": "3a14382-p1cal3-calibration-u4-r1",
+  "fixture_batch": "p1cal3",
   "locust_exit_code": 0,
   "users": {
     "planned": 4,
