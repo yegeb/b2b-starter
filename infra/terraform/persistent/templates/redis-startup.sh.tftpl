@@ -1,0 +1,151 @@
+#!/bin/bash
+# Redis VM startup script (G4). It runs on every boot and is idempotent.
+# It never prints a secret value. Terraform renders this template: a doubled
+# dollar sign is one dollar sign in the script.
+#
+# Redis listens only for TLS on port 6379 (port 0 turns the plaintext port
+# off). Clients verify the server certificate against the team CA and send
+# the password over TLS.
+set -euo pipefail
+
+MAXMEMORY_MB='${maxmemory_mb}'
+DATA_DEV=/dev/disk/by-id/google-b2b-data
+MNT=/mnt/b2b-data
+TLS_DIR=/etc/redis/tls
+MD=http://metadata.google.internal/computeMetadata/v1
+
+# Log to standard error, so a log line never enters captured secret output.
+log() { echo "b2b-startup: $*" >&2; }
+
+attr() {
+  curl -fsS -X PUT --data "$2" -H 'Metadata-Flavor: Google' \
+    "$MD/instance/guest-attributes/b2b/$1" >/dev/null || true
+}
+
+# Retry policy. The VM uses the defaults.
+# infra/scripts/test-startup-fail-closed.sh shortens them.
+ATTEMPTS="$${B2B_ATTEMPTS:-30}"
+RETRY_SLEEP="$${B2B_RETRY_SLEEP:-10}"
+
+retry() {
+  local n
+  for n in $(seq 1 "$ATTEMPTS"); do
+    if "$@"; then return 0; fi
+    log "retry $n: $1"
+    sleep "$RETRY_SLEEP"
+  done
+  return 1
+}
+
+# Print the latest version of a secret. Retry while the secret has no version
+# yet, on the first boot. Fail when every attempt fails or the value is empty.
+secret() {
+  local n value
+  for n in $(seq 1 "$ATTEMPTS"); do
+    if value=$(gcloud secrets versions access latest --secret="$1" --project="$PROJECT" --quiet 2>/dev/null) \
+      && [ -n "$value" ]; then
+      printf '%s' "$value"
+      return 0
+    fi
+    log "waiting for secret $1"
+    sleep "$RETRY_SLEEP"
+  done
+  log "ERROR: cannot read secret $1; stopping before any change"
+  return 1
+}
+
+attr ready 0
+PROJECT=$(curl -fsS -H 'Metadata-Flavor: Google' "$MD/project/project-id")
+
+# Read every secret before any change to the disk or the service. Each
+# assignment stops the script under set -e when its read fails, so a failed
+# read can never start Redis without a password or with an empty key.
+REDIS_PW=$(secret b2b-redis-password)
+SERVER_CERT=$(secret b2b-redis-server-cert)
+SERVER_KEY=$(secret b2b-redis-server-key)
+CA_CERT=$(secret b2b-ca-cert)
+
+if ! blkid "$DATA_DEV" >/dev/null 2>&1; then
+  log "formatting the data disk"
+  mkfs.ext4 -q -m 0 -E lazy_itable_init=0,lazy_journal_init=0,discard "$DATA_DEV"
+fi
+mkdir -p "$MNT"
+UUID=$(blkid -s UUID -o value "$DATA_DEV")
+grep -q "UUID=$UUID" /etc/fstab || echo "UUID=$UUID $MNT ext4 discard,defaults,nofail 0 2" >> /etc/fstab
+mountpoint -q "$MNT" || mount "$MNT"
+
+mkdir -p "$MNT/redis" /var/lib/redis
+grep -q " /var/lib/redis none bind" /etc/fstab || \
+  echo "$MNT/redis /var/lib/redis none bind,nofail,x-systemd.requires-mounts-for=$MNT 0 0" >> /etc/fstab
+mountpoint -q /var/lib/redis || mount /var/lib/redis
+
+export DEBIAN_FRONTEND=noninteractive
+if ! dpkg -s redis-server >/dev/null 2>&1; then
+  log "installing Redis"
+  retry apt-get update -q
+  retry apt-get install -y -q redis-server
+fi
+
+if ! dpkg -s google-cloud-ops-agent >/dev/null 2>&1; then
+  log "installing the Ops Agent"
+  retry curl -fsSo /tmp/add-ops-agent-repo.sh https://dl.google.com/cloudagents/add-google-cloud-ops-agent-repo.sh
+  retry bash /tmp/add-ops-agent-repo.sh --also-install
+fi
+
+chown -R redis:redis /var/lib/redis
+chmod 0750 /var/lib/redis
+
+# TLS material and the password: readable by root and the redis group only.
+install -d -m 0750 -o root -g redis "$TLS_DIR"
+umask 027
+printf '%s\n' "$SERVER_CERT" > "$TLS_DIR/server.crt"
+printf '%s\n' "$SERVER_KEY" > "$TLS_DIR/server.key"
+printf '%s\n' "$CA_CERT" > "$TLS_DIR/ca.crt"
+printf 'requirepass %s\n' "$REDIS_PW" > /etc/redis/b2b-secret.conf.new
+umask 022
+mv /etc/redis/b2b-secret.conf.new /etc/redis/b2b-secret.conf
+chown root:redis "$TLS_DIR"/server.crt "$TLS_DIR"/server.key "$TLS_DIR"/ca.crt /etc/redis/b2b-secret.conf
+chmod 0640 "$TLS_DIR"/server.crt "$TLS_DIR"/server.key "$TLS_DIR"/ca.crt /etc/redis/b2b-secret.conf
+
+cat > /etc/redis/b2b.conf <<EOF
+# Managed by the b2b startup script (infra/terraform/persistent).
+bind 0.0.0.0
+protected-mode yes
+# TLS only: no plaintext port.
+port 0
+tls-port 6379
+tls-cert-file $TLS_DIR/server.crt
+tls-key-file $TLS_DIR/server.key
+tls-ca-cert-file $TLS_DIR/ca.crt
+# Clients authenticate with the password, not with a client certificate.
+tls-auth-clients no
+tls-protocols "TLSv1.2 TLSv1.3"
+dir /var/lib/redis
+appendonly yes
+appendfsync everysec
+maxmemory $${MAXMEMORY_MB}mb
+# Medusa keeps locks, workflow state and events in Redis. Never evict them.
+maxmemory-policy noeviction
+include /etc/redis/b2b-secret.conf
+EOF
+chown root:redis /etc/redis/b2b.conf
+chmod 0640 /etc/redis/b2b.conf
+grep -qx 'include /etc/redis/b2b.conf' /etc/redis/redis.conf || \
+  echo 'include /etc/redis/b2b.conf' >> /etc/redis/redis.conf
+
+systemctl enable redis-server >/dev/null
+systemctl restart redis-server
+
+# The server certificate also names 127.0.0.1 for this local check.
+REDISCLI_AUTH="$REDIS_PW"
+export REDISCLI_AUTH
+# The inner shell expands the command substitution.
+# shellcheck disable=SC2016
+retry bash -c '[ "$(redis-cli --tls --cacert /etc/redis/tls/ca.crt -h 127.0.0.1 -p 6379 ping)" = PONG ]'
+unset REDISCLI_AUTH REDIS_PW SERVER_KEY
+
+log "Redis ready"
+# The ready value is the time of this boot's readiness, in Unix seconds. The
+# attribute survives a stop and start, so the recreate script waits for a
+# value newer than the start it requested.
+attr ready "$(date +%s)"

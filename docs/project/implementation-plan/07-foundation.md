@@ -46,6 +46,13 @@ When that setting is unset, keep the current behavior, so local development and 
 Rejected alternatives: `sslmode=disable` relies on the private network alone, and TLS without verification does not authenticate the server.
 The private network, the firewall rules and password authentication stay in place.
 
+**Decision update, 2 December 2026: Redis also uses verified TLS.**
+A security review of the milestone 4 pull request found that Redis carried the password, sessions, locks and workflow state in plaintext.
+Redis now listens only for TLS (`port 0`, `tls-port 6379`) with a server certificate from the same team CA.
+Clients send the password over TLS and verify the server certificate: `REDIS_CA_CERT_FILE` gives every Medusa Redis client the CA and `rejectUnauthorized: true`, and `REDIS_URL` uses `rediss://`.
+Version 1 of `b2b-redis-url`, the earlier `redis://` URL, is disabled. Every reader uses `latest`, which is version 2 with `rediss://`.
+The CA certificate keeps the subject `CN=b2b-starter PostgreSQL CA` from before this change. It signs both server certificates; a CA from a later rotation is named `CN=b2b-starter team CA`.
+
 ## Session teardown and recreate (G6)
 
 Section 3.4 of the PDF tells the team to delete the cluster, unused load-balancer resources, addresses and NAT between scheduled sessions.
@@ -75,5 +82,184 @@ If the team deletes the cluster first, these resources can remain in the project
 | G4 | G2, K2, R1 | Configure PostgreSQL and Redis startup and data disks. Limit data ports to authorized application sources. Use authenticated connections, restricted runtime grants and a separate migration role. Enable PostgreSQL TLS as the decision above states. Verify authorized connections from a workload and denied access from an unrelated source. Verify that the server refuses a client without TLS and that the application refuses a server certificate from another CA. Install the Ops Agent on both VMs for P6, with metric and log writer roles only. |
 | G5 | G3, G4, R3 | Schedule database backup, Redis persistence and recovery. Restore to isolated resources using a synthetic business record and pending job. Compare IDs and recovered state. Record elapsed restore time, data-loss window, retained disk cost and recovery limitations of single-zone VMs. |
 | G6 ([#125](https://github.com/yegeb/b2b-starter/issues/125)) | G2 and K2 for the first run, K4 for the full run | Write versioned teardown and recreate scripts for the session resources in the G6 table. Teardown records the inventory and stop time for P4 and checks for a current G5 backup once G5 exists. It then deletes the Gateway and routes, waits for the controller cleanup, destroys the session root and stops both data VMs. Recreate applies the session root, starts the data VMs, deploys the recorded digests, updates DNS and runs the K4 smoke checks. Run both after K2 and again after K4. After teardown, check that only persistent resources remain. After recreate, check that a synthetic quote, order and uploaded image survive and that a repeat plan on both roots shows no changes. Record the elapsed teardown and recreate times. |
+
+## Milestone 4 results
+
+The [infrastructure README](../../../infra/README.md) holds the procedure.
+The Terraform roots are under `infra/terraform/` and the operator scripts under `infra/scripts/`.
+Results below are runtime observations in project `b2b-starter-48a` unless a line says otherwise.
+Raw plan, apply and check outputs are attached to the milestone 4 pull request.
+
+### G1 · Account, quota and baseline cost, observed 2 December 2026
+
+| Item | Observation | Source |
+| --- | --- | --- |
+| Project | `b2b-starter-48a`, number 798208087393, created 2 December 2026, active, billing enabled | `gcloud projects describe`, `gcloud billing projects describe` |
+| Billing account | Owned by the team partner. It bills in Turkish lira (TRY). It already has spend from earlier use, so every budget filters on this project only | `gcloud billing accounts describe` |
+| Trial credit and expiry | About USD 255 and 22 days left, which ends the trial about 24 December 2026. The trial cannot be extended. Reported by the team on 2 December 2026. The Billing API does not expose the credit balance, so the account owner checks it in the console after each session | Team report |
+| IAM | Both team members are project Owners. The operator also holds Billing Account Costs Manager, which can create budgets | `gcloud projects get-iam-policy` |
+| Organization policies | None. The project has no organization | `gcloud resource-manager org-policies list` |
+| Zone | `us-central1-a`. All four `us-central1` zones are UP and offer e2-small, e2-medium and e2-standard-2 | `gcloud compute zones list`, `machine-types list` |
+| CPU quota | `CPUS_ALL_REGIONS` 32, `us-central1` `CPUS` 200 and `E2_CPUS` 24, all unused before the work | `compute regions describe`, `project-info describe` |
+| Other quota | `us-central1`: `INSTANCES` 24, `IN_USE_ADDRESSES` 8, `STATIC_ADDRESSES` 8, `DISKS_TOTAL_GB` 4096, `SSD_TOTAL_GB` 500. Global: `IN_USE_ADDRESSES` 8, `STATIC_ADDRESSES` 8, `GLOBAL_EXTERNAL_MANAGED_FORWARDING_RULES` 15, `SSL_CERTIFICATES` 10 | Same |
+| Plan peak against quota | Two e2-standard-2 nodes (4 vCPU), the e2-medium and e2-small data VMs (2 vCPU each) and the e2-standard-2 Locust VM (2 vCPU) need 10 vCPU at once. That fits all three CPU limits. Disks peak at 100 GiB node disks, 60 GiB data VM disks and 10 GiB Locust disk. Addresses peak at one NAT address and one global address. No resize is necessary | Calculation |
+| Network ranges | Subnet `10.10.0.0/24`, pods `10.20.0.0/20`, Services `10.30.0.0/22`. `b2b-vpc` is the only network of the project: the auto-mode `default` network and its four default firewall rules are removed | `persistent/variables.tf` |
+| Public catalog delivery | Permitted: no organization policy blocks `allUsers`, and public access prevention is inherited on the catalog bucket only | Terraform plan |
+| Domain and DNS | One hostname, `b2b-starter-48a.site`, with path routing, as the [K1 section](08-gke.md#k1-release-images) records. DNS records and the certificate are K4 work. Owner: team. Affected tasks: K4, G6 DNS update, D1 | K1 record |
+
+Unit prices on 2 December 2026, read from the Cloud Billing Catalog API in USD for `us-central1`: E2 core USD 0.021812 per hour, E2 RAM USD 0.002924 per GiB-hour, standard persistent disk USD 0.04 per GiB-month, balanced persistent disk USD 0.10 per GiB-month, zonal GKE cluster management USD 0.10 per hour.
+An e2-standard-2 therefore costs USD 0.0670 per hour, an e2-medium USD 0.0335 and an e2-small USD 0.0168, as the PDF assumed.
+The baseline forecast and the session ledger are in [09 · P4](09-evaluation.md#p4-ledger-and-forecast).
+
+### G2 · Terraform foundation, network and budget
+
+The bootstrap root created the budget before every other billable resource: the apply log shows the budget complete before the first API or the state bucket.
+Budget `b2b-starter-48a trial spend` filters on project 798208087393 only, counts usage before credits (`EXCLUDE_ALL_CREDITS`) and covers a cumulative period from 1 December 2026.
+The billing account bills in TRY, and a budget must use the account currency.
+The amount is 12,709 TRY, that is USD 250 at the European Central Bank rate of 1 December 2026 (50.833 TRY per USD), rounded up.
+Its five thresholds at 20, 40, 60, 80 and 100 percent are the USD 50, 100, 150, 200 and 250 alerts of PDF §3.4.
+Google converts at its own daily rate, so an alert can fire a little before or after the exact USD amount.
+Alerts go to the billing account administrators and users and to the project Owners, so both team members receive them without an address in the repository.
+A repeat plan of the bootstrap root showed no changes.
+
+The state bucket `b2b-starter-48a-tfstate` has uniform access, enforced public access prevention, object versioning and a rule that deletes noncurrent versions after 30 days or beyond five.
+The persistent root created the VPC `b2b-vpc`, the subnet with Private Google Access and no flow logs, three firewall rules, 13 service accounts, six buckets, two topics, the Docker repository `b2b-starter`, 13 secret containers and both data VMs.
+The secret containers have `prevent_destroy`, so a targeted destroy cannot delete the CA certificate or a password.
+The session root created the Cloud Router, Cloud NAT with one automatic address and no logging, and the cluster.
+Repeat plans of the persistent and session roots showed no changes on 2 December 2026.
+`terraform fmt -check -recursive` and `terraform validate` pass for all three roots.
+
+| Source | Destination | Port | Rule | Observed |
+| --- | --- | --- | --- | --- |
+| GKE pods `10.20.0.0/20` | PostgreSQL VM | TCP 5432 | `b2b-allow-postgres-from-pods` | Allowed (G4) |
+| GKE pods `10.20.0.0/20` | Redis VM | TCP 6379 | `b2b-allow-redis-from-pods` | Allowed (G4) |
+| GKE node address in `10.10.0.0/24` (host-network pod) | PostgreSQL and Redis VMs | TCP 5432, 6379 | None, implied deny | Denied, connection timed out (G4) |
+| IAP range `35.235.240.0/20` | Data VMs and the P5 Locust VM | TCP 22 | `b2b-allow-ssh-from-iap` | Rule in plan |
+| Nodes and data VMs | Internet | Any | Cloud NAT | Package installs on both VMs succeeded |
+
+No VM and no node has an external address.
+
+**Control plane.** The cluster has no public IP endpoint (`enablePrivateEndpoint`), and authorized networks are on with no entry and without Google Cloud public ranges.
+Operators use the DNS-based endpoint, which accepts only callers with a Google identity and IAM permission on the cluster: `gcloud container clusters get-credentials b2b-gke --zone us-central1-a --dns-endpoint`.
+`infra/scripts/verify-control-plane.sh` passed 7 of 7 checks on 2 December 2026: kubectl worked through the DNS endpoint, and kubectl with credentials for the IP endpoint (`https://10.10.0.15`) could not reach it from the operator's machine.
+
+**Project defaults.** Terraform removes project Editor from the default Compute Engine and App Engine service accounts (`google_project_default_service_accounts` with `DEPRIVILEGE`) and sets project metadata `enable-oslogin=TRUE`.
+Its `restore_policy` is `NONE`, so a destroy of that resource keeps the accounts without Editor.
+`bootstrap.sh` removes the auto-mode `default` network and its four firewall rules, which allowed SSH, RDP and ICMP from `0.0.0.0/0`. No resource of this project uses that network.
+The script works only on `b2b-starter-48a`: it stops when `B2B_PROJECT_ID` or the active gcloud project names another project, every `gcloud` command names the project, and it asks for the project ID before the deletion.
+`infra/scripts/test-bootstrap-project-guard.sh` runs it with stub commands in six cases and checks that it never touches another project and deletes only after confirmation. The earlier script failed all six cases. CI runs the test.
+On 2 December 2026 a team member ran the deletion by hand ([infra README](../../../infra/README.md#first-deployment)), because the tool policy of the operator's machine refused it.
+At 18:24 UTC `gcloud compute networks list` showed only `b2b-vpc`, `gcloud compute networks describe default` failed, and the only firewall rules were the three `b2b-vpc` rules.
+
+### G3 · Identities
+
+Each actor has its own service account.
+Grants are on the named bucket, topic, secret or service account, except the log and metric writer roles and the Eventarc event receiver role, which exist only at project level.
+
+| Actor | Resource and permitted operation |
+| --- | --- |
+| API (`b2b-api`, KSA `b2b/api`) | Originals: create and read. Catalog and files: create, read, replace and delete. Quote documents: read. Sign blobs as itself for V4 signed URLs (I5), through the custom role `b2bSignBlob` that holds only `iam.serviceAccounts.signBlob`. Secrets: runtime database URL, Redis URL, JWT and cookie secrets, CA certificate |
+| Worker (`b2b-worker`, KSA `b2b/worker`) | Publish to `notifications` and `quote-documents`. Read originals, image results and catalog objects (I1, I4). The same runtime secrets as the API |
+| Migration Job (`b2b-migration`, KSA `b2b/migration`) | Secrets: migration database URL and CA certificate |
+| Image function (`b2b-fn-image`) | Originals: read. Catalog and image results: create and read |
+| Quote document function (`b2b-fn-quote-document`) | Quote documents: create, read, replace and delete |
+| Notification function (`b2b-fn-notification`) | Notifications: create, read, replace and delete. No secret |
+| Trigger identities (`b2b-trg-*`) | Eventarc event receiver. I2, N4 and Q5 grant `run.invoker` on each function |
+| PostgreSQL VM (`b2b-postgres`) | Its TLS key and certificate and both role passwords. Log and metric writer |
+| Redis VM (`b2b-redis`) | The Redis password, its TLS key and certificate and the CA certificate. Log and metric writer |
+| GKE nodes (`b2b-gke-node`) | Pull from the `b2b-starter` repository. `roles/container.defaultNodeServiceAccount`, the single node role that GKE documents |
+| Build (`b2b-build`) | Push to the `b2b-starter` repository. Log writer. Cloud Build runs (K1) and function builds (I2, N4, Q5) name it explicitly |
+| Default Compute Engine and App Engine accounts | No project role. Editor removed |
+| Cloud Storage service agent | Pub/Sub publisher, for object-finalized delivery to Eventarc |
+
+`infra/scripts/verify-identities.sh` passed 51 of 51 identity checks on 2 December 2026, on the first cluster and on each recreated cluster.
+Pods that run as the api, worker and migration Kubernetes service accounts did 31 live operations, each permitted or denied as the table says.
+For example, the API signed a blob as itself and could not sign as the worker, and the worker published to both topics and could not create an original.
+The IAM Policy Troubleshooter answered 20 questions about the function, trigger, VM and node identities.
+The Troubleshooter reads an empty policy for Pub/Sub topics, so only the live pod checks test the topic boundary.
+No check printed a credential or a secret value.
+After the review fixes, its project default checks found no service account with `roles/editor` or `roles/owner` and project metadata `enable-oslogin=TRUE`.
+The same checks, run with `gcloud` after the default network removal at 18:24 UTC, also found no `default` network.
+
+### G4 · PostgreSQL and Redis VMs
+
+Both VMs run Debian 12 in `us-central1-a`, with a 10 GiB standard boot disk and a balanced data disk: 30 GiB for PostgreSQL and 10 GiB for Redis.
+The four disks total 60 GiB, inside the 70 GiB allowance.
+The startup script formats the data disk once, mounts it by UUID, keeps the PostgreSQL data and configuration on it, installs the service and the Ops Agent on the first boot and applies the versioned configuration on every boot.
+It sets the guest attribute `b2b/ready` to the time at which the service accepts connections. The attribute survives a stop and start, so the G6 recreate waits for a value newer than its own start.
+PostgreSQL 15 accepts only TLS connections from the pods range with a password, on database `medusa`.
+`b2b_owner` owns the schema for migrations and `b2b_app` has data manipulation rights on present and future tables and sequences.
+Neither role is a superuser or can create databases or roles.
+`seed-secrets.sh` issued the server certificate for `10.10.0.10` from a team CA.
+The CA private key stays on the operator's machine outside the repository, and clients receive only the CA certificate.
+Redis 7 accepts only TLS 1.2 or 1.3 on port 6379, requires a password, keeps an append-only file with `everysec` fsync and uses `noeviction`, because Medusa keeps locks and workflow state in it.
+Both startup scripts read every secret before they change the disk or the service. A failed or empty read stops the script, and the ready attribute stays 0.
+`infra/scripts/test-startup-fail-closed.sh` runs both rendered scripts with stub commands that fail or return empty values: all four cases stop without a change. The same test fails on the earlier templates, which formatted the disk before they read a secret. CI runs it.
+`seed-secrets.sh` also reads each password into a variable and stops when the read fails or the value is empty, before it builds a connection string.
+`seed-secrets.sh` also stops when it cannot list the versions of a secret, so a failed lookup never generates a password that replaces one in use.
+`infra/scripts/test-seed-secrets-fail-closed.sh` checks the three failures and the normal run with stub commands. The earlier script stored the three URLs with an empty password after a failed or empty read, and replaced the owner password after a failed lookup. CI runs the test.
+
+`apps/backend/src/utils/database-tls.ts` implements the TLS decision above.
+`DATABASE_CA_CERT_FILE` names the CA certificate. When it is set, Medusa passes `{ ca, rejectUnauthorized: true }` to both database loaders and refuses a `DATABASE_URL` with `sslmode`, because the `pg` client lets that parameter replace the TLS options.
+When it is unset, Medusa keeps its own behavior.
+Ten unit tests cover the setting.
+
+`infra/scripts/verify-data-services.sh` passed 17 of 17 checks from pods on 2 December 2026, before Redis TLS.
+After the review fixes it passed 26 of 26:
+
+| Check | Result |
+| --- | --- |
+| Runtime role with `sslmode=verify-full` and the team CA | Connected, `pg_stat_ssl` reports TLS for the session |
+| Client without TLS | Refused: `pg_hba.conf rejects connection ... no encryption` |
+| libpq client that trusts another CA | Refused: `certificate verify failed` |
+| Node.js `pg` with the application TLS options and the team CA | Connected |
+| Node.js `pg` with the application TLS options and another CA | Refused: `unable to verify the first certificate` |
+| Node.js `pg` when the certificate does not name the host | Refused: `does not match certificate's altnames` |
+| Node.js `ioredis` with the application TLS options and the team CA | `PONG` |
+| Node.js `ioredis` with another CA, and when the certificate does not name the host | Refused: `self-signed certificate in certificate chain`, `does not match certificate's altnames` |
+| Wrong password, and `postgres` over the network | Refused |
+| Owner creates a table, runtime role inserts and reads a row | Done |
+| Runtime role creates a table or a database | Refused: `permission denied for schema public`, `permission denied to create database` |
+| `redis-cli --tls` with the team CA and the password | `PONG` |
+| Plaintext `redis-cli` with the password | Refused: `I/O error` |
+| `redis-cli --tls` that trusts another CA | Refused: `certificate verify failed` |
+| `redis-cli --tls` without the password | Refused: `NOAUTH Authentication required` |
+| Redis settings | `port 0`, `appendonly yes`, `noeviction` |
+| PostgreSQL and Redis ports from a pod on the node network | Connection timed out |
+
+### G6 · Session teardown and recreate
+
+`infra/scripts/session-teardown.sh` and `infra/scripts/session-recreate.sh` implement the G6 table.
+The persistent root and the session root share the state bucket and keep separate state, so the teardown cannot change a persistent resource.
+The teardown has no Gateway to delete before K4. It already deletes every Gateway and route and waits for the `gkegw` load-balancer resources to disappear before it destroys the cluster.
+It destroys the cluster only after an inventory with no failed list request finds none: a failed request counts as not clean, and `infra/scripts/test-gateway-leftovers.sh` checks this in CI.
+G5 adds its backup check to the teardown when database backups exist.
+K3 and K4 add the release, DNS and smoke steps to the recreate.
+
+| Run, 2 December 2026 (UTC) | Elapsed | Result |
+| --- | ---: | --- |
+| Teardown 1, 14:14–14:26 | 708 s | Only the persistent inventory remained |
+| Recreate 1, 14:26–14:36 | Interrupted, then 76 s | The session root applied. An edit of the running script stopped it, and the rerun showed two faults: the VMs reported ready from the previous boot, and the persistent plan showed the edited startup templates. Both are fixed |
+| Teardown 2, 14:43–14:54 | 672 s | Only the persistent inventory remained |
+| Recreate 2, 14:54–15:04 | 583 s | VMs ready 81 s after the start. Repeat plans of both roots: no changes |
+| Teardown 3, 15:05–15:17 | 713 s | Only the persistent inventory remained |
+| Recreate 3, 15:40–15:50 | 573 s | Repeat plans of both roots: no changes. The K2 capacity check with its assertions ran in this session |
+| Teardown 4, 15:54–16:06 | 679 s | Only the persistent inventory remained |
+| Recreate 4, 16:18–16:29, after the security review fixes | 580 s | First boot of Redis with TLS and first cluster without a public endpoint. VMs ready 90 s after the start. Repeat plans of both roots: no changes. The G3, G4, control plane and persistence checks ran in this session |
+| Teardown 5, 16:39–16:51, the end of the day | 708 s | Only the persistent inventory remained |
+
+`infra/scripts/verify-session-persistence.sh` wrote a token to a PostgreSQL row, a Redis key and a private bucket object before teardown 1.
+After recreates 1, 2 and 4, on a new cluster and restarted VMs, all three still held the token. Recreate 4 also switched Redis to TLS, and the key survived it.
+The G3 and G4 checks passed again on the recreated cluster.
+K4 extends the probe with a synthetic quote, order and uploaded image.
+
+**Persistent inventory after a teardown.**
+Both data VMs stopped, their 10 GiB standard boot disks and the 30 GiB and 10 GiB balanced data disks, the two reserved internal addresses, the VPC, subnet and three firewall rules, the 13 service accounts and their grants, the six application buckets and the state bucket, the two topics, the `b2b-starter` Docker repository, the 13 secrets, the custom role `b2bSignBlob` and the budget.
+It costs about USD 0.19 per day, mostly disks ([P4](09-evaluation.md#p4-ledger-and-forecast)).
+Nothing in the session root remains: no cluster, node disk, Cloud Router, NAT address, external address or forwarding rule.
+
+### G5 · Not started
+
+Backup recovery on isolated restore targets is open. The compressed plan runs it only if time allows.
 
 **Handoff.** Give 08 the VPC, ranges, identities, registry, private endpoints, release credentials reference, and secret names. Give 09 the billable inventory, the G6 session inventory and actual start/stop timestamps. [Terraform GCS backend](https://developer.hashicorp.com/terraform/language/backend/gcs) · [GKE workload identities](https://cloud.google.com/kubernetes-engine/docs/concepts/workload-identity) · [Cloud NAT](https://cloud.google.com/nat/docs/overview) · [Pricing calculator](https://cloud.google.com/products/calculator)

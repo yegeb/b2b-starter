@@ -35,6 +35,59 @@ Use columns for resource, SKU, region, unit, estimate, current rate, actual quan
 
 **Budget gate, checked against PDF §3 on 19 November 2026.** The eight estimate groups sum to USD 184.96. Contingency brings the working target to USD 225. Three load levels × two configurations × three repeats yield 18 measured runs before the optional 100-user stage. At five measured minutes each, the initial matrix uses 90 minutes of measurement plus ramp, warm-up, cooldown and resets. Book the full elapsed time against the 15 interactive cluster-hours. At session close, calculate spent-to-date plus forecast remaining compute, retained storage and networking. Halt additional runs if projected total spend exceeds USD 225. Compare the remaining forecast alone with available trial credit and halt if it exceeds that balance. Record actual balance and rates in G1/P4. Cost and performance figures here are design inputs. No load or billing measurements have been collected. [PDF budget](../tentative-cloud-architecture.pdf) · [Budget alerts](https://docs.cloud.google.com/billing/docs/how-to/budgets)
 
+## P4 ledger and forecast
+
+**Account baseline, 2 December 2026.** The team reported about USD 255 of trial credit and 22 trial days left, so the trial ends about 24 December 2026 ([G1](07-foundation.md#g1--account-quota-and-baseline-cost-observed-2-december-2026)).
+The billing account bills in TRY. The G2 budget tracks this project's usage before credits and alerts at USD 50, 100, 150, 200 and 250 (12,709 TRY in total at 50.833 TRY per USD).
+The budget uses a fixed rate, so its alerts fire early if the lira weakens and late if it strengthens. Re-check the rate at each ledger entry and change `usd_exchange_rate` in the bootstrap root when it moves by more than 5 percent.
+The USD 225 working target leaves a USD 30 reserve against the credit. The forecast below stays far below it, so the target does not change.
+
+**Rates.** Rates are the 2 December 2026 Cloud Billing Catalog prices in [G1](07-foundation.md#g1--account-quota-and-baseline-cost-observed-2-december-2026). Cloud NAT uses the PDF rates: USD 0.0014 per VM-hour, USD 0.005 per address-hour and USD 0.045 per GiB.
+
+| Scope | Resource | Rate | USD per unit |
+| --- | --- | --- | ---: |
+| Session | GKE management, zonal cluster | 1 cluster-hour | 0.1000 |
+| Session | e2-standard-2 node with a 50 GiB balanced disk | 1 node-hour | 0.0738 |
+| Session | PostgreSQL e2-medium, running | 1 hour | 0.0335 |
+| Session | Redis e2-small, running | 1 hour | 0.0168 |
+| Session | Cloud NAT: address and three VMs | 1 hour | 0.0092 |
+| Session | **One-node session** | **1 hour** | **0.2333** |
+| Persistent | Boot disks 2 × 10 GiB standard, data disks 30 + 10 GiB balanced | 1 day | 0.158 |
+| Persistent | 13 active secret versions | 1 day | 0.026 |
+| Persistent | State and application buckets, topics, internal addresses, service accounts, firewall rules | 1 day | below 0.01 |
+| Persistent | **Persistent inventory after a teardown** | **1 day** | **0.19** |
+
+The GKE free tier credits USD 74.40 per month against the management fee of one zonal cluster, so the real session rate is about USD 0.13 per hour. The ledger keeps the gross rate.
+Registry storage starts with K1. At USD 0.10 per GiB-month above the free 0.5 GiB, 2 GiB of images add about USD 0.005 per day.
+
+**Session ledger.** Times are UTC. Costs are gross estimates from the rates above, before credits. After each session the budget still had its five thresholds (`gcloud billing budgets describe`).
+
+| Session | Date | Resources and hours | Estimated USD |
+| --- | --- | --- | ---: |
+| 1 · G2–G4, K2 and the first G6 teardown | 2 December 2026 | Data VMs 13:09–14:25 (1.27 h each). Cluster 13:23–14:20 (1.0 h). Node 1 for 0.8 h, node 2 for 0.35 h during the K2 peak check. NAT 13:23–14:15 (0.9 h) | 0.26 |
+| 2 · G6 recreate 1 and teardown 2 | 2 December 2026 | Cluster and NAT 14:27–14:53 (0.45 h), one node 0.4 h. Data VMs 14:34–14:54 (0.33 h each) | 0.10 |
+| 3 · G6 recreate 2 and teardown 3 | 2 December 2026 | Cluster and NAT 14:55–15:16 (0.35 h), one node 0.3 h. Data VMs 15:02–15:17 (0.25 h each) | 0.07 |
+| 4 · G6 recreate 3, K2 check and teardown 4 | 2 December 2026 | Cluster and NAT 15:41–16:02 (0.35 h), node 1 for 0.35 h, node 2 for 0.1 h. Data VMs 15:49–16:05 (0.27 h each) | 0.09 |
+| 5 · Security review fixes: recreate 4, checks and teardown 5 | 2 December 2026 | Cluster and NAT 16:19–16:48 (0.5 h), one node 0.4 h. Data VMs 16:26–16:50 (0.4 h each) | 0.10 |
+| Persistent inventory | 2 December 2026 | Disks, secrets and buckets for one day | 0.19 |
+| **Total, 2 December 2026** | | | **0.81** |
+
+**Forecast to the end of the trial, 2 December 2026.**
+
+| Item | Quantity | USD |
+| --- | --- | ---: |
+| One-node sessions for K1–K5, P1–P3, D2 and the demonstration | 40 h × 0.2333 | 9.33 |
+| Second node during scaling runs | 10 h × 0.0752 (node and NAT) | 0.75 |
+| HTTPS load balancer while sessions run | 30 h × 0.025 and 5 GiB × 0.008 | 0.79 |
+| Locust VM (P5) | 10 h × 0.0670 and its 10 GiB disk | 0.70 |
+| Persistent inventory | 22 days × 0.19 | 4.18 |
+| Cloud Build, registry storage and internet egress | 200 build-minutes, 2 GiB images, 5 GiB egress | 2.00 |
+| Functions, Pub/Sub, Cloud Storage operations, logging and secrets access | PDF envelope, mostly inside free tiers | 3.00 |
+| **Forecast total** | | **20.75** |
+
+The first day used about USD 0.81. Spent plus forecast is about USD 21, against the USD 225 target and the USD 255 credit.
+The budget gate above still applies before each run. Record the credit that the console shows after each session in this ledger.
+
 | ID · owner | Depends on | Task and acceptance evidence |
 | --- | --- | --- |
 | P1 · Infrastructure ([#68](https://github.com/yegeb/b2b-starter/issues/68)) | A3, N2, Q3, I4, P5 | Write versioned Locust tasks, seeded fixture instructions and expected outcomes. Ensure concurrent merchant and approver actions select their own synthetic records. Record seed, mix and timings. Save a calibrated smoke result. **Status, 2 December 2026:** the tasks, fixture seeding, outcome check and run records are in [`loadtest/`](../../../loadtest/README.md), with Locust pinned to 2.47.0. The local calibration and local 10-user and 50-user smoke runs passed against the release images behind one path-routed hostname, and the backend records matched every journey ([results](../../../loadtest/results/README.md)). The default mix would exceed the P3 caps of PDFs and notifications, so P2 runs with the notification and quote document function triggers paused, and each run manifest records the trigger state ([side effects](../../../loadtest/README.md#side-effects)). The deployed calibration waits for K4 and P5. |
