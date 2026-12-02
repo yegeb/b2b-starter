@@ -24,7 +24,10 @@ jobs:
       - name: Test repository guards
         run: python3 -m unittest discover -s tests -p test_agent_guards.py
       - name: Test the Locust task helpers
-        run: python3 -m unittest discover -s loadtest/tests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/loadtest-analysis"
+          "$RUNNER_TEMP/loadtest-analysis/bin/python" -m pip install -r loadtest/analysis/requirements.txt
+          "$RUNNER_TEMP/loadtest-analysis/bin/python" -m unittest discover -s loadtest/tests
       - name: Lint the Locust tasks
         run: |
           pipx run --spec ruff==0.14.5 ruff check loadtest
