@@ -37,6 +37,7 @@ Product, listing and search reads stayed fast.
 ## Findings
 
 - **The local backend process was the bottleneck at 50 users.** A repeat of the 50-user load sampled `docker stats` every 4 seconds. The API container used 107% to 160% CPU, the database 21% to 38% and the storefront less than 55%. One Node.js process of Medusa runs its request handling on one thread, so it saturated while the database had spare capacity. P2 should therefore see the effect of more API replicas on the cart writes. The local run gives no evidence about the size of that effect.
+- **The slow cart writes were queueing, not a slow step.** One user alone, 20 times in sequence, gave medians of 117 ms for line items, 215 ms for shipping methods (p95 356 ms) and 181 ms for completion. At 50 users all cart writes slowed by a similar factor of about 30 to 50.
 - **The generator had spare capacity.** The Locust process used 2.3% of one core on average and at most 3.6% in the 50-user run.
 - **A stopping user lost its record.** In an earlier 50-user run, the backend held 240 orders of the batch buyers, but the journal recorded 236. Locust had stopped users in the middle of a journey at the start of the cooldown, after the checkout and before the journal line. `run_load.py` now gives stopping users 60 seconds to finish their journey. The next two 50-user runs matched exactly. Journeys that finish after the end of the cooldown are in `summary.json` and the journal but not in the Locust CSV totals.
 
