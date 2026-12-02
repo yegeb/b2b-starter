@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# End a cloud session (G6). Run it at the end of every session.
+#
+# 1. Record the inventory and the stop time for the P4 ledger.
+# 2. Delete every Gateway and HTTPRoute and wait until the GKE Gateway
+#    controller deletes the load-balancer resources that it created.
+# 3. Destroy the session root: the GKE cluster, its node pool and disks,
+#    Cloud NAT and the Cloud Router, and any other session resource.
+# 4. Stop both data VMs. Their disks, the buckets and the other persistent
+#    resources stay.
+# 5. Check that only the persistent inventory remains.
+#
+# The script changes no resource of the persistent root.
+set -euo pipefail
+# shellcheck source=lib.sh source-path=SCRIPTDIR
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+RECORD="$LOG_DIR/teardown-$STAMP"
+mkdir -p "$RECORD"
+START=$(date +%s)
+say "teardown started; records in $RECORD"
+inventory "$RECORD/inventory-before.txt"
+
+# G5 adds its backup check here once database backups exist (07-foundation.md).
+
+if gcloud container clusters describe "$CLUSTER" --zone="$ZONE" --project="$PROJECT" >/dev/null 2>&1; then
+  gcloud container clusters get-credentials "$CLUSTER" --zone="$ZONE" --project="$PROJECT" >/dev/null 2>&1
+  if kubectl api-resources --api-group=gateway.networking.k8s.io -o name 2>/dev/null | grep -q '^gateways'; then
+    say "deleting Gateways and HTTPRoutes"
+    kubectl delete httproutes.gateway.networking.k8s.io --all --all-namespaces --wait=true --timeout=5m || true
+    kubectl delete gateways.gateway.networking.k8s.io --all --all-namespaces --wait=true --timeout=10m || true
+  fi
+  say "waiting for the Gateway controller cleanup"
+  for _ in $(seq 1 60); do
+    left=$(gateway_leftovers)
+    [ "$left" -eq 0 ] && break
+    say "$left load-balancer resources remain"
+    sleep 15
+  done
+  left=$(gateway_leftovers)
+  if [ "$left" -ne 0 ]; then
+    say "ERROR: $left Gateway load-balancer resources remain after 15 minutes. Inspect them before you destroy the cluster."
+    exit 1
+  fi
+fi
+
+say "destroying the session root"
+tf "$SESSION_ROOT" init -input=false >/dev/null
+tf "$SESSION_ROOT" destroy -input=false -auto-approve -no-color | tee "$RECORD/session-destroy.txt" | tail -3
+
+say "stopping the data VMs"
+gcloud compute instances stop "${DATA_VMS[@]}" --zone="$ZONE" --project="$PROJECT" --quiet
+
+inventory "$RECORD/inventory-after.txt"
+END=$(date +%s)
+
+# Only the persistent inventory may remain.
+problems=0
+running=$(gcloud compute instances list --project="$PROJECT" --filter='status!=TERMINATED' --format='value(name)')
+[ -n "$running" ] && { say "ERROR: instances still running: $running"; problems=1; }
+clusters=$(gcloud container clusters list --project="$PROJECT" --format='value(name)')
+[ -n "$clusters" ] && { say "ERROR: clusters remain: $clusters"; problems=1; }
+routers=$(gcloud compute routers list --project="$PROJECT" --format='value(name)')
+[ -n "$routers" ] && { say "ERROR: Cloud Routers remain: $routers"; problems=1; }
+external=$(gcloud compute addresses list --project="$PROJECT" --filter='addressType=EXTERNAL' --format='value(name)')
+[ -n "$external" ] && { say "ERROR: external addresses remain: $external"; problems=1; }
+rules=$(gcloud compute forwarding-rules list --project="$PROJECT" --format='value(name)')
+[ -n "$rules" ] && { say "ERROR: forwarding rules remain: $rules"; problems=1; }
+disks=$(gcloud compute disks list --project="$PROJECT" --format='value(name)' | grep -v -x -E 'b2b-postgres|b2b-redis|b2b-postgres-data|b2b-redis-data' || true)
+[ -n "$disks" ] && { say "ERROR: session disks remain: $disks"; problems=1; }
+
+{
+  echo "teardown_started=$(date -u -r "$START" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$START" +%Y-%m-%dT%H:%M:%SZ)"
+  echo "teardown_finished=$(now)"
+  echo "teardown_seconds=$((END - START))"
+  echo "only_persistent_inventory_remains=$([ "$problems" -eq 0 ] && echo yes || echo no)"
+} | tee "$RECORD/summary.txt"
+
+exit "$problems"

@@ -1,0 +1,202 @@
+# Session root (K2, G6). Everything here is deleted at the end of each cloud
+# session by infra/scripts/session-teardown.sh and created again by
+# infra/scripts/session-recreate.sh. Persistent resources are read from the
+# persistent root state and never changed here.
+
+terraform {
+  required_version = ">= 1.14.0, < 2.0.0"
+
+  required_providers {
+    google = {
+      source  = "hashicorp/google"
+      version = "~> 8.12"
+    }
+  }
+
+  backend "gcs" {
+    bucket = "b2b-starter-48a-tfstate"
+    prefix = "session"
+  }
+}
+
+data "terraform_remote_state" "persistent" {
+  backend = "gcs"
+  config = {
+    bucket = "b2b-starter-48a-tfstate"
+    prefix = "persistent"
+  }
+}
+
+locals {
+  p = data.terraform_remote_state.persistent.outputs
+}
+
+provider "google" {
+  project = local.p.project_id
+  region  = local.p.region
+  zone    = local.p.zone
+}
+
+# Cloud Router and Cloud NAT: egress for the private nodes and the data VMs.
+resource "google_compute_router" "nat" {
+  name    = "b2b-router"
+  region  = local.p.region
+  network = local.p.network_id
+}
+
+resource "google_compute_router_nat" "nat" {
+  name   = "b2b-nat"
+  router = google_compute_router.nat.name
+  region = local.p.region
+
+  # One automatically allocated address (PDF section 3.2).
+  nat_ip_allocate_option = "AUTO_ONLY"
+
+  source_subnetwork_ip_ranges_to_nat = "LIST_OF_SUBNETWORKS"
+  subnetwork {
+    name                    = local.p.subnetwork_id
+    source_ip_ranges_to_nat = ["ALL_IP_RANGES"]
+  }
+
+  log_config {
+    enable = false
+    filter = "ERRORS_ONLY"
+  }
+}
+
+# One zonal Standard cluster in the zone of the data VMs (PDF section 3.1).
+resource "google_container_cluster" "main" {
+  name     = "b2b-gke"
+  location = local.p.zone
+
+  network    = local.p.network_id
+  subnetwork = local.p.subnetwork_id
+
+  # No default node pool: GKE 1.36.4-gke.1469000 and later create none when
+  # initial_node_count and node_config are omitted. The node pool below is
+  # the only pool.
+
+  deletion_protection = false
+
+  release_channel {
+    channel = "REGULAR"
+  }
+
+  networking_mode = "VPC_NATIVE"
+  ip_allocation_policy {
+    cluster_secondary_range_name  = local.p.pods_range_name
+    services_secondary_range_name = local.p.services_range_name
+  }
+
+  # Dataplane V2 enforces Kubernetes NetworkPolicy (K3).
+  datapath_provider = "ADVANCED_DATAPATH"
+
+  # Nodes have no external address. The control plane keeps its public
+  # endpoint, which IAM and Kubernetes RBAC protect.
+  private_cluster_config {
+    enable_private_nodes    = true
+    enable_private_endpoint = false
+  }
+
+  workload_identity_config {
+    workload_pool = "${local.p.project_id}.svc.id.goog"
+  }
+
+  gateway_api_config {
+    channel = "CHANNEL_STANDARD"
+  }
+
+  secret_manager_config {
+    enabled = true
+  }
+
+  addons_config {
+    http_load_balancing {
+      disabled = false
+    }
+    horizontal_pod_autoscaling {
+      disabled = false
+    }
+    # No workload uses Filestore. Its node agent would take node capacity.
+    gcp_filestore_csi_driver_config {
+      enabled = false
+    }
+  }
+
+  # System and workload logs only. No managed Prometheus collection
+  # (PDF section 3.4: bounded log and metric volume).
+  logging_config {
+    enable_components = ["SYSTEM_COMPONENTS", "WORKLOADS"]
+  }
+
+  monitoring_config {
+    enable_components = ["SYSTEM_COMPONENTS"]
+    managed_prometheus {
+      enabled = false
+    }
+  }
+
+  resource_labels = {
+    project = "b2b-starter"
+    scope   = "session"
+  }
+
+  depends_on = [google_compute_router_nat.nat]
+}
+
+resource "google_container_node_pool" "main" {
+  name     = "b2b-pool"
+  cluster  = google_container_cluster.main.id
+  location = local.p.zone
+
+  initial_node_count = var.initial_node_count
+
+  # One node for normal use, at most two (PDF section 3.1, K2).
+  autoscaling {
+    min_node_count = 1
+    max_node_count = var.max_node_count
+  }
+
+  management {
+    auto_repair  = true
+    auto_upgrade = true
+  }
+
+  upgrade_settings {
+    strategy        = "SURGE"
+    max_surge       = 1
+    max_unavailable = 0
+  }
+
+  node_config {
+    machine_type    = var.node_machine_type
+    disk_type       = "pd-balanced"
+    disk_size_gb    = var.node_disk_gb
+    image_type      = "COS_CONTAINERD"
+    service_account = local.p.gke_node_service_account
+    oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+
+    workload_metadata_config {
+      mode = "GKE_METADATA"
+    }
+
+    shielded_instance_config {
+      enable_secure_boot          = true
+      enable_integrity_monitoring = true
+    }
+
+    labels = {
+      project = "b2b-starter"
+      scope   = "session"
+    }
+
+    resource_labels = {
+      project = "b2b-starter"
+      scope   = "session"
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [initial_node_count]
+  }
+}

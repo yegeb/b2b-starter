@@ -57,6 +57,21 @@ jobs:
       - name: Run the storefront and Admin UI tests
         run: pnpm test
 
+  infrastructure-static:
+    name: Terraform and infrastructure script checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.17.2'
+          terraform_wrapper: false
+      - name: Check formatting, validate the roots and lint the scripts
+        run: infra/scripts/check-static.sh
+
   storefront-build:
     name: Storefront build regression check
     runs-on: ubuntu-latest
