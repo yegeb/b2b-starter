@@ -32,7 +32,7 @@ sys.path.insert(0, str(HERE))
 from b2b_load.plan import DEFAULT_MIX, PlanError, StagedProfile, parse_mix, run_id  # noqa: E402
 
 CALIBRATION_USERS = 4
-STOP_TIMEOUT_S = 60
+ASYNC_TRIGGERS = ("paused", "active", "absent")
 
 
 def git_revision() -> str | None:
@@ -56,7 +56,12 @@ def locust_version() -> str:
         return "not installed"
 
 
-def main(argv: list[str] | None = None) -> int:
+def parse_args(argv: list[str] | None):
+    """Parse and check the arguments without side effects.
+
+    Return the arguments, the fixtures, the user count, the run ID and the
+    staged profile (None for calibration).
+    """
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("mode", choices=["calibration", "smoke", "fixed", "hpa"])
     parser.add_argument(
@@ -77,6 +82,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mix", default=DEFAULT_MIX)
     parser.add_argument("--wait-min", type=float, default=1.0, help="think time, seconds")
     parser.add_argument("--wait-max", type=float, default=3.0, help="think time, seconds")
+    parser.add_argument(
+        "--stop-timeout",
+        type=int,
+        default=60,
+        help="seconds that a stopping user gets to finish its journey",
+    )
+    parser.add_argument(
+        "--async-triggers",
+        required=True,
+        choices=ASYNC_TRIGGERS,
+        help="state of the notification and quote document function triggers during the run: "
+        "paused (P2), active, or absent (no functions, as in the local stack)",
+    )
+    parser.add_argument(
+        "--insecure-tls",
+        action="store_true",
+        help="skip TLS certificate checks, only for a local stack with a self-signed certificate",
+    )
     args = parser.parse_args(argv)
 
     fixtures = json.loads(args.fixtures.read_text())
@@ -96,10 +119,22 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"{users} users need {users} slots. The batch has {len(fixtures['slots'])}.")
     if args.wait_min < 0 or args.wait_max < args.wait_min:
         parser.error("Use 0 <= --wait-min <= --wait-max.")
+    if args.stop_timeout < 0:
+        parser.error("--stop-timeout cannot be negative.")
+    if args.mode in ("fixed", "hpa") and args.async_triggers == "active":
+        parser.error(
+            "P2 runs measure the synchronous API. Pause the notification and quote document "
+            "function triggers and pass --async-triggers paused (see loadtest/README.md)."
+        )
+    if (args.out_dir / rid).exists():
+        parser.error(f"{args.out_dir / rid} exists. Use a new repeat number or fixture batch.")
+    return args, fixtures, users, rid, profile
 
+
+def main(argv: list[str] | None = None) -> int:
+    args, fixtures, users, rid, profile = parse_args(argv)
+    calibration = args.mode == "calibration"
     run_dir = args.out_dir / rid
-    if run_dir.exists():
-        parser.error(f"{run_dir} exists. Use a new repeat number or fixture batch.")
     run_dir.mkdir(parents=True)
 
     env = {
@@ -112,7 +147,10 @@ def main(argv: list[str] | None = None) -> int:
         "LOAD_WAIT_MIN": str(args.wait_min),
         "LOAD_WAIT_MAX": str(args.wait_max),
         "LOAD_ITERATIONS": str(args.iterations),
+        "LOAD_USERS": str(users),
     }
+    if args.insecure_tls:
+        env["LOAD_INSECURE_TLS"] = "1"
     if args.api_url:
         env["LOAD_API_URL"] = args.api_url
     command = [
@@ -136,7 +174,7 @@ def main(argv: list[str] | None = None) -> int:
         # Let a stopping user finish its journey, so the journal records
         # every order that the run creates.
         "--stop-timeout",
-        str(STOP_TIMEOUT_S),
+        str(args.stop_timeout),
     ]
     if calibration:
         # Each user stops after its journeys and the last one ends the run.
@@ -146,7 +184,6 @@ def main(argv: list[str] | None = None) -> int:
         env.update(
             {
                 "LOAD_PROFILE": "staged",
-                "LOAD_USERS": str(users),
                 "LOAD_SPAWN_RATE": str(args.spawn_rate),
                 "LOAD_WARMUP_S": str(args.warmup),
                 "LOAD_MEASURE_S": str(args.measure),
@@ -171,7 +208,9 @@ def main(argv: list[str] | None = None) -> int:
         "seed": args.seed,
         "mix": parse_mix(args.mix),
         "think_time_s": [args.wait_min, args.wait_max],
-        "stop_timeout_s": STOP_TIMEOUT_S,
+        "stop_timeout_s": args.stop_timeout,
+        "async_triggers": args.async_triggers,
+        "tls_verified": not args.insecure_tls,
         "locust": locust_version(),
         "python": platform.python_version(),
         "generator_platform": platform.platform(),

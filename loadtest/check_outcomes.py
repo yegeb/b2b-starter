@@ -1,21 +1,26 @@
 #!/usr/bin/env python3
-"""Compare the journeys of one run with the records in the backend.
+"""Compare the journeys of one run with its run records and the backend.
 
-The script reads journeys.jsonl of a run directory and the fixture file of
-its batch. It signs in as a synthetic merchant and as the slot approvers and
-checks the expected outcome of each successful journey:
+The script reads manifest.json, summary.json and journeys.jsonl of a run
+directory and the fixture file of its batch. It fails the run when:
 
-* every journey that placed an order: the order exists, is not a draft,
-  belongs to the slot's buyer and holds one line;
-* approval: the approver's company list shows the approval as approved;
-* quote: the quote is accepted and belongs to the slot's buyer, and its
-  draft order became the order.
+* Locust exited with a nonzero code, or the run records are missing;
+* fewer users started than the manifest planned;
+* the journal is empty, or a journey that the run selects has no success;
+* the journal counts differ from the counts in summary.json;
+* a successful journey does not have its expected outcome in the backend:
+  the order exists, is not a draft, belongs to the slot's buyer and holds one
+  line; the approval is approved in the approver's company list; the quote
+  is accepted and belongs to the slot's buyer;
+* the backend holds an order of a batch buyer that the journal cannot
+  account for. An order counts as accounted for when a journal line records
+  it, or when a journey that did not finish recorded the cart completion or
+  the quote acceptance that can have created it.
 
-It also counts the orders of every buyer of every slot of the batch and compares the
-count with the orders that the journal recorded, so a duplicate or an
-unrecorded order fails the check. Use it after a run on a fixture batch that
-no other run used. It writes outcomes.json to the run directory and exits
-with 1 when a check fails.
+It reports the orders and quote sends of the run, which feed the
+notification and quote document functions (see loadtest/README.md). Use it
+after a run on a fixture batch that no other run used. It writes
+outcomes.json to the run directory and exits with 1 when a check fails.
 
 Example:
     python3 loadtest/check_outcomes.py --run-dir ~/load/runs/<run-id> \\
@@ -31,10 +36,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from b2b_load.plan import JOURNEYS  # noqa: E402
 from seed_fixtures import Client, SeedError  # noqa: E402
 
+PAGE = 200
 
-def sign_in(client: Client, actor: str, account: dict) -> str:
+
+def sign_in(client, actor: str, account: dict) -> str:
     return client.call(
         "POST",
         f"/auth/{actor}/emailpass",
@@ -42,24 +50,76 @@ def sign_in(client: Client, actor: str, account: dict) -> str:
     )["token"]
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--run-dir", required=True, type=Path)
-    parser.add_argument("--fixtures", required=True, type=Path)
-    parser.add_argument("--api-url", help="Medusa base URL (default: the URL of the fixture file)")
-    args = parser.parse_args(argv)
+def read_json(path: Path) -> dict | None:
+    return json.loads(path.read_text()) if path.exists() else None
 
-    fixtures = json.loads(args.fixtures.read_text())
+
+def order_ids(client, token: str, customer_id: str) -> set[str]:
+    ids: set[str] = set()
+    offset = 0
+    while True:
+        listing = client.call(
+            "GET",
+            f"/admin/orders?customer_id={customer_id}&fields=id&limit={PAGE}&offset={offset}",
+            token=token,
+        )
+        ids.update(order["id"] for order in listing["orders"])
+        offset += PAGE
+        if offset >= listing["count"]:
+            return ids
+
+
+def selected_journeys(manifest: dict) -> list[str]:
+    """The journeys that the run must complete at least once."""
+    if manifest.get("mode") == "calibration":
+        return list(JOURNEYS[: min(len(JOURNEYS), manifest.get("users", 0))])
+    return [name for name, weight in (manifest.get("mix") or {}).items() if weight > 0]
+
+
+def check_run_records(manifest, summary, entries) -> list[str]:
+    problems: list[str] = []
+    if manifest is None:
+        return ["manifest.json is missing."]
+    if manifest.get("locust_exit_code") != 0:
+        problems.append(f"Locust exited with {manifest.get('locust_exit_code')}.")
+    if summary is None:
+        return [*problems, "summary.json is missing."]
+    users = summary.get("users") or {}
+    if users.get("started") != manifest.get("users") or users.get("failed_to_start"):
+        problems.append(
+            f"{users.get('started')} of {manifest.get('users')} planned users started, "
+            f"{users.get('failed_to_start')} failed to start."
+        )
+    if not entries:
+        problems.append("The journal is empty.")
+    for name in selected_journeys(manifest):
+        if not any(entry["ok"] and entry["journey"] == name for entry in entries):
+            problems.append(f"No {name} journey succeeded.")
+    for name in JOURNEYS:
+        journal = {"ok": 0, "failed": 0, "interrupted": 0}
+        for entry in entries:
+            if entry["journey"] == name:
+                interrupted = (entry.get("error") or "").startswith("interrupted")
+                journal["ok" if entry["ok"] else "interrupted" if interrupted else "failed"] += 1
+        counted = (summary.get("journeys") or {}).get(name)
+        if counted != journal:
+            problems.append(f"The journal counts {name} as {journal}, summary.json as {counted}.")
+    return problems
+
+
+def evaluate(run_dir: Path, fixtures: dict, client) -> dict:
+    manifest = read_json(run_dir / "manifest.json")
+    summary = read_json(run_dir / "summary.json")
+    journal_path = run_dir / "journeys.jsonl"
     entries = [
         json.loads(line)
-        for line in (args.run_dir / "journeys.jsonl").read_text().splitlines()
+        for line in (journal_path.read_text().splitlines() if journal_path.exists() else [])
         if line.strip()
     ]
-    client = Client(args.api_url or fixtures["api_url"])
-    client.publishable_key = fixtures["publishable_key"]
+    problems = check_run_records(manifest, summary, entries)
+
     merchant = sign_in(client, "user", fixtures["merchants"][0])
     slots = fixtures["slots"]
-    problems: list[str] = []
     checked = {"order": 0, "approval": 0, "quote": 0}
     approvals_by_slot: dict[int, dict[str, str]] = {}
 
@@ -114,44 +174,74 @@ def main(argv: list[str] | None = None) -> int:
                     f"{where}: quote {ids['quote']} belongs to {quote.get('customer_id')}"
                 )
 
-    # Every order of the batch buyers must appear in the journal once,
-    # including an order of a journey that failed after the completion.
+    # Every order of the batch buyers must be accounted for. Read every slot,
+    # not only the slots in the journal: a user can stop before its first
+    # journal line.
     recorded = [entry["ids"]["order"] for entry in entries if "order" in entry["ids"]]
     if len(recorded) != len(set(recorded)):
         problems.append("The journal records one order more than once.")
-    # Count every slot of the batch, not only the slots in the journal: a user
-    # that stopped before its first journal line can still have placed an
-    # order.
-    backend_orders = 0
-    for index in range(len(slots)):
+    backend: set[str] = set()
+    for slot in slots:
         for kind in ("open", "gated"):
-            customer = slots[index][kind]["buyer"]["customer_id"]
-            listing = client.call(
-                "GET", f"/admin/orders?customer_id={customer}&limit=1&fields=id", token=merchant
-            )
-            backend_orders += listing["count"]
-    if backend_orders != len(set(recorded)):
+            backend |= order_ids(client, merchant, slot[kind]["buyer"]["customer_id"])
+    missing = set(recorded) - backend
+    if missing:
+        problems.append(f"The journal records {len(missing)} orders that the backend lacks.")
+    unrecorded = backend - set(recorded)
+    # A lost acceptance response: the draft order ID is the order ID.
+    pending_quotes = {
+        entry["ids"]["accepting_draft_order"]
+        for entry in entries
+        if "accepting_draft_order" in entry["ids"] and "order" not in entry["ids"]
+    }
+    lost_quote_orders = unrecorded & pending_quotes
+    # A lost completion response: the order ID is unknown, so count them.
+    pending_carts = sum(
+        1 for entry in entries if "completing_cart" in entry["ids"] and "order" not in entry["ids"]
+    )
+    other = unrecorded - lost_quote_orders
+    if len(other) > pending_carts:
         problems.append(
-            f"The backend holds {backend_orders} orders of the batch buyers. "
-            f"The journal records {len(set(recorded))}."
+            f"The backend holds {len(other)} orders of the batch buyers that no journal line "
+            f"accounts for. {pending_carts} journeys did not finish their cart completion."
         )
 
+    quote_sends = sum(1 for entry in entries if "quote_revision" in entry["ids"])
     report = {
-        "run_id": args.run_dir.resolve().name,
+        "run_id": run_dir.resolve().name,
         "fixture_batch": fixtures["batch"],
+        "locust_exit_code": (manifest or {}).get("locust_exit_code"),
+        "users": (summary or {}).get("users"),
         "journeys": len(entries),
         "successful_journeys": sum(1 for entry in entries if entry["ok"]),
         "checked_records": checked,
-        "backend_orders": backend_orders,
+        "backend_orders": len(backend),
         "journal_orders": len(set(recorded)),
+        "orders_of_unfinished_journeys": len(unrecorded),
+        "side_effects": {"orders": len(backend), "quote_sends": quote_sends},
         "problems": problems,
         "result": "pass" if not problems else "fail",
     }
+    return report
+
+
+def main(argv: list[str] | None = None, client=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--run-dir", required=True, type=Path)
+    parser.add_argument("--fixtures", required=True, type=Path)
+    parser.add_argument("--api-url", help="Medusa base URL (default: the URL of the fixture file)")
+    args = parser.parse_args(argv)
+
+    fixtures = json.loads(args.fixtures.read_text())
+    if client is None:
+        client = Client(args.api_url or fixtures["api_url"])
+        client.publishable_key = fixtures["publishable_key"]
+    report = evaluate(args.run_dir, fixtures, client)
     (args.run_dir / "outcomes.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps({k: v for k, v in report.items() if k != "problems"}))
-    for problem in problems[:50]:
+    for problem in report["problems"][:50]:
         print(f"FAIL {problem}")
-    return 0 if not problems else 1
+    return 0 if report["result"] == "pass" else 1
 
 
 if __name__ == "__main__":

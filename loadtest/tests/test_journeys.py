@@ -150,7 +150,9 @@ class CheckoutJourneyTest(unittest.TestCase):
         client = FakeClient(checkout_routes(quantity, complete))
         out = Outcome()
         journeys(client).cart(out)
-        self.assertEqual(out.ids, {"cart": "cart_1", "order": "order_1"})
+        self.assertEqual(
+            out.ids, {"cart": "cart_1", "completing_cart": "cart_1", "order": "order_1"}
+        )
         cart_body = client.sent[0][2]["json"]
         self.assertEqual(cart_body["metadata"], {"company_id": "comp_open"})
         self.assertEqual(client.sent[0][2]["headers"]["authorization"], "Bearer buyer-token")
@@ -163,6 +165,9 @@ class CheckoutJourneyTest(unittest.TestCase):
         with self.assertRaisesRegex(JourneyFailure, "no order: Cart requires approval"):
             journeys(client).cart(out)
         self.assertNotIn("order", out.ids)
+        # The completion was attempted, so the outcome check can attribute
+        # an order that the backend created anyway.
+        self.assertEqual(out.ids["completing_cart"], "cart_1")
 
     def test_order_total_that_differs_from_the_cart_fails_the_journey(self):
         quantity = self.quantity(1)
@@ -204,7 +209,15 @@ class ApprovalJourneyTest(unittest.TestCase):
         approve = next(s for s in client.sent if s[2]["name"] == "/store/approvals/{approval}")
         self.assertTrue(approve[1].endswith("/store/approvals/appr_1"))
         self.assertEqual(approve[2]["headers"]["authorization"], "Bearer approver-token")
-        self.assertEqual(out.ids, {"cart": "cart_1", "approval": "appr_1", "order": "order_2"})
+        self.assertEqual(
+            out.ids,
+            {
+                "cart": "cart_1",
+                "approval": "appr_1",
+                "completing_cart": "cart_1",
+                "order": "order_2",
+            },
+        )
 
     def test_missing_request_in_the_pending_list_fails_the_journey(self):
         listing = {
@@ -215,6 +228,112 @@ class ApprovalJourneyTest(unittest.TestCase):
         client = FakeClient(self.routes(listing))
         with self.assertRaisesRegex(JourneyFailure, "no approval for cart cart_1"):
             journeys(client).approval(Outcome())
+
+
+class QuoteJourneyTest(unittest.TestCase):
+    def routes(self, buyer_price):
+        quantity = random.Random(1).randint(1, 3)
+        quote = {
+            "id": "quo_1",
+            "status": "pending_merchant",
+            "draft_order_id": "order_draft",
+            "draft_order": {"items": [{"id": "item_1", "unit_price": 59}]},
+        }
+        routes = checkout_routes(quantity, {})
+        routes.update(
+            {
+                ("POST", "/store/quotes"): (200, {"quote": quote}),
+                ("GET", "/admin/quotes/{quote}/preview"): (200, {"edit_version": 2}),
+                ("POST", "/admin/order-edits/{order}/items/item/{item}"): (200, {}),
+                ("POST", "/admin/quotes/{quote}/send"): (
+                    200,
+                    {"quote": {"status": "pending_customer"}, "revision": {"id": "rev_1"}},
+                ),
+                ("GET", "/store/quotes/{quote}"): (200, {"quote": {"status": "pending_customer"}}),
+                ("GET", "/store/quotes/{quote}/preview"): (
+                    200,
+                    {"quote": {"order_preview": {"items": [{"unit_price": buyer_price}]}}},
+                ),
+                ("POST", "/store/quotes/{quote}/accept"): (200, {"quote": {"status": "accepted"}}),
+            }
+        )
+        return routes, quantity
+
+    def test_merchant_lowers_the_price_sends_and_the_buyer_accepts(self):
+        routes, quantity = self.routes(47.2)
+        client = FakeClient(routes)
+        out = Outcome()
+        journeys(client).quote(out)
+        edit = next(s for s in client.sent if "order-edits" in s[2]["name"])
+        self.assertTrue(edit[1].endswith("/admin/order-edits/order_draft/items/item/item_1"))
+        self.assertEqual(edit[2]["json"], {"quantity": quantity, "unit_price": 47.2})
+        self.assertEqual(edit[2]["headers"]["authorization"], "Bearer merchant-token")
+        send = next(s for s in client.sent if s[2]["name"] == "/admin/quotes/{quote}/send")
+        self.assertEqual(send[2]["json"], {"edit_version": 2})
+        self.assertEqual(
+            out.ids,
+            {
+                "cart": "cart_1",
+                "quote": "quo_1",
+                "quote_revision": "rev_1",
+                "accepting_draft_order": "order_draft",
+                "order": "order_draft",
+            },
+        )
+
+    def test_a_buyer_price_other_than_the_merchant_price_fails(self):
+        routes, _quantity = self.routes(59)
+        out = Outcome()
+        with self.assertRaisesRegex(JourneyFailure, r"unit prices are \[59.0\], expected \[47.2\]"):
+            journeys(FakeClient(routes)).quote(out)
+        # The quote was sent, so the side effect is recorded.
+        self.assertEqual(out.ids["quote_revision"], "rev_1")
+        self.assertNotIn("order", out.ids)
+
+
+class BrowseJourneyTest(unittest.TestCase):
+    def routes(self, hits):
+        return {
+            ("GET", "/{country}"): (200, "<html></html>"),
+            ("GET", "/{country}/store"): (200, '<div data-testid="category-container">'),
+            ("POST", "/store/search"): (200, {"results": [{"hits": hits}]}),
+            ("GET", "/{country}/search?q={term}"): (200, '<a href="/dk/products/webcam">'),
+            ("GET", "/{country}/products/{handle}"): (200, "<h1>Webcam</h1>"),
+        }
+
+    def test_visitor_finds_the_product_and_opens_it(self):
+        client = FakeClient(self.routes([{"id": "prod_1"}]))
+        out = Outcome()
+        journeys(client).browse(out)
+        search = next(s for s in client.sent if s[2]["name"] == "/store/search")
+        self.assertEqual(search[2]["json"]["queries"][0]["filters"], {"q": "webcam"})
+        self.assertNotIn("authorization", search[2]["headers"])
+        self.assertEqual(out.ids, {"product": "webcam"})
+
+    def test_search_without_the_product_fails(self):
+        client = FakeClient(self.routes([{"id": "prod_other"}]))
+        with self.assertRaisesRegex(JourneyFailure, "no hit for webcam among 1 hits"):
+            journeys(client).browse(Outcome())
+
+
+class PendingApprovalTest(unittest.TestCase):
+    def test_ignores_an_approval_of_the_cart_that_is_no_longer_pending(self):
+        from b2b_load.journeys import _pending_approval
+
+        listing = {
+            "carts_with_approvals": [
+                {
+                    "id": "cart_1",
+                    "approvals": [
+                        {"id": "appr_old", "status": "rejected"},
+                        {"id": "appr_new", "status": "pending"},
+                    ],
+                }
+            ]
+        }
+        self.assertEqual(_pending_approval(listing, "cart_1"), "appr_new")
+        listing["carts_with_approvals"][0]["approvals"].pop()
+        self.assertIsNone(_pending_approval(listing, "cart_1"))
 
 
 if __name__ == "__main__":

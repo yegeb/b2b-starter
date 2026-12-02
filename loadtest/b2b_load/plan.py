@@ -59,16 +59,23 @@ class JourneyPicker:
     """Pick journeys in proportion to their weights with a seeded generator.
 
     Each virtual user has its own picker. The seed and the user's slot make
-    the sequence of each user repeatable across runs.
+    the sequence of each user repeatable across runs. The journeys draw
+    their data from a separate generator (``data_random``), so a journey
+    that fails early does not change the later picks.
     """
 
     def __init__(self, weights: dict[str, int], seed: int, slot: int):
         self._names = [name for name in JOURNEYS if weights[name] > 0]
         self._weights = [weights[name] for name in self._names]
-        self.random = random.Random(f"{seed}:{slot}")
+        self.random = random.Random(f"{seed}:{slot}:mix")
 
     def pick(self) -> str:
         return self.random.choices(self._names, weights=self._weights, k=1)[0]
+
+
+def data_random(seed: int, slot: int) -> random.Random:
+    """The generator of the products and quantities of one user."""
+    return random.Random(f"{seed}:{slot}:data")
 
 
 def calibration_journey(slot: int) -> str:

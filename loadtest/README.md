@@ -89,31 +89,42 @@ A cart completion that returns HTTP 200 with type `cart` and an error is a failu
 | `quote` | Buyer of the company without approvals and a merchant. The buyer fills a cart and requests a quote. The merchant opens the quote preview, sets the unit price to 80% of the list price, reads the new edit version and sends the quote. The buyer reads the quote and its preview and accepts it. | The quote moves from `pending_merchant` to `pending_customer` to `accepted`. The buyer's preview shows the merchant's price. The draft order becomes an order. |
 
 `check_outcomes.py` checks these outcomes again in the backend after the run.
-It also counts the orders of every buyer of the batch and compares the count with the orders in the journey journal.
-So a duplicate order, or an order of a journey that failed after the completion, also fails the check.
+It reads every order of every buyer of the batch.
+Each order must have a journal line, or belong to a journey that did not finish after it sent the cart completion or the quote acceptance.
+A journey records the cart before the completion call and the draft order before the acceptance call, so an order whose response was lost still has an owner.
+The check also fails when Locust exited with a nonzero code, when fewer users started than planned, when the journal is empty, when a journey of the mix never succeeded, or when the journal counts differ from `summary.json`.
 
 ## Mix, seed and timing
 
 The default mix of journeys is browse 50%, cart 25%, approval 15% and quote 10%, as the brief proposes.
 Each user picks its journeys with a generator seeded with `--seed` (default 48) and its slot number.
+The products and quantities come from a second generator with the same inputs, so a journey that fails early does not change the later picks.
 The same seed, batch size and user count repeat the same sequence of journeys for each user.
 Each user waits a think time of 1 to 3 seconds between journeys.
+The workload is closed: each user waits for its responses, so the request rate falls when latency rises, and the same user count sends more requests to a faster deployment.
+Compare throughput and latency together.
 Request counts differ from journey counts, because each journey sends a different number of requests.
 `summary.json` records the actual mix of each run.
 
 A measured run ramps at `--spawn-rate` users per second (default 2), warms up for `--warmup` seconds (default 120) and measures for `--measure` seconds (default 300).
 It then stops all users and keeps sampling for `--cooldown` seconds (default 120), so the deployment can return to its baseline.
+The cooldown starts with the journeys that are still running: each user finishes its current journey before it stops, for at most `--stop-timeout` seconds (default 60).
+Locust then stops the user, and the journal records the journey as `interrupted` with the record IDs that it has.
 A calibration run starts one user per journey and runs `--iterations` journeys for each user.
+
+A user signs in its four accounts when it starts and retries each sign-in up to four times.
+If a sign-in still fails, the user does not start, and Locust does not replace it.
+`summary.json` counts the users that started and the users that failed to start, and the outcome check rejects a run with fewer users than planned.
 
 ## Run
 
 ```sh
 # Calibration: one user for each journey.
-python loadtest/run_load.py calibration --host https://<host> \
+python loadtest/run_load.py calibration --async-triggers active --host https://<host> \
   --fixtures ~/load/fixtures-b20261205a.json --revision <deployed commit> --out-dir ~/load/runs
 
-# Measured run of the fixed or HPA configuration.
-python loadtest/run_load.py hpa --users 25 --repeat 1 --host https://<host> \
+# Measured run of the fixed or HPA configuration, with the function triggers paused.
+python loadtest/run_load.py hpa --users 25 --repeat 1 --async-triggers paused --host https://<host> \
   --fixtures ~/load/fixtures-b20261205b.json --revision <deployed commit> --out-dir ~/load/runs
 
 # Outcome check after each run.
@@ -124,18 +135,23 @@ python3 loadtest/check_outcomes.py --run-dir ~/load/runs/<run id> \
 Use the Python of the Locust virtual environment for `run_load.py`.
 The run ID contains the application revision, the fixture batch, the mode, the user count and the repeat number, for example `3a14382-b20261205b-hpa-u25-r1`.
 The modes are `calibration`, `smoke`, `fixed` and `hpa`.
+`--async-triggers` records the state of the notification and quote document function triggers: `paused`, `active` or `absent`.
+The `fixed` and `hpa` modes refuse `active` (see [Side effects](#side-effects)).
+Locust checks the TLS certificate of the host.
+Use `--insecure-tls` only for a local stack with a self-signed certificate.
 The script refuses an existing run directory.
+Locust must run as one local process: the locustfile stops when it runs with `--processes` or as a worker, because slot numbers count the users of one process.
 
 Each run directory holds these files:
 
 | File | Content |
 | --- | --- |
-| `manifest.json` | Run ID, application and load test revisions, batch, host, users, phases, seed, mix, think time, Locust and Python versions, start and end times in UTC and the Locust exit code |
+| `manifest.json` | Run ID, application and load test revisions, batch, host, users, phases, seed, mix, think time, stop timeout, async trigger state, TLS check, Locust and Python versions, start and end times in UTC and the Locust exit code |
 | `locust_stats.csv`, `locust_failures.csv`, `locust_exceptions.csv` | Totals for each request and journey |
 | `locust_stats_history.csv` | Rows every second for each request name and journey, with the Unix timestamp and the user count |
-| `requests.csv` | Every request and journey sample: Unix timestamp, type, name, response time in ms and result |
-| `journeys.jsonl` | One line for each journey: start time in UTC, duration, slot, result, failed step and record IDs |
-| `summary.json` | Journey counts, the actual mix, failures by step, the phase boundaries in UTC, the latency of each request name and journey in the measurement phase and the generator CPU |
+| `requests.csv` | Every request and journey sample: Unix timestamp of its end, type, name, response time in ms and result |
+| `journeys.jsonl` | One line for each journey, also an interrupted one: start time in UTC, duration, slot, result, failed step and record IDs |
+| `summary.json` | Started and failed users, journey counts by result, the actual mix, failures by step, orders and quote sends, the phase boundaries in UTC, the latency of each request name and journey in the measurement phase and the generator CPU |
 | `generator_cpu.csv` | CPU use of the Locust process and of the generator host, every 5 seconds |
 | `report.html` | The Locust HTML report |
 | `outcomes.json` | The result of `check_outcomes.py` |
@@ -144,10 +160,25 @@ Locust names each request by its route template, for example `/store/carts/{cart
 It also records each journey as a request of type `JOURNEY`, so the CSV files give completed journeys per second and journey latency.
 To compare runs, use only the samples of the `measure` phase.
 `summary.json` holds `measure_stats`: the count, failures, median, p95, p99 and maximum of each request name and journey over exactly that phase.
-`requests.csv` holds every request and journey sample with its Unix timestamp, so other windows can be computed again.
+A sample belongs to the phase in which it ended, so a long journey that ended just inside the phase counts with its full duration.
+`requests.csv` holds every request and journey sample with the Unix timestamp of its end, so other windows can be computed again.
 Do not compute phase percentiles from `locust_stats_history.csv`: its totals are cumulative from the start, and its percentile columns cover a sliding window of about ten seconds.
 Use the history for time series, such as requests per second and the user count, aligned with the P6 telemetry.
 Read the generator CPU before the results: a Locust process near 100% of one core no longer keeps the request rate.
+
+## Side effects
+
+Every order stages an `order.placed` notification, every approval request stages approval notifications, and every quote send stages a quote document request.
+The project caps the async jobs at 1,000 quote PDFs and 10,000 notifications in total (P3 in the [evaluation brief](../docs/project/implementation-plan/09-evaluation.md)).
+Each order or approval request produces at least one notification, one for each recipient.
+
+SIDE_EFFECTS_TABLE
+
+P2 measures the synchronous API under the fixed and the autoscaling configuration.
+So during P2 the notification and quote document function triggers are paused on the consumer side, and P3 measures the async processing separately.
+Pausing the triggers belongs to the deployment tasks, not to this directory.
+Each P2 run records the choice in `manifest.json` as `async_triggers`, and `run_load.py` refuses `fixed` and `hpa` runs with `active` triggers.
+`summary.json` and `outcomes.json` report the orders and quote sends of each run, so P4 can track them against the caps.
 
 ## Local calibration
 
@@ -171,3 +202,4 @@ See [results/README.md](results/README.md).
 - The browse journey sends the listing search request that the browser sends, with the term as the query. It does not send the facet requests of the listing.
 - The sign-ins of each user happen when the user starts, so they fall in the ramp phase.
 - One Locust process runs all users. In the local runs, 50 users needed less than one core.
+- Locust sends no `Origin` header, so the runs do not check CORS. With one hostname the browser sends same-origin requests, so the load is still representative, and the browser end-to-end tests stay the CORS evidence.

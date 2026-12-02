@@ -201,6 +201,7 @@ class Journeys:
             body={"edit_version": edit_version},
             token=merchant,
         )
+        out.ids["quote_revision"] = (sent.get("revision") or {}).get("id") or "unknown"
         api.check(
             sent.get("quote", {}).get("status") == "pending_customer",
             "POST /admin/quotes/{quote}/send",
@@ -222,6 +223,10 @@ class Journeys:
             "GET /store/quotes/{quote}/preview",
             f"unit prices are {prices}, expected [{offered}]",
         )
+        # Acceptance turns the draft order into an order. Record its ID first,
+        # so the outcome check can attribute the order when the response is
+        # lost.
+        out.ids["accepting_draft_order"] = draft_order_id
         accepted = api.call(
             "POST", "/store/quotes/{quote}/accept", path={"quote": quote_id}, body={}, token=token
         )
@@ -230,7 +235,6 @@ class Journeys:
             "POST /store/quotes/{quote}/accept",
             f"status is {accepted.get('quote', {}).get('status')!r}",
         )
-        # Acceptance turns the draft order of the quote into an order.
         out.ids["order"] = draft_order_id
 
     # Shared steps ------------------------------------------------------
@@ -295,6 +299,9 @@ class Journeys:
             body={"provider_id": PAYMENT_PROVIDER},
             token=token,
         )
+        # Mark the completion before the call, so the outcome check can
+        # attribute an order whose response was lost.
+        out.ids["completing_cart"] = cart_id
         completed = api.call(
             "POST", "/store/carts/{cart}/complete", path={"cart": cart_id}, body={}, token=token
         )

@@ -20,9 +20,12 @@ Variables:
                      think time between journeys in seconds (default 1 and 3)
     LOAD_ITERATIONS  journeys per user in calibration mode (default 1)
     LOAD_OUT_DIR     directory of the journey journal and summary (required)
+    LOAD_USERS       planned user count (required)
     LOAD_PROFILE     staged to use the ramp, warm-up, measure and cooldown
                      profile of LOAD_USERS, LOAD_SPAWN_RATE, LOAD_WARMUP_S,
                      LOAD_MEASURE_S and LOAD_COOLDOWN_S
+    LOAD_INSECURE_TLS
+                     1 to skip TLS certificate checks (default: check them)
 """
 
 from __future__ import annotations
@@ -39,19 +42,20 @@ import gevent
 import psutil
 from locust import FastHttpUser, LoadTestShape, between, events, task
 from locust.exception import StopUser
+from locust.runners import LocalRunner
 
 from b2b_load.http import Api, JourneyFailure
 from b2b_load.journeys import Journeys, Outcome, Session
 from b2b_load.plan import (
     DEFAULT_MIX,
-    JOURNEYS,
     JourneyPicker,
     StagedProfile,
     calibration_journey,
-    latency_summary,
+    data_random,
     parse_mix,
     slot_for,
 )
+from b2b_load.records import INTERRUPTED, JourneyTally, MeasureWindow
 
 
 def _env(name: str, default: str | None = None) -> str:
@@ -71,11 +75,14 @@ SEED = int(_env("LOAD_SEED", "48"))
 WAIT_MIN = float(_env("LOAD_WAIT_MIN", "1"))
 WAIT_MAX = float(_env("LOAD_WAIT_MAX", "3"))
 ITERATIONS = int(_env("LOAD_ITERATIONS", "1"))
+USERS = int(_env("LOAD_USERS"))
+INSECURE_TLS = os.environ.get("LOAD_INSECURE_TLS") == "1"
+SIGN_IN_ATTEMPTS = 4
 
 PROFILE = None
 if os.environ.get("LOAD_PROFILE") == "staged":
     PROFILE = StagedProfile(
-        users=int(_env("LOAD_USERS")),
+        users=USERS,
         spawn_rate=float(_env("LOAD_SPAWN_RATE", "2")),
         warmup_s=int(_env("LOAD_WARMUP_S", "120")),
         measure_s=int(_env("LOAD_MEASURE_S", "300")),
@@ -86,13 +93,12 @@ OUT_DIR.mkdir(parents=True, exist_ok=True)
 JOURNAL = OUT_DIR / "journeys.jsonl"
 _user_numbers = itertools.count()
 _active_users = 0
-_counts = {name: {"ok": 0, "failed": 0} for name in JOURNEYS}
-_failures: dict[str, int] = {}
+_users = {"planned": USERS, "started": 0, "failed_to_start": 0, "stopped": 0}
+_tally = JourneyTally()
 _started_at: datetime | None = None
 _cpu_samples: list[float] = []
 _samples_file = None
-# Samples inside the measurement phase, by (type, name).
-_measure_samples: dict[tuple[str, str], list[tuple[float, bool]]] = {}
+_window: MeasureWindow | None = None
 CPU_SAMPLE_S = 5
 
 
@@ -102,12 +108,11 @@ def _utc(moment: datetime) -> str:
 
 class B2BUser(FastHttpUser):
     wait_time = between(WAIT_MIN, WAIT_MAX)
-    # Calibration stops each user after its journeys. Locust then waits for
-    # the run time, so the run stops itself when the last user stops.
+    # Check the certificate of the deployed HTTPS entry point.
+    insecure = INSECURE_TLS
 
     def on_start(self):
-        global _active_users
-        _active_users += 1
+        self.started = False
         self.slot = slot_for(next(_user_numbers), len(FIXTURES["slots"]))
         self.done = 0
         api_url = os.environ.get("LOAD_API_URL") or self.host
@@ -115,32 +120,55 @@ class B2BUser(FastHttpUser):
         self.picker = JourneyPicker(MIX, SEED, self.slot)
         fixture = FIXTURES["slots"][self.slot]
         merchant = FIXTURES["merchants"][self.slot % len(FIXTURES["merchants"])]
-        session = Session(
-            slot=self.slot,
-            open_company_id=fixture["open"]["company_id"],
-            open_buyer_email=fixture["open"]["buyer"]["email"],
-            open_buyer_token=self._sign_in("customer", fixture["open"]["buyer"]),
-            gated_company_id=fixture["gated"]["company_id"],
-            gated_buyer_email=fixture["gated"]["buyer"]["email"],
-            gated_buyer_token=self._sign_in("customer", fixture["gated"]["buyer"]),
-            approver_token=self._sign_in("customer", fixture["gated"]["approver"]),
-            merchant_token=self._sign_in("user", merchant),
-        )
-        self.journeys = Journeys(self.api, FIXTURES, session, self.picker.random)
+        try:
+            session = Session(
+                slot=self.slot,
+                open_company_id=fixture["open"]["company_id"],
+                open_buyer_email=fixture["open"]["buyer"]["email"],
+                open_buyer_token=self._sign_in("customer", fixture["open"]["buyer"]),
+                gated_company_id=fixture["gated"]["company_id"],
+                gated_buyer_email=fixture["gated"]["buyer"]["email"],
+                gated_buyer_token=self._sign_in("customer", fixture["gated"]["buyer"]),
+                approver_token=self._sign_in("customer", fixture["gated"]["approver"]),
+                merchant_token=self._sign_in("user", merchant),
+            )
+        except JourneyFailure:
+            # Locust does not replace a user that fails to start, so the run
+            # has fewer users than planned. summary.json records it, and the
+            # outcome check rejects the run.
+            _users["failed_to_start"] += 1
+            _quit_finished_calibration(self.environment)
+            raise StopUser() from None
+        self.journeys = Journeys(self.api, FIXTURES, session, data_random(SEED, self.slot))
+        self.started = True
+        _users["started"] += 1
+        global _active_users
+        _active_users += 1
 
     def on_stop(self):
         global _active_users
+        if not getattr(self, "started", False):
+            return
+        self.started = False
         _active_users -= 1
-        if MODE == "calibration" and _active_users == 0 and self.environment.runner:
-            self.environment.runner.quit()
+        _users["stopped"] += 1
+        _quit_finished_calibration(self.environment)
 
     def _sign_in(self, actor: str, account: dict) -> str:
-        data = self.api.call(
-            "POST",
-            f"/auth/{actor}/emailpass",
-            body={"email": account["email"], "password": account["password"]},
-        )
-        return data["token"]
+        """Sign in with a bounded retry, for an API that is still scaling."""
+        for attempt in range(SIGN_IN_ATTEMPTS):
+            try:
+                data = self.api.call(
+                    "POST",
+                    f"/auth/{actor}/emailpass",
+                    body={"email": account["email"], "password": account["password"]},
+                )
+                return data["token"]
+            except JourneyFailure:
+                if attempt == SIGN_IN_ATTEMPTS - 1:
+                    raise
+                gevent.sleep(2**attempt)
+        raise AssertionError("unreachable")
 
     @task
     def journey(self):
@@ -158,13 +186,32 @@ class B2BUser(FastHttpUser):
         started = time.perf_counter()
         start_utc = datetime.now(UTC)
         error: Exception | None = None
+        interrupted = True
         try:
             getattr(self.journeys, name)(outcome)
+            interrupted = False
         except JourneyFailure as failure:
             error = failure
+            interrupted = False
         except Exception as unexpected:  # A defect in the journey code or an unexpected body.
             error = JourneyFailure("unexpected", f"{type(unexpected).__name__}: {unexpected}")
-        elapsed_ms = (time.perf_counter() - started) * 1000
+            interrupted = False
+        finally:
+            # Also runs when Locust kills the user after the stop timeout, so
+            # the journal keeps the IDs of a journey that did not finish.
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            _tally.add(name, outcome.ids, error, interrupted)
+            _write_journal(
+                {
+                    "start_utc": _utc(start_utc),
+                    "duration_ms": round(elapsed_ms, 1),
+                    "slot": self.slot,
+                    "journey": name,
+                    "ok": error is None and not interrupted,
+                    "error": INTERRUPTED if interrupted else (str(error) if error else None),
+                    "ids": outcome.ids,
+                }
+            )
         self.environment.events.request.fire(
             request_type="JOURNEY",
             name=name,
@@ -173,25 +220,28 @@ class B2BUser(FastHttpUser):
             exception=error,
             context={},
         )
-        _counts[name]["failed" if error else "ok"] += 1
-        if error:
-            key = f"{name}: {getattr(error, 'step', 'unknown')}"
-            _failures[key] = _failures.get(key, 0) + 1
-        with JOURNAL.open("a") as journal:
-            journal.write(
-                json.dumps(
-                    {
-                        "start_utc": _utc(start_utc),
-                        "duration_ms": round(elapsed_ms, 1),
-                        "slot": self.slot,
-                        "journey": name,
-                        "ok": error is None,
-                        "error": str(error) if error else None,
-                        "ids": outcome.ids,
-                    }
-                )
-                + "\n"
-            )
+
+
+def _write_journal(entry: dict) -> None:
+    with JOURNAL.open("a") as journal:
+        journal.write(json.dumps(entry) + "\n")
+
+
+def _quit_finished_calibration(environment) -> None:
+    """End a calibration run when every planned user has stopped."""
+    finished = _users["stopped"] + _users["failed_to_start"]
+    if MODE == "calibration" and _active_users == 0 and finished >= USERS:
+        environment.runner.quit()
+
+
+@events.init.add_listener
+def _on_init(environment, **_kwargs):
+    # Slot numbers count the users of one process. Several processes would
+    # give one slot to two users, so refuse them.
+    if not isinstance(environment.runner, LocalRunner):
+        raise SystemExit(
+            "Run Locust as one local process. --processes and workers are not supported."
+        )
 
 
 if PROFILE is not None:
@@ -205,8 +255,10 @@ if PROFILE is not None:
 
 @events.test_start.add_listener
 def _on_test_start(environment, **_kwargs):
-    global _started_at, _samples_file
+    global _started_at, _samples_file, _window
     _started_at = datetime.now(UTC)
+    if PROFILE is not None:
+        _window = MeasureWindow(PROFILE, _started_at.timestamp())
     _samples_file = (OUT_DIR / "requests.csv").open("w")
     _samples_file.write("timestamp,type,name,response_time_ms,ok\n")
     gevent.spawn(_sample_generator_cpu)
@@ -225,11 +277,8 @@ def _on_request(request_type, name, response_time, exception, **_kwargs):
     now = time.time()
     ok = exception is None
     _samples_file.write(f"{now:.3f},{request_type},{name},{response_time:.1f},{int(ok)}\n")
-    if PROFILE is not None:
-        _phase, start, end = PROFILE.phases()[2]
-        elapsed = now - _started_at.timestamp()
-        if start <= elapsed < end:
-            _measure_samples.setdefault((request_type, name), []).append((response_time, ok))
+    if _window is not None:
+        _window.add(now, request_type, name, response_time, ok)
 
 
 def _sample_generator_cpu():
@@ -262,9 +311,11 @@ def _on_quitting(environment, **_kwargs):
         "wait_s": [WAIT_MIN, WAIT_MAX],
         "test_start_utc": _utc(started),
         "test_stop_utc": _utc(datetime.now(UTC)),
-        "journeys": _counts,
-        "journey_failures": _failures,
-        "actual_mix_percent": _actual_mix(),
+        "users": _users,
+        "journeys": _tally.counts,
+        "journey_failures": _tally.failures,
+        "actual_mix_percent": _tally.actual_mix(),
+        "side_effects": _tally.side_effects,
         "generator_process_cpu_percent": {
             "samples": len(_cpu_samples),
             "interval_s": CPU_SAMPLE_S,
@@ -274,11 +325,9 @@ def _on_quitting(environment, **_kwargs):
     }
     if _samples_file is not None:
         _samples_file.close()
+    if _window is not None:
+        summary["measure_stats"] = _window.stats()
     if PROFILE is not None:
-        summary["measure_stats"] = [
-            {"type": request_type, "name": name, **latency_summary(samples)}
-            for (request_type, name), samples in sorted(_measure_samples.items())
-        ]
         summary["phases_utc"] = [
             {
                 "phase": phase,
@@ -288,10 +337,3 @@ def _on_quitting(environment, **_kwargs):
             for phase, start, end in PROFILE.phases()
         ]
     (OUT_DIR / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-
-
-def _actual_mix() -> dict[str, float]:
-    total = sum(c["ok"] + c["failed"] for c in _counts.values())
-    if not total:
-        return {}
-    return {name: round(100 * (c["ok"] + c["failed"]) / total, 1) for name, c in _counts.items()}
