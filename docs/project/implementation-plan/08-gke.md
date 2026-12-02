@@ -162,8 +162,56 @@ The autoscaler removes the second node about ten minutes after the load ends. Th
 
 ### K3 inputs from the foundation
 
-- **Data port NetworkPolicy (review finding S2).** The firewall lets the whole pods range reach PostgreSQL 5432 and Redis 6379. K3 adds a default-deny egress NetworkPolicy in namespace `b2b` that allows those ports only from the API, worker and migration pods. Dataplane V2 enforces it. Acceptance includes a refused connection to both ports from a storefront pod.
+- **Data port NetworkPolicy (review finding S2).** Done in K3, as the K3 results below record. The firewall lets the whole pods range reach PostgreSQL 5432 and Redis 6379. K3 adds a default-deny egress NetworkPolicy in namespace `b2b` that allows those ports only from the API, worker and migration pods. Dataplane V2 enforces it. Acceptance includes a refused connection to both ports from a storefront pod.
 - **TLS settings.** Mount `b2b-ca-cert` as a file and set `DATABASE_CA_CERT_FILE` and `REDIS_CA_CERT_FILE` to its path in the API, worker and migration Job. `b2b-redis-url` uses `rediss://`.
 - **Cluster access.** The control plane has no public IP endpoint. Deploy with credentials from `gcloud container clusters get-credentials b2b-gke --zone us-central1-a --dns-endpoint`.
+
+## K3 results, observed 2 December 2026
+
+**Status.** K3 is done. Issue [#65](https://github.com/yegeb/b2b-starter/issues/65).
+The manifests are in [`infra/kubernetes/`](../../../infra/kubernetes), and the [infrastructure README](../../../infra/README.md#backend-release-k3) holds the release procedure.
+`infra/scripts/deploy-release.sh` renders the manifests with the persistent Terraform outputs, runs the migration Job of the image digest and rolls out the API and then the worker only after the Job succeeds.
+`infra/kubernetes/release.env` records the digest of the current release, and `session-recreate.sh` deploys it in each new session.
+
+| Item | Setting |
+| --- | --- |
+| Identities | Kubernetes service accounts `api`, `worker` and `migration`, each annotated with its own Google service account. No pod mounts a Kubernetes API token |
+| Configuration | The GKE Secret Manager add-on mounts the secrets of each identity as files. A start script exports them and stops when one is missing or empty. The CA certificate is a file that `DATABASE_CA_CERT_FILE` and `REDIS_CA_CERT_FILE` name. Buckets, topics and the three CORS values (`https://b2b-starter-48a.site`) are in a ConfigMap. No Kubernetes Secret holds a value |
+| Migration Job | `migrate-<first 12 digits of the digest>`, as `b2b_owner`, without Redis. No retry, deadline 900 s. It has only the migration URL and the CA certificate, and makes a random JWT and cookie secret at start, because Medusa needs them to load its configuration |
+| Requests | API 300m / 768Mi, worker 200m / 512Mi, migration Job 200m / 512Mi, as the K2 budget. Memory limits 1536Mi, 1Gi and 1Gi. No CPU limit |
+| Probes | Startup (up to 180 s), readiness and liveness on `/health` for the API and the worker |
+| Shutdown | API: 15 s `preStop` sleep and a 45 s grace period. Worker: 30 s grace period. Rollouts with `maxSurge 1`, `maxUnavailable 0`, the API before the worker |
+| Pod security | Namespace `b2b` enforces Pod Security `restricted`. The containers run as `node` with a read-only root filesystem and no capability. `HOME=/tmp`, because the Medusa CLI writes `$HOME/.config` |
+| Network policies | Default deny in and out. DNS for all pods. PostgreSQL 5432 for the API, the worker and the migration Job. Redis 6379, HTTPS to public addresses and the GKE metadata server for the API and the worker. Port 9000 of the API from storefront pods and the Google load balancer ranges |
+
+**Bug found in the first release.** The first migration Job failed with `ERR_TLS_CERT_ALTNAME_INVALID: Host: localhost. is not in the cert's altnames: IP Address:10.10.0.10`.
+For an IP host, `pg` 8.16.3 gives `tls.connect` no host, so Node.js checked the certificate against `localhost`. A certificate from the team CA that named `localhost` would have passed.
+The deploy script stopped the release, and no API or worker started.
+Issue [#183](https://github.com/yegeb/b2b-starter/issues/183) fixes it: [`database-tls.ts`](../../../apps/backend/src/utils/database-tls.ts) checks the certificate against the host of `DATABASE_URL`.
+A new unit test connects the application's `pg` client to a TLS server with a certificate for `127.0.0.1` only. Without the fix it fails with the same error and accepts a certificate that names `localhost`. With the fix it passes.
+
+| Release, 2 December 2026 (UTC) | Image | Result |
+| --- | --- | --- |
+| 1, 20:07 | `backend:ede5ad5aa4fa`, `sha256:a059cc6f…` | Migration Job failed (#183). Release stopped before the API and the worker |
+| 2, 20:20, empty database | `backend:6694adace1d1`, `sha256:9ac024dd…` | Job succeeded in 81 s: 211 migrations, the seed and the links. API and worker ready 20 s after their rollout started |
+| 3, 20:27, repeat on existing data | `backend:39d7ade4eb5e`, `sha256:9072e2a0…` | Job succeeded in 33 s. Eight products, one region, one publishable key and the check marker of release 2 unchanged. The earlier API pod served until the new pod was ready |
+
+`infra/scripts/verify-release.sh` passed 25 of 25 checks after release 2 and again after release 3:
+
+| Check | Result |
+| --- | --- |
+| Migration Job of the deployed digest | Succeeded |
+| API and worker | 1/1 ready on the release digest, with service accounts `api` and `worker`. The metadata server gives the pods `b2b-api@…` and `b2b-worker@…`. No Service selects the worker |
+| PostgreSQL and Redis from the API and the worker | Connected |
+| PostgreSQL and Redis from a pod with the storefront label and from a pod without a component label | Timed out, all four |
+| Worker consumption | An Admin product update gave `Processing product.updated` in the worker log and nothing in the API log |
+| Worker restart | With the worker scaled to zero, the API emitted an event. The new worker processed it after it started |
+| API restart | `/health` and the Admin session token worked after `rollout restart`, and the worker processed an event from the new API pod |
+
+The check signs in to the Admin with a new user and a random password that only the script holds. Medusa does not let a user delete itself, so two such users remain, and nobody can sign in as them.
+
+**Measured use, one node.** Requests on the node were 1345m CPU (69 %) and 2.8 GiB memory (47 %) with the API, the worker and the two check pods.
+At rest the API used about 160m CPU and 250 MiB, and the worker about 50m and 215 MiB. Each process used up to about 0.9 CPU for its first minute.
+Memory is well under the requests, so the K2 budget stays.
 
 **Recovery and evidence.** Keep previous image digests, resource requests, successful release job and migration compatibility notes. Test a failing readiness probe with an isolated release. Restore the prior application version if its schema remains compatible. Record DNS answers, certificate state, routing status, pod placement and worker isolation. [GKE Gateway](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/deploying-gateways) · [Horizontal autoscaling](https://cloud.google.com/kubernetes-engine/docs/concepts/horizontalpodautoscaler) · [Cluster autoscaler](https://cloud.google.com/kubernetes-engine/docs/concepts/cluster-autoscaler)

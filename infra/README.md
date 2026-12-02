@@ -227,7 +227,7 @@ The migration Job reads `b2b-database-migration-url` and `b2b-ca-cert`.
 Mount the CA certificate as a file and set both `DATABASE_CA_CERT_FILE` and `REDIS_CA_CERT_FILE` to its path.
 Every database and Redis connection then verifies the server certificate ([database TLS](../apps/backend/src/utils/database-tls.ts), [Redis TLS](../apps/backend/src/utils/redis-config.ts)).
 Do not add `sslmode` to a database URL. The Redis URL uses `rediss://`, because Redis accepts only TLS.
-K3 adds a NetworkPolicy that lets only the API, worker and migration pods reach ports 5432 and 6379 ([08 · K3 input](../docs/project/implementation-plan/08-gke.md#k3-inputs-from-the-foundation)).
+The network policies of namespace `b2b` let only the API, worker and migration pods reach ports 5432 and 6379 ([Backend release](#backend-release-k3)).
 
 The default Compute Engine and App Engine service accounts have no project role.
 Every deploy names a dedicated account:

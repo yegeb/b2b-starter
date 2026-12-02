@@ -234,7 +234,7 @@ The persistent root and the session root share the state bucket and keep separat
 The teardown has no Gateway to delete before K4. It already deletes every Gateway and route and waits for the `gkegw` load-balancer resources to disappear before it destroys the cluster.
 It destroys the cluster only after an inventory with no failed list request finds none: a failed request counts as not clean, and `infra/scripts/test-gateway-leftovers.sh` checks this in CI.
 G5 adds its backup check to the teardown when database backups exist.
-K3 and K4 add the release, DNS and smoke steps to the recreate.
+K3 added the release step to the recreate. K4 adds the DNS and smoke steps.
 
 | Run, 2 December 2026 (UTC) | Elapsed | Result |
 | --- | ---: | --- |
