@@ -4,7 +4,7 @@
 Milestones 1 and 2 of the [release sequence](10-integration.md) are complete on `main`.
 Brief 01 verified the application baseline (A1–A5), and brief 02 verified the API, worker and Redis process split (R1–R3).
 The pull request checks repeat both results on every change.
-No cloud resource exists yet.
+The milestone 4 foundation (G1–G4, K2, G6) exists in project `b2b-starter-48a` since 2 December 2026. Between sessions only the G6 persistent inventory stays.
 The next work is milestone 3, the local integrations of briefs 03–06, before any GCP spend.
 [Application evidence](01-application.md) · [Runtime evidence](02-runtime.md) · [HTTP suite results](../../../apps/backend/integration-tests/http/README.md)
 
@@ -53,9 +53,9 @@ Work on one brief at a time. The sequence below orders investigations. The [rele
 | [04 · Notifications](04-notifications.md) ([#19](https://github.com/yegeb/b2b-starter/issues/19)) | Backend | 03 notification contract | Notification function and email delivery | Capture transport only, decided on 30 November 2026. N1, N2 and N3 done locally. N4 open. |
 | [05 · Quote documents](05-documents.md) ([#20](https://github.com/yegeb/b2b-starter/issues/20)) | Backend, then frontend | 01 quote trace and 03 document contract | Quote function, private PDFs, authorized downloads | Version and access design proposed. The request publisher differs from the PDF diagram (DV1). |
 | [06 · Product images](06-images.md) ([#21](https://github.com/yegeb/b2b-starter/issues/21)) | Backend, then infrastructure | 01 catalog and worker inputs | Originals, Eventarc, image function, catalog, private results, stock Admin uploads in Cloud Storage | Admin upload and attachment traced in the installed packages. Stock Admin uploads use a Cloud Storage file provider, implemented locally (I5). Processing trial pending. |
-| [07 · Foundation and VMs](07-foundation.md) ([#22](https://github.com/yegeb/b2b-starter/issues/22)) | Infrastructure | 02–06 identities and access needs | VPC, IAM, Terraform, budget alerts, dedicated data VMs with PostgreSQL TLS, session teardown and recreate | Topology specified. Account checks open. |
-| [08 · GKE and HTTPS](08-gke.md) ([#23](https://github.com/yegeb/b2b-starter/issues/23)) | Infrastructure | 01 build inputs and 07 network | Images, registry, three Deployments, API HPA, HTTPS entry point | Build ordering tested locally. CI builds the storefront with the API unavailable and available. Scheduling, TLS and HPA trials pending. |
-| [09 · Performance and cost](09-evaluation.md) ([#24](https://github.com/yegeb/b2b-starter/issues/24)) | Infrastructure, then reviewer | 03–08 functional outcomes and resource limits | Locust VM, telemetry export, charts, cost and trial evidence | Experiment and ledger design proposed. |
+| [07 · Foundation and VMs](07-foundation.md) ([#22](https://github.com/yegeb/b2b-starter/issues/22)) | Infrastructure | 02–06 identities and access needs | VPC, IAM, Terraform, budget alerts, dedicated data VMs with PostgreSQL TLS, session teardown and recreate | G1–G4 and G6 applied and verified in the project on 2 December 2026. G5 backup recovery open. HTTPS domain open. |
+| [08 · GKE and HTTPS](08-gke.md) ([#23](https://github.com/yegeb/b2b-starter/issues/23)) | Infrastructure | 01 build inputs and 07 network | Images, registry, three Deployments, API HPA, HTTPS entry point | Build ordering tested locally. CI builds the storefront with the API unavailable and available. K2 cluster and request budget measured on 2 December 2026. Release, TLS and HPA trials pending. |
+| [09 · Performance and cost](09-evaluation.md) ([#24](https://github.com/yegeb/b2b-starter/issues/24)) | Infrastructure, then reviewer | 03–08 functional outcomes and resource limits | Locust VM, telemetry export, charts, cost and trial evidence | Experiment design proposed. P4 ledger started on 2 December 2026, with a USD 21 forecast against the USD 225 target. |
 | [10 · Integration and submission](10-integration.md) ([#25](https://github.com/yegeb/b2b-starter/issues/25)) | Coordinator, then reviewer | Findings and task IDs from 01–09 | Reproducible deployment, GitHub README, report, presentation deck and rehearsal, video | Task order, traceability tables and deviation register drafted. |
 
 ## Decisions and constraints

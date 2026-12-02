@@ -129,4 +129,35 @@ It runs the release migration, the API and the worker with Redis, checks the rol
 It then checks that both images run as `node`, that `node` can write `.next/cache` in the storefront image, and that the API and the worker exit with status 0 within 10 s of `docker stop --time 10`.
 `summary.json` in its uploaded logs records the digest and size of both images.
 
+## K2 results, observed 2 December 2026
+
+The session root (`infra/terraform/session/`) creates the zonal Standard cluster `b2b-gke` in `us-central1-a` with GKE 1.36.4-gke.2377000 on the Regular channel.
+It has private nodes, Workload Identity, Dataplane V2, the Gateway API, the Secret Manager add-on and system and workload logging without managed Prometheus.
+The node pool `b2b-pool` has e2-standard-2 nodes with a 50 GiB balanced boot disk, autoscaling from one to two nodes and surge upgrades with `maxSurge 1`, `maxUnavailable 0`.
+GKE creates no default node pool. The Filestore CSI driver is off, because no workload uses it and its node agent took node capacity.
+
+| Measurement on one node | CPU | Memory |
+| --- | ---: | ---: |
+| Capacity | 2000m | 7.76 GiB |
+| Allocatable | 1930m | 5.88 GiB |
+| System requests (kube-system) | 825m | 1.44 GiB |
+| Left for workloads | 1105m | 4.44 GiB |
+
+**Request budget.** Storefront 250m / 512Mi, API 300m / 768Mi, worker 200m / 512Mi and migration Job 200m / 512Mi.
+K3 sets these requests, or measures the workloads and changes the budget with this check.
+`infra/scripts/k2-capacity-check.sh` runs pause containers with these requests:
+
+| Step | Node 1 CPU requests | Node 2 | Result |
+| --- | ---: | --- | --- |
+| Baseline: one storefront, API and worker | 1575m (81%) | None | Scheduled on one node |
+| Baseline and the migration Job | 1775m (91%) | None | Scheduled on one node |
+| API rollout with one surge pod | 1875m (97%) during the surge, computed | None | Finished on one node |
+| Five API replicas | 1685m (87%) | 1819m (94%) | Cluster autoscaler added node 2. All scheduled |
+| Six API replicas | Unchanged | Unchanged | The sixth stays Pending: `max node group size reached` |
+
+The baseline release therefore runs on one node, and the cap of two nodes allows at most five API replicas.
+For K5, set the HPA maximum to four, so one surge pod of a rollout still fits at the peak.
+No repricing is necessary: the measured baseline matches the PDF's one-node assumption.
+The autoscaler removes the second node about ten minutes after the load ends. The P4 ledger books second-node hours.
+
 **Recovery and evidence.** Keep previous image digests, resource requests, successful release job and migration compatibility notes. Test a failing readiness probe with an isolated release. Restore the prior application version if its schema remains compatible. Record DNS answers, certificate state, routing status, pod placement and worker isolation. [GKE Gateway](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/deploying-gateways) · [Horizontal autoscaling](https://cloud.google.com/kubernetes-engine/docs/concepts/horizontalpodautoscaler) · [Cluster autoscaler](https://cloud.google.com/kubernetes-engine/docs/concepts/cluster-autoscaler)
