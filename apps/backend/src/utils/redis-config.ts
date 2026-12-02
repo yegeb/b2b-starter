@@ -1,4 +1,5 @@
-import { Modules } from "@medusajs/framework/utils";
+import { MedusaError, Modules } from "@medusajs/framework/utils";
+import { readCaCertificate } from "./ca-certificate";
 
 /**
  * Redis-backed runtime configuration for Medusa 2.22.7.
@@ -43,9 +44,12 @@ export const EVENT_BUS_JOB_OPTIONS = {
   removeOnFail: { age: 7 * 24 * 60 * 60, count: 1000 },
 } as const;
 
+/** ioredis options for a TLS connection that verifies the server certificate. */
+export type RedisTlsOptions = { tls: { ca: string; rejectUnauthorized: true } };
+
 export type RedisRuntimeConfig = {
   /** Spread into `defineConfig({ projectConfig })`. Empty when Redis is off. */
-  projectConfig: { redisUrl?: string };
+  projectConfig: { redisUrl?: string; redisOptions?: RedisTlsOptions };
   /** Spread into `defineConfig({ modules })`. Empty when Redis is off. */
   modules: Record<string, Record<string, unknown>>;
 };
@@ -68,20 +72,24 @@ export function buildRedisConfig(
     return { projectConfig: {}, modules: {} };
   }
 
+  const redisOptions = buildRedisTlsOptions(redisUrl, env);
+  const tls = redisOptions ? { redisOptions } : {};
+
   return {
-    projectConfig: { redisUrl },
+    projectConfig: { redisUrl, ...tls },
     modules: {
       [Modules.EVENT_BUS]: {
         resolve: REDIS_PROVIDER_PACKAGES.eventBus,
         options: {
           redisUrl,
+          ...tls,
           jobOptions: EVENT_BUS_JOB_OPTIONS,
         },
       },
       [Modules.WORKFLOW_ENGINE]: {
         resolve: REDIS_PROVIDER_PACKAGES.workflowEngine,
         options: {
-          redis: { redisUrl },
+          redis: { redisUrl, ...tls },
         },
       },
       [Modules.LOCKING]: {
@@ -92,11 +100,39 @@ export function buildRedisConfig(
               resolve: REDIS_PROVIDER_PACKAGES.lockingProvider,
               id: REDIS_LOCKING_PROVIDER_ID,
               is_default: true,
-              options: { redisUrl },
+              options: { redisUrl, ...tls },
             },
           ],
         },
       },
     },
   };
+}
+
+/**
+ * Verified TLS to Redis (G4). `REDIS_CA_CERT_FILE` names a PEM file with the
+ * CA certificate that issued the Redis server certificate. When it is set,
+ * `REDIS_URL` must use `rediss://`, and every Redis client (sessions, event
+ * bus, workflow engine and its pub/sub, locks) verifies the server
+ * certificate against that CA and checks that it names the host of the URL.
+ * When it is unset, the clients keep the TLS choice of the URL scheme.
+ */
+export function buildRedisTlsOptions(
+  redisUrl: string,
+  env: Record<string, string | undefined> = process.env
+): RedisTlsOptions | undefined {
+  const ca = readCaCertificate("REDIS_CA_CERT_FILE", env.REDIS_CA_CERT_FILE);
+
+  if (!ca) {
+    return undefined;
+  }
+
+  if (!/^rediss:\/\//i.test(redisUrl)) {
+    throw new MedusaError(
+      MedusaError.Types.INVALID_DATA,
+      "REDIS_URL must use rediss:// when REDIS_CA_CERT_FILE is set"
+    );
+  }
+
+  return { tls: { ca, rejectUnauthorized: true } };
 }

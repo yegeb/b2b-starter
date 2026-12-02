@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
 import { MedusaError } from "@medusajs/framework/utils";
+import { readCaCertificate } from "./ca-certificate";
 
 /**
  * Verified TLS to PostgreSQL (G4 decision in
@@ -31,31 +31,11 @@ export type DatabaseDriverOptions = {
 
 type Env = Record<string, string | undefined>;
 
-const PEM_CERTIFICATE = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/;
-
 export function buildDatabaseDriverOptions(env: Env = process.env): DatabaseDriverOptions | undefined {
-  const path = env.DATABASE_CA_CERT_FILE?.trim();
+  const ca = readCaCertificate("DATABASE_CA_CERT_FILE", env.DATABASE_CA_CERT_FILE);
 
-  if (!path) {
+  if (!ca) {
     return undefined;
-  }
-
-  let ca: string;
-
-  try {
-    ca = readFileSync(path, "utf8");
-  } catch (error) {
-    throw new MedusaError(
-      MedusaError.Types.INVALID_DATA,
-      `DATABASE_CA_CERT_FILE names a file that cannot be read: ${path} (${(error as Error).message})`
-    );
-  }
-
-  if (!PEM_CERTIFICATE.test(ca)) {
-    throw new MedusaError(
-      MedusaError.Types.INVALID_DATA,
-      `DATABASE_CA_CERT_FILE does not contain a PEM certificate: ${path}`
-    );
   }
 
   if (/sslmode=/i.test(env.DATABASE_URL ?? "")) {
