@@ -40,7 +40,7 @@ They also remove `npm`, `yarn` and `corepack`, which no process needs at run tim
 | Target | Contents | Start command | Health check |
 | --- | --- | --- | --- |
 | `backend` | `.medusa/server`, with the Admin assets, and the production dependencies from `pnpm deploy --prod` | API: `MEDUSA_WORKER_MODE=server`, `medusa start`. Worker: `MEDUSA_WORKER_MODE=worker`, `medusa start`. Release job: `medusa db:migrate`. | `GET /health` returns 200 on port 9000 for the API and the worker. |
-| `storefront` | The Next.js standalone server with the dependencies that the build traced, `.next/static` and `public` | `node start-standalone.js`. It runs the environment check of `next.config.js`, then the standalone `server.js` on port 8000 (`PORT=8000`, `HOSTNAME=0.0.0.0`). | `GET /gb` or `GET /robots.txt` returns 200 on port 8000. |
+| `storefront` | The Next.js standalone server with the dependencies that the build traced, `.next/static` and `public`. The `node` user owns `.next`, including an empty `.next/cache`, because Next.js writes regenerated pages and its data cache there. | `node start-standalone.js`. It runs the environment check of `next.config.js`, then the standalone `server.js` on port 8000 (`PORT=8000`, `HOSTNAME=0.0.0.0`). | `GET /gb` or `GET /robots.txt` returns 200 on port 8000. |
 
 The image build sets `NEXT_OUTPUT_STANDALONE=1`, which selects `output: "standalone"` in [`next.config.js`](../../../apps/storefront/next.config.js).
 Other builds keep the default output, so `next start` for development and the browser tests does not change.
@@ -49,7 +49,7 @@ Other builds keep the default output, so `next start` for development and the br
 The script builds linux/amd64 images with `docker buildx`, because the GKE nodes are x86-64.
 It names them `us-central1-docker.pkg.dev/b2b-starter-48a/b2b-starter/<target>:<commit>`.
 `RELEASE_REGION`, `RELEASE_PROJECT`, `RELEASE_REPOSITORY`, `RELEASE_REGISTRY` and `RELEASE_TAG` change the name.
-The script loads each image into the local engine and checks it. With `RELEASE_PUSH=1`, it then pushes the same build, for K3.
+The script loads each image into the local engine and checks it. With `RELEASE_PUSH=1`, it then pushes that checked image with `docker push`, for K3, and records the registry digest.
 It writes the digest, size, revision and public build values of each image to `release-images.json`.
 Image attestations are off, so each recorded digest is one plain linux/amd64 manifest. Automatic vulnerability scanning stays off.
 
@@ -93,27 +93,29 @@ No secret is a build argument or an image layer.
 `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `COOKIE_SECRET` and `REVALIDATE_SECRET` come from the container environment at run time.
 `.dockerignore` keeps `.env` files, keys, uploads, data dumps, tests and other applications out of the build context.
 
-**Local verification, 2 December 2026, commit `42517e6`.** The images were built for linux/amd64 on an arm64 Mac and run under emulation.
+**Local verification, 2 December 2026, commit `05966b6`.** The images were built for linux/amd64 on an arm64 Mac and run under emulation.
 The local stack was PostgreSQL 16, Redis 7 with a generated password, fake-gcs-server 1.56.1 with its public host set, and the Pub/Sub emulator.
 Every password and secret was generated at run time.
 
 | Image | Digest | Size |
 | --- | --- | --- |
-| `backend:42517e62440e` | `sha256:575a12aa72290c671400eeae38a2ee4cee29a845d0774fab47d7ec07e8149f14` | 199.5 MB compressed, 1.31 GB unpacked |
-| `storefront:42517e62440e` | `sha256:f6d25fcbb3c7a8a3bf7f5d806d24fd6189a31781e614917f13eca80b809115d2` | 116.2 MB compressed, 513 MB unpacked (57 MB of traced dependencies) |
+| `backend:05966b6286bc` | `sha256:afa11d3d8b48fd9b96e5ef562744bdca6c34fb8d9d78f80cff3a2d3bb72f6cd9` | 199.5 MB compressed, 1.31 GB unpacked |
+| `storefront:05966b6286bc` | `sha256:4d928edfbae9eb0cd46297220f0b927417c85817685de6d14527ff85dc02ea1f` | 108.4 MB compressed, 460 MB unpacked (57 MB of traced dependencies, 44 MB of `.next`) |
 
 The first storefront image, with the whole production dependency tree and `next start`, was 274.8 MB compressed.
 
 | Check | Result |
 | --- | --- |
 | `medusa db:migrate` on an empty database | Exit 0. The seed created eight products, the Europe region and the publishable key. |
-| `medusa db:migrate` again on that data | Exit 0 in 24 s. Still eight products. |
+| `medusa db:migrate` again on that data | Exit 0 in 21 s. Still eight products. |
 | `medusa exec ./src/scripts/demo-fixtures.js` | Exit 0. The demo accounts were created. |
-| API, `MEDUSA_WORKER_MODE=server` | `/health` 200 within 10 s. `/app` and an Admin asset 200. The merchant logged in and uploaded a stock image, which reached the catalog bucket of the emulator. |
+| API, `MEDUSA_WORKER_MODE=server` | `/health` 200 within 9 s. `/app` and an Admin asset 200. The merchant logged in and uploaded a stock image, which reached the catalog bucket of the emulator. |
 | Worker, `MEDUSA_WORKER_MODE=worker` | `/health` 200. `/app` and `/store/regions` 404. It connected to Redis and the Pub/Sub emulator. It processed the `product.updated` event of an Admin edit on the API. The API processed no event. |
 | Storefront build against the seeded API | The API probe passed. 56 prerendered product pages. No static path failure. |
 | Storefront, `node start-standalone.js` | `/gb`, `/gb/store`, a product page, `/sitemap.xml` and `/robots.txt` 200. Ready within 3 s. |
 | Storefront without `NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY` | The environment check stops the start with exit 1. |
+| Storefront cache directory | `.next`, `.next/cache` and `.next/server` belong to `node`. The `node` user created `.next/cache/fetch-cache` and a file in it. While serving, the server wrote regenerated pages to `.next/server/route-cache` with no permission error. |
+| `RELEASE_PUSH=1` to a local registry | One build. The pushed digest, the digest of the loaded and checked image and the digest in the registry were the same. |
 | Catalog browser check (`scripts/verify-local-preview.mjs`) | Passed: eight products, and the Laptops filter leaves the laptop. |
 | Build script checks | A wrong publishable key (HTTP 400) and an unserved default region `us` each stop the build with exit 1. A build that cannot reach the API fails with exit 1 and names the collection, category and product pages. `RELEASE_PUSH=1` with an uncommitted file exits 2. |
 | Process user, tools and stop | All three run as `node`. No `npm`, `npx`, `yarn`, `yarnpkg` or `corepack` in either image. `docker stop` ended the API and worker with exit 0 and the storefront with exit 143 (SIGTERM), each within 1 s. |
@@ -124,7 +126,7 @@ K3 and K4 add a short `preStop` delay and a matching `terminationGracePeriodSeco
 
 **CI evidence.** The `Linux container build networking check` job builds both images with the build script on a Linux engine.
 It runs the release migration, the API and the worker with Redis, checks the role routes, builds the storefront against the loopback API and runs the catalog browser check.
-It then checks that both images run as `node` and that the API and the worker exit with status 0 within 10 s of `docker stop --time 10`.
+It then checks that both images run as `node`, that `node` can write `.next/cache` in the storefront image, and that the API and the worker exit with status 0 within 10 s of `docker stop --time 10`.
 `summary.json` in its uploaded logs records the digest and size of both images.
 
 **Recovery and evidence.** Keep previous image digests, resource requests, successful release job and migration compatibility notes. Test a failing readiness probe with an isolated release. Restore the prior application version if its schema remains compatible. Record DNS answers, certificate state, routing status, pod placement and worker isolation. [GKE Gateway](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/deploying-gateways) · [Horizontal autoscaling](https://cloud.google.com/kubernetes-engine/docs/concepts/horizontalpodautoscaler) · [Cluster autoscaler](https://cloud.google.com/kubernetes-engine/docs/concepts/cluster-autoscaler)
