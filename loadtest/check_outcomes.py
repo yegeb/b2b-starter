@@ -135,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     report = {
-        "run_dir": str(args.run_dir),
+        "run_id": args.run_dir.resolve().name,
         "fixture_batch": fixtures["batch"],
         "journeys": len(entries),
         "successful_journeys": sum(1 for entry in entries if entry["ok"]),

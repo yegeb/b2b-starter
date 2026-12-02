@@ -48,10 +48,12 @@ def git_revision() -> str | None:
 
 
 def locust_version() -> str:
-    result = subprocess.run(
-        [sys.executable, "-m", "locust", "--version"], capture_output=True, text=True
-    )
-    return (result.stdout or result.stderr).strip()
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version("locust")
+    except PackageNotFoundError:
+        return "not installed"
 
 
 def main(argv: list[str] | None = None) -> int:
