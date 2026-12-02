@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Static check of the Kubernetes manifests in infra/kubernetes. It needs no
+# cloud access. CI runs it through check-static.sh.
+# - Each manifest renders with sample values of MANIFEST_VARS (lib.sh).
+# - No upper-case ${...} remains except the shell variables of config.yaml,
+#   so a new placeholder cannot reach the cluster unrendered.
+# - Each rendered manifest is valid YAML with apiVersion, kind and name.
+# - render_manifest refuses an empty value.
+# - The entrypoint script of config.yaml passes shellcheck and refuses a
+#   missing or empty secret file.
+set -euo pipefail
+# shellcheck source=lib.sh source-path=SCRIPTDIR
+B2B_SESSION_LOG_DIR="$(mktemp -d)" source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK" "$LOG_DIR"' EXIT
+failures=0
+fail() { echo "FAIL $*"; failures=$((failures + 1)); }
+
+for name in "${MANIFEST_VARS[@]}"; do
+  export "$name=sample-$(tr '[:upper:]_' '[:lower:]-' <<<"$name")"
+done
+BACKEND_IMAGE="us-central1-docker.pkg.dev/p/r/backend@sha256:$(printf '0%.0s' {1..64})"
+export BACKEND_IMAGE
+export POSTGRES_HOST=10.10.0.10 REDIS_HOST=10.10.0.11
+
+# Shell variables of the entrypoint script and the migration command.
+SHELL_VARS='B2B_SECRETS:?B2B_SECRETS is not set'
+for manifest in "$INFRA_DIR"/kubernetes/*.yaml; do
+  base="$(basename "$manifest")"
+  render_manifest "$base" > "$WORK/$base"
+  leftover="$(grep -oE '\$\{[A-Z0-9_][^}]*\}' "$WORK/$base" | grep -vxF "\${$SHELL_VARS}" || true)"
+  [ -z "$leftover" ] || fail "$base: unrendered $leftover"
+  if ! ruby -ryaml -e '
+    docs = YAML.load_stream(File.read(ARGV[0])).compact
+    abort "no document" if docs.empty?
+    docs.each { |d| abort "missing apiVersion, kind or name" unless d["apiVersion"] && d["kind"] && d.dig("metadata", "name") }
+    puts docs.map { |d| "#{d["kind"]}/#{d["metadata"]["name"]}" }.join(" ")' "$WORK/$base"; then
+    fail "$base: invalid manifest"
+  fi
+done
+
+if (export PROJECT_ID="" && render_manifest secrets.yaml >/dev/null 2>&1); then
+  fail "render_manifest accepted an empty PROJECT_ID"
+fi
+
+# The entrypoint script, run outside a container with a temporary directory.
+ruby -ryaml -e 'puts YAML.load_stream(File.read(ARGV[0])).find { |d| d["metadata"]["name"] == "backend-entrypoint" }["data"]["entrypoint.sh"]' \
+  "$WORK/config.yaml" > "$WORK/entrypoint.sh"
+shellcheck -s sh "$WORK/entrypoint.sh" || fail "entrypoint.sh: shellcheck"
+mkdir -p "$WORK/secrets"
+sed "s|/var/run/b2b/secrets|$WORK/secrets|" "$WORK/entrypoint.sh" > "$WORK/entrypoint-test.sh"
+printf 'postgres://u:p@h/db' > "$WORK/secrets/database-url"
+printf 'ca' > "$WORK/secrets/ca.crt"
+out="$(B2B_SECRETS='database-url=DATABASE_URL' sh "$WORK/entrypoint-test.sh" sh -c 'printf %s "$DATABASE_URL"')"
+[ "$out" = 'postgres://u:p@h/db' ] || fail "entrypoint.sh did not export DATABASE_URL"
+: > "$WORK/secrets/redis-url"
+B2B_SECRETS='database-url=DATABASE_URL redis-url=REDIS_URL' sh "$WORK/entrypoint-test.sh" true 2>/dev/null &&
+  fail "entrypoint.sh accepted an empty secret file"
+B2B_SECRETS='jwt-secret=JWT_SECRET' sh "$WORK/entrypoint-test.sh" true 2>/dev/null &&
+  fail "entrypoint.sh accepted a missing secret file"
+sh "$WORK/entrypoint-test.sh" true 2>/dev/null && fail "entrypoint.sh ran without B2B_SECRETS"
+rm "$WORK/secrets/ca.crt"
+B2B_SECRETS='database-url=DATABASE_URL' sh "$WORK/entrypoint-test.sh" true 2>/dev/null &&
+  fail "entrypoint.sh ran without the CA certificate"
+
+echo "manifest failures=$failures"
+exit "$failures"

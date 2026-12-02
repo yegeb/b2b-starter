@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# Verify the backend release in the cluster (K3). Run it after
+# deploy-release.sh in a running session.
+#
+# - The migration Job of the deployed digest succeeded.
+# - The API and the worker have all replicas ready on that digest, each with
+#   its own Kubernetes and Google service account. No Service selects the
+#   worker.
+# - The API and the worker reach PostgreSQL and Redis. A pod with the
+#   storefront label and a pod without a component label in namespace b2b
+#   reach neither port.
+# - The worker consumes an event that the API emits: an Admin product update
+#   gives "Processing product.updated" in the worker log and not in the API
+#   log. The check signs in with a new Admin user, k3-check-<time>@b2b-starter.invalid,
+#   with a random password that only this shell holds. Medusa does not let a
+#   user delete itself, so the user stays, and nobody can sign in as it after
+#   the check.
+# - The worker consumes an event emitted while it was stopped, after it starts
+#   again, and the API serves again after a restart.
+#
+# No check prints a secret. The check password exists only in this shell and
+# in the argument list of one short command in the API pod.
+set -euo pipefail
+# shellcheck source=lib.sh source-path=SCRIPTDIR
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+NS=b2b
+PORT="${B2B_VERIFY_PORT:-26510}"
+API="http://127.0.0.1:$PORT"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+RECORD="$LOG_DIR/verify-release-$STAMP"
+mkdir -p "$RECORD"
+failures=0
+pass() { printf 'PASS %s\n' "$*"; }
+fail() { printf 'FAIL %s\n' "$*"; failures=$((failures + 1)); }
+expect() { if "${@:2}"; then pass "$1"; else fail "$1"; fi; }
+
+[ "${B2B_SKIP_CREDENTIALS:-}" = 1 ] || kube_credentials >/dev/null 2>&1
+k() { kubectl -n "$NS" "$@"; }
+
+PF_PID=""
+# shellcheck disable=SC2329 # called by the EXIT trap
+cleanup() {
+  [ -z "$PF_PID" ] || kill "$PF_PID" 2>/dev/null || true
+  k delete pod k3-probe-storefront k3-probe-unlabeled --ignore-not-found --wait=false >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+echo "== Release"
+RELEASE_ID="$(k get deployment api -o jsonpath='{.metadata.labels.b2b-starter/release}')"
+IMAGE="$(k get deployment api -o jsonpath='{.spec.template.spec.containers[0].image}')"
+echo "release $RELEASE_ID, image $IMAGE"
+expect "migration Job migrate-$RELEASE_ID succeeded" \
+  test "$(k get job "migrate-$RELEASE_ID" -o jsonpath='{.status.succeeded}')" = 1
+k get job "migrate-$RELEASE_ID" -o jsonpath='{.status.startTime} {.status.completionTime}{"\n"}' | tee "$RECORD/migration-times.txt"
+
+echo "== Workloads"
+k get deployments,pods,services -o wide | tee "$RECORD/workloads.txt"
+for workload in api worker; do
+  ready="$(k get deployment "$workload" -o jsonpath='{.status.readyReplicas}/{.spec.replicas} {.status.updatedReplicas}')"
+  expect "$workload ready replicas $ready" bash -c "[[ '$ready' =~ ^([1-9][0-9]*)/\\1\ \\1$ ]]"
+  expect "$workload runs the release image" \
+    test "$(k get deployment "$workload" -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$IMAGE"
+  expect "$workload uses service account $workload" \
+    test "$(k get deployment "$workload" -o jsonpath='{.spec.template.spec.serviceAccountName}')" = "$workload"
+  email="$(k exec "deployment/$workload" -- node -e \
+    'fetch("http://169.254.169.254/computeMetadata/v1/instance/service-accounts/default/email",{headers:{"Metadata-Flavor":"Google"}}).then(r=>r.text()).then(t=>console.log(t))' 2>&1 || true)"
+  expect "$workload acts as Google service account $email" bash -c "[[ '$email' == b2b-$workload@*.iam.gserviceaccount.com ]]"
+done
+selectors="$(k get services -o jsonpath='{range .items[*]}{.metadata.name}={.spec.selector}{"\n"}{end}')"
+echo "$selectors" > "$RECORD/service-selectors.txt"
+expect "no Service selects the worker" bash -c "! grep -q '\"worker\"' '$RECORD/service-selectors.txt'"
+
+echo "== Data ports"
+PG_HOST="$(tf "$PERSISTENT_ROOT" output -raw postgres_host)"
+REDIS_HOST="$(tf "$PERSISTENT_ROOT" output -raw redis_host)"
+# tcp_probe <host> <port>: node script that prints open or the error and
+# exits 0 only when the connection opens within 5 s.
+tcp_probe() {
+  printf 'const s=require("net").connect(%s,"%s");s.setTimeout(5000);' "$2" "$1"
+  printf 's.on("connect",()=>{console.log("open");s.destroy()});'
+  printf 's.on("timeout",()=>{console.log("timed out");process.exit(1)});'
+  printf 's.on("error",e=>{console.log(e.code);process.exit(1)});'
+}
+for workload in api worker; do
+  expect "$workload reaches PostgreSQL $PG_HOST:5432" k exec "deployment/$workload" -- node -e "$(tcp_probe "$PG_HOST" 5432)"
+  expect "$workload reaches Redis $REDIS_HOST:6379" k exec "deployment/$workload" -- node -e "$(tcp_probe "$REDIS_HOST" 6379)"
+done
+probe_pod() {
+  # probe_pod <name> <labels as JSON>: a pod with the backend image, no
+  # service account token and no secret.
+  k apply -f - >/dev/null <<EOF
+{"apiVersion": "v1", "kind": "Pod",
+ "metadata": {"name": "$1", "labels": $2},
+ "spec": {"restartPolicy": "Never", "automountServiceAccountToken": false,
+  "securityContext": {"runAsNonRoot": true, "runAsUser": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
+  "containers": [{"name": "probe", "image": "$IMAGE", "command": ["sleep", "600"],
+   "resources": {"requests": {"cpu": "10m", "memory": "64Mi"}},
+   "securityContext": {"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}}}]}}
+EOF
+}
+probe_pod k3-probe-storefront '{"app.kubernetes.io/part-of": "b2b-starter", "app.kubernetes.io/component": "storefront"}'
+probe_pod k3-probe-unlabeled '{"app.kubernetes.io/part-of": "b2b-starter"}'
+k wait --for=condition=Ready pod/k3-probe-storefront pod/k3-probe-unlabeled --timeout=5m >/dev/null
+for pod in k3-probe-storefront k3-probe-unlabeled; do
+  for target in "$PG_HOST 5432" "$REDIS_HOST 6379"; do
+    # shellcheck disable=SC2086
+    result="$(k exec "$pod" -- node -e "$(tcp_probe $target)" 2>&1 || true)"
+    expect "$pod cannot reach ${target/ /:} ($result)" test "$result" != open
+  done
+done
+
+echo "== Worker consumption"
+k port-forward service/api "$PORT:9000" > "$RECORD/port-forward.log" 2>&1 &
+PF_PID=$!
+for _ in $(seq 1 30); do curl -fsS "$API/health" >/dev/null 2>&1 && break; sleep 1; done
+expect "API /health through the Service" curl -fsS -o /dev/null "$API/health"
+
+EMAIL="k3-check-$(date +%s)@b2b-starter.invalid"
+PASSWORD="$(openssl rand -hex 24)"
+k exec deployment/api -- /opt/b2b/entrypoint.sh medusa user -e "$EMAIL" -p "$PASSWORD" > "$RECORD/create-user.log" 2>&1
+login() {
+  curl -fsS -H 'content-type: application/json' \
+    -d "$(jq -n --arg e "$EMAIL" --arg p "$PASSWORD" '{email: $e, password: $p}')" \
+    "$API/auth/user/emailpass" | jq -er .token
+}
+ADMIN_TOKEN="$(login)"
+USER_ID="$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "$API/admin/users/me" | jq -er .user.id)"
+PRODUCT="$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "$API/admin/products?limit=1&fields=id,title" | jq -er '.products[0].id')"
+echo "check Admin user $USER_ID updates product $PRODUCT"
+
+update_product() {
+  curl -fsS -o /dev/null -H "Authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
+    -d "{\"metadata\": {\"k3_check\": \"$1\"}}" "$API/admin/products/$PRODUCT"
+}
+# processed <since> <component>: count of product.updated lines in the logs of
+# the component's pods since the time.
+processed() {
+  k logs -l "app.kubernetes.io/component=$2" --since-time="$1" --tail=-1 --prefix 2>/dev/null |
+    grep -c 'Processing product.updated' || true
+}
+# shellcheck disable=SC2329 # called through expect
+wait_processed() {
+  for _ in $(seq 1 30); do
+    [ "$(processed "$1" worker)" -ge 1 ] && return 0
+    sleep 2
+  done
+  return 1
+}
+SINCE="$(now)"
+update_product "$STAMP-1"
+expect "worker processed product.updated" wait_processed "$SINCE"
+expect "API processed no event" test "$(processed "$SINCE" api)" = 0
+k logs -l app.kubernetes.io/component=worker --since-time="$SINCE" --prefix | grep 'Processing product.updated' | tee "$RECORD/worker-consumption.txt"
+
+echo "== Restart"
+k scale deployment/worker --replicas=0
+k wait --for=delete pod -l app.kubernetes.io/component=worker --timeout=2m || true
+SINCE="$(now)"
+update_product "$STAMP-2"
+echo "updated the product while no worker runs"
+k scale deployment/worker --replicas=1
+k rollout status deployment/worker --timeout=5m
+expect "the new worker processed the event emitted while it was stopped" wait_processed "$SINCE"
+k logs -l app.kubernetes.io/component=worker --since-time="$SINCE" --prefix | grep 'Processing product.updated' | tee "$RECORD/worker-restart.txt"
+
+k rollout restart deployment/api
+k rollout status deployment/api --timeout=5m
+kill "$PF_PID" 2>/dev/null || true
+k port-forward service/api "$PORT:9000" >> "$RECORD/port-forward.log" 2>&1 &
+PF_PID=$!
+for _ in $(seq 1 30); do curl -fsS "$API/health" >/dev/null 2>&1 && break; sleep 1; done
+expect "API /health after the restart" curl -fsS -o /dev/null "$API/health"
+expect "the Admin session token works after the API restart" \
+  curl -fsS -o /dev/null -H "Authorization: Bearer $ADMIN_TOKEN" "$API/admin/users/me"
+SINCE="$(now)"
+update_product "$STAMP-3"
+expect "worker processed an event from the restarted API" wait_processed "$SINCE"
+k get pods -o wide | tee "$RECORD/pods-after-restart.txt"
+
+echo "failures=$failures" | tee "$RECORD/summary.txt"
+exit "$failures"

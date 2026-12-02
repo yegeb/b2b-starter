@@ -1,0 +1,93 @@
+# Release migration Job (K3). One Job per backend image digest: its name holds
+# the first 12 hex digits of the digest. `medusa db:migrate` applies the
+# module migrations, syncs the module links and runs the data migration
+# scripts, such as the initial seed. It connects as the schema owner
+# b2b_owner, without Redis. The deploy script rolls out the API and the worker
+# only after this Job succeeds.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate-${RELEASE_ID}
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+    app.kubernetes.io/component: migration
+    b2b-starter/release: "${RELEASE_ID}"
+spec:
+  # A failed migration needs a person: it is not retried.
+  backoffLimit: 0
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: b2b-starter
+        app.kubernetes.io/component: migration
+        b2b-starter/release: "${RELEASE_ID}"
+    spec:
+      serviceAccountName: migration
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: ${BACKEND_IMAGE}
+          # Medusa refuses to load its configuration in production without
+          # a JWT and a cookie secret. The Job serves no HTTP request, so it
+          # uses random values made at start, and its identity reads no
+          # application secret.
+          command: ["/opt/b2b/entrypoint.sh", "/bin/sh", "-c"]
+          args:
+            - |
+              JWT_SECRET="$(node -p 'require("crypto").randomBytes(32).toString("hex")')"
+              COOKIE_SECRET="$(node -p 'require("crypto").randomBytes(32).toString("hex")')"
+              export JWT_SECRET COOKIE_SECRET
+              exec medusa db:migrate
+          env:
+            - name: B2B_SECRETS
+              value: database-url=DATABASE_URL
+            - name: DATABASE_CA_CERT_FILE
+              value: /var/run/b2b/secrets/ca.crt
+            # The Medusa CLI writes its settings under $HOME/.config, and the
+            # root filesystem is read-only.
+            - name: HOME
+              value: /tmp
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: secrets
+              mountPath: /var/run/b2b/secrets
+              readOnly: true
+            - name: entrypoint
+              mountPath: /opt/b2b
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: secrets
+          csi:
+            driver: secrets-store-gke.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: migration
+        - name: entrypoint
+          configMap:
+            name: backend-entrypoint
+            defaultMode: 0555
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
