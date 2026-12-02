@@ -211,8 +211,8 @@ function buildArgs(target, image, metadataFile, output) {
   return args
 }
 
-// Build and load the image, check it, and push the same build only after the
-// checks pass. The push reuses the build cache of the loaded image.
+// Build and load the image, check it, and push that same image only after
+// the checks pass.
 async function build(target) {
   const image = `${registry}/${target}:${tag}`
   const log = join(outputDir, `${target}-build.log`)
@@ -271,11 +271,17 @@ async function build(target) {
     }
   }
 
+  // Push the loaded image that passed the checks, not a second build. The
+  // registry digest is the repository digest that the push recorded.
   if (push) {
-    await rm(metadataFile, { force: true })
-    await run("docker", buildArgs(target, image, metadataFile, "--push"), log)
-    const pushed = JSON.parse(await readFile(metadataFile, "utf8"))
-    Object.assign(record, { digest: pushed["containerimage.digest"], pushed: true })
+    await run("docker", ["push", image], log)
+    const repoDigests = JSON.parse(
+      await run("docker", ["image", "inspect", "--format", "{{json .RepoDigests}}", image], log)
+    )
+    const repository = image.slice(0, image.lastIndexOf(":"))
+    const pushed = repoDigests.find((ref) => ref.startsWith(`${repository}@`))
+    if (!pushed) throw new Error(`The push of ${image} recorded no digest in ${repository}.`)
+    Object.assign(record, { digest: pushed.slice(repository.length + 1), pushed: true })
   }
   return record
 }

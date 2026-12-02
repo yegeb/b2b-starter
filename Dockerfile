@@ -76,7 +76,8 @@ ENV MEDUSA_BACKEND_URL=$MEDUSA_BACKEND_URL \
 # `next build` writes a standalone server with the traced dependencies to
 # .next/standalone. Add the static assets, the public files and the start
 # script with its environment check, as the standalone server does not load
-# next.config.js.
+# next.config.js. Move .next, with an empty cache directory, out of the
+# standalone tree, so the runtime stage copies it once with its own owner.
 RUN pnpm --filter @b2b-starter/storefront build \
     && app=apps/storefront/.next/standalone/apps/storefront \
     && test -f "$app/server.js" \
@@ -84,7 +85,9 @@ RUN pnpm --filter @b2b-starter/storefront build \
     && cp -R apps/storefront/public "$app/public" \
     && cp apps/storefront/start-standalone.js apps/storefront/check-env-variables.js "$app/" \
     && mkdir -p "$app/node_modules" \
-    && cp -RL apps/storefront/node_modules/ansi-colors "$app/node_modules/ansi-colors"
+    && cp -RL apps/storefront/node_modules/ansi-colors "$app/node_modules/ansi-colors" \
+    && mkdir -p "$app/.next/cache" \
+    && mv "$app/.next" /workspace/storefront-next
 
 FROM ${NODE_RUNTIME_IMAGE} AS storefront
 ARG NEXT_PUBLIC_MEDUSA_BACKEND_URL
@@ -106,9 +109,10 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack 
     /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/yarnpkg \
     /usr/local/bin/corepack
 COPY --from=storefront-build /workspace/apps/storefront/.next/standalone /app
-# Next.js writes regenerated pages and its data cache under .next at run time,
-# so the node user owns that directory only.
-COPY --from=storefront-build --chown=node:node /workspace/apps/storefront/.next/standalone/apps/storefront/.next /app/apps/storefront/.next
+# Next.js writes regenerated pages and its data cache (.next/cache) under .next
+# at run time, so the node user owns that directory only. The build stage
+# moved .next out of the standalone tree, so it is copied once.
+COPY --from=storefront-build --chown=node:node /workspace/storefront-next /app/apps/storefront/.next
 WORKDIR /app/apps/storefront
 USER node
 EXPOSE 8000

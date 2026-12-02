@@ -24,8 +24,10 @@
 //      the Laptops filter narrows the list to the laptop. The browser uses the
 //      public localhost URLs, as a person who opens the preview does.
 //
-//   7. Check that both images run as the node user, and that the API and the
-//      worker exit with status 0 within 10 seconds of `docker stop --time 10`.
+//   7. Check that both images run as the node user, that the node user can
+//      write the Next.js cache (.next/cache) in the storefront image, and that
+//      the API and the worker exit with status 0 within 10 seconds of
+//      `docker stop --time 10`.
 //
 // Requirements:
 //   - Linux, with a Docker engine that runs on this host. Host loopback must be
@@ -72,6 +74,7 @@ const names = {
   storefront: `${prefix}-storefront`,
   migrate: `${prefix}-migrate`,
   manifest: `${prefix}-manifest`,
+  cacheCheck: `${prefix}-cache-check`,
   backendImage: `${prefix}/backend:check`,
   storefrontImage: `${prefix}/storefront:check`,
 }
@@ -666,6 +669,27 @@ try {
     record("image-user", { image, user })
     if (user !== "node") throw new Error(`${image} runs as "${user}", not node.`)
   }
+  // Next.js keeps its data cache under .next/cache. The node user must be
+  // able to write there, or the revalidated pages and fetches are not cached.
+  created.containers.push(names.cacheCheck)
+  const cacheCheck = await docker([
+    "run",
+    "--rm",
+    "--name",
+    names.cacheCheck,
+    "--network",
+    "none",
+    "--entrypoint",
+    "sh",
+    names.storefrontImage,
+    "-c",
+    'id -un && mkdir -p .next/cache/fetch-cache && touch .next/cache/fetch-cache/check && stat -c "%U" .next .next/cache',
+  ])
+  const [cacheUser, ...cacheOwners] = cacheCheck.output.trim().split("\n")
+  record("storefront-cache-write", { status: cacheCheck.status, user: cacheUser, owners: cacheOwners })
+  if (cacheCheck.status !== 0 || cacheUser !== "node") {
+    throw new Error(`The node user cannot write .next/cache in the storefront image: ${cacheCheck.output.trim()}`)
+  }
   for (const name of [names.worker, names.api]) {
     const started = Date.now()
     await step("graceful-stop", ["stop", "--time", "10", name])
@@ -702,6 +726,6 @@ console.log(
   "PASS: the release backend image migrated the database and ran the API and the " +
     "worker. The release storefront image built with --network host against the " +
     "loopback API, served a seeded product page and sitemap, and passed the catalog " +
-    "browser check. Both images run as node, and the API and the worker stopped " +
-    "cleanly."
+    "browser check. Both images run as node, node can write the storefront cache, " +
+    "and the API and the worker stopped cleanly."
 )
