@@ -192,10 +192,11 @@ def collect_series(args, targets: dict, start: float, end: float, interval: int,
             )
         series.append(result)
     ingested = {}
+    volume_period = monitoring.VOLUME_PERIOD_S
     for query in monitoring.volume_queries():
-        pages = client.pages(query, start, end, period)
-        ingested[query.series] = monitoring.volume_totals(pages, start, end, period)
-    params = dict(monitoring.request_params(query, start, end, period))
+        pages = client.pages(query, start, end, volume_period)
+        ingested[query.series] = monitoring.volume_totals(pages, start, end, volume_period)
+    params = dict(monitoring.request_params(query, start, end, volume_period))
     sources["cloud_monitoring"] = {
         "project": targets["project"],
         "alignment_period_s": period,
@@ -210,10 +211,13 @@ def collect_series(args, targets: dict, start: float, end: float, interval: int,
     report["volume"]["ingested_bytes"] = {
         "window_utc": [format_utc(start), format_utc(end)],
         "requested_utc": [params["interval.startTime"], params["interval.endTime"]],
+        "allocation_period_s": volume_period,
         "by_resource_type": ingested,
         "note": (
-            "Bytes of the periods that overlap the window, in proportion to the overlap. "
-            "Billing metrics can lag by hours. Export again later for the final figure."
+            "Estimate. Cloud Logging reports ingestion in hourly batches, so each hour adds "
+            "its bytes in proportion to its overlap with the window. The billing metrics can "
+            "lag by hours, so export again later. The hourly totals in the recorded responses "
+            "are the measured figures."
         ),
     }
     return series

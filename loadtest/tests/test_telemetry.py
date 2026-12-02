@@ -439,7 +439,7 @@ def fake_monitoring(url, headers):
     if "billing/bytes_ingested" in flt:
         return json.dumps(
             page(
-                [("2026-12-02T14:42:00Z", {"int64Value": "2048"})],
+                [("2026-12-02T15:00:00Z", {"int64Value": "3600000"})],
                 metric_type="logging.googleapis.com/billing/bytes_ingested",
                 labels={"resource_type": "gce_instance"},
             )
@@ -563,9 +563,12 @@ class ExportTest(unittest.TestCase):
         # The volume figures for the P4 ledger.
         self.assertEqual(
             report["volume"]["ingested_bytes"]["by_resource_type"]["logging_bytes_ingested"],
-            # 2048 bytes in the period that ends at 14:42:00, of which 10.6 s are in the window.
-            {"gce_instance": 362},
+            # 3,600,000 bytes in the hour that ends at 15:00, of which 10.607 s are in the window.
+            {"gce_instance": 10607},
         )
+        self.assertEqual(report["volume"]["ingested_bytes"]["allocation_period_s"], 3600)
+        recorded = json.loads((replay / "logging_bytes_ingested.json").read_text())
+        self.assertIn(["aggregation.alignmentPeriod", "3600s"], recorded["params"])
         self.assertEqual(report["sources"]["cloud_monitoring"]["replayed_from"], str(replay))
         self.assertIn("redis_vm_memory_percent: 0.0% covered", printed)
 

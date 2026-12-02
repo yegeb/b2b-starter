@@ -283,7 +283,7 @@ The Ops Agent metrics and logs of the two VMs are chargeable, and so are other l
 So the report records two kinds of volume for the P4 ledger:
 
 - `volume.monitoring_reads`: the API calls, response bytes, time series and points of the export. A P2 run of about 10 minutes needs one call for each of the 29 queries. Each series has about 12 points, and a function series up to 370 points, because it also reads the 6 hours before the window.
-- `volume.ingested_bytes`: the chargeable log and metric bytes that the project ingested during the window, by monitored resource type, from `logging.googleapis.com/billing/bytes_ingested` and `monitoring.googleapis.com/billing/bytes_ingested`. A 60 s period that lies partly in the window adds the part of its bytes that matches the overlap. These billing metrics can lag by hours, so export the run again before P4 records the final figure.
+- `volume.ingested_bytes`: the chargeable log and metric bytes that the project ingested during the window, by monitored resource type, from `logging.googleapis.com/billing/bytes_ingested` and `monitoring.googleapis.com/billing/bytes_ingested`. Cloud Logging reports this usage in hourly batches, so these queries align to 1 hour, and each hour adds its bytes in proportion to its overlap with the window. The run's share is therefore an estimate that assumes even use within the hour. The recorded hourly totals are the measured figures. These billing metrics can lag by hours, so export the run again before P4 records the final figure.
 
 The sampler file of a 10-minute run holds about 120 samples of about 0.8 KB each.
 `telemetry.csv` holds about 600 rows for each of the 58 series, about 3 MB for a 10-minute run.

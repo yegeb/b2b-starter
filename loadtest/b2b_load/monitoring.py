@@ -54,7 +54,12 @@ class MetricQuery:
     # point then counts as zero, if the source reported a point in the
     # lookback or the window.
     absent_is_zero: bool = False
+    # An alignment period for this query instead of the export's period.
+    period_s: int | None = None
 
+
+# Ingested bytes are reported in hourly batches.
+VOLUME_PERIOD_S = 3600
 
 # Cloud Run writes no instance point while a function has no instance.
 FUNCTION_LOOKBACK_S = 6 * 3600
@@ -211,7 +216,9 @@ def build_queries(targets: dict) -> list[MetricQuery]:
 def volume_queries() -> list[MetricQuery]:
     """The chargeable log and metric bytes that the project ingested, by resource type.
 
-    The P4 cost ledger records them for each run.
+    The P4 cost ledger records them for each run. Cloud Logging reports its
+    ingestion in hourly batches, so these queries align to one hour. The
+    share of a run is then an estimate (see ``volume_totals``).
     """
     return [
         MetricQuery(
@@ -221,6 +228,7 @@ def volume_queries() -> list[MetricQuery]:
             "ALIGN_DELTA",
             "REDUCE_SUM",
             group_by=("metric.labels.resource_type",),
+            period_s=VOLUME_PERIOD_S,
         )
         for kind in ("logging", "monitoring")
     ]
@@ -298,7 +306,9 @@ def volume_totals(pages: list[dict], start: float, end: float, period_s: int) ->
     Each aligned point holds the bytes of the period that ends at its
     point. The request interval reaches past the window, so a period that
     lies partly in the window adds the part of its bytes that matches the
-    overlap. A period outside the window adds nothing.
+    overlap. A period outside the window adds nothing. With hourly periods,
+    this assumes that the bytes of an hour are spread evenly over it, so the
+    result is an estimate of the run's share.
     """
     totals: dict[str, float] = {}
     for page in pages:
