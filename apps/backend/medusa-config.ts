@@ -5,6 +5,7 @@ import { PUBLICATION_MODULE } from "./src/modules/publication";
 import { PRODUCT_MEDIA_MODULE } from "./src/modules/product-media";
 import { SEARCH_REFRESH_MODULE } from "./src/modules/search-refresh";
 import { buildCloudStorageConfig } from "./src/utils/cloud-storage";
+import { buildDatabaseDriverOptions } from "./src/utils/database-tls";
 import { buildPublicationPublisherConfig } from "./src/utils/pubsub-config";
 import { buildRedisConfig } from "./src/utils/redis-config";
 import { resolveRuntimeRole } from "./src/utils/runtime-role";
@@ -36,10 +37,16 @@ const publisher = buildPublicationPublisherConfig();
 // src/utils/cloud-storage.ts.
 const cloudStorage = buildCloudStorageConfig();
 
+// DATABASE_CA_CERT_FILE turns on verified TLS to PostgreSQL for every database
+// connection. Unset, Medusa keeps its own TLS choice. See
+// src/utils/database-tls.ts.
+const databaseDriverOptions = buildDatabaseDriverOptions();
+
 module.exports = defineConfig({
   admin: role.admin,
   projectConfig: {
     databaseUrl: process.env.DATABASE_URL,
+    ...(databaseDriverOptions ? { databaseDriverOptions } : {}),
     workerMode: role.workerMode,
     http: {
       storeCors: process.env.STORE_CORS!,
