@@ -1,0 +1,265 @@
+"""Locust entry point for the CMPE 48A B2B load tests (task P1).
+
+Start runs with run_load.py, which sets the LOAD_* variables below and
+records the run parameters. See loadtest/README.md.
+
+Each virtual user claims one fixture slot and signs in its buyers, its
+approver and one merchant. It then repeats journeys picked from the
+journey mix with a seeded generator, and waits a think time between
+journeys. Each journey also creates a Locust entry of type JOURNEY, so the
+CSV files hold completed journeys next to the requests.
+
+Variables:
+    LOAD_FIXTURES    fixture file from seed_fixtures.py (required)
+    LOAD_API_URL     Medusa base URL (default: the Locust host, for one
+                     HTTPS hostname with path routing)
+    LOAD_MODE        mix (default) or calibration
+    LOAD_MIX         journey weights (default browse=50,cart=25,approval=15,quote=10)
+    LOAD_SEED        seed of the journey and product choices (default 48)
+    LOAD_WAIT_MIN, LOAD_WAIT_MAX
+                     think time between journeys in seconds (default 1 and 3)
+    LOAD_ITERATIONS  journeys per user in calibration mode (default 1)
+    LOAD_OUT_DIR     directory of the journey journal and summary (required)
+    LOAD_PROFILE     staged to use the ramp, warm-up, measure and cooldown
+                     profile of LOAD_USERS, LOAD_SPAWN_RATE, LOAD_WARMUP_S,
+                     LOAD_MEASURE_S and LOAD_COOLDOWN_S
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import os
+import statistics
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import gevent
+import psutil
+from locust import FastHttpUser, LoadTestShape, between, events, task
+from locust.exception import StopUser
+
+from b2b_load.http import Api, JourneyFailure
+from b2b_load.journeys import Journeys, Outcome, Session
+from b2b_load.plan import (
+    DEFAULT_MIX,
+    JOURNEYS,
+    JourneyPicker,
+    StagedProfile,
+    calibration_journey,
+    parse_mix,
+    slot_for,
+)
+
+
+def _env(name: str, default: str | None = None) -> str:
+    value = os.environ.get(name, default)
+    if value is None or value == "":
+        raise SystemExit(f"Set {name}. See loadtest/README.md.")
+    return value
+
+
+FIXTURES = json.loads(Path(_env("LOAD_FIXTURES")).read_text())
+OUT_DIR = Path(_env("LOAD_OUT_DIR"))
+MODE = _env("LOAD_MODE", "mix")
+if MODE not in ("mix", "calibration"):
+    raise SystemExit("LOAD_MODE must be mix or calibration.")
+MIX = parse_mix(_env("LOAD_MIX", DEFAULT_MIX))
+SEED = int(_env("LOAD_SEED", "48"))
+WAIT_MIN = float(_env("LOAD_WAIT_MIN", "1"))
+WAIT_MAX = float(_env("LOAD_WAIT_MAX", "3"))
+ITERATIONS = int(_env("LOAD_ITERATIONS", "1"))
+
+PROFILE = None
+if os.environ.get("LOAD_PROFILE") == "staged":
+    PROFILE = StagedProfile(
+        users=int(_env("LOAD_USERS")),
+        spawn_rate=float(_env("LOAD_SPAWN_RATE", "2")),
+        warmup_s=int(_env("LOAD_WARMUP_S", "120")),
+        measure_s=int(_env("LOAD_MEASURE_S", "300")),
+        cooldown_s=int(_env("LOAD_COOLDOWN_S", "120")),
+    )
+
+OUT_DIR.mkdir(parents=True, exist_ok=True)
+JOURNAL = OUT_DIR / "journeys.jsonl"
+_user_numbers = itertools.count()
+_active_users = 0
+_counts = {name: {"ok": 0, "failed": 0} for name in JOURNEYS}
+_failures: dict[str, int] = {}
+_started_at: datetime | None = None
+_cpu_samples: list[float] = []
+CPU_SAMPLE_S = 5
+
+
+def _utc(moment: datetime) -> str:
+    return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+class B2BUser(FastHttpUser):
+    wait_time = between(WAIT_MIN, WAIT_MAX)
+    # Calibration stops each user after its journeys. Locust then waits for
+    # the run time, so the run stops itself when the last user stops.
+
+    def on_start(self):
+        global _active_users
+        _active_users += 1
+        self.slot = slot_for(next(_user_numbers), len(FIXTURES["slots"]))
+        self.done = 0
+        api_url = os.environ.get("LOAD_API_URL") or self.host
+        self.api = Api(self.client, self.host, api_url, FIXTURES["publishable_key"])
+        self.picker = JourneyPicker(MIX, SEED, self.slot)
+        fixture = FIXTURES["slots"][self.slot]
+        merchant = FIXTURES["merchants"][self.slot % len(FIXTURES["merchants"])]
+        session = Session(
+            slot=self.slot,
+            open_company_id=fixture["open"]["company_id"],
+            open_buyer_email=fixture["open"]["buyer"]["email"],
+            open_buyer_token=self._sign_in("customer", fixture["open"]["buyer"]),
+            gated_company_id=fixture["gated"]["company_id"],
+            gated_buyer_email=fixture["gated"]["buyer"]["email"],
+            gated_buyer_token=self._sign_in("customer", fixture["gated"]["buyer"]),
+            approver_token=self._sign_in("customer", fixture["gated"]["approver"]),
+            merchant_token=self._sign_in("user", merchant),
+        )
+        self.journeys = Journeys(self.api, FIXTURES, session, self.picker.random)
+
+    def on_stop(self):
+        global _active_users
+        _active_users -= 1
+        if MODE == "calibration" and _active_users == 0 and self.environment.runner:
+            self.environment.runner.quit()
+
+    def _sign_in(self, actor: str, account: dict) -> str:
+        data = self.api.call(
+            "POST",
+            f"/auth/{actor}/emailpass",
+            body={"email": account["email"], "password": account["password"]},
+        )
+        return data["token"]
+
+    @task
+    def journey(self):
+        if MODE == "calibration":
+            if self.done >= ITERATIONS:
+                raise StopUser()
+            name = calibration_journey(self.slot)
+        else:
+            name = self.picker.pick()
+        self.done += 1
+        self._run(name)
+
+    def _run(self, name: str):
+        outcome = Outcome()
+        started = time.perf_counter()
+        start_utc = datetime.now(UTC)
+        error: Exception | None = None
+        try:
+            getattr(self.journeys, name)(outcome)
+        except JourneyFailure as failure:
+            error = failure
+        except Exception as unexpected:  # A defect in the journey code or an unexpected body.
+            error = JourneyFailure("unexpected", f"{type(unexpected).__name__}: {unexpected}")
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        self.environment.events.request.fire(
+            request_type="JOURNEY",
+            name=name,
+            response_time=elapsed_ms,
+            response_length=0,
+            exception=error,
+            context={},
+        )
+        _counts[name]["failed" if error else "ok"] += 1
+        if error:
+            key = f"{name}: {getattr(error, 'step', 'unknown')}"
+            _failures[key] = _failures.get(key, 0) + 1
+        with JOURNAL.open("a") as journal:
+            journal.write(
+                json.dumps(
+                    {
+                        "start_utc": _utc(start_utc),
+                        "duration_ms": round(elapsed_ms, 1),
+                        "slot": self.slot,
+                        "journey": name,
+                        "ok": error is None,
+                        "error": str(error) if error else None,
+                        "ids": outcome.ids,
+                    }
+                )
+                + "\n"
+            )
+
+
+if PROFILE is not None:
+
+    class StagedShape(LoadTestShape):
+        """Ramp, warm up, measure and cool down (StagedProfile)."""
+
+        def tick(self):
+            return PROFILE.tick(self.get_run_time())
+
+
+@events.test_start.add_listener
+def _on_test_start(environment, **_kwargs):
+    global _started_at
+    _started_at = datetime.now(UTC)
+    gevent.spawn(_sample_generator_cpu)
+
+
+def _sample_generator_cpu():
+    """Record the CPU use of this Locust process and of the generator host.
+
+    A generator that runs near one full core can no longer keep the request
+    rate, so the run then measures the generator instead of the system.
+    """
+    process = psutil.Process()
+    process.cpu_percent()
+    psutil.cpu_percent()
+    with (OUT_DIR / "generator_cpu.csv").open("w") as csv:
+        csv.write("timestamp,process_cpu_percent,host_cpu_percent\n")
+        while True:
+            gevent.sleep(CPU_SAMPLE_S)
+            sample = process.cpu_percent()
+            _cpu_samples.append(sample)
+            csv.write(f"{int(time.time())},{sample:.1f},{psutil.cpu_percent():.1f}\n")
+            csv.flush()
+
+
+@events.quitting.add_listener
+def _on_quitting(environment, **_kwargs):
+    started = _started_at or datetime.now(UTC)
+    summary = {
+        "fixture_batch": FIXTURES["batch"],
+        "mode": MODE,
+        "seed": SEED,
+        "mix_weights": MIX,
+        "wait_s": [WAIT_MIN, WAIT_MAX],
+        "test_start_utc": _utc(started),
+        "test_stop_utc": _utc(datetime.now(UTC)),
+        "journeys": _counts,
+        "journey_failures": _failures,
+        "actual_mix_percent": _actual_mix(),
+        "generator_process_cpu_percent": {
+            "samples": len(_cpu_samples),
+            "interval_s": CPU_SAMPLE_S,
+            "mean": round(statistics.fmean(_cpu_samples), 1) if _cpu_samples else None,
+            "max": max(_cpu_samples, default=None),
+        },
+    }
+    if PROFILE is not None:
+        summary["phases_utc"] = [
+            {
+                "phase": phase,
+                "start": _utc(started + timedelta(seconds=start)),
+                "end": _utc(started + timedelta(seconds=end)),
+            }
+            for phase, start, end in PROFILE.phases()
+        ]
+    (OUT_DIR / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+
+
+def _actual_mix() -> dict[str, float]:
+    total = sum(c["ok"] + c["failed"] for c in _counts.values())
+    if not total:
+        return {}
+    return {name: round(100 * (c["ok"] + c["failed"]) / total, 1) for name, c in _counts.items()}

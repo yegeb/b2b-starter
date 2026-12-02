@@ -1,0 +1,123 @@
+"""Named HTTP calls with business assertions on top of a Locust client.
+
+Every request is named by its route template, such as
+``/store/carts/{cart}/line-items``, so the Locust statistics group dynamic
+paths. A call that returns an unexpected status, an error page or a body
+that fails an assertion marks the request as failed and raises
+``JourneyFailure``, which ends the journey.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+from typing import Any
+
+# Text that Next.js renders when a server component throws. The page can
+# still return HTTP 200 when streaming has started, so the status alone does
+# not show the failure.
+ERROR_PAGE_MARKERS = (
+    "Application error: a server-side exception has occurred",
+    "Application error: a client-side exception has occurred",
+)
+
+
+class JourneyFailure(Exception):
+    """A step of a journey did not reach its expected outcome."""
+
+    def __init__(self, step: str, message: str):
+        super().__init__(f"{step}: {message}")
+        self.step = step
+
+
+def page_problem(body: str, expected_texts: tuple[str, ...]) -> str | None:
+    """Return why a rendered page is not the expected page, or None."""
+    for marker in ERROR_PAGE_MARKERS:
+        if marker in body:
+            return "the page rendered the error boundary"
+    for text in expected_texts:
+        if text not in body and html.escape(text) not in body:
+            return f"the page does not contain {text!r}"
+    return None
+
+
+class Api:
+    """Send Store, Admin, auth and storefront requests for one virtual user.
+
+    ``site_url`` is the storefront base URL. ``api_url`` is the Medusa base
+    URL. With one hostname and path routing both are the same URL.
+    """
+
+    def __init__(self, client, site_url: str, api_url: str, publishable_key: str):
+        self.client = client
+        self.site_url = site_url.rstrip("/")
+        self.api_url = api_url.rstrip("/")
+        self.publishable_key = publishable_key
+
+    def call(
+        self,
+        method: str,
+        template: str,
+        *,
+        path: dict[str, str] | None = None,
+        query: str = "",
+        body: Any = None,
+        token: str | None = None,
+        expect: int = 200,
+    ) -> dict:
+        """Send one API request and return its JSON body."""
+        url = self.api_url + template.format(**(path or {}))
+        if query:
+            url += "?" + query
+        headers = {"accept": "application/json"}
+        if template.startswith("/store"):
+            headers["x-publishable-api-key"] = self.publishable_key
+        if token:
+            headers["authorization"] = f"Bearer {token}"
+        kwargs: dict[str, Any] = {"headers": headers, "name": template, "catch_response": True}
+        if body is not None:
+            kwargs["json"] = body
+        with self.client.request(method, url, **kwargs) as response:
+            if response.status_code != expect:
+                detail = (response.text or "")[:300]
+                response.failure(f"HTTP {response.status_code}, expected {expect}: {detail}")
+                raise JourneyFailure(
+                    f"{method} {template}", f"HTTP {response.status_code}: {detail}"
+                )
+            try:
+                data = json.loads(response.text or "{}")
+            except ValueError:
+                response.failure("The response is not JSON.")
+                raise JourneyFailure(f"{method} {template}", "the response is not JSON") from None
+            response.success()
+            return data
+
+    def page(
+        self,
+        template: str,
+        *,
+        path: dict[str, str] | None = None,
+        cookies: dict[str, str] | None = None,
+        expect_texts: tuple[str, ...] = (),
+    ) -> None:
+        """Load one storefront page as a browser does on navigation."""
+        url = self.site_url + template.format(**(path or {}))
+        headers = {"accept": "text/html"}
+        if cookies:
+            headers["cookie"] = "; ".join(f"{key}={value}" for key, value in cookies.items())
+        with self.client.request(
+            "GET", url, headers=headers, name=template, catch_response=True
+        ) as response:
+            if response.status_code != 200:
+                response.failure(f"HTTP {response.status_code}")
+                raise JourneyFailure(f"GET {template}", f"HTTP {response.status_code}")
+            problem = page_problem(response.text or "", expect_texts)
+            if problem:
+                response.failure(problem)
+                raise JourneyFailure(f"GET {template}", problem)
+            response.success()
+
+    def check(self, condition: bool, step: str, message: str) -> None:
+        """Fail the journey when a business assertion does not hold."""
+        if not condition:
+            raise JourneyFailure(step, message)

@@ -23,6 +23,8 @@ jobs:
           persist-credentials: false
       - name: Test repository guards
         run: python3 -m unittest discover -s tests -p test_agent_guards.py
+      - name: Test the Locust task helpers
+        run: python3 -m unittest discover -s loadtest/tests
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
