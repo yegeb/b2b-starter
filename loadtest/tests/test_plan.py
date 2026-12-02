@@ -14,6 +14,7 @@ from b2b_load.plan import (  # noqa: E402
     PlanError,
     StagedProfile,
     calibration_journey,
+    latency_summary,
     parse_mix,
     run_id,
     slot_for,
@@ -124,6 +125,36 @@ class StagedProfileTest(unittest.TestCase):
             StagedProfile(users=0, spawn_rate=2, warmup_s=1, measure_s=1, cooldown_s=1)
         with self.assertRaises(PlanError):
             StagedProfile(users=1, spawn_rate=2, warmup_s=-1, measure_s=1, cooldown_s=1)
+
+
+class LatencySummaryTest(unittest.TestCase):
+    def test_nearest_rank_percentiles_over_exactly_the_given_samples(self):
+        samples = [(float(ms), ms != 7) for ms in range(1, 101)]
+        self.assertEqual(
+            latency_summary(samples),
+            {
+                "count": 100,
+                "failures": 1,
+                "median_ms": 50.0,
+                "p95_ms": 95.0,
+                "p99_ms": 99.0,
+                "max_ms": 100.0,
+            },
+        )
+
+    def test_one_sample_and_no_samples(self):
+        self.assertEqual(latency_summary([(12.34, True)])["p95_ms"], 12.3)
+        self.assertEqual(
+            latency_summary([]),
+            {
+                "count": 0,
+                "failures": 0,
+                "median_ms": None,
+                "p95_ms": None,
+                "p99_ms": None,
+                "max_ms": None,
+            },
+        )
 
 
 if __name__ == "__main__":

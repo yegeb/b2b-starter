@@ -11,7 +11,7 @@ checks the expected outcome of each successful journey:
 * quote: the quote is accepted and belongs to the slot's buyer, and its
   draft order became the order.
 
-It also counts the orders of every buyer of the batch and compares the
+It also counts the orders of every buyer of every slot of the batch and compares the
 count with the orders that the journal recorded, so a duplicate or an
 unrecorded order fails the check. Use it after a run on a fixture batch that
 no other run used. It writes outcomes.json to the run directory and exits
@@ -119,9 +119,11 @@ def main(argv: list[str] | None = None) -> int:
     recorded = [entry["ids"]["order"] for entry in entries if "order" in entry["ids"]]
     if len(recorded) != len(set(recorded)):
         problems.append("The journal records one order more than once.")
-    used_slots = sorted({entry["slot"] for entry in entries})
+    # Count every slot of the batch, not only the slots in the journal: a user
+    # that stopped before its first journal line can still have placed an
+    # order.
     backend_orders = 0
-    for index in used_slots:
+    for index in range(len(slots)):
         for kind in ("open", "gated"):
             customer = slots[index][kind]["buyer"]["customer_id"]
             listing = client.call(

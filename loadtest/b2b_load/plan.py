@@ -7,6 +7,7 @@ only the standard library, so the unit tests run without Locust.
 
 from __future__ import annotations
 
+import math
 import random
 import re
 from dataclasses import dataclass
@@ -148,3 +149,27 @@ class StagedProfile:
                     return (0, self.spawn_rate)
                 return (self.users, self.spawn_rate)
         return None
+
+
+def latency_summary(samples: list[tuple[float, bool]]) -> dict:
+    """Summarize (response time in ms, success) samples of one request name.
+
+    Percentiles use the nearest-rank method over all samples, so the values
+    describe exactly the samples given, for example one measurement phase.
+    """
+    times = sorted(time for time, _ok in samples)
+    count = len(times)
+
+    def rank(percent: float) -> float | None:
+        if not count:
+            return None
+        return round(times[max(0, math.ceil(percent / 100 * count) - 1)], 1)
+
+    return {
+        "count": count,
+        "failures": sum(1 for _time, ok in samples if not ok),
+        "median_ms": rank(50),
+        "p95_ms": rank(95),
+        "p99_ms": rank(99),
+        "max_ms": round(times[-1], 1) if count else None,
+    }

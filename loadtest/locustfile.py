@@ -48,6 +48,7 @@ from b2b_load.plan import (
     JourneyPicker,
     StagedProfile,
     calibration_journey,
+    latency_summary,
     parse_mix,
     slot_for,
 )
@@ -89,6 +90,9 @@ _counts = {name: {"ok": 0, "failed": 0} for name in JOURNEYS}
 _failures: dict[str, int] = {}
 _started_at: datetime | None = None
 _cpu_samples: list[float] = []
+_samples_file = None
+# Samples inside the measurement phase, by (type, name).
+_measure_samples: dict[tuple[str, str], list[tuple[float, bool]]] = {}
 CPU_SAMPLE_S = 5
 
 
@@ -201,9 +205,31 @@ if PROFILE is not None:
 
 @events.test_start.add_listener
 def _on_test_start(environment, **_kwargs):
-    global _started_at
+    global _started_at, _samples_file
     _started_at = datetime.now(UTC)
+    _samples_file = (OUT_DIR / "requests.csv").open("w")
+    _samples_file.write("timestamp,type,name,response_time_ms,ok\n")
     gevent.spawn(_sample_generator_cpu)
+
+
+@events.request.add_listener
+def _on_request(request_type, name, response_time, exception, **_kwargs):
+    """Keep every request and journey sample.
+
+    Locust's CSV history holds cumulative totals and percentiles over a
+    sliding window of about ten seconds, so it cannot give the percentiles of
+    one phase. requests.csv and the measure_stats of summary.json can.
+    """
+    if _samples_file is None or _started_at is None:
+        return
+    now = time.time()
+    ok = exception is None
+    _samples_file.write(f"{now:.3f},{request_type},{name},{response_time:.1f},{int(ok)}\n")
+    if PROFILE is not None:
+        _phase, start, end = PROFILE.phases()[2]
+        elapsed = now - _started_at.timestamp()
+        if start <= elapsed < end:
+            _measure_samples.setdefault((request_type, name), []).append((response_time, ok))
 
 
 def _sample_generator_cpu():
@@ -246,7 +272,13 @@ def _on_quitting(environment, **_kwargs):
             "max": max(_cpu_samples, default=None),
         },
     }
+    if _samples_file is not None:
+        _samples_file.close()
     if PROFILE is not None:
+        summary["measure_stats"] = [
+            {"type": request_type, "name": name, **latency_summary(samples)}
+            for (request_type, name), samples in sorted(_measure_samples.items())
+        ]
         summary["phases_utc"] = [
             {
                 "phase": phase,

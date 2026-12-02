@@ -133,15 +133,20 @@ Each run directory holds these files:
 | `manifest.json` | Run ID, application and load test revisions, batch, host, users, phases, seed, mix, think time, Locust and Python versions, start and end times in UTC and the Locust exit code |
 | `locust_stats.csv`, `locust_failures.csv`, `locust_exceptions.csv` | Totals for each request and journey |
 | `locust_stats_history.csv` | Rows every second for each request name and journey, with the Unix timestamp and the user count |
+| `requests.csv` | Every request and journey sample: Unix timestamp, type, name, response time in ms and result |
 | `journeys.jsonl` | One line for each journey: start time in UTC, duration, slot, result, failed step and record IDs |
-| `summary.json` | Journey counts, the actual mix, failures by step, the phase boundaries in UTC and the generator CPU |
+| `summary.json` | Journey counts, the actual mix, failures by step, the phase boundaries in UTC, the latency of each request name and journey in the measurement phase and the generator CPU |
 | `generator_cpu.csv` | CPU use of the Locust process and of the generator host, every 5 seconds |
 | `report.html` | The Locust HTML report |
 | `outcomes.json` | The result of `check_outcomes.py` |
 
 Locust names each request by its route template, for example `/store/carts/{cart}/line-items`.
 It also records each journey as a request of type `JOURNEY`, so the CSV files give completed journeys per second and journey latency.
-To compare runs, use only the history rows inside the `measure` phase of `summary.json`.
+To compare runs, use only the samples of the `measure` phase.
+`summary.json` holds `measure_stats`: the count, failures, median, p95, p99 and maximum of each request name and journey over exactly that phase.
+`requests.csv` holds every request and journey sample with its Unix timestamp, so other windows can be computed again.
+Do not compute phase percentiles from `locust_stats_history.csv`: its totals are cumulative from the start, and its percentile columns cover a sliding window of about ten seconds.
+Use the history for time series, such as requests per second and the user count, aligned with the P6 telemetry.
 Read the generator CPU before the results: a Locust process near 100% of one core no longer keeps the request rate.
 
 ## Local calibration
