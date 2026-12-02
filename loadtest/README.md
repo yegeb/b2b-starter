@@ -13,9 +13,12 @@ They send the same HTTPS requests that the storefront server and the browser sen
 | `b2b_load/` | Journeys, request helpers and run parameters |
 | `run_load.py` | Runs one calibration or measurement and records its parameters |
 | `check_outcomes.py` | Compares the journeys of a run with the records in the backend |
+| `sample_cluster.py` | Samples the HPA, Deployment, pod and node status during a run (P6) |
+| `export_telemetry.py` | Writes the VM and cluster telemetry of a run as CSV series (P6) |
+| `telemetry_targets.json` | The project, cluster, Deployment, VM and function names that the telemetry reads |
 | `local/path-routing.nginx.conf` | A local stand-in for the one-hostname HTTPS entry point |
 | `results/` | The calibrated smoke results |
-| `tests/` | Unit tests of the run parameters, the request helpers and the journey assertions |
+| `tests/` | Unit tests of the run parameters, the request helpers, the journey assertions and the telemetry export |
 
 ## Install
 
@@ -155,6 +158,8 @@ Each run directory holds these files:
 | `generator_cpu.csv` | CPU use of the Locust process and of the generator host, every 5 seconds |
 | `report.html` | The Locust HTML report |
 | `outcomes.json` | The result of `check_outcomes.py` |
+| `cluster_samples.jsonl`, `cluster_sampler.log` | With `--sample-cluster`: the cluster status every 5 seconds (see [Telemetry](#telemetry)) |
+| `telemetry/` | The output of `export_telemetry.py` |
 
 Locust names each request by its route template, for example `/store/carts/{cart}/line-items`.
 It also records each journey as a request of type `JOURNEY`, so the CSV files give completed journeys per second and journey latency.
@@ -165,6 +170,105 @@ A sample belongs to the phase in which it ended, so a long journey that ended ju
 Do not compute phase percentiles from `locust_stats_history.csv`: its totals are cumulative from the start, and its percentile columns cover a sliding window of about ten seconds.
 Use the history for time series, such as requests per second and the user count, aligned with the P6 telemetry.
 Read the generator CPU before the results: a Locust process near 100% of one core no longer keeps the request rate.
+
+## Telemetry
+
+Task P6 ([issue 127](https://github.com/yegeb/b2b-starter/issues/127)) adds the VM and cluster telemetry of each run.
+The export writes one CSV file of series on the grid of the Locust history, so the P2 charts can pair the Locust series with the replica counts, CPU and memory.
+
+### Sources
+
+| Source | Series | Resolution |
+| --- | --- | --- |
+| Cluster API, through `sample_cluster.py` | Desired and current API replicas, the HPA CPU utilization, the specified and ready replicas of each Deployment, the pending pods of the cluster and of each Deployment, the nodes and the ready nodes, and the CPU and memory of each Deployment from the metrics API | One sample every 5 s. A sample stays valid for 10 s. |
+| Cloud Monitoring, GKE system metrics | CPU and memory of each Deployment, node count, node CPU and memory, and the highest CPU and memory use of a node as a percentage of its allocatable capacity | 60 s |
+| Cloud Monitoring, Compute Engine and the G4 Ops Agent | CPU of the PostgreSQL, Redis and generator VMs, and the memory of the PostgreSQL and Redis VMs | 60 s |
+| Cloud Monitoring, Cloud Run | Instances and billable instance time of each function | 60 s |
+| `generator_cpu.csv` of the run | CPU of the Locust process and of the generator host | 5 s |
+| `locust_stats_history.csv` of the run | User count, requests per second and failures per second | 1 s |
+
+The cluster API keeps no history, so the sampler must run during the run.
+Compute Engine does not report the memory of a VM without an agent, so the VM memory series need the Ops Agent of task G4.
+The generator VM has no Ops Agent, so its memory is not in the export.
+The export only reads.
+It does not enable log exports, VPC Flow Logs or Managed Service for Prometheus (PDF §3.4).
+
+`telemetry_targets.json` names the project, the cluster, the namespace, the Deployments, the HPA, the VMs and the functions.
+The cluster name and zone come from the cluster credentials of the foundation work, and the VM names from the PostgreSQL and Redis VMs.
+The namespace, the Deployment, HPA and generator VM names and the function service names are proposals.
+Change them in the file when the K3, K5, P5 and function deployments name them differently.
+The export selects the pods of a Deployment by their names, `<deployment>-<template hash>-<suffix>`.
+Kubernetes builds the hash and the suffix without vowels, so the pod of a Job such as `api-migrate` is not counted as an `api` pod.
+
+### Sample the cluster during a run
+
+`run_load.py --sample-cluster` starts the sampler before Locust and stops it after Locust.
+The sampler writes `cluster_samples.jsonl` and `cluster_sampler.log` in the run directory.
+If the first sample fails, `run_load.py` records the error in `manifest.json` and starts no load.
+
+```sh
+python loadtest/run_load.py hpa --users 25 --repeat 1 --async-triggers paused --sample-cluster \
+  --host https://<host> --fixtures ~/load/fixtures-b20261205b.json --revision <deployed commit> \
+  --out-dir ~/load/runs
+```
+
+The sampler uses the current kubectl context.
+Get it with `gcloud container clusters get-credentials b2b-gke --zone us-central1-a --project b2b-starter-48a`.
+Each sample sends three read-only requests: the nodes, the HPA and the Deployments of the namespace, the pending pods of all namespaces, and the pod metrics of the namespace.
+If the generator VM cannot reach the cluster API, run the sampler on a workstation beside the run instead:
+
+```sh
+python3 loadtest/sample_cluster.py --out ~/load/runs/<run id>/cluster_samples.jsonl
+```
+
+Start it before `run_load.py` and stop it with Ctrl-C after the run.
+Then give the file to the export with `--cluster-samples` if it is not in the run directory.
+
+### Export
+
+Cloud Monitoring shows a point a few minutes after its period ends.
+Export at least 5 minutes after the run:
+
+```sh
+python3 loadtest/export_telemetry.py --run-dir ~/load/runs/<run id>
+```
+
+The export reads the application default credentials of gcloud and keeps the access token in memory.
+It writes these files to `<run dir>/telemetry/`:
+
+| File | Content |
+| --- | --- |
+| `telemetry.csv` | One row for each grid timestamp and series: Unix timestamp, UTC time, run phase, series, unit, value, status and the UTC time of the source value |
+| `telemetry_report.json` | The window, the sources, the coverage and gaps of each series, the alignment check, the volume figures and the warnings |
+| `monitoring/*.json` | The recorded Cloud Monitoring responses, one file for each series |
+
+The grid starts at the whole second of the Locust test start and steps at the Locust sampling interval, which `manifest.json` records as 1 s.
+`--start`, `--end` and `--interval` change the window and the step.
+Each row takes the latest source value that covers its timestamp.
+A Cloud Monitoring value covers the 60 s period that ends at its point.
+A cluster sample covers 10 s from its request.
+A row that no value covers has the status `gap` and no value.
+The report lists each gap with its start, end and length, and says whether each series has a value at the start and at the end of the window.
+A function that reported no point in the window, for example while its triggers are paused, gives a series of gaps.
+
+The export checks the grid against `locust_stats_history.csv`.
+Every history timestamp must be within one interval of a grid timestamp, and the history must start and end within one interval of the window.
+The export exits with 1 when the check fails.
+`--replay <run dir>/telemetry/monitoring` exports again from the recorded responses without Google Cloud, and `--no-monitoring` exports a local run.
+
+### Metric and log volume for P4
+
+The export and the sampler write no logs or metrics to Google Cloud.
+The GKE system metrics and the Compute Engine metrics are not chargeable.
+The Ops Agent metrics and logs of the two VMs are chargeable, and so are other logs that the project ingests.
+So the report records two kinds of volume for the P4 ledger:
+
+- `volume.monitoring_reads`: the API calls, response bytes, time series and points of the export. A P2 run of about 10 minutes needs one call for each of the 26 queries, with about 12 points for each series.
+- `volume.ingested_bytes`: the chargeable log and metric bytes that the project ingested during the window, by monitored resource type, from `logging.googleapis.com/billing/bytes_ingested` and `monitoring.googleapis.com/billing/bytes_ingested`. These billing metrics can lag by hours, so export the run again before P4 records the final figure.
+
+The sampler file of a 10-minute run holds about 120 samples of about 0.8 KB each.
+`telemetry.csv` holds about 600 rows for each of the 50 series, about 2.5 MB for a 10-minute run.
+The deployed calibration run gives the first measured figures.
 
 ## Side effects
 

@@ -1,0 +1,501 @@
+"""Series assembly of the P6 telemetry export.
+
+Each source gives observations: a value and the time interval that the
+value describes. The export samples every series on one grid of UTC
+timestamps at the Locust sampling interval. A grid timestamp that no
+observation covers is a gap: the export writes no value and marks the row.
+
+The module uses only the standard library, so the unit tests run without
+Locust and without Google Cloud.
+"""
+
+from __future__ import annotations
+
+import bisect
+import csv
+import math
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+
+OK = "ok"
+GAP = "gap"
+
+# A cluster sample describes the instant of its request. The observation
+# starts just before that instant, so the grid timestamp of the sample
+# itself is covered.
+_INSTANT = 1e-6
+
+_RFC3339 = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$")
+
+
+class TelemetryError(ValueError):
+    """An input of the export is not valid."""
+
+
+def parse_utc(text: str) -> float:
+    """Parse an RFC 3339 timestamp, with up to nine fraction digits, to Unix seconds."""
+    match = _RFC3339.match(text.strip())
+    if not match:
+        raise TelemetryError(f"Not an RFC 3339 timestamp: {text!r}.")
+    whole, fraction, zone = match.groups()
+    zone = "+00:00" if zone == "Z" else zone
+    seconds = datetime.fromisoformat(whole + zone).timestamp()
+    if fraction:
+        seconds += int(fraction) / 10 ** len(fraction)
+    return seconds
+
+
+def format_utc(ts: float) -> str:
+    """Format Unix seconds as UTC with millisecond precision."""
+    return datetime.fromtimestamp(ts, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+@dataclass(frozen=True)
+class Observation:
+    """A value that describes the interval ``start < t <= end``.
+
+    ``source_ts`` is the time that the source gives for the value: the end
+    of a Cloud Monitoring alignment period, or the time of a cluster sample.
+    """
+
+    start: float
+    end: float
+    value: float
+    source_ts: float
+
+
+def window_observation(end: float, period: float, value: float) -> Observation:
+    """An aligned Cloud Monitoring point: the value of the period that ends at ``end``."""
+    return Observation(end - period, end, value, end)
+
+
+def instant_observation(ts: float, max_age: float, value: float) -> Observation:
+    """A sampled value that stays valid for ``max_age`` seconds after its sample."""
+    return Observation(ts - _INSTANT, ts + max_age, value, ts)
+
+
+@dataclass
+class Series:
+    """One telemetry series and the observations of its source."""
+
+    name: str
+    unit: str
+    source: str
+    observations: list[Observation] = field(default_factory=list)
+    # The longest time that one observation covers, used for the edge checks.
+    resolution_s: float = 0.0
+
+
+def grid(start: float, end: float, interval: int) -> list[int]:
+    """Grid timestamps in whole Unix seconds from ``start`` to ``end``.
+
+    Locust writes its history rows with whole Unix seconds, so the grid
+    starts at the whole second of the window start.
+    """
+    if interval < 1:
+        raise TelemetryError("The sampling interval must be at least 1 second.")
+    if end < start:
+        raise TelemetryError("The window ends before it starts.")
+    first = math.floor(start)
+    return list(range(first, math.floor(end) + 1, interval))
+
+
+def sample(series: Series, ticks: Iterable[int]) -> list[tuple[int, float | None, float | None]]:
+    """Sample a series at each grid timestamp.
+
+    For each timestamp, the export uses the latest observation that starts
+    before it. If that observation ended before the timestamp, the row is a
+    gap. Return ``(timestamp, value, source_ts)`` rows; a gap has ``None``.
+    """
+    observations = sorted(series.observations, key=lambda o: (o.start, o.source_ts))
+    starts = [o.start for o in observations]
+    rows = []
+    for tick in ticks:
+        index = bisect.bisect_left(starts, tick) - 1
+        if index >= 0 and tick <= observations[index].end:
+            chosen = observations[index]
+            rows.append((tick, chosen.value, chosen.source_ts))
+        else:
+            rows.append((tick, None, None))
+    return rows
+
+
+def gaps(rows: list[tuple[int, float | None, float | None]], interval: int) -> list[dict]:
+    """Contiguous runs of gap rows, as ``start``, ``end`` and duration in seconds."""
+    runs = []
+    current = None
+    for tick, value, _ in rows:
+        if value is None:
+            if current is None:
+                current = [tick, tick]
+            else:
+                current[1] = tick
+        elif current is not None:
+            runs.append(current)
+            current = None
+    if current is not None:
+        runs.append(current)
+    return [
+        {
+            "start_utc": format_utc(start),
+            "end_utc": format_utc(end),
+            "seconds": end - start + interval,
+        }
+        for start, end in runs
+    ]
+
+
+def coverage(series: Series, rows, interval: int) -> dict:
+    """Coverage of the window by one series.
+
+    The series covers the window when it has a value at the first and the
+    last grid timestamp. ``gap_seconds`` counts the grid time without a
+    value.
+    """
+    total = len(rows)
+    present = [row for row in rows if row[1] is not None]
+    return {
+        "series": series.name,
+        "unit": series.unit,
+        "source": series.source,
+        "resolution_s": series.resolution_s,
+        "samples": len(present),
+        "grid_points": total,
+        "coverage_percent": round(100 * len(present) / total, 1) if total else 0.0,
+        "covers_window_start": bool(rows) and rows[0][1] is not None,
+        "covers_window_end": bool(rows) and rows[-1][1] is not None,
+        "gap_seconds": (total - len(present)) * interval,
+        "gaps": gaps(rows, interval),
+    }
+
+
+def check_alignment(history_ts: list[int], ticks: list[int], interval: int) -> dict:
+    """Check the grid against the timestamps of the Locust history.
+
+    Every history timestamp must be within one interval of a grid
+    timestamp, and the history must start and end within one interval of
+    the grid.
+    """
+    if not history_ts:
+        return {"passed": False, "reason": "The Locust history has no rows."}
+    if not ticks:
+        return {"passed": False, "reason": "The window has no grid timestamps."}
+    history = sorted(set(history_ts))
+    worst = 0
+    for ts in history:
+        index = bisect.bisect_left(ticks, ts)
+        nearby = [ticks[i] for i in (index - 1, index) if 0 <= i < len(ticks)]
+        worst = max(worst, min(abs(ts - tick) for tick in nearby))
+    start_offset = history[0] - ticks[0]
+    end_offset = history[-1] - ticks[-1]
+    steps = [b - a for a, b in zip(history, history[1:], strict=False)]
+    result = {
+        "history_rows": len(history),
+        "history_first_utc": format_utc(history[0]),
+        "history_last_utc": format_utc(history[-1]),
+        "max_offset_s": worst,
+        "start_offset_s": start_offset,
+        "end_offset_s": end_offset,
+        "longest_history_step_s": max(steps) if steps else 0,
+    }
+    result["passed"] = (
+        worst <= interval and abs(start_offset) <= interval and abs(end_offset) <= interval
+    )
+    return result
+
+
+# Locust run records
+
+
+def read_locust_history(path: Path) -> list[dict]:
+    """The ``Aggregated`` rows of ``locust_stats_history.csv``: one row each second."""
+    rows = []
+    with path.open(newline="") as handle:
+        for row in csv.DictReader(handle):
+            if row.get("Name") == "Aggregated":
+                rows.append(
+                    {
+                        "ts": int(row["Timestamp"]),
+                        "users": float(row["User Count"]),
+                        "rps": float(row["Requests/s"]),
+                        "failures_per_s": float(row["Failures/s"]),
+                    }
+                )
+    return rows
+
+
+def locust_series(history: list[dict], interval: int) -> list[Series]:
+    """User count, requests and failures per second from the Locust history.
+
+    Each history row describes its whole second, so it stays valid for one
+    sampling interval.
+    """
+    columns = (
+        ("locust_users", "count", "users"),
+        ("locust_requests_per_s", "1/s", "rps"),
+        ("locust_failures_per_s", "1/s", "failures_per_s"),
+    )
+    result = []
+    for name, unit, key in columns:
+        series = Series(name, unit, "locust_stats_history.csv", resolution_s=interval)
+        series.observations = [instant_observation(r["ts"], interval, r[key]) for r in history]
+        result.append(series)
+    return result
+
+
+def generator_series(path: Path, period_s: float) -> list[Series]:
+    """Generator CPU from ``generator_cpu.csv``, which ``locustfile.py`` writes every 5 s.
+
+    Each row gives the mean CPU use of the period that ends at its timestamp.
+    """
+    process = Series("generator_process_cpu_percent", "percent", path.name, resolution_s=period_s)
+    host = Series("generator_host_cpu_percent", "percent", path.name, resolution_s=period_s)
+    with path.open(newline="") as handle:
+        for row in csv.DictReader(handle):
+            ts = float(row["timestamp"])
+            process.observations.append(
+                window_observation(ts, period_s, float(row["process_cpu_percent"]))
+            )
+            host.observations.append(
+                window_observation(ts, period_s, float(row["host_cpu_percent"]))
+            )
+    return [process, host]
+
+
+# Cluster API samples
+
+_QUANTITY = re.compile(r"^([0-9.]+(?:[eE][+-]?[0-9]+)?)([a-zA-Z]*)$")
+_QUANTITY_SUFFIX = {
+    "": 1,
+    "n": 1e-9,
+    "u": 1e-6,
+    "m": 1e-3,
+    "k": 1e3,
+    "M": 1e6,
+    "G": 1e9,
+    "T": 1e12,
+    "Ki": 2**10,
+    "Mi": 2**20,
+    "Gi": 2**30,
+    "Ti": 2**40,
+}
+
+
+def parse_quantity(text: str) -> float:
+    """Parse a Kubernetes resource quantity such as ``250m`` or ``128Mi``."""
+    match = _QUANTITY.match(str(text).strip())
+    if not match or match.group(2) not in _QUANTITY_SUFFIX:
+        raise TelemetryError(f"Not a Kubernetes quantity: {text!r}.")
+    return float(match.group(1)) * _QUANTITY_SUFFIX[match.group(2)]
+
+
+# Kubernetes builds the pod template hash and the pod name suffix from this
+# alphabet, which has no vowels. So the pod of a Job named "api-migrate" does
+# not match the pods of the Deployment "api".
+_POD_ID = "[bcdfghjklmnpqrstvwxz2456789]"
+
+
+def deployment_pod_regex(deployment: str) -> str:
+    """The pod names of a Deployment, ``<name>-<template hash>-<suffix>``.
+
+    The pattern works in Python and in RE2, so the Cloud Monitoring filters
+    and the cluster samples select the same pods.
+    """
+    if not re.fullmatch(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?", deployment):
+        raise TelemetryError(f"Not a Kubernetes object name: {deployment!r}.")
+    # A bracket keeps the dot literal without a backslash, which a filter string would need escaped.
+    literal = deployment.replace(".", "[.]")
+    return f"{literal}-{_POD_ID}{{1,10}}-{_POD_ID}{{5}}"
+
+
+def deployment_of(pod_name: str, deployments: dict[str, str]) -> str | None:
+    """The key of the Deployment that owns a pod, by the pod name."""
+    for key, name in deployments.items():
+        if re.fullmatch(deployment_pod_regex(name), pod_name):
+            return key
+    return None
+
+
+def _condition(conditions: list[dict], kind: str) -> str | None:
+    for condition in conditions or []:
+        if condition.get("type") == kind:
+            return condition.get("status")
+    return None
+
+
+def summarize_cluster(
+    objects: dict | None,
+    pending: dict | None,
+    usage: dict | None,
+    deployments: dict[str, str],
+    hpa: str,
+) -> dict:
+    """Summarize one cluster sample.
+
+    ``objects`` is ``kubectl get nodes,hpa,deployments -o json`` for the
+    application namespace, ``pending`` is the Pending pods of all
+    namespaces and ``usage`` is the metrics API pod list of the namespace.
+    A source that failed is ``None``; its fields stay out of the summary,
+    so the export marks them as gaps.
+    """
+    summary: dict = {}
+    if objects is not None:
+        items = objects.get("items", [])
+        nodes = [i for i in items if i.get("kind") == "Node"]
+        summary["nodes"] = {
+            "count": len(nodes),
+            "ready": sum(
+                1
+                for n in nodes
+                if _condition(n.get("status", {}).get("conditions"), "Ready") == "True"
+            ),
+        }
+        by_name = {d["metadata"]["name"]: d for d in items if d.get("kind") == "Deployment"}
+        summary["deployments"] = {}
+        for key, name in deployments.items():
+            item = by_name.get(name)
+            if item is None:
+                continue
+            status = item.get("status", {})
+            summary["deployments"][key] = {
+                "spec": item.get("spec", {}).get("replicas", 0),
+                "ready": status.get("readyReplicas", 0),
+                "available": status.get("availableReplicas", 0),
+                "updated": status.get("updatedReplicas", 0),
+            }
+        for item in items:
+            if item.get("kind") == "HorizontalPodAutoscaler" and item["metadata"]["name"] == hpa:
+                status = item.get("status", {})
+                cpu = None
+                for metric in status.get("currentMetrics") or []:
+                    resource = metric.get("resource") or {}
+                    if resource.get("name") == "cpu":
+                        cpu = resource.get("current", {}).get("averageUtilization")
+                summary["hpa"] = {
+                    "desired": status.get("desiredReplicas"),
+                    "current": status.get("currentReplicas"),
+                    "min": item.get("spec", {}).get("minReplicas"),
+                    "max": item.get("spec", {}).get("maxReplicas"),
+                    "cpu_utilization_percent": cpu,
+                    "able_to_scale": _condition(status.get("conditions"), "AbleToScale"),
+                    "scaling_active": _condition(status.get("conditions"), "ScalingActive"),
+                    "scaling_limited": _condition(status.get("conditions"), "ScalingLimited"),
+                }
+    if pending is not None:
+        by_deployment = {key: 0 for key in deployments}
+        total = 0
+        for pod in pending.get("items", []):
+            if pod.get("status", {}).get("phase") != "Pending":
+                continue
+            total += 1
+            key = deployment_of(pod["metadata"]["name"], deployments)
+            if key is not None:
+                by_deployment[key] += 1
+        summary["pending"] = {"total": total, "by_deployment": by_deployment}
+    if usage is not None:
+        per_deployment = {
+            key: {"cpu_cores": 0.0, "memory_bytes": 0.0, "pods": 0} for key in deployments
+        }
+        for pod in usage.get("items", []):
+            key = deployment_of(pod["metadata"]["name"], deployments)
+            if key is None:
+                continue
+            per_deployment[key]["pods"] += 1
+            for container in pod.get("containers", []):
+                per_deployment[key]["cpu_cores"] += parse_quantity(container["usage"]["cpu"])
+                per_deployment[key]["memory_bytes"] += parse_quantity(container["usage"]["memory"])
+        summary["usage"] = per_deployment
+    return summary
+
+
+def cluster_series(
+    samples: list[dict], deployments: dict[str, str], max_age: float
+) -> list[Series]:
+    """Series from the cluster sampler records.
+
+    A sample stays valid for ``max_age`` seconds. A failed source leaves no
+    value, so the series has a gap once the last value is older than that.
+    """
+    paths: list[tuple[str, str, tuple]] = [
+        ("api_hpa_desired_replicas", "count", ("hpa", "desired")),
+        ("api_hpa_current_replicas", "count", ("hpa", "current")),
+        ("api_hpa_cpu_utilization_percent", "percent", ("hpa", "cpu_utilization_percent")),
+        ("cluster_nodes", "count", ("nodes", "count")),
+        ("cluster_nodes_ready", "count", ("nodes", "ready")),
+        ("pending_pods", "count", ("pending", "total")),
+    ]
+    for key in deployments:
+        paths += [
+            (f"{key}_replicas_spec", "count", ("deployments", key, "spec")),
+            (f"{key}_replicas_ready", "count", ("deployments", key, "ready")),
+            (f"{key}_pods_pending", "count", ("pending", "by_deployment", key)),
+            (f"{key}_cpu_cores_metrics_api", "cores", ("usage", key, "cpu_cores")),
+            (f"{key}_memory_bytes_metrics_api", "bytes", ("usage", key, "memory_bytes")),
+        ]
+    result = []
+    for name, unit, path in paths:
+        series = Series(name, unit, "cluster_samples.jsonl", resolution_s=max_age)
+        for record in samples:
+            value = record.get("summary")
+            for part in path:
+                value = value.get(part) if isinstance(value, dict) else None
+            if isinstance(value, int | float) and not isinstance(value, bool):
+                series.observations.append(instant_observation(record["ts"], max_age, float(value)))
+        result.append(series)
+    return result
+
+
+def write_series_csv(path: Path, ticks: list[int], sampled: list[tuple[Series, list]], phases):
+    """Write the long CSV: one row for each grid timestamp and series.
+
+    ``phases`` maps a timestamp to its run phase. A gap row has an empty
+    value, the status ``gap`` and no source timestamp.
+    """
+    with path.open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(
+            ["timestamp", "utc", "phase", "series", "unit", "value", "status", "source_utc"]
+        )
+        for index, tick in enumerate(ticks):
+            utc = format_utc(tick)
+            phase = phases(tick)
+            for series, rows in sampled:
+                _, value, source_ts = rows[index]
+                writer.writerow(
+                    [
+                        tick,
+                        utc,
+                        phase,
+                        series.name,
+                        series.unit,
+                        "" if value is None else _number(value),
+                        GAP if value is None else OK,
+                        "" if source_ts is None else format_utc(source_ts),
+                    ]
+                )
+
+
+def _number(value: float) -> str:
+    if float(value).is_integer():
+        return str(int(value))
+    return f"{value:.6g}"
+
+
+def phase_lookup(phases_utc: list[dict] | None):
+    """A function that names the run phase of a timestamp from ``summary.json``.
+
+    Timestamps outside every phase, and all timestamps of a calibration run,
+    belong to ``run``.
+    """
+    bounds = [(parse_utc(p["start"]), parse_utc(p["end"]), p["phase"]) for p in phases_utc or []]
+
+    def lookup(ts: float) -> str:
+        for start, end, name in bounds:
+            if start <= ts < end:
+                return name
+        return "run"
+
+    return lookup

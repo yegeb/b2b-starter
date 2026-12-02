@@ -1,0 +1,376 @@
+"""Cloud Monitoring queries of the P6 telemetry export.
+
+The export reads time series with ``projects.timeSeries.list`` of the
+Cloud Monitoring API v3. Each query aligns the points to one period and
+reduces the matching time series to one series. The export only reads:
+it never writes metrics, log sinks or collection settings.
+
+The client saves every response, so a later export can replay the
+recorded responses without Google Cloud. The unit tests use the same
+replay path.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import subprocess
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from b2b_load.telemetry import (
+    Series,
+    TelemetryError,
+    deployment_pod_regex,
+    format_utc,
+    parse_utc,
+    window_observation,
+)
+
+API = "https://monitoring.googleapis.com/v3"
+
+
+@dataclass(frozen=True)
+class MetricQuery:
+    """One series of the export and the time series list request that reads it."""
+
+    series: str
+    unit: str
+    filter: str
+    aligner: str
+    reducer: str | None
+    # Factor applied to each value, for example 100 for a ratio in percent.
+    scale: float = 1.0
+    group_by: tuple[str, ...] = ()
+
+
+def _quote(value: str) -> str:
+    if '"' in value or "\\" in value:
+        raise TelemetryError(f"A target name cannot contain quotes or backslashes: {value!r}.")
+    return f'"{value}"'
+
+
+def build_queries(targets: dict) -> list[MetricQuery]:
+    """The Monitoring queries for the deployed targets in ``telemetry_targets.json``."""
+    cluster = targets["cluster"]
+    node = (
+        f'resource.type="k8s_node" resource.labels.cluster_name={_quote(cluster["name"])} '
+        f"resource.labels.location={_quote(cluster['location'])}"
+    )
+    container = (
+        f'resource.type="k8s_container" resource.labels.cluster_name={_quote(cluster["name"])} '
+        f"resource.labels.location={_quote(cluster['location'])} "
+        f"resource.labels.namespace_name={_quote(cluster['namespace'])}"
+    )
+    queries = [
+        MetricQuery(
+            "node_count",
+            "count",
+            f'metric.type="kubernetes.io/node/cpu/allocatable_cores" {node}',
+            "ALIGN_MEAN",
+            "REDUCE_COUNT",
+        ),
+        MetricQuery(
+            "node_cpu_cores",
+            "cores",
+            f'metric.type="kubernetes.io/node/cpu/core_usage_time" {node}',
+            "ALIGN_RATE",
+            "REDUCE_SUM",
+        ),
+        MetricQuery(
+            "node_cpu_allocatable_percent_max",
+            "percent",
+            f'metric.type="kubernetes.io/node/cpu/allocatable_utilization" {node}',
+            "ALIGN_MEAN",
+            "REDUCE_MAX",
+            scale=100,
+        ),
+        MetricQuery(
+            "node_memory_bytes",
+            "bytes",
+            f'metric.type="kubernetes.io/node/memory/used_bytes" {node} '
+            'metric.labels.memory_type="non-evictable"',
+            "ALIGN_MEAN",
+            "REDUCE_SUM",
+        ),
+        MetricQuery(
+            "node_memory_allocatable_percent_max",
+            "percent",
+            f'metric.type="kubernetes.io/node/memory/allocatable_utilization" {node} '
+            'metric.labels.memory_type="non-evictable"',
+            "ALIGN_MEAN",
+            "REDUCE_MAX",
+            scale=100,
+        ),
+    ]
+    for key, name in targets["deployments"].items():
+        pods = (
+            f'resource.labels.pod_name=monitoring.regex.full_match("{deployment_pod_regex(name)}")'
+        )
+        queries += [
+            MetricQuery(
+                f"{key}_cpu_cores",
+                "cores",
+                f'metric.type="kubernetes.io/container/cpu/core_usage_time" {container} {pods}',
+                "ALIGN_RATE",
+                "REDUCE_SUM",
+            ),
+            MetricQuery(
+                f"{key}_memory_bytes",
+                "bytes",
+                f'metric.type="kubernetes.io/container/memory/used_bytes" {container} {pods} '
+                'metric.labels.memory_type="non-evictable"',
+                "ALIGN_MEAN",
+                "REDUCE_SUM",
+            ),
+        ]
+    for key, name in targets["vms"].items():
+        if not name:
+            continue
+        queries.append(
+            MetricQuery(
+                f"{key}_vm_cpu_percent",
+                "percent",
+                'metric.type="compute.googleapis.com/instance/cpu/utilization" '
+                f'resource.type="gce_instance" metric.labels.instance_name={_quote(name)}',
+                "ALIGN_MEAN",
+                "REDUCE_MEAN",
+                scale=100,
+            )
+        )
+        if key in targets.get("ops_agent_vms", []):
+            # Compute Engine reports no guest memory. The Ops Agent (G4) does.
+            agent = (
+                f'resource.type="gce_instance" metadata.system_labels.name={_quote(name)} '
+                'metric.labels.state="used"'
+            )
+            queries += [
+                MetricQuery(
+                    f"{key}_vm_memory_percent",
+                    "percent",
+                    f'metric.type="agent.googleapis.com/memory/percent_used" {agent}',
+                    "ALIGN_MEAN",
+                    "REDUCE_MEAN",
+                ),
+                MetricQuery(
+                    f"{key}_vm_memory_bytes",
+                    "bytes",
+                    f'metric.type="agent.googleapis.com/memory/bytes_used" {agent}',
+                    "ALIGN_MEAN",
+                    "REDUCE_MEAN",
+                ),
+            ]
+    for key, name in targets["functions"].items():
+        revision = f'resource.type="cloud_run_revision" resource.labels.service_name={_quote(name)}'
+        queries += [
+            MetricQuery(
+                f"{key}_function_instances",
+                "count",
+                f'metric.type="run.googleapis.com/container/instance_count" {revision}',
+                "ALIGN_MAX",
+                "REDUCE_SUM",
+            ),
+            MetricQuery(
+                f"{key}_function_billable_instance_s_per_s",
+                "s/s",
+                f'metric.type="run.googleapis.com/container/billable_instance_time" {revision}',
+                "ALIGN_RATE",
+                "REDUCE_SUM",
+            ),
+        ]
+    return queries
+
+
+def volume_queries() -> list[MetricQuery]:
+    """The chargeable log and metric bytes that the project ingested, by resource type.
+
+    The P4 cost ledger records them for each run.
+    """
+    return [
+        MetricQuery(
+            f"{kind}_bytes_ingested",
+            "bytes",
+            f'metric.type="{kind}.googleapis.com/billing/bytes_ingested"',
+            "ALIGN_DELTA",
+            "REDUCE_SUM",
+            group_by=("metric.labels.resource_type",),
+        )
+        for kind in ("logging", "monitoring")
+    ]
+
+
+def request_params(
+    query: MetricQuery, start: float, end: float, period_s: int, page_token: str | None = None
+) -> list[tuple[str, str]]:
+    """The query parameters of one ``timeSeries.list`` request.
+
+    The request interval starts one period before the window and ends one
+    period after it, rounded up to whole periods, so the first and the last
+    grid timestamps fall inside an aligned point.
+    """
+    end_time = math.ceil(end / period_s) * period_s + period_s
+    params = [
+        ("filter", query.filter),
+        ("interval.startTime", format_utc(start - period_s)),
+        ("interval.endTime", format_utc(end_time)),
+        ("aggregation.alignmentPeriod", f"{period_s}s"),
+        ("aggregation.perSeriesAligner", query.aligner),
+    ]
+    if query.reducer:
+        params.append(("aggregation.crossSeriesReducer", query.reducer))
+    for label in query.group_by:
+        params.append(("aggregation.groupByFields", label))
+    if page_token:
+        params.append(("pageToken", page_token))
+    return params
+
+
+def point_value(point: dict) -> float | None:
+    value = point.get("value", {})
+    if "doubleValue" in value:
+        return float(value["doubleValue"])
+    if "int64Value" in value:
+        return float(value["int64Value"])
+    return None
+
+
+def response_series(query: MetricQuery, pages: list[dict], period_s: int) -> Series:
+    """Turn the response pages of one query into a series.
+
+    A reduced query returns at most one time series. No time series means
+    that the source reported no point in the interval: every grid timestamp
+    becomes a gap.
+    """
+    series = Series(query.series, query.unit, "cloud_monitoring", resolution_s=period_s)
+    time_series = [ts for page in pages for ts in page.get("timeSeries", [])]
+    if len(time_series) > 1:
+        raise TelemetryError(
+            f"{query.series}: expected one reduced time series, got {len(time_series)}."
+        )
+    for ts in time_series:
+        for point in ts.get("points", []):
+            value = point_value(point)
+            if value is None:
+                continue
+            end = parse_utc(point["interval"]["endTime"])
+            series.observations.append(window_observation(end, period_s, value * query.scale))
+    return series
+
+
+def volume_totals(pages: list[dict]) -> dict[str, int]:
+    """Sum the ingested bytes of each resource type over all points."""
+    totals: dict[str, int] = {}
+    for page in pages:
+        for ts in page.get("timeSeries", []):
+            label = ts.get("metric", {}).get("labels", {}).get("resource_type", "unknown")
+            for point in ts.get("points", []):
+                value = point_value(point) or 0
+                totals[label] = totals.get(label, 0) + int(value)
+    return totals
+
+
+def access_token() -> str:
+    """An access token from the application default credentials of gcloud.
+
+    The token stays in memory. The export never writes or prints it.
+    """
+    try:
+        return subprocess.run(
+            ["gcloud", "auth", "application-default", "print-access-token"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise TelemetryError(
+            "Cannot get application default credentials from gcloud. "
+            "Run `gcloud auth application-default login` first."
+        ) from error
+
+
+class MonitoringClient:
+    """Read time series pages and record each response.
+
+    With ``replay_dir`` the client reads the recorded responses instead of
+    calling the API. ``fetch`` takes a URL and headers and returns the
+    response body; the default sends an HTTPS request.
+    """
+
+    def __init__(
+        self,
+        project: str,
+        record_dir: Path | None = None,
+        replay_dir: Path | None = None,
+        fetch: Callable[[str, dict], bytes] | None = None,
+    ):
+        self.project = project
+        self.record_dir = record_dir
+        self.replay_dir = replay_dir
+        self._fetch = fetch or _https_get
+        self._token: str | None = None
+        self.calls = 0
+        self.response_bytes = 0
+        self.time_series = 0
+        self.points = 0
+
+    def pages(self, query: MetricQuery, start: float, end: float, period_s: int) -> list[dict]:
+        if self.replay_dir is not None:
+            path = self.replay_dir / f"{query.series}.json"
+            if not path.exists():
+                raise TelemetryError(
+                    f"No recorded response for {query.series} in {self.replay_dir}."
+                )
+            recorded = json.loads(path.read_text())
+            pages = recorded["pages"]
+        else:
+            pages = []
+            token = None
+            while True:
+                params = request_params(query, start, end, period_s, token)
+                url = f"{API}/projects/{self.project}/timeSeries?{urllib.parse.urlencode(params)}"
+                body = self._fetch(url, self._headers())
+                self.calls += 1
+                self.response_bytes += len(body)
+                page = json.loads(body)
+                pages.append(page)
+                token = page.get("nextPageToken")
+                if not token:
+                    break
+            if self.record_dir is not None:
+                self.record_dir.mkdir(parents=True, exist_ok=True)
+                recorded = {
+                    "series": query.series,
+                    "params": request_params(query, start, end, period_s),
+                    "pages": pages,
+                }
+                (self.record_dir / f"{query.series}.json").write_text(
+                    json.dumps(recorded, indent=1) + "\n"
+                )
+        for page in pages:
+            for ts in page.get("timeSeries", []):
+                self.time_series += 1
+                self.points += len(ts.get("points", []))
+        return pages
+
+    def _headers(self) -> dict:
+        if self._token is None:
+            self._token = access_token()
+        return {
+            "Authorization": f"Bearer {self._token}",
+            # User credentials need a quota project for the Monitoring API.
+            "x-goog-user-project": self.project,
+        }
+
+
+def _https_get(url: str, headers: dict) -> bytes:
+    request = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return response.read()
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode(errors="replace")[:500]
+        raise TelemetryError(f"Cloud Monitoring returned HTTP {error.code}: {detail}") from None

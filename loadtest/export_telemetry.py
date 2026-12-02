@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Export the VM and cluster telemetry of one Locust run as CSV series.
+
+The export reads the run directory that ``run_load.py`` writes, the
+cluster samples that ``sample_cluster.py`` wrote beside the run, and Cloud
+Monitoring. It samples every series on one grid at the Locust sampling
+interval, marks gaps and checks the grid against the Locust history.
+
+Examples:
+    # After the run. Cloud Monitoring shows a point a few minutes after its period.
+    python3 loadtest/export_telemetry.py --run-dir ~/load/runs/<run id>
+
+    # Export again from the recorded Monitoring responses, without Google Cloud.
+    python3 loadtest/export_telemetry.py --run-dir ~/load/runs/<run id> \\
+        --replay ~/load/runs/<run id>/telemetry/monitoring
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+from b2b_load import monitoring  # noqa: E402
+from b2b_load.telemetry import (  # noqa: E402
+    Series,
+    TelemetryError,
+    check_alignment,
+    cluster_series,
+    coverage,
+    format_utc,
+    generator_series,
+    grid,
+    locust_series,
+    parse_utc,
+    phase_lookup,
+    read_locust_history,
+    sample,
+    write_series_csv,
+)
+
+DEFAULT_TARGETS = HERE / "telemetry_targets.json"
+# Cloud Monitoring shows a GKE or Compute Engine point up to about four
+# minutes after its sampling period.
+MONITORING_DELAY_S = 300
+
+
+def git_revision() -> str | None:
+    try:
+        return subprocess.run(
+            ["git", "-C", str(HERE), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def read_json(path: Path) -> dict | None:
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def run_window(manifest: dict | None, summary: dict | None) -> tuple[float, float]:
+    """The UTC window of a run: the Locust test, or the manifest times."""
+    if summary and summary.get("test_start_utc") and summary.get("test_stop_utc"):
+        return parse_utc(summary["test_start_utc"]), parse_utc(summary["test_stop_utc"])
+    if manifest and manifest.get("started_utc") and manifest.get("finished_utc"):
+        return parse_utc(manifest["started_utc"]), parse_utc(manifest["finished_utc"])
+    raise TelemetryError("The run directory gives no window. Pass --start and --end.")
+
+
+def read_cluster_samples(path: Path) -> tuple[list[dict], float | None]:
+    """The sample records and the sampling interval of a sampler file."""
+    samples, interval = [], None
+    for line in path.read_text().splitlines():
+        if not line.strip():
+            continue
+        record = json.loads(line)
+        if record.get("kind") == "start":
+            interval = float(record["interval_s"])
+        elif record.get("kind") == "sample":
+            samples.append(record)
+    return samples, interval
+
+
+def generator_period(path: Path) -> float:
+    """The sampling period of ``generator_cpu.csv``: the median step of its timestamps."""
+    lines = path.read_text().splitlines()[1:]
+    stamps = [float(line.split(",")[0]) for line in lines if line.strip()]
+    steps = [b - a for a, b in zip(stamps, stamps[1:], strict=False) if b > a]
+    return statistics.median(steps) if steps else 5.0
+
+
+def collect_series(args, targets: dict, start: float, end: float, interval: int, report: dict):
+    run_dir: Path = args.run_dir
+    series: list[Series] = []
+    sources = report["sources"]
+
+    history_path = run_dir / "locust_stats_history.csv"
+    history = read_locust_history(history_path) if history_path.exists() else []
+    sources["locust_history"] = history_path.name if history else "missing"
+    series += locust_series(history, interval)
+
+    cpu_path = run_dir / "generator_cpu.csv"
+    if cpu_path.exists():
+        series += generator_series(cpu_path, generator_period(cpu_path))
+        sources["generator_cpu"] = cpu_path.name
+    else:
+        sources["generator_cpu"] = "missing"
+        series += [
+            Series("generator_process_cpu_percent", "percent", "generator_cpu.csv"),
+            Series("generator_host_cpu_percent", "percent", "generator_cpu.csv"),
+        ]
+
+    samples_path = args.cluster_samples or run_dir / "cluster_samples.jsonl"
+    samples, sample_interval = ([], None)
+    if samples_path.exists():
+        samples, sample_interval = read_cluster_samples(samples_path)
+    sample_interval = sample_interval or float(targets["cluster_sample_interval_s"])
+    # A sample stays valid until two later samples are missing.
+    max_age = 2 * sample_interval
+    series += cluster_series(samples, targets["deployments"], max_age)
+    errors: dict[str, int] = {}
+    for record in samples:
+        for name in record.get("errors", {}):
+            errors[name] = errors.get(name, 0) + 1
+    sources["cluster_samples"] = {
+        "file": str(samples_path) if samples_path.exists() else "missing",
+        "samples": len(samples),
+        "interval_s": sample_interval,
+        "valid_for_s": max_age,
+        "failed_requests": errors,
+        "file_bytes": samples_path.stat().st_size if samples_path.exists() else 0,
+    }
+
+    if args.no_monitoring:
+        sources["cloud_monitoring"] = "skipped"
+        return series
+    period = int(targets["alignment_period_s"])
+    record_dir = None if args.replay else args.out / "monitoring"
+    client = monitoring.MonitoringClient(
+        targets["project"], record_dir=record_dir, replay_dir=args.replay
+    )
+    for query in monitoring.build_queries(targets):
+        pages = client.pages(query, start, end, period)
+        series.append(monitoring.response_series(query, pages, period))
+    ingested = {}
+    for query in monitoring.volume_queries():
+        pages = client.pages(query, start, end, period)
+        ingested[query.series] = monitoring.volume_totals(pages)
+    params = dict(monitoring.request_params(query, start, end, period))
+    sources["cloud_monitoring"] = {
+        "project": targets["project"],
+        "alignment_period_s": period,
+        "replayed_from": str(args.replay) if args.replay else None,
+    }
+    report["volume"]["monitoring_reads"] = {
+        "api_calls": client.calls,
+        "response_bytes": client.response_bytes,
+        "time_series": client.time_series,
+        "points": client.points,
+    }
+    report["volume"]["ingested_bytes"] = {
+        "interval_utc": [params["interval.startTime"], params["interval.endTime"]],
+        "by_resource_type": ingested,
+        "note": "Billing metrics can lag by hours. Export again later for the final figure.",
+    }
+    return series
+
+
+def export(args) -> dict:
+    targets = json.loads(args.targets.read_text())
+    manifest = read_json(args.run_dir / "manifest.json")
+    summary = read_json(args.run_dir / "summary.json")
+    run_id = (manifest or {}).get("run_id") or args.run_dir.name
+    start, end = run_window(manifest, summary)
+    if args.start:
+        start = parse_utc(args.start)
+    if args.end:
+        end = parse_utc(args.end)
+    interval = args.interval or int((manifest or {}).get("csv_stats_interval_s") or 1)
+    ticks = grid(start, end, interval)
+
+    report: dict = {
+        "run_id": run_id,
+        "window_utc": [format_utc(start), format_utc(end)],
+        "interval_s": interval,
+        "grid_points": len(ticks),
+        "exported_utc": format_utc(time.time()),
+        "export_revision": git_revision(),
+        "sources": {},
+        "volume": {},
+        "warnings": [],
+    }
+    if not args.no_monitoring and not args.replay and time.time() - end < MONITORING_DELAY_S:
+        report["warnings"].append(
+            f"The window ended less than {MONITORING_DELAY_S} s ago. Cloud Monitoring may not "
+            "show the last points yet. Export again later."
+        )
+    series = collect_series(args, targets, start, end, interval, report)
+
+    sampled = [(s, sample(s, ticks)) for s in series]
+    args.out.mkdir(parents=True, exist_ok=True)
+    # Write to a temporary file first, so a failed export leaves no partial CSV.
+    with tempfile.NamedTemporaryFile(dir=args.out, delete=False, suffix=".tmp") as handle:
+        temporary = Path(handle.name)
+    write_series_csv(temporary, ticks, sampled, phase_lookup((summary or {}).get("phases_utc")))
+    shutil.move(temporary, args.out / "telemetry.csv")
+
+    history_path = args.run_dir / "locust_stats_history.csv"
+    history = read_locust_history(history_path) if history_path.exists() else []
+    report["alignment"] = check_alignment([r["ts"] for r in history], ticks, interval)
+    report["series"] = [coverage(s, rows, interval) for s, rows in sampled]
+    report["volume"]["export_csv_bytes"] = (args.out / "telemetry.csv").stat().st_size
+    (args.out / "telemetry_report.json").write_text(json.dumps(report, indent=2) + "\n")
+    return report
+
+
+def print_report(report: dict, out: Path) -> None:
+    print(f"Run {report['run_id']}: wrote {out / 'telemetry.csv'}")
+    alignment = report["alignment"]
+    verdict = "passed" if alignment["passed"] else "FAILED"
+    print(f"Alignment with the Locust history: {verdict} ({alignment})")
+    for item in report["series"]:
+        edges = []
+        if not item["covers_window_start"]:
+            edges.append("no value at the start")
+        if not item["covers_window_end"]:
+            edges.append("no value at the end")
+        note = f"; {', '.join(edges)}" if edges else ""
+        print(
+            f"  {item['series']}: {item['coverage_percent']}% covered, "
+            f"{len(item['gaps'])} gaps{note}"
+        )
+    for warning in report["warnings"]:
+        print(f"Warning: {warning}")
+
+
+def parse_args(argv: list[str] | None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--run-dir", required=True, type=Path)
+    parser.add_argument("--targets", type=Path, default=DEFAULT_TARGETS)
+    parser.add_argument("--out", type=Path, help="output directory (default <run-dir>/telemetry)")
+    parser.add_argument("--start", help="window start in UTC (default: the Locust test start)")
+    parser.add_argument("--end", help="window end in UTC (default: the Locust test stop)")
+    parser.add_argument("--interval", type=int, help="grid seconds (default: the Locust interval)")
+    parser.add_argument("--cluster-samples", type=Path, help="sampler file outside the run dir")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--replay", type=Path, help="read recorded Monitoring responses")
+    source.add_argument(
+        "--no-monitoring", action="store_true", help="skip Cloud Monitoring, as for a local run"
+    )
+    args = parser.parse_args(argv)
+    if not args.run_dir.is_dir():
+        parser.error(f"{args.run_dir} is not a directory.")
+    args.out = args.out or args.run_dir / "telemetry"
+    return args
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    try:
+        report = export(args)
+    except TelemetryError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 2
+    print_report(report, args.out)
+    return 0 if report["alignment"]["passed"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
