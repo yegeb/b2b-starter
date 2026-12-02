@@ -8,8 +8,9 @@
 #                 API:       MEDUSA_WORKER_MODE=server, command `medusa start`
 #                 worker:    MEDUSA_WORKER_MODE=worker, command `medusa start`
 #                 migration: command `medusa db:migrate`
-#   storefront  Next.js production build with its production dependencies,
-#               started with `next start -p 8000`.
+#   storefront  Next.js standalone production server with the dependencies
+#               that the build traced, started with `node start-standalone.js`
+#               on port 8000.
 #
 # The build stages use the full Node image; the runtime stages use the slim
 # image and run as the unprivileged `node` user. No stage reads a .env file or
@@ -45,6 +46,10 @@ ENV NODE_ENV=production \
     MEDUSA_DISABLE_TELEMETRY=true \
     PATH=/app/node_modules/.bin:$PATH
 WORKDIR /app
+# The runtime needs only node. Remove the package managers of the base image.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn* \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/yarnpkg \
+    /usr/local/bin/corepack
 COPY --from=backend-build /deploy/backend/node_modules ./node_modules
 COPY --from=backend-build /workspace/apps/backend/.medusa/server ./
 USER node
@@ -52,7 +57,8 @@ EXPOSE 9000
 CMD ["medusa", "start"]
 
 FROM dependencies AS storefront-build
-ENV NEXT_TELEMETRY_DISABLED=1
+ENV NEXT_TELEMETRY_DISABLED=1 \
+    NEXT_OUTPUT_STANDALONE=1
 COPY apps/storefront apps/storefront
 # Public values only. Next.js embeds them in the client bundle.
 ARG NEXT_PUBLIC_MEDUSA_BACKEND_URL
@@ -67,31 +73,43 @@ ENV MEDUSA_BACKEND_URL=$MEDUSA_BACKEND_URL \
     NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY=$NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY \
     NEXT_PUBLIC_DEFAULT_REGION=$NEXT_PUBLIC_DEFAULT_REGION \
     NEXT_PUBLIC_BASE_URL=$NEXT_PUBLIC_BASE_URL
-RUN --mount=type=cache,id=b2b-pnpm-store,target=/pnpm/store \
-    pnpm --filter @b2b-starter/storefront build \
-    && rm -rf apps/storefront/.next/cache \
-    && pnpm --filter @b2b-starter/storefront deploy --prod /deploy/storefront
+# `next build` writes a standalone server with the traced dependencies to
+# .next/standalone. Add the static assets, the public files and the start
+# script with its environment check, as the standalone server does not load
+# next.config.js.
+RUN pnpm --filter @b2b-starter/storefront build \
+    && app=apps/storefront/.next/standalone/apps/storefront \
+    && test -f "$app/server.js" \
+    && cp -R apps/storefront/.next/static "$app/.next/static" \
+    && cp -R apps/storefront/public "$app/public" \
+    && cp apps/storefront/start-standalone.js apps/storefront/check-env-variables.js "$app/" \
+    && mkdir -p "$app/node_modules" \
+    && cp -RL apps/storefront/node_modules/ansi-colors "$app/node_modules/ansi-colors"
 
 FROM ${NODE_RUNTIME_IMAGE} AS storefront
 ARG NEXT_PUBLIC_MEDUSA_BACKEND_URL
 ARG NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY
 ARG NEXT_PUBLIC_DEFAULT_REGION=gb
 ARG NEXT_PUBLIC_BASE_URL
-# next.config.js checks the public values again when the server starts.
+# The start script checks the public values again when the server starts.
 # MEDUSA_BACKEND_URL is a runtime setting of each deployment.
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
-    PATH=/app/node_modules/.bin:$PATH \
+    PORT=8000 \
+    HOSTNAME=0.0.0.0 \
     NEXT_PUBLIC_MEDUSA_BACKEND_URL=$NEXT_PUBLIC_MEDUSA_BACKEND_URL \
     NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY=$NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY \
     NEXT_PUBLIC_DEFAULT_REGION=$NEXT_PUBLIC_DEFAULT_REGION \
     NEXT_PUBLIC_BASE_URL=$NEXT_PUBLIC_BASE_URL
-WORKDIR /app
-COPY --from=storefront-build /deploy/storefront/node_modules ./node_modules
-COPY --from=storefront-build /workspace/apps/storefront/package.json /workspace/apps/storefront/next.config.js /workspace/apps/storefront/check-env-variables.js ./
-COPY --from=storefront-build /workspace/apps/storefront/public ./public
-# Next.js writes regenerated pages and its data cache under .next at run time.
-COPY --from=storefront-build --chown=node:node /workspace/apps/storefront/.next ./.next
+# The runtime needs only node. Remove the package managers of the base image.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn* \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/yarnpkg \
+    /usr/local/bin/corepack
+COPY --from=storefront-build /workspace/apps/storefront/.next/standalone /app
+# Next.js writes regenerated pages and its data cache under .next at run time,
+# so the node user owns that directory only.
+COPY --from=storefront-build --chown=node:node /workspace/apps/storefront/.next/standalone/apps/storefront/.next /app/apps/storefront/.next
+WORKDIR /app/apps/storefront
 USER node
 EXPOSE 8000
-CMD ["next", "start", "-p", "8000"]
+CMD ["node", "start-standalone.js"]

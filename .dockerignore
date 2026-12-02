@@ -26,3 +26,9 @@ apps/backend/integration-tests
 docs
 scripts
 tests
+# Local files that .gitignore also keeps out: keys, uploads and data dumps.
+**/*.pem
+uploads
+apps/*/uploads
+**/medusa-db.sql
+**/dump.rdb

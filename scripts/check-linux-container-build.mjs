@@ -24,6 +24,9 @@
 //      the Laptops filter narrows the list to the laptop. The browser uses the
 //      public localhost URLs, as a person who opens the preview does.
 //
+//   7. Check that both images run as the node user, and that the API and the
+//      worker exit with status 0 within 10 seconds of `docker stop --time 10`.
+//
 // Requirements:
 //   - Linux, with a Docker engine that runs on this host. Host loopback must be
 //     the loopback of the engine, so Docker Desktop is not supported.
@@ -653,6 +656,30 @@ try {
   // 6. The seeded catalog and the laptop filter work in a browser.
   await catalogBrowserCheck(storefrontUrl)
   record("catalog-browser-check", { url: storefrontUrl, result: "passed" })
+
+  // 7. Both images run as the unprivileged node user, and the API and the
+  // worker stop cleanly on SIGTERM within the grace period.
+  for (const image of [names.backendImage, names.storefrontImage]) {
+    const user = (
+      await step("image-user", ["image", "inspect", "--format", "{{.Config.User}}", image])
+    ).trim()
+    record("image-user", { image, user })
+    if (user !== "node") throw new Error(`${image} runs as "${user}", not node.`)
+  }
+  for (const name of [names.worker, names.api]) {
+    const started = Date.now()
+    await step("graceful-stop", ["stop", "--time", "10", name])
+    const seconds = (Date.now() - started) / 1000
+    const exitCode = Number(
+      (await step("graceful-stop", ["inspect", "--format", "{{.State.ExitCode}}", name])).trim()
+    )
+    record("graceful-stop", { container: name, seconds, exitCode })
+    if (exitCode !== 0 || seconds >= 10) {
+      throw new Error(
+        `${name} did not stop cleanly within 10 seconds: exit ${exitCode} after ${seconds} s.`
+      )
+    }
+  }
 } catch (error) {
   summary.errors.push(error instanceof Error ? error.message : String(error))
 } finally {
@@ -675,5 +702,6 @@ console.log(
   "PASS: the release backend image migrated the database and ran the API and the " +
     "worker. The release storefront image built with --network host against the " +
     "loopback API, served a seeded product page and sitemap, and passed the catalog " +
-    "browser check."
+    "browser check. Both images run as node, and the API and the worker stopped " +
+    "cleanly."
 )

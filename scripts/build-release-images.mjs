@@ -7,10 +7,10 @@
 //
 // The script builds each named target of the repository Dockerfile with
 // `docker buildx build` for one platform, linux/amd64 by default, because the
-// GKE nodes are x86-64. It loads each image into the local Docker engine, or
-// pushes it with RELEASE_PUSH=1. It then writes the image reference, digest,
-// size and the public build values to release-images.json in the output
-// directory.
+// GKE nodes are x86-64. It loads each image into the local Docker engine and
+// also pushes it with RELEASE_PUSH=1. It then writes the image reference,
+// digest, size and the public build values to release-images.json in the
+// output directory.
 //
 // Image names. The default repository is the Artifact Registry repository of
 // the project:
@@ -25,8 +25,11 @@
 //                       `-dirty` when the checkout has uncommitted changes
 //   RELEASE_PLATFORM    default linux/amd64
 //   RELEASE_OUTPUT_DIR  default a new temporary directory
-//   RELEASE_PUSH=1      push instead of load. The caller must be signed in to
-//                       the registry. The script never stores credentials.
+//   RELEASE_PUSH=1      also push each image after it is loaded and checked.
+//                       The caller must be signed in to the registry. The
+//                       script never stores credentials. It refuses to push
+//                       from a checkout with uncommitted changes unless
+//                       RELEASE_ALLOW_DIRTY=1.
 //
 // The storefront build reaches the API to prerender the catalog, so it needs
 // these public values (the publishable key is a browser value, not a secret):
@@ -39,6 +42,11 @@
 //   RELEASE_BUILD_NETWORK               build network, default `default`.
 //                                       Use `host` to reach an API on the
 //                                       loopback of a Linux Docker engine.
+// Before the storefront build, the script requests /store/regions from the
+// public API URL with the publishable key and stops unless a region serves
+// NEXT_PUBLIC_DEFAULT_REGION. RELEASE_SKIP_API_PROBE=1 skips that probe. After
+// the build, the script fails if Next.js could not generate the static pages
+// from the API, unless RELEASE_ALLOW_STATIC_PATH_FAILURES=1.
 // Do not pass a secret to this script. The images hold no secret: every
 // runtime secret comes from the container environment.
 
@@ -77,6 +85,16 @@ const registry =
 const tag = env.RELEASE_TAG || `${revision.slice(0, 12)}${dirty ? "-dirty" : ""}`
 const platform = env.RELEASE_PLATFORM || "linux/amd64"
 const push = env.RELEASE_PUSH === "1"
+const allowStaticPathFailures = env.RELEASE_ALLOW_STATIC_PATH_FAILURES === "1"
+const skipApiProbe = env.RELEASE_SKIP_API_PROBE === "1"
+// A pushed image must come from a commit, so that its tag and revision label
+// name the source that built it.
+if (push && dirty && env.RELEASE_ALLOW_DIRTY !== "1") {
+  usage(
+    "RELEASE_PUSH=1 needs a clean checkout. Commit the changes, or set " +
+      "RELEASE_ALLOW_DIRTY=1 to push an image of uncommitted changes."
+  )
+}
 const outputDir = env.RELEASE_OUTPUT_DIR
   ? resolve(env.RELEASE_OUTPUT_DIR)
   : await mkdtemp(join(tmpdir(), "release-images-"))
@@ -129,11 +147,36 @@ function run(command, args, log) {
   })
 }
 
-async function build(target) {
-  const image = `${registry}/${target}:${tag}`
-  const log = join(outputDir, `${target}-build.log`)
-  const metadataFile = join(outputDir, `${target}-metadata.json`)
-  await rm(metadataFile, { force: true })
+// Check that the public API URL answers with the publishable key and serves
+// the default region, so a wrong URL, key or region stops the release before
+// the build embeds it in the client bundle.
+async function probeApi() {
+  const { NEXT_PUBLIC_MEDUSA_BACKEND_URL: apiUrl, NEXT_PUBLIC_DEFAULT_REGION: region } =
+    storefront.publicValues
+  const url = `${apiUrl.replace(/\/$/, "")}/store/regions?limit=100`
+  let response
+  try {
+    response = await fetch(url, {
+      headers: {
+        "x-publishable-api-key": storefront.publicValues.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY,
+      },
+      signal: AbortSignal.timeout(15_000),
+    })
+  } catch (error) {
+    throw new Error(`The API probe could not reach ${url}: ${error.message}`)
+  }
+  if (!response.ok) {
+    throw new Error(`The API probe got HTTP ${response.status} from ${url}.`)
+  }
+  const { regions = [] } = await response.json()
+  const countries = regions.flatMap((r) => (r.countries ?? []).map((c) => c.iso_2))
+  if (!countries.includes(region)) {
+    throw new Error(`No region of ${url} serves the default region "${region}".`)
+  }
+  return { url, status: response.status, regions: regions.length }
+}
+
+function buildArgs(target, image, metadataFile, output) {
   const args = [
     "buildx",
     "build",
@@ -155,7 +198,7 @@ async function build(target) {
     "org.opencontainers.image.source=https://github.com/yegeb/b2b-starter",
     "--metadata-file",
     metadataFile,
-    push ? "--push" : "--load",
+    output,
   ]
   if (target === "storefront") {
     for (const [name, value] of Object.entries(storefront.publicValues)) {
@@ -165,9 +208,19 @@ async function build(target) {
     args.push("--network", storefront.network)
   }
   args.push(checkout)
+  return args
+}
+
+// Build and load the image, check it, and push the same build only after the
+// checks pass. The push reuses the build cache of the loaded image.
+async function build(target) {
+  const image = `${registry}/${target}:${tag}`
+  const log = join(outputDir, `${target}-build.log`)
+  const metadataFile = join(outputDir, `${target}-metadata.json`)
+  await rm(metadataFile, { force: true })
 
   const started = Date.now()
-  const output = await run("docker", args, log)
+  const output = await run("docker", buildArgs(target, image, metadataFile, "--load"), log)
   const metadata = JSON.parse(await readFile(metadataFile, "utf8"))
   const record = {
     target,
@@ -176,46 +229,69 @@ async function build(target) {
     platform,
     revision,
     dirty,
-    pushed: push,
+    pushed: false,
     buildSeconds: Math.round((Date.now() - started) / 1000),
   }
-  if (!push) {
-    const inspect = await run(
-      "docker",
-      ["image", "inspect", "--format", "{{.Id}} {{.Size}} {{.Os}}/{{.Architecture}}", image],
-      log
-    )
-    const [imageId, size, inspectedPlatform] = inspect.trim().split(/\s+/)
-    if (inspectedPlatform !== platform) {
-      throw new Error(`${image} has platform ${inspectedPlatform}, not ${platform}.`)
-    }
-    // `docker image inspect` reports the compressed content size on the
-    // containerd image store and the unpacked size on the classic store.
-    const driver = await run("docker", ["info", "--format", "{{.Driver}}"], log)
-    Object.assign(record, {
-      imageId,
-      inspectSizeBytes: Number(size),
-      storageDriver: driver.trim(),
-    })
+  const inspect = await run(
+    "docker",
+    ["image", "inspect", "--format", "{{.Id}} {{.Size}} {{.Os}}/{{.Architecture}}", image],
+    log
+  )
+  const [imageId, size, inspectedPlatform] = inspect.trim().split(/\s+/)
+  if (inspectedPlatform !== platform) {
+    throw new Error(`${image} has platform ${inspectedPlatform}, not ${platform}.`)
   }
+  // `docker image inspect` reports the compressed content size on the
+  // containerd image store and the unpacked size on the classic store.
+  const driver = await run("docker", ["info", "--format", "{{.Driver}}"], log)
+  Object.assign(record, {
+    imageId,
+    inspectSizeBytes: Number(size),
+    storageDriver: driver.trim(),
+  })
+
   if (target === "storefront") {
     const failures = [...output.matchAll(/Failed to generate static paths for ([^:]+):/g)]
-    record.publicBuildValues = storefront.publicValues
-    record.buildApiUrl = storefront.buildApiUrl
-    record.buildNetwork = storefront.network
-    record.staticPathFailures = failures.map((match) => match[1])
+    Object.assign(record, {
+      publicBuildValues: storefront.publicValues,
+      buildApiUrl: storefront.buildApiUrl,
+      buildNetwork: storefront.network,
+      apiProbe: storefront.probe,
+      staticPathFailures: failures.map((match) => match[1]),
+    })
+    // Next.js still builds when it cannot reach the API, and renders those
+    // pages on demand. For a release that means a wrong API address or key.
+    if (record.staticPathFailures.length && !allowStaticPathFailures) {
+      images.push(record)
+      throw new Error(
+        "The storefront build could not reach the API for: " +
+          `${record.staticPathFailures.join(", ")}. See ${log}. ` +
+          "Set RELEASE_ALLOW_STATIC_PATH_FAILURES=1 to keep such an image."
+      )
+    }
+  }
+
+  if (push) {
+    await rm(metadataFile, { force: true })
+    await run("docker", buildArgs(target, image, metadataFile, "--push"), log)
+    const pushed = JSON.parse(await readFile(metadataFile, "utf8"))
+    Object.assign(record, { digest: pushed["containerimage.digest"], pushed: true })
   }
   return record
 }
 
 const images = []
 try {
+  if (storefront && !skipApiProbe) {
+    storefront.probe = await probeApi()
+    console.log(`API probe: ${storefront.probe.url} answered with the default region.`)
+  }
   for (const target of targets) {
     console.log(`Building ${target} for ${platform}.`)
     const record = await build(target)
     images.push(record)
     console.log(`- ${record.image}`)
-    console.log(`  digest ${record.digest}`)
+    console.log(`  digest ${record.digest}${record.pushed ? " (pushed)" : ""}`)
     if (record.inspectSizeBytes) {
       const size = (record.inspectSizeBytes / 1e6).toFixed(1)
       console.log(`  size ${size} MB (docker image inspect, ${record.storageDriver})`)

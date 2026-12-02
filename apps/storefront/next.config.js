@@ -1,11 +1,22 @@
+const path = require("path")
 const checkEnvVariables = require("./check-env-variables")
 
 checkEnvVariables()
+
+// The release image sets NEXT_OUTPUT_STANDALONE=1 to build a standalone
+// server with only the files it needs (see the repository Dockerfile).
+// Other builds keep the default output for `next start`.
+const standalone = process.env.NEXT_OUTPUT_STANDALONE === "1"
 
 /**
  * @type {import('next').NextConfig}
  */
 const nextConfig = {
+  ...(standalone && {
+    output: "standalone",
+    // Trace dependencies from the workspace root, where pnpm keeps them.
+    outputFileTracingRoot: path.join(__dirname, "../.."),
+  }),
   reactStrictMode: true,
   agentRules: false,
   async headers() {
