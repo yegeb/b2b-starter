@@ -11,12 +11,15 @@ The tasks, the decisions and the recorded results are in [07 · Foundation](../d
 | `terraform/persistent/` | VPC, subnet, firewall rules, service accounts and grants, buckets, topics, registry, secret containers, PostgreSQL and Redis VMs with their data disks (G2, G3, G4) | Persistent |
 | `terraform/persistent/templates/` | Startup scripts of the data VMs | Persistent |
 | `terraform/session/` | Cloud Router, Cloud NAT, the GKE cluster and its node pool (K2) | Session |
-| `scripts/bootstrap.sh` | Applies the bootstrap root and moves its state into the state bucket on the first run | |
-| `scripts/seed-secrets.sh` | Adds the first version of each secret: generated passwords, the PostgreSQL TLS material and the connection strings | |
+| `scripts/bootstrap.sh` | Applies the bootstrap root, moves its state into the state bucket on the first run and removes the default network | |
+| `scripts/seed-secrets.sh` | Adds the first version of each secret: generated passwords, the team CA certificate, the PostgreSQL and Redis TLS material and the connection strings | |
 | `scripts/session-recreate.sh` | Starts a cloud session (G6) | |
 | `scripts/session-teardown.sh` | Ends a cloud session (G6) | |
-| `scripts/verify-identities.sh` | Identity checks (G3) | |
-| `scripts/verify-data-services.sh` | PostgreSQL TLS, role and Redis checks from the cluster (G4) | |
+| `scripts/verify-identities.sh` | Identity and project default checks (G3) | |
+| `scripts/verify-control-plane.sh` | Checks that the GKE control plane has no public IP access (G2) | |
+| `scripts/verify-data-services.sh` | PostgreSQL and Redis TLS, role and network checks from the cluster (G4) | |
+| `scripts/verify-session-persistence.sh` | Writes and checks a synthetic row, key and object across a session cycle (G6) | |
+| `scripts/check-static.sh`, `scripts/test-startup-fail-closed.sh` | Formatting, validation, script lint and the fail-closed test of the startup scripts, without cloud access. CI runs them | |
 | `scripts/k2-capacity-check.sh` | Request budget and two-node peak scheduling check (K2) | |
 
 All roots keep their state in `gs://b2b-starter-48a-tfstate`, under the prefixes `bootstrap`, `persistent` and `session`.
@@ -41,6 +44,14 @@ The budget exists before every other billable resource.
    infra/scripts/bootstrap.sh
    ```
 
+   The script then removes the auto-mode `default` network that a new project gets, with its firewall rules that allow SSH, RDP and ICMP from `0.0.0.0/0`.
+   To remove them by hand, run:
+
+   ```sh
+   gcloud compute firewall-rules delete default-allow-icmp default-allow-internal default-allow-rdp default-allow-ssh --project b2b-starter-48a
+   gcloud compute networks delete default --project b2b-starter-48a
+   ```
+
 2. Apply the persistent root without the Workload Identity bindings, because the identity pool exists only after the first cluster:
 
    ```sh
@@ -54,7 +65,7 @@ The budget exists before every other billable resource.
    infra/scripts/seed-secrets.sh
    ```
 
-   The script keeps the team CA private key in `~/.config/b2b-starter-48a/postgres-ca`.
+   The script keeps the team CA private key in `~/.config/b2b-starter-48a/team-ca`.
    Keep a copy of that directory offline with the account owner.
 
 4. Apply the session root:
@@ -107,6 +118,25 @@ Set `B2B_SESSION_LOG_DIR` to change that directory.
 
 If Terraform reports `http2: client connection lost` on an unreliable network, set `GODEBUG=http2client=0` and run the command again.
 
+## Cluster access
+
+The control plane has no public IP endpoint, and authorized networks allow no source address.
+Operators reach the API server through the DNS-based endpoint, which requires a Google identity with IAM permission on the cluster:
+
+```sh
+gcloud container clusters get-credentials b2b-gke --zone us-central1-a --project b2b-starter-48a --dns-endpoint
+```
+
+Every script in `infra/scripts` writes its credentials this way.
+`verify-control-plane.sh` checks that the IP endpoint stays closed from outside the VPC.
+
+## Certificates
+
+The team CA signs the PostgreSQL and Redis server certificates.
+The CA certificate is valid until 2 December 2027 and both server certificates until 31 May 2027.
+To re-issue a server certificate before it expires, disable the current versions of its `-server-key` and `-server-cert` secrets, run `seed-secrets.sh`, and restart the VM in the next session.
+To replace the CA, also disable the versions of `b2b-ca-cert`, move the old CA directory away, run `seed-secrets.sh`, and restart the workloads, so they read the new CA certificate.
+
 ## Handoff to the workloads (K1, K3, K4)
 
 Read the values with `terraform -chdir=infra/terraform/persistent output`.
@@ -119,8 +149,16 @@ Read the values with `terraform -chdir=infra/terraform/persistent output`.
 | `secret_names` | Secret Manager secrets. The cluster has the Secret Manager add-on for the CSI driver |
 | `postgres_host`, `redis_host` | Private addresses of the data VMs |
 
-The API and the worker read `b2b-database-url`, `b2b-redis-url`, `b2b-jwt-secret`, `b2b-cookie-secret` and `b2b-postgres-ca-cert`.
-The migration Job reads `b2b-database-migration-url` and `b2b-postgres-ca-cert`.
-Mount the CA certificate as a file and set `DATABASE_CA_CERT_FILE` to its path, so every database connection verifies the server certificate ([database TLS](../apps/backend/src/utils/database-tls.ts)).
-Do not add `sslmode` to a database URL.
-The function tasks (I2, N4, Q5) define the functions and their triggers and grant `roles/run.invoker` on each function service to its trigger identity.
+The API and the worker read `b2b-database-url`, `b2b-redis-url`, `b2b-jwt-secret`, `b2b-cookie-secret` and `b2b-ca-cert`.
+The migration Job reads `b2b-database-migration-url` and `b2b-ca-cert`.
+Mount the CA certificate as a file and set both `DATABASE_CA_CERT_FILE` and `REDIS_CA_CERT_FILE` to its path.
+Every database and Redis connection then verifies the server certificate ([database TLS](../apps/backend/src/utils/database-tls.ts), [Redis TLS](../apps/backend/src/utils/redis-config.ts)).
+Do not add `sslmode` to a database URL. The Redis URL uses `rediss://`, because Redis accepts only TLS.
+K3 adds a NetworkPolicy that lets only the API, worker and migration pods reach ports 5432 and 6379 ([08 · K3 input](../docs/project/implementation-plan/08-gke.md#k3-inputs-from-the-foundation)).
+
+The default Compute Engine and App Engine service accounts have no project role.
+Every deploy names a dedicated account:
+
+- The function tasks (I2, N4, Q5) set `service_config.service_account_email` to the `b2b-fn-*` runtime account, `event_trigger.service_account_email` to the `b2b-trg-*` trigger account and `build_config.service_account` to `b2b-build`.
+  They grant `roles/run.invoker` on each function service to its trigger account, and the build account the access that the function build needs on its source and image repositories.
+- Cloud Build runs (K1) use `--service-account` with `b2b-build`, which can push to the `b2b` repository and write logs.

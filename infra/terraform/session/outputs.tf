@@ -8,7 +8,7 @@ output "cluster_location" {
 
 output "get_credentials" {
   description = "Command that writes the kubectl credentials of the cluster."
-  value       = "gcloud container clusters get-credentials ${google_container_cluster.main.name} --zone ${google_container_cluster.main.location} --project ${local.p.project_id}"
+  value       = "gcloud container clusters get-credentials ${google_container_cluster.main.name} --zone ${google_container_cluster.main.location} --project ${local.p.project_id} --dns-endpoint"
 }
 
 output "nat_router" {

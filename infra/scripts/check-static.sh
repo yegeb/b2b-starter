@@ -3,6 +3,7 @@
 # - terraform fmt -check on every root
 # - terraform validate on every root, without the remote backend
 # - shellcheck on the scripts and on the rendered VM startup scripts
+# - the fail-closed test of the VM startup scripts
 set -euo pipefail
 
 INFRA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -39,4 +40,5 @@ shellcheck -x "$INFRA_DIR"/scripts/*.sh "$WORK"/rendered/*.sh
 for script in "$WORK"/rendered/*.sh; do
   bash -n "$script"
 done
+"$INFRA_DIR/scripts/test-startup-fail-closed.sh"
 echo "infrastructure static checks passed"

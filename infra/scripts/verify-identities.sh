@@ -5,7 +5,9 @@
 # accounts. Workload Identity gives each pod its Google service account. Each
 # pod tries one permitted and one denied operation on each sensitive boundary.
 # Part 2 asks the IAM Policy Troubleshooter about the function, trigger and VM
-# identities, which run outside the cluster.
+# identities, which run outside the cluster. Part 3 checks the project
+# defaults: no service account with a primitive role, no default network and
+# OS Login for every VM.
 #
 # No credential or secret value is printed: secret reads go to /dev/null.
 set -euo pipefail
@@ -31,7 +33,7 @@ check() {
   fi
 }
 
-gcloud container clusters get-credentials "$CLUSTER" --zone="$ZONE" --project="$PROJECT" >/dev/null 2>&1
+kube_credentials >/dev/null 2>&1
 # Create the namespace and the Kubernetes service accounts only when the K3
 # manifests have not created them, and remove only what this script created.
 created_ns=0
@@ -141,6 +143,23 @@ tp b2b-postgres "$(secret_res b2b-redis-password)" secretmanager.versions.access
 tp b2b-redis "$(secret_res b2b-redis-password)" secretmanager.versions.access allow
 tp b2b-redis "$(secret_res b2b-postgres-server-key)" secretmanager.versions.access deny
 tp b2b-gke-node "$(bucket originals)" storage.objects.get deny
+
+echo "== Project defaults (B3)"
+policy=$(gcloud projects get-iam-policy "$PROJECT" --format=json)
+broad=$(python3 -I -c '
+import json, sys
+p = json.load(sys.stdin)
+print(" ".join(sorted(m + "=" + b["role"] for b in p.get("bindings", []) for m in b["members"]
+  if b["role"] in ("roles/editor", "roles/owner") and m.startswith("serviceAccount:"))))' <<<"$policy")
+check "no service account holds roles/editor or roles/owner${broad:+ ($broad)}" allow "$([ -z "$broad" ] && echo 0 || echo 1)"
+code=0
+gcloud compute networks describe default --project="$PROJECT" >/dev/null 2>&1 || code=$?
+check "the default network with its 0.0.0.0/0 firewall rules exists" deny "$code"
+oslogin=$(gcloud compute project-info describe --project="$PROJECT" --format=json | python3 -I -c '
+import json, sys
+items = json.load(sys.stdin).get("commonInstanceMetadata", {}).get("items", [])
+print(next((i["value"] for i in items if i["key"] == "enable-oslogin"), ""))')
+check "project metadata enable-oslogin=TRUE (got ${oslogin:-none})" allow "$([ "$oslogin" = TRUE ] && echo 0 || echo 1)"
 
 kubectl -n "$NS" delete pod g3-api g3-worker g3-migration --ignore-not-found --wait=false >/dev/null
 if [ "$created_ns" -eq 1 ]; then

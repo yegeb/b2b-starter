@@ -23,14 +23,14 @@ OBJECT="gs://$PROJECT-files/g6-probe/token.txt"
 
 latest() { gcloud secrets versions access latest --secret="$1" --project="$PROJECT" --quiet; }
 
-gcloud container clusters get-credentials "$CLUSTER" --zone="$ZONE" --project="$PROJECT" >/dev/null 2>&1
+kube_credentials >/dev/null 2>&1
 kubectl delete namespace "$NS" --ignore-not-found --wait=true >/dev/null
 kubectl create namespace "$NS" >/dev/null
 trap 'kubectl delete namespace "$NS" --wait=false >/dev/null 2>&1 || true' EXIT
 kubectl -n "$NS" create secret generic data \
   --from-file=owner=<(latest b2b-postgres-owner-password) \
   --from-file=redis=<(latest b2b-redis-password) \
-  --from-file=ca.crt=<(latest b2b-postgres-ca-cert) >/dev/null
+  --from-file=ca.crt=<(latest b2b-ca-cert) >/dev/null
 kubectl -n "$NS" apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Pod
@@ -54,7 +54,7 @@ EOF
 kubectl -n "$NS" wait --for=condition=Ready pod/probe --timeout=10m >/dev/null
 
 PSQL="PGPASSWORD=\$(cat /s/owner) psql 'host=$PG_HOST dbname=medusa user=b2b_owner sslmode=verify-full sslrootcert=/s/ca.crt' -v ON_ERROR_STOP=1 -tA"
-REDIS="REDISCLI_AUTH=\$(cat /s/redis) redis-cli -h $REDIS_HOST"
+REDIS="REDISCLI_AUTH=\$(cat /s/redis) redis-cli -h $REDIS_HOST -p 6379 --tls --cacert /s/ca.crt"
 pod() { kubectl -n "$NS" exec probe -- bash -c "$1"; }
 
 case "$MODE" in

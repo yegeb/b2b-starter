@@ -105,7 +105,9 @@ locals {
   secrets = {
     "b2b-postgres-server-key"     = "PostgreSQL TLS server private key"
     "b2b-postgres-server-cert"    = "PostgreSQL TLS server certificate"
-    "b2b-postgres-ca-cert"        = "Team CA certificate that clients use to verify PostgreSQL"
+    "b2b-ca-cert"                 = "Team CA certificate that clients use to verify PostgreSQL and Redis"
+    "b2b-redis-server-key"        = "Redis TLS server private key"
+    "b2b-redis-server-cert"       = "Redis TLS server certificate"
     "b2b-postgres-owner-password" = "Password of the schema owner role b2b_owner"
     "b2b-postgres-app-password"   = "Password of the runtime role b2b_app"
     "b2b-redis-password"          = "Password of the Redis default user"
@@ -133,5 +135,10 @@ resource "google_secret_manager_secret" "app" {
         location = var.region
       }
     }
+  }
+
+  # A targeted destroy would delete the CA certificate and every password.
+  lifecycle {
+    prevent_destroy = true
   }
 }

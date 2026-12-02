@@ -59,26 +59,27 @@ locals {
     { secret = "b2b-postgres-owner-password", actor = "postgres" },
     { secret = "b2b-postgres-app-password", actor = "postgres" },
     { secret = "b2b-redis-password", actor = "redis" },
+    { secret = "b2b-redis-server-key", actor = "redis" },
+    { secret = "b2b-redis-server-cert", actor = "redis" },
+    { secret = "b2b-ca-cert", actor = "redis" },
     { secret = "b2b-database-url", actor = "api" },
     { secret = "b2b-redis-url", actor = "api" },
     { secret = "b2b-jwt-secret", actor = "api" },
     { secret = "b2b-cookie-secret", actor = "api" },
-    { secret = "b2b-postgres-ca-cert", actor = "api" },
+    { secret = "b2b-ca-cert", actor = "api" },
     { secret = "b2b-database-url", actor = "worker" },
     { secret = "b2b-redis-url", actor = "worker" },
     { secret = "b2b-jwt-secret", actor = "worker" },
     { secret = "b2b-cookie-secret", actor = "worker" },
-    { secret = "b2b-postgres-ca-cert", actor = "worker" },
+    { secret = "b2b-ca-cert", actor = "worker" },
     { secret = "b2b-database-migration-url", actor = "migration" },
-    { secret = "b2b-postgres-ca-cert", actor = "migration" },
+    { secret = "b2b-ca-cert", actor = "migration" },
   ]
 
   # Project roles that have no narrower resource. Logs and metrics only.
   project_grants = [
-    { actor = "gke-node", role = "roles/logging.logWriter" },
-    { actor = "gke-node", role = "roles/monitoring.metricWriter" },
-    { actor = "gke-node", role = "roles/monitoring.viewer" },
-    { actor = "gke-node", role = "roles/stackdriver.resourceMetadata.writer" },
+    # The single least-privilege role that GKE documents for node accounts.
+    { actor = "gke-node", role = "roles/container.defaultNodeServiceAccount" },
     { actor = "postgres", role = "roles/logging.logWriter" },
     { actor = "postgres", role = "roles/monitoring.metricWriter" },
     { actor = "redis", role = "roles/logging.logWriter" },
@@ -134,10 +135,18 @@ resource "google_pubsub_topic_iam_member" "worker_publish" {
 }
 
 # The API signs V4 URLs for File Module downloads and uploads as itself (I5).
-# signBlob on its own account only.
+# A custom role holds only signBlob, so the API cannot mint access or ID
+# tokens or sign JWTs, and the grant is on its own account only.
+resource "google_project_iam_custom_role" "sign_blob" {
+  role_id     = "b2bSignBlob"
+  title       = "Sign blobs as a service account"
+  description = "Only iam.serviceAccounts.signBlob, for V4 signed URLs (I5)."
+  permissions = ["iam.serviceAccounts.signBlob"]
+}
+
 resource "google_service_account_iam_member" "api_sign_self" {
   service_account_id = google_service_account.this["api"].name
-  role               = "roles/iam.serviceAccountTokenCreator"
+  role               = google_project_iam_custom_role.sign_blob.id
   member             = local.sa["api"]
 }
 
@@ -157,7 +166,9 @@ resource "google_artifact_registry_repository_iam_member" "build_push" {
 }
 
 # Cloud Storage delivers object-finalized events to Eventarc through Pub/Sub.
-# Its service agent needs the publisher role (07-foundation.md).
+# Its service agent needs the publisher role (07-foundation.md). Eventarc
+# creates its transport topics when it creates a trigger, so a grant on a
+# named topic is not possible and the grant is at project level.
 data "google_storage_project_service_account" "gcs_agent" {}
 
 resource "google_project_iam_member" "gcs_agent_publish" {
@@ -181,4 +192,20 @@ resource "google_service_account_iam_member" "workload_identity" {
   service_account_id = google_service_account.this[each.value].name
   role               = "roles/iam.workloadIdentityUser"
   member             = "serviceAccount:${var.project_id}.svc.id.goog[${var.kubernetes_namespace}/${each.key}]"
+}
+
+# Project defaults (B3). The default Compute Engine and App Engine service
+# accounts lose their project Editor role, so a deploy or VM that falls back
+# to a default account has no broad access. Every workload, function and
+# build in this project uses its own account from local.service_accounts.
+resource "google_project_default_service_accounts" "deprivilege" {
+  project        = var.project_id
+  action         = "DEPRIVILEGE"
+  restore_policy = "REVERT_AND_IGNORE_FAILURE"
+}
+
+# OS Login for every VM in the project, also a VM created outside Terraform.
+resource "google_compute_project_metadata_item" "oslogin" {
+  key   = "enable-oslogin"
+  value = "TRUE"
 }

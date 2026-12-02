@@ -18,32 +18,48 @@ attr() {
     "$MD/instance/guest-attributes/b2b/$1" >/dev/null || true
 }
 
+# Retry policy. The VM uses the defaults.
+# infra/scripts/test-startup-fail-closed.sh shortens them.
+ATTEMPTS="$${B2B_ATTEMPTS:-30}"
+RETRY_SLEEP="$${B2B_RETRY_SLEEP:-10}"
+
 retry() {
   local n
-  for n in $(seq 1 30); do
+  for n in $(seq 1 "$ATTEMPTS"); do
     if "$@"; then return 0; fi
     log "retry $n: $1"
-    sleep 10
+    sleep "$RETRY_SLEEP"
   done
   return 1
 }
 
 # Print the latest version of a secret. Retry while the secret has no version
-# yet, on the first boot.
+# yet, on the first boot. Fail when every attempt fails or the value is empty.
 secret() {
-  local n
-  for n in $(seq 1 30); do
-    if gcloud secrets versions access latest --secret="$1" --project="$PROJECT" --quiet 2>/dev/null; then
+  local n value
+  for n in $(seq 1 "$ATTEMPTS"); do
+    if value=$(gcloud secrets versions access latest --secret="$1" --project="$PROJECT" --quiet 2>/dev/null) \
+      && [ -n "$value" ]; then
+      printf '%s' "$value"
       return 0
     fi
     log "waiting for secret $1"
-    sleep 10
+    sleep "$RETRY_SLEEP"
   done
+  log "ERROR: cannot read secret $1; stopping before any change"
   return 1
 }
 
 attr ready 0
 PROJECT=$(curl -fsS -H 'Metadata-Flavor: Google' "$MD/project/project-id")
+
+# Read every secret before any change to the disk or the service. Each
+# assignment stops the script under set -e when its read fails, so a failed
+# read can never set an empty password or install an empty key.
+SERVER_CERT=$(secret b2b-postgres-server-cert)
+SERVER_KEY=$(secret b2b-postgres-server-key)
+OWNER_PW=$(secret b2b-postgres-owner-password)
+APP_PW=$(secret b2b-postgres-app-password)
 
 # Data disk: format once, mount by UUID, keep the PostgreSQL configuration and
 # data on it, so they survive a boot disk replacement.
@@ -86,8 +102,8 @@ chown -R postgres:postgres /var/lib/postgresql /etc/postgresql
 # only the team CA certificate.
 install -d -m 0700 -o postgres -g postgres "$CONF/tls"
 umask 077
-secret b2b-postgres-server-cert > "$CONF/tls/server.crt.new"
-secret b2b-postgres-server-key > "$CONF/tls/server.key.new"
+printf '%s\n' "$SERVER_CERT" > "$CONF/tls/server.crt.new"
+printf '%s\n' "$SERVER_KEY" > "$CONF/tls/server.key.new"
 umask 022
 mv "$CONF/tls/server.crt.new" "$CONF/tls/server.crt"
 mv "$CONF/tls/server.key.new" "$CONF/tls/server.key"
@@ -131,8 +147,8 @@ retry runuser -u postgres -- psql -qtAc 'select 1' >/dev/null
 # Neither is a superuser or can create databases or roles. The passwords go
 # to psql on standard input, never on a command line.
 {
-  printf '\\set owner_pw %s\n' "'$(secret b2b-postgres-owner-password)'"
-  printf '\\set app_pw %s\n' "'$(secret b2b-postgres-app-password)'"
+  printf '\\set owner_pw %s\n' "'$OWNER_PW'"
+  printf '\\set app_pw %s\n' "'$APP_PW'"
   cat <<'SQL'
 SELECT 'CREATE ROLE b2b_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION'
   WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'b2b_owner') \gexec
@@ -157,6 +173,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE b2b_owner IN SCHEMA public
 SQL
 } | runuser -u postgres -- psql -q -v ON_ERROR_STOP=1 >/dev/null
 
+unset SERVER_KEY OWNER_PW APP_PW
 log "PostgreSQL $PGV ready"
 # The ready value is the time of this boot's readiness, in Unix seconds. The
 # attribute survives a stop and start, so the recreate script waits for a

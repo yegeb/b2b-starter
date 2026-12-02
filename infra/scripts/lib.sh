@@ -16,6 +16,12 @@ LOG_DIR="${B2B_SESSION_LOG_DIR:-$HOME/.local/state/b2b-starter-48a/sessions}"
 mkdir -p "$LOG_DIR"
 
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# Write kubectl credentials for the DNS-based control-plane endpoint. The
+# cluster has no public IP endpoint (B2 in 07-foundation.md, G2).
+kube_credentials() {
+  gcloud container clusters get-credentials "$CLUSTER" --zone="$ZONE" --project="$PROJECT" --dns-endpoint
+}
 say() { echo "[$(now)] $*"; }
 
 tf() { terraform -chdir="$1" "${@:2}"; }
@@ -52,7 +58,8 @@ inventory() {
 }
 
 # Load-balancer resources that the GKE Gateway controller creates carry the
-# gkegw prefix. Count those that remain.
+# gkegw prefix, and their network endpoint groups the k8s1 prefix. Count those
+# that remain.
 gateway_leftovers() {
   {
     gcloud compute forwarding-rules list --project="$PROJECT" --filter='name~^gkegw' --format='value(name)'
@@ -61,7 +68,8 @@ gateway_leftovers() {
     gcloud compute url-maps list --project="$PROJECT" --filter='name~^gkegw' --format='value(name)'
     gcloud compute backend-services list --project="$PROJECT" --filter='name~^gkegw' --format='value(name)'
     gcloud compute health-checks list --project="$PROJECT" --filter='name~^gkegw' --format='value(name)'
-    gcloud compute network-endpoint-groups list --project="$PROJECT" --format='value(name)'
+    # Gateway network endpoint groups are named k8s1-<hash>-<namespace>-<service>-...
+    gcloud compute network-endpoint-groups list --project="$PROJECT" --filter='name~^k8s1-' --format='value(name)'
   } 2>/dev/null | grep -c . || true
 }
 

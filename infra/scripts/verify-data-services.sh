@@ -11,7 +11,11 @@
 #   apps/backend/src/utils/database-tls.ts.
 # - The schema owner creates a table and the runtime role writes rows to it.
 #   The runtime role cannot create a table.
-# - Redis answers an authenticated client and refuses one without a password.
+# - Redis accepts only TLS. It answers a client that verifies the server
+#   certificate and sends the password, also the Node.js ioredis client with
+#   the TLS options of apps/backend/src/utils/redis-config.ts. It refuses a
+#   plaintext client, and a client that trusts another CA refuses it.
+# - The Node.js clients refuse a certificate that does not name the host.
 # From a pod on the node network (an address outside the pods range):
 # - Both data ports are unreachable.
 #
@@ -54,11 +58,11 @@ x() {
   check "$label" "$expect" "$code"
   # Show the server's refusal reason for denied checks. It never holds a secret.
   if [ "$expect" = deny ]; then
-    grep -m1 -oE 'FATAL:.*|ERROR:.*|unable to verify.*|certificate verify failed|self-signed certificate.*|NOAUTH.*|timed out|Connection refused|unable to get local issuer certificate' <<<"$out" | sed 's/^/     reason: /' || true
+    grep -m1 -oE 'FATAL:.*|ERROR:.*|unable to verify.*|certificate verify failed|self-signed certificate.*|NOAUTH.*|timed out|Connection refused|Server closed the connection|Connection reset by peer|I/O error|does not match certificate.*|unable to get local issuer certificate' <<<"$out" | sed 's/^/     reason: /' || true
   fi
 }
 
-gcloud container clusters get-credentials "$CLUSTER" --zone="$ZONE" --project="$PROJECT" >/dev/null 2>&1
+kube_credentials >/dev/null 2>&1
 kubectl delete namespace "$NS" --ignore-not-found --wait=true >/dev/null
 kubectl create namespace "$NS" >/dev/null
 trap 'kubectl delete namespace "$NS" --wait=false >/dev/null 2>&1 || true' EXIT
@@ -67,7 +71,7 @@ kubectl -n "$NS" create secret generic data \
   --from-file=app=<(latest b2b-postgres-app-password) \
   --from-file=owner=<(latest b2b-postgres-owner-password) \
   --from-file=redis=<(latest b2b-redis-password) \
-  --from-file=ca.crt=<(latest b2b-postgres-ca-cert) >/dev/null
+  --from-file=ca.crt=<(latest b2b-ca-cert) >/dev/null
 
 pod() {
   # pod <name> <image> <hostNetwork>
@@ -127,30 +131,60 @@ x pg deny "runtime role creates a database" \
 x pg allow "schema owner drops the probe table" \
   "PGPASSWORD=\$(cat /s/owner) psql '$OWNER sslmode=verify-full sslrootcert=/s/ca.crt' -v ON_ERROR_STOP=1 -c 'drop table g4_probe'"
 
-echo "== Node.js pg driver with the application TLS options"
-kubectl -n "$NS" exec node -- bash -c 'cd /tmp && npm install --silent --no-audit --no-fund pg@8 >/dev/null 2>&1' || true
-# The probe uses the same ssl object as buildDatabaseDriverOptions:
-# { ca: <PEM>, rejectUnauthorized: true }.
-NODE_PROBE='const { Client } = require("/tmp/node_modules/pg");
+echo "== Node.js pg and ioredis clients with the application TLS options"
+kubectl -n "$NS" exec node -- bash -c 'cd /tmp && npm install --silent --no-audit --no-fund pg@8 ioredis@5 >/dev/null 2>&1' || true
+kubectl -n "$NS" exec pg -- cat /tmp/other-ca.crt | kubectl -n "$NS" exec -i node -- bash -c 'cat > /tmp/other-ca.crt'
+# Both probes use the TLS options that the application builds:
+# { ca: <PEM>, rejectUnauthorized: true } (database-tls.ts, redis-config.ts).
+# The optional third argument replaces the name that the client checks in the
+# server certificate, to prove that a certificate for another host fails.
+PG_PROBE='const { Client } = require("/tmp/node_modules/pg");
 const fs = require("fs");
-const ca = fs.readFileSync(process.argv[1], "utf8");
+const ssl = { ca: fs.readFileSync(process.argv[1], "utf8"), rejectUnauthorized: true };
+if (process.argv[2]) ssl.servername = process.argv[2];
 const c = new Client({ host: process.env.PGHOST, database: "medusa", user: "b2b_app",
-  password: fs.readFileSync("/s/app", "utf8"), ssl: { ca, rejectUnauthorized: true } });
+  password: fs.readFileSync("/s/app", "utf8"), ssl });
 c.connect().then(() => c.query("select 1")).then(() => { console.log("connected"); return c.end(); })
   .catch((e) => { console.error(e.message); process.exit(1); });'
+# The template literal is JavaScript, not a shell expansion.
+# shellcheck disable=SC2016
+REDIS_PROBE='const Redis = require("/tmp/node_modules/ioredis");
+const fs = require("fs");
+const tls = { ca: fs.readFileSync(process.argv[1], "utf8"), rejectUnauthorized: true };
+if (process.argv[2]) tls.servername = process.argv[2];
+const pw = encodeURIComponent(fs.readFileSync("/s/redis", "utf8"));
+const r = new Redis(`rediss://default:${pw}@${process.env.REDISHOST}:6379`,
+  { tls, lazyConnect: true, maxRetriesPerRequest: 0, retryStrategy: () => null });
+let cause;
+r.on("error", (e) => { cause = cause ?? e; });
+r.connect().then(() => r.ping()).then((p) => { console.log(p); return r.quit(); })
+  .catch((e) => { console.error((cause ?? e).message); process.exit(1); });'
 x node allow "Node pg with the team CA" \
-  "PGHOST=$PG_HOST node -e '$NODE_PROBE' /s/ca.crt" '^connected'
-kubectl -n "$NS" exec pg -- cat /tmp/other-ca.crt | kubectl -n "$NS" exec -i node -- bash -c 'cat > /tmp/other-ca.crt'
+  "PGHOST=$PG_HOST node -e '$PG_PROBE' /s/ca.crt" '^connected'
 x node deny "Node pg that trusts another CA" \
-  "PGHOST=$PG_HOST node -e '$NODE_PROBE' /tmp/other-ca.crt"
+  "PGHOST=$PG_HOST node -e '$PG_PROBE' /tmp/other-ca.crt"
+x node deny "Node pg when the certificate does not name the host" \
+  "PGHOST=$PG_HOST node -e '$PG_PROBE' /s/ca.crt b2b-wrong-host.invalid"
+x node allow "Node ioredis with the team CA" \
+  "REDISHOST=$REDIS_HOST node -e '$REDIS_PROBE' /s/ca.crt" '^PONG'
+x node deny "Node ioredis that trusts another CA" \
+  "REDISHOST=$REDIS_HOST node -e '$REDIS_PROBE' /tmp/other-ca.crt"
+x node deny "Node ioredis when the certificate does not name the host" \
+  "REDISHOST=$REDIS_HOST node -e '$REDIS_PROBE' /s/ca.crt b2b-wrong-host.invalid"
 
 echo "== Redis from a pod"
-x redis allow "authenticated PING" \
-  "REDISCLI_AUTH=\$(cat /s/redis) redis-cli -h $REDIS_HOST ping" '^PONG'
-x redis deny "PING without a password" \
-  "out=\$(redis-cli -h $REDIS_HOST ping 2>&1); echo \"\$out\"; [ \"\$out\" = PONG ]"
-x redis allow "append-only persistence and noeviction" \
-  "REDISCLI_AUTH=\$(cat /s/redis) redis-cli -h $REDIS_HOST config get appendonly | tr '\n' ' ' | grep -q 'appendonly yes' && REDISCLI_AUTH=\$(cat /s/redis) redis-cli -h $REDIS_HOST config get maxmemory-policy | tr '\n' ' ' | grep -q noeviction"
+kubectl -n "$NS" exec pg -- cat /tmp/other-ca.crt | kubectl -n "$NS" exec -i redis -- bash -c 'cat > /tmp/other-ca.crt'
+RCLI="redis-cli -h $REDIS_HOST -p 6379"
+x redis allow "authenticated PING over verified TLS" \
+  "REDISCLI_AUTH=\$(cat /s/redis) $RCLI --tls --cacert /s/ca.crt ping" '^PONG'
+x redis deny "plaintext client with the password" \
+  "out=\$(REDISCLI_AUTH=\$(cat /s/redis) timeout 10 $RCLI ping 2>&1); echo \"\$out\"; [ \"\$out\" = PONG ]"
+x redis deny "TLS client that trusts another CA" \
+  "out=\$(REDISCLI_AUTH=\$(cat /s/redis) $RCLI --tls --cacert /tmp/other-ca.crt ping 2>&1); echo \"\$out\"; [ \"\$out\" = PONG ]"
+x redis deny "TLS client without a password" \
+  "out=\$($RCLI --tls --cacert /s/ca.crt ping 2>&1); echo \"\$out\"; [ \"\$out\" = PONG ]"
+x redis allow "TLS only, append-only persistence and noeviction" \
+  "export REDISCLI_AUTH=\$(cat /s/redis); c=\"$RCLI --tls --cacert /s/ca.crt\"; \$c config get port | tr '\n' ' ' | grep -q 'port 0' && \$c config get appendonly | tr '\n' ' ' | grep -q 'appendonly yes' && \$c config get maxmemory-policy | tr '\n' ' ' | grep -q noeviction"
 
 echo "== From the node network ($(kubectl -n "$NS" get pod hostnet -o jsonpath='{.status.podIP}'), outside the pods range)"
 x hostnet deny "TCP 5432 to PostgreSQL" "timeout 5 bash -c '</dev/tcp/$PG_HOST/5432'"

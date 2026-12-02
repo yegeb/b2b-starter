@@ -91,11 +91,26 @@ resource "google_container_cluster" "main" {
   # Dataplane V2 enforces Kubernetes NetworkPolicy (K3).
   datapath_provider = "ADVANCED_DATAPATH"
 
-  # Nodes have no external address. The control plane keeps its public
-  # endpoint, which IAM and Kubernetes RBAC protect.
+  # Nodes have no external address. The control plane has no public IP
+  # endpoint: its IP endpoint is private, and only the nodes and the VPC
+  # reach it. Operators use the DNS-based endpoint, which accepts only
+  # requests with a Google identity that has IAM permission on the cluster
+  # (`gcloud container clusters get-credentials --dns-endpoint`).
   private_cluster_config {
     enable_private_nodes    = true
-    enable_private_endpoint = false
+    enable_private_endpoint = true
+  }
+
+  control_plane_endpoints_config {
+    dns_endpoint_config {
+      allow_external_traffic = true
+    }
+  }
+
+  # No source address may use the IP endpoint, Google Cloud public ranges
+  # included. Nodes reach the private endpoint without an entry.
+  master_authorized_networks_config {
+    gcp_public_cidrs_access_enabled = false
   }
 
   workload_identity_config {

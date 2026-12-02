@@ -25,7 +25,7 @@ inventory "$RECORD/inventory-before.txt"
 # G5 adds its backup check here once database backups exist (07-foundation.md).
 
 if gcloud container clusters describe "$CLUSTER" --zone="$ZONE" --project="$PROJECT" >/dev/null 2>&1; then
-  gcloud container clusters get-credentials "$CLUSTER" --zone="$ZONE" --project="$PROJECT" >/dev/null 2>&1
+  kube_credentials >/dev/null 2>&1
   if kubectl api-resources --api-group=gateway.networking.k8s.io -o name 2>/dev/null | grep -q '^gateways'; then
     say "deleting Gateways and HTTPRoutes"
     kubectl delete httproutes.gateway.networking.k8s.io --all --all-namespaces --wait=true --timeout=5m || true

@@ -48,7 +48,7 @@ for vm in "${DATA_VMS[@]}"; do
   say "$vm ready"
 done
 
-gcloud container clusters get-credentials "$CLUSTER" --zone="$ZONE" --project="$PROJECT"
+kube_credentials
 kubectl get nodes -o wide | tee "$RECORD/nodes.txt"
 
 say "checking that a repeat plan of both roots shows no changes"

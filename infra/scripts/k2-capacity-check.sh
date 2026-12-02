@@ -20,7 +20,7 @@ NS=k2-capacity
 PEAK="${1:-5}"
 PAUSE=registry.k8s.io/pause:3.10
 
-gcloud container clusters get-credentials "$CLUSTER" --zone="$ZONE" --project="$PROJECT" >/dev/null 2>&1
+kube_credentials >/dev/null 2>&1
 kubectl delete namespace "$NS" --ignore-not-found --wait=true >/dev/null
 kubectl create namespace "$NS" >/dev/null
 trap 'kubectl delete namespace "$NS" --wait=false >/dev/null 2>&1 || true' EXIT
