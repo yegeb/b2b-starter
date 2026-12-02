@@ -70,13 +70,28 @@ def read_json(path: Path) -> dict | None:
     return json.loads(path.read_text()) if path.exists() else None
 
 
-def run_window(manifest: dict | None, summary: dict | None) -> tuple[float, float]:
-    """The UTC window of a run: the Locust test, or the manifest times."""
-    if summary and summary.get("test_start_utc") and summary.get("test_stop_utc"):
-        return parse_utc(summary["test_start_utc"]), parse_utc(summary["test_stop_utc"])
-    if manifest and manifest.get("started_utc") and manifest.get("finished_utc"):
-        return parse_utc(manifest["started_utc"]), parse_utc(manifest["finished_utc"])
-    raise TelemetryError("The run directory gives no window. Pass --start and --end.")
+def run_window(
+    manifest: dict | None, summary: dict | None, start: str | None, end: str | None
+) -> tuple[float, float]:
+    """The UTC window of a run.
+
+    An explicit bound comes first. Then the Locust test start and stop in
+    ``summary.json``, then the start and finish times in ``manifest.json``.
+    """
+    bounds = []
+    for given, keys in (
+        (start, ("test_start_utc", "started_utc")),
+        (end, ("test_stop_utc", "finished_utc")),
+    ):
+        if given:
+            bounds.append(parse_utc(given))
+            continue
+        recorded = (summary or {}).get(keys[0]) or (manifest or {}).get(keys[1])
+        if not recorded:
+            flag = "--start" if keys[0] == "test_start_utc" else "--end"
+            raise TelemetryError(f"The run directory gives no window {flag[2:]}. Pass {flag}.")
+        bounds.append(parse_utc(recorded))
+    return bounds[0], bounds[1]
 
 
 def read_cluster_samples(path: Path) -> tuple[list[dict], float | None]:
@@ -157,7 +172,7 @@ def collect_series(args, targets: dict, start: float, end: float, interval: int,
     ingested = {}
     for query in monitoring.volume_queries():
         pages = client.pages(query, start, end, period)
-        ingested[query.series] = monitoring.volume_totals(pages)
+        ingested[query.series] = monitoring.volume_totals(pages, start, end, period)
     params = dict(monitoring.request_params(query, start, end, period))
     sources["cloud_monitoring"] = {
         "project": targets["project"],
@@ -171,9 +186,13 @@ def collect_series(args, targets: dict, start: float, end: float, interval: int,
         "points": client.points,
     }
     report["volume"]["ingested_bytes"] = {
-        "interval_utc": [params["interval.startTime"], params["interval.endTime"]],
+        "window_utc": [format_utc(start), format_utc(end)],
+        "requested_utc": [params["interval.startTime"], params["interval.endTime"]],
         "by_resource_type": ingested,
-        "note": "Billing metrics can lag by hours. Export again later for the final figure.",
+        "note": (
+            "Bytes of the periods that overlap the window, in proportion to the overlap. "
+            "Billing metrics can lag by hours. Export again later for the final figure."
+        ),
     }
     return series
 
@@ -183,11 +202,7 @@ def export(args) -> dict:
     manifest = read_json(args.run_dir / "manifest.json")
     summary = read_json(args.run_dir / "summary.json")
     run_id = (manifest or {}).get("run_id") or args.run_dir.name
-    start, end = run_window(manifest, summary)
-    if args.start:
-        start = parse_utc(args.start)
-    if args.end:
-        end = parse_utc(args.end)
+    start, end = run_window(manifest, summary, args.start, args.end)
     interval = args.interval or int((manifest or {}).get("csv_stats_interval_s") or 1)
     ticks = grid(start, end, interval)
 

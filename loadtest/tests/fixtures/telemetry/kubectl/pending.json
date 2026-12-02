@@ -3,6 +3,7 @@
   "kind": "List",
   "items": [
     {"kind": "Pod", "metadata": {"name": "api-7d9f8c6b5-qz4tw", "namespace": "b2b"}, "status": {"phase": "Pending"}},
+    {"kind": "Pod", "metadata": {"name": "api-6c8d7b9f4-m2x5z", "namespace": "staging"}, "status": {"phase": "Pending"}},
     {"kind": "Pod", "metadata": {"name": "kube-dns-6f8d5b7c9-hx2lm", "namespace": "kube-system"}, "status": {"phase": "Pending"}}
   ]
 }

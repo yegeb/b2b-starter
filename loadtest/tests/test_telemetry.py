@@ -29,10 +29,12 @@ from b2b_load.telemetry import (  # noqa: E402
     Series,
     TelemetryError,
     check_alignment,
+    cluster_series,
     deployment_of,
     gaps,
     grid,
     instant_observation,
+    parse_duration,
     parse_quantity,
     parse_utc,
     phase_lookup,
@@ -200,6 +202,7 @@ class ClusterSummaryTest(unittest.TestCase):
             kubectl_fixture("usage"),
             DEPLOYMENTS,
             "api",
+            "b2b",
         )
         self.assertEqual(summary["nodes"], {"count": 2, "ready": 1})
         self.assertEqual(summary["hpa"]["desired"], 3)
@@ -211,20 +214,46 @@ class ClusterSummaryTest(unittest.TestCase):
             summary["deployments"]["api"], {"spec": 3, "ready": 2, "available": 2, "updated": 3}
         )
         self.assertEqual(summary["deployments"]["storefront"]["ready"], 0)
+        # The cluster has three Pending pods. Only one is an API pod of the namespace.
         self.assertEqual(
             summary["pending"],
-            {"total": 2, "by_deployment": {"api": 1, "worker": 0, "storefront": 0}},
+            {"total": 3, "by_deployment": {"api": 1, "worker": 0, "storefront": 0}},
         )
         self.assertAlmostEqual(summary["usage"]["api"]["cpu_cores"], 0.431234567)
         self.assertEqual(summary["usage"]["api"]["memory_bytes"], 556 * 2**20)
         self.assertEqual(summary["usage"]["api"]["pods"], 2)
-        self.assertEqual(
-            summary["usage"]["storefront"], {"cpu_cores": 0.0, "memory_bytes": 0.0, "pods": 0}
-        )
+        self.assertEqual(summary["usage"]["api"]["ts"], parse_utc("2026-12-02T14:41:40Z"))
+        self.assertEqual(summary["usage"]["api"]["window_s"], 15)
+        self.assertEqual(summary["usage"]["worker"]["pods"], 1)
+        # The storefront pod has no measurement, which is not the same as no use.
+        self.assertNotIn("storefront", summary["usage"])
 
     def test_a_failed_source_leaves_its_fields_out(self):
-        summary = summarize_cluster(None, kubectl_fixture("pending"), None, DEPLOYMENTS, "api")
+        summary = summarize_cluster(
+            None, kubectl_fixture("pending"), None, DEPLOYMENTS, "api", "b2b"
+        )
         self.assertEqual(set(summary), {"pending"})
+
+    def test_parses_go_durations(self):
+        self.assertEqual(parse_duration("15s"), 15)
+        self.assertAlmostEqual(parse_duration("15.071s"), 15.071)
+        self.assertEqual(parse_duration("1m0s"), 60)
+        self.assertEqual(parse_duration("500ms"), 0.5)
+        with self.assertRaises(TelemetryError):
+            parse_duration("15 s")
+
+    def test_a_repeated_measurement_does_not_renew_its_value(self):
+        def record(ts, measured):
+            usage = {"cpu_cores": 0.5, "memory_bytes": 1.0, "pods": 1}
+            usage.update(ts=measured, window_s=15.0)
+            return {"ts": ts, "summary": {"usage": {"api": usage}}}
+
+        samples = [record(1000, 995), record(1005, 1000), record(1010, 1000), record(1015, 1000)]
+        series = cluster_series(samples, {"api": "api"}, max_age=10)
+        usage = next(s for s in series if s.name == "api_cpu_cores_metrics_api")
+        self.assertEqual([o.source_ts for o in usage.observations], [995, 1000])
+        values = [v for _, v, _ in sample(usage, [980, 981, 1000, 1010, 1011])]
+        self.assertEqual(values, [None, 0.5, 0.5, 0.5, None])
 
 
 class MonitoringTest(unittest.TestCase):
@@ -320,7 +349,16 @@ class MonitoringTest(unittest.TestCase):
             [("2026-12-02T14:43:00Z", {"int64Value": "500"})],
             labels={"resource_type": "gce_instance"},
         )
-        self.assertEqual(monitoring.volume_totals([first, second]), {"gce_instance": 1500})
+        # The window holds 30 s of the first period and 15 s of the second.
+        start, end = parse_utc("2026-12-02T14:41:30Z"), parse_utc("2026-12-02T14:42:15Z")
+        self.assertEqual(
+            monitoring.volume_totals([first, second], start, end, 60), {"gce_instance": 625}
+        )
+        outside = page(
+            [("2026-12-02T14:41:00Z", {"int64Value": "9000"})],
+            labels={"resource_type": "gce_instance"},
+        )
+        self.assertEqual(monitoring.volume_totals([outside], start, end, 60), {})
 
     def test_client_follows_page_tokens_records_and_replays(self):
         query = self.query("node_cpu_cores")
@@ -445,10 +483,14 @@ class ExportTest(unittest.TestCase):
         by_series = {s["series"]: s for s in report["series"]}
         self.assertEqual(by_series["api_hpa_desired_replicas"]["gaps"][0]["seconds"], 3)
         self.assertFalse(by_series["api_hpa_desired_replicas"]["covers_window_end"])
-        # The metrics API failed at 14:41:44 and the sampler stalled, so usage has a 2 s gap.
+        # The metrics API failed at 14:41:44 and then repeated its measurement of 14:41:45.
+        # That measurement expires 4 s later, so usage has a 4 s gap at the end.
         self.assertEqual(
-            [s["seconds"] for s in by_series["api_cpu_cores_metrics_api"]["gaps"]], [2]
+            [s["seconds"] for s in by_series["api_cpu_cores_metrics_api"]["gaps"]], [4]
         )
+        usage = next(r for r in self.rows() if r["series"] == "api_cpu_cores_metrics_api")
+        self.assertEqual(usage["source_utc"], "2026-12-02T14:41:45.000Z")
+        self.assertEqual(by_series["storefront_cpu_cores_metrics_api"]["coverage_percent"], 0.0)
         self.assertEqual(
             report["sources"]["cluster_samples"]["failed_requests"], {"usage": 1, "objects": 1}
         )
@@ -473,7 +515,8 @@ class ExportTest(unittest.TestCase):
         # The volume figures for the P4 ledger.
         self.assertEqual(
             report["volume"]["ingested_bytes"]["by_resource_type"]["logging_bytes_ingested"],
-            {"gce_instance": 2048},
+            # 2048 bytes in the period that ends at 14:42:00, of which 10.6 s are in the window.
+            {"gce_instance": 362},
         )
         self.assertEqual(report["sources"]["cloud_monitoring"]["replayed_from"], str(replay))
         self.assertIn("redis_vm_memory_percent: 0.0% covered", printed)
@@ -556,3 +599,17 @@ class SamplerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WindowTest(unittest.TestCase):
+    def test_explicit_bounds_need_no_recorded_times(self):
+        start, end = export_telemetry.run_window(
+            {}, None, "2026-12-02T14:41:00Z", "2026-12-02T14:42:00Z"
+        )
+        self.assertEqual(end - start, 60)
+
+    def test_a_missing_bound_names_its_flag(self):
+        with self.assertRaisesRegex(TelemetryError, "--end"):
+            export_telemetry.run_window(
+                {"started_utc": "2026-12-02T14:41:00+00:00"}, None, None, None
+            )

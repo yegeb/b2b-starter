@@ -75,6 +75,7 @@ def take_sample(targets: dict, pool: ThreadPoolExecutor, timeout: float) -> dict
             answers["usage"][0],
             targets["deployments"],
             targets["hpa"],
+            targets["cluster"]["namespace"],
         ),
     }
     errors = {name: error for name, (_, error) in answers.items() if error}

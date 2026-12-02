@@ -326,20 +326,37 @@ def _condition(conditions: list[dict], kind: str) -> str | None:
     return None
 
 
+_DURATION_PART = re.compile(r"([0-9.]+)(h|ms|m|s|us|µs|ns)")
+_DURATION_UNIT = {"h": 3600, "m": 60, "s": 1, "ms": 1e-3, "us": 1e-6, "µs": 1e-6, "ns": 1e-9}
+
+
+def parse_duration(text: str) -> float:
+    """Parse a Go duration such as ``15s``, ``15.071s`` or ``1m0s`` to seconds."""
+    parts = _DURATION_PART.findall(text)
+    if not parts or "".join(n + u for n, u in parts) != text:
+        raise TelemetryError(f"Not a duration: {text!r}.")
+    return sum(float(number) * _DURATION_UNIT[unit] for number, unit in parts)
+
+
 def summarize_cluster(
     objects: dict | None,
     pending: dict | None,
     usage: dict | None,
     deployments: dict[str, str],
     hpa: str,
+    namespace: str,
 ) -> dict:
     """Summarize one cluster sample.
 
     ``objects`` is ``kubectl get nodes,hpa,deployments -o json`` for the
     application namespace, ``pending`` is the Pending pods of all
     namespaces and ``usage`` is the metrics API pod list of the namespace.
-    A source that failed is ``None``; its fields stay out of the summary,
+    A source that failed is ``None``. Its fields stay out of the summary,
     so the export marks them as gaps.
+
+    The usage of a Deployment keeps the time and the window of its newest
+    pod measurement. A Deployment without pod measurements has no usage
+    entry, so the export marks a gap instead of an idle Deployment.
     """
     summary: dict = {}
     if objects is not None:
@@ -391,22 +408,28 @@ def summarize_cluster(
             if pod.get("status", {}).get("phase") != "Pending":
                 continue
             total += 1
+            if pod["metadata"].get("namespace") != namespace:
+                continue
             key = deployment_of(pod["metadata"]["name"], deployments)
             if key is not None:
                 by_deployment[key] += 1
         summary["pending"] = {"total": total, "by_deployment": by_deployment}
     if usage is not None:
-        per_deployment = {
-            key: {"cpu_cores": 0.0, "memory_bytes": 0.0, "pods": 0} for key in deployments
-        }
+        per_deployment: dict[str, dict] = {}
         for pod in usage.get("items", []):
             key = deployment_of(pod["metadata"]["name"], deployments)
             if key is None:
                 continue
-            per_deployment[key]["pods"] += 1
+            entry = per_deployment.setdefault(
+                key,
+                {"cpu_cores": 0.0, "memory_bytes": 0.0, "pods": 0, "ts": 0.0, "window_s": 0.0},
+            )
+            entry["pods"] += 1
+            entry["ts"] = max(entry["ts"], parse_utc(pod["timestamp"]))
+            entry["window_s"] = max(entry["window_s"], parse_duration(pod["window"]))
             for container in pod.get("containers", []):
-                per_deployment[key]["cpu_cores"] += parse_quantity(container["usage"]["cpu"])
-                per_deployment[key]["memory_bytes"] += parse_quantity(container["usage"]["memory"])
+                entry["cpu_cores"] += parse_quantity(container["usage"]["cpu"])
+                entry["memory_bytes"] += parse_quantity(container["usage"]["memory"])
         summary["usage"] = per_deployment
     return summary
 
@@ -416,8 +439,11 @@ def cluster_series(
 ) -> list[Series]:
     """Series from the cluster sampler records.
 
-    A sample stays valid for ``max_age`` seconds. A failed source leaves no
-    value, so the series has a gap once the last value is older than that.
+    A status value stays valid for ``max_age`` seconds after its request.
+    A metrics API value covers its measurement window and stays valid for
+    ``max_age`` seconds after the window ends. A repeated measurement does
+    not renew it. A failed source leaves no value, so the series has a gap
+    once the last value is older than that.
     """
     paths: list[tuple[str, str, tuple]] = [
         ("api_hpa_desired_replicas", "count", ("hpa", "desired")),
@@ -438,12 +464,28 @@ def cluster_series(
     result = []
     for name, unit, path in paths:
         series = Series(name, unit, "cluster_samples.jsonl", resolution_s=max_age)
+        observations = set()
         for record in samples:
             value = record.get("summary")
+            parent = None
             for part in path:
+                parent = value
                 value = value.get(part) if isinstance(value, dict) else None
-            if isinstance(value, int | float) and not isinstance(value, bool):
-                series.observations.append(instant_observation(record["ts"], max_age, float(value)))
+            if not isinstance(value, int | float) or isinstance(value, bool):
+                continue
+            if path[0] == "usage":
+                measured = parent["ts"]
+                observations.add(
+                    Observation(
+                        measured - parent["window_s"], measured + max_age, float(value), measured
+                    )
+                )
+            else:
+                observations.add(instant_observation(record["ts"], max_age, float(value)))
+        series.observations = sorted(observations, key=lambda o: o.source_ts)
+        series.resolution_s = (
+            max(max_age, *(o.end - o.start for o in observations)) if observations else max_age
+        )
         result.append(series)
     return result
 

@@ -261,16 +261,26 @@ def response_series(query: MetricQuery, pages: list[dict], period_s: int) -> Ser
     return series
 
 
-def volume_totals(pages: list[dict]) -> dict[str, int]:
-    """Sum the ingested bytes of each resource type over all points."""
-    totals: dict[str, int] = {}
+def volume_totals(pages: list[dict], start: float, end: float, period_s: int) -> dict[str, int]:
+    """The ingested bytes of each resource type during the window ``start`` to ``end``.
+
+    Each aligned point holds the bytes of the period that ends at its
+    point. The request interval reaches past the window, so a period that
+    lies partly in the window adds the part of its bytes that matches the
+    overlap. A period outside the window adds nothing.
+    """
+    totals: dict[str, float] = {}
     for page in pages:
         for ts in page.get("timeSeries", []):
             label = ts.get("metric", {}).get("labels", {}).get("resource_type", "unknown")
             for point in ts.get("points", []):
-                value = point_value(point) or 0
-                totals[label] = totals.get(label, 0) + int(value)
-    return totals
+                point_end = parse_utc(point["interval"]["endTime"])
+                overlap = min(point_end, end) - max(point_end - period_s, start)
+                if overlap <= 0:
+                    continue
+                share = min(overlap, period_s) / period_s
+                totals[label] = totals.get(label, 0.0) + (point_value(point) or 0) * share
+    return {label: round(value) for label, value in totals.items()}
 
 
 def access_token() -> str:

@@ -180,7 +180,7 @@ The export writes one CSV file of series on the grid of the Locust history, so t
 
 | Source | Series | Resolution |
 | --- | --- | --- |
-| Cluster API, through `sample_cluster.py` | Desired and current API replicas, the HPA CPU utilization, the specified and ready replicas of each Deployment, the pending pods of the cluster and of each Deployment, the nodes and the ready nodes, and the CPU and memory of each Deployment from the metrics API | One sample every 5 s. A sample stays valid for 10 s. |
+| Cluster API, through `sample_cluster.py` | Desired and current API replicas, the HPA CPU utilization, the specified and ready replicas of each Deployment, the pending pods of the cluster and of each Deployment in the namespace, the nodes and the ready nodes, and the CPU and memory of each Deployment from the metrics API | One sample every 5 s. A status value stays valid for 10 s. A metrics API value covers its measurement window, about 15 s, and 10 s after it. |
 | Cloud Monitoring, GKE system metrics | CPU and memory of each Deployment, node count, node CPU and memory, and the highest CPU and memory use of a node as a percentage of its allocatable capacity | 60 s |
 | Cloud Monitoring, Compute Engine and the G4 Ops Agent | CPU of the PostgreSQL, Redis and generator VMs, and the memory of the PostgreSQL and Redis VMs | 60 s |
 | Cloud Monitoring, Cloud Run | Instances and billable instance time of each function | 60 s |
@@ -244,9 +244,13 @@ It writes these files to `<run dir>/telemetry/`:
 
 The grid starts at the whole second of the Locust test start and steps at the Locust sampling interval, which `manifest.json` records as 1 s.
 `--start`, `--end` and `--interval` change the window and the step.
+With `--start` and `--end`, the run directory does not need recorded times.
 Each row takes the latest source value that covers its timestamp.
 A Cloud Monitoring value covers the 60 s period that ends at its point.
-A cluster sample covers 10 s from its request.
+A cluster status value covers 10 s from its request.
+A metrics API value covers its measurement window and 10 s after the window ends.
+The export uses the measurement time of the metrics API, not the request time, so a measurement that the API repeats does not stay valid.
+A Deployment without pod measurements gets a gap, not a zero.
 A row that no value covers has the status `gap` and no value.
 The report lists each gap with its start, end and length, and says whether each series has a value at the start and at the end of the window.
 A function that reported no point in the window, for example while its triggers are paused, gives a series of gaps.
@@ -264,7 +268,7 @@ The Ops Agent metrics and logs of the two VMs are chargeable, and so are other l
 So the report records two kinds of volume for the P4 ledger:
 
 - `volume.monitoring_reads`: the API calls, response bytes, time series and points of the export. A P2 run of about 10 minutes needs one call for each of the 26 queries, with about 12 points for each series.
-- `volume.ingested_bytes`: the chargeable log and metric bytes that the project ingested during the window, by monitored resource type, from `logging.googleapis.com/billing/bytes_ingested` and `monitoring.googleapis.com/billing/bytes_ingested`. These billing metrics can lag by hours, so export the run again before P4 records the final figure.
+- `volume.ingested_bytes`: the chargeable log and metric bytes that the project ingested during the window, by monitored resource type, from `logging.googleapis.com/billing/bytes_ingested` and `monitoring.googleapis.com/billing/bytes_ingested`. A 60 s period that lies partly in the window adds the part of its bytes that matches the overlap. These billing metrics can lag by hours, so export the run again before P4 records the final figure.
 
 The sampler file of a 10-minute run holds about 120 samples of about 0.8 KB each.
 `telemetry.csv` holds about 600 rows for each of the 50 series, about 2.5 MB for a 10-minute run.
