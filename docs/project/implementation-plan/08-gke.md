@@ -267,7 +267,7 @@ The HTTPS egress rule of the API and the worker allows every public address, not
 - `verify-identities.sh` failed once the K3 namespace existed, because Pod Security `restricted` refused its probe pods and the default-deny policy blocked them. Its pods now have a restricted security context and the label `b2b-starter/check=g3`, and a temporary network policy lets only them reach DNS, HTTPS and the metadata server. The script removes both at exit.
 - The firewall lets the whole pods range reach the data VMs, so the network policies of `b2b` protect only that namespace. Every application workload, the K4 storefront included, runs in `b2b`. The release also applies a default-deny egress policy to namespace `default`, and `verify-release.sh` fails when a namespace other than the GKE system namespaces has no default-deny egress policy. `verify-data-services.sh` and `k2-capacity-check.sh` make namespaces without one, so run `verify-release.sh` after them, when they have deleted their namespace.
 - `verify-release.sh` fails when it cannot read the logs, keeps its full output in `output.txt` of the session record, and the scripts print the `gcloud` error when the cluster credentials fail.
-- With one replica, a node drain stops the API. K5 adds a PodDisruptionBudget with `minAvailable: 1` when the API has at least two replicas; with one replica it would block the drain.
+- With one replica, a node drain stops the API. K5 adds a PodDisruptionBudget with `maxUnavailable: 1` together with the HPA: it never blocks the drain of a single replica, and it keeps one pod serving when the API has two or more. A budget of `minAvailable: 1` would block the drain at one replica.
 
 **Session of 3 December 2026.** The recreate deployed release 3 again and created the `default-deny-egress` policy in `default`.
 The first `verify-identities.sh` run failed every allow check: no pod in `b2b` could resolve a name.
@@ -373,5 +373,28 @@ Known limits, accepted:
 Network policies add up, so a namespace with default-deny and a second policy that allows egress to the data VMs still passes.
 Only `b2b` and `default` hold workloads, and their policies are reviewed.
 The data port probes of `verify-release.sh` prove the block inside `b2b` only.
+
+## K5 inputs, prepared 3 December 2026
+
+These parts exist in the code. The ramp runs in a shared session after K4.
+
+**Autoscaling.** `infra/kubernetes/api-autoscaling.yaml` scales only the API, from one to four replicas on CPU use, at 70 % of the 300m request.
+The maximum of four comes from the K2 check: the two-node cap fits five API replicas, and the fifth place is for the surge pod of a rollout.
+Scale-up adds at most one pod a minute, so a ramp shows each step. Scale-down waits five minutes of lower use and then removes one pod a minute.
+At rest the API used about 160m (53 %) in K3, below the target.
+The storefront and the worker keep one replica each.
+The API Deployment has no `replicas` field, so a release keeps the count that the HPA set.
+
+**PodDisruptionBudget.** `maxUnavailable: 1` on the API pods, in `api.yaml`, so it applies in both modes.
+
+**Fixed replicas for comparison.** `B2B_API_SCALING=fixed B2B_API_REPLICAS=<1-4> infra/scripts/deploy-release.sh` removes the HPA and runs that many API pods. A later release without the variable applies the HPA again.
+
+**Ramp.** `infra/scripts/k5-ramp.sh` checks that the metrics API is available, that the metrics server reports the API pods and that the HPA reads their CPU use.
+It then sends `GET /store/products` through the public URL with 2, 4, 8 and 16 parallel clients for three minutes each (`K5_STEPS`, `K5_STEP_SECONDS`).
+Every 15 s it records the HPA's current and desired replicas and CPU use, the ready API replicas, the Pending pods and the nodes.
+After the load it waits until the API is back at its baseline count on one node, at most 25 minutes, because the cluster autoscaler removes the second node about ten minutes after the load ends.
+It writes `samples.csv`, the HPA description before, at the peak and after, the Pending pods and events at the peak, the request results per step and `summary.txt` to `k5-ramp-<time>` in the session record.
+Run it once with the HPA and once with fixed replicas for the comparison.
+The P5 load generator is a separate tool; this ramp only checks the scaling behaviour.
 
 **Recovery and evidence.** Keep previous image digests, resource requests, successful release job and migration compatibility notes. Test a failing readiness probe with an isolated release. Restore the prior application version if its schema remains compatible. Record DNS answers, certificate state, routing status, pod placement and worker isolation. [GKE Gateway](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/deploying-gateways) · [Horizontal autoscaling](https://cloud.google.com/kubernetes-engine/docs/concepts/horizontalpodautoscaler) · [Cluster autoscaler](https://cloud.google.com/kubernetes-engine/docs/concepts/cluster-autoscaler)
