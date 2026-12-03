@@ -74,6 +74,21 @@ if ! ruby -ryaml -e '
   fail "gateway.yaml: missing HSTS or TLS policy"
 fi
 
+# API scaling (K5): the Deployment leaves the replica count to the HPA or the
+# fixed mode, the HPA stays within the K2 bounds and the budget never blocks a
+# drain of one replica.
+if ! ruby -ryaml -e '
+  api = YAML.load_stream(File.read(ARGV[0])).compact
+  dep = api.find { |d| d["kind"] == "Deployment" }
+  pdb = api.find { |d| d["kind"] == "PodDisruptionBudget" }
+  hpa = YAML.load_stream(File.read(ARGV[1])).compact.find { |d| d["kind"] == "HorizontalPodAutoscaler" }
+  abort "replicas set" if dep["spec"].key?("replicas")
+  abort "budget" unless pdb && pdb["spec"] == {"maxUnavailable" => 1, "selector" => {"matchLabels" => dep["spec"]["selector"]["matchLabels"]}}
+  abort "bounds" unless hpa["spec"]["minReplicas"] == 1 && hpa["spec"]["maxReplicas"] == 4 && hpa["spec"]["scaleTargetRef"]["name"] == "api"' \
+  "$WORK/api.yaml" "$WORK/api-autoscaling.yaml"; then
+  fail "api.yaml or api-autoscaling.yaml: wrong API scaling"
+fi
+
 # The entrypoint script, run outside a container with a temporary directory.
 ruby -ryaml -e 'puts YAML.load_stream(File.read(ARGV[0])).find { |d| d["metadata"]["name"] == "backend-entrypoint" }["data"]["entrypoint.sh"]' \
   "$WORK/config.yaml" > "$WORK/entrypoint.sh"

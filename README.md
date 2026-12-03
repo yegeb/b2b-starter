@@ -295,7 +295,7 @@ Then it deploys the release that [`infra/kubernetes/release.env`](infra/kubernet
    It runs the migration Job ([`migration-job.yaml`](infra/kubernetes/migration-job.yaml)), which runs `medusa db:migrate`, and waits for it.
    The migration also runs the seed [`initial-data-seed.ts`](apps/backend/src/migration-scripts/initial-data-seed.ts). It creates the parts of the demo store that do not exist yet.
    These are the sales channel, the publishable key, the store, the region, the stock location, the shipping options and the catalog.
-   After the Job succeeds, the script rolls out the API ([`api.yaml`](infra/kubernetes/api.yaml)) and the worker ([`worker.yaml`](infra/kubernetes/worker.yaml)) and applies the Gateway ([`gateway.yaml`](infra/kubernetes/gateway.yaml)).
+   After the Job succeeds, the script rolls out the API ([`api.yaml`](infra/kubernetes/api.yaml)) and the worker ([`worker.yaml`](infra/kubernetes/worker.yaml)), applies the API autoscaler (step 11) and applies the Gateway ([`gateway.yaml`](infra/kubernetes/gateway.yaml)).
    The API paths then answer at `https://b2b-starter-48a.site`. The shop paths fail until step 8.
    See [Backend release (K3)](infra/README.md#backend-release-k3).
 
@@ -369,7 +369,29 @@ The checks that sign in make their own synthetic users with generated passwords 
 
 ### 11. Autoscaling
 
-> **K5 placeholder:** the API HorizontalPodAutoscaler and the fixed-replica comparison mode are not in the repository at this commit. Their deployment steps follow K5 ([#67](https://github.com/yegeb/b2b-starter/issues/67)) in [08 · GKE](docs/project/implementation-plan/08-gke.md).
+The API scales with a HorizontalPodAutoscaler, [`api-autoscaling.yaml`](infra/kubernetes/api-autoscaling.yaml): one to four pods at 70 % of the CPU request.
+The storefront and the worker keep one pod each.
+A PodDisruptionBudget in [`api.yaml`](infra/kubernetes/api.yaml) allows one unavailable API pod in both modes.
+
+1. `deploy-release.sh` applies the autoscaler by default (steps 7 and 8).
+2. For the fixed configuration of a P2 comparison, remove the autoscaler and run a fixed number of API pods, 1 to 4:
+
+   ```sh
+   B2B_API_SCALING=fixed B2B_API_REPLICAS=4 infra/scripts/deploy-release.sh
+   ```
+
+   P2 compares the autoscaler with four fixed pods, which need two nodes even at rest, and optionally with one.
+   A later release without these variables applies the autoscaler again. It keeps the fixed count for its five-minute scale-down window.
+   Start every measured run only after the baseline: the API at its baseline pod count on the baseline node count. `k5-ramp.sh` checks it before its load.
+3. Check the scaling with a stepped load through the public URL:
+
+   ```sh
+   infra/scripts/k5-ramp.sh
+   ```
+
+   It waits for the baseline, sends 2, 4, 8 and 16 parallel clients for three minutes each, samples the autoscaler, the pods and the nodes, and waits for the return to the baseline. It writes its record to `k5-ramp-<time>` in the session record directory. Run it once in each mode.
+
+See [K5 · Autoscaling](docs/project/implementation-plan/08-gke.md#k5--autoscaling-verified-3-december-2026) for the bounds, the measured ramps and the eviction check.
 
 ### 12. Workload generator and telemetry
 
@@ -403,7 +425,8 @@ See [Each cloud session](infra/README.md#each-cloud-session) and [Session teardo
 
 - **Single-zone data (G5, [#62](https://github.com/yegeb/b2b-starter/issues/62)):** the schedule `b2b-data-snapshots` snapshots both data disks every 4 hours and keeps the snapshots for 3 days, so a restore can lose up to 4 hours of writes. Recovery into the production role is manual. See [G5](docs/project/implementation-plan/07-foundation.md#g5--backup-and-isolated-restore) for the restore time, cost and limits.
 - **Image result reconciliation (I4, [#57](https://github.com/yegeb/b2b-starter/issues/57)):** the worker logic exists and passed its local tests. Its check with real object generations in the deployed system is not done.
-- **Autoscaling (K5) and the generator VM (P5):** see steps 11 and 12.
+- **The generator VM (P5):** see step 12.
+- **Load balancer keep-alive ([#196](https://github.com/yegeb/b2b-starter/issues/196)):** about 0.1 % of requests under load get HTTP 503, because Node.js closes idle connections before the load balancer does. Fix it before the P2 runs.
 
 ## Project Structure
 

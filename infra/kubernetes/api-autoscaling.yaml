@@ -1,0 +1,51 @@
+# API autoscaling (K5). Only the API scales: the storefront and the worker
+# keep a fixed replica count. deploy-release.sh applies this file unless
+# B2B_API_SCALING=fixed, which removes it and runs a fixed API replica count
+# for the comparison runs.
+#
+# Bounds from the K2 capacity check (08-gke.md): one node runs the baseline,
+# and the cap of two nodes runs at most five API replicas. The maximum of four
+# keeps room for the one surge pod of a rollout at the peak. The cluster
+# autoscaler adds the second node when the third or fourth replica does not
+# fit on the first.
+#
+# The HPA compares CPU use with the request of the API container (300m).
+# Scale-up adds at most one pod a minute, so a ramp shows each step, and
+# scale-down waits five minutes of lower use before it removes a pod.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: api
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+    app.kubernetes.io/component: api
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: api
+  minReplicas: 1
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      selectPolicy: Max
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      selectPolicy: Max
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60

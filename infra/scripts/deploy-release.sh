@@ -10,7 +10,9 @@
 #    version.
 # 4. Roll out the API, then the worker, and wait for each rollout.
 # 5. Roll out the storefront when a storefront image is set.
-# 6. Apply the Gateway, its route and health checks, and wait until the
+# 6. Apply the API autoscaler, or a fixed API replica count with
+#    B2B_API_SCALING=fixed and B2B_API_REPLICAS (K5).
+# 7. Apply the Gateway, its route and health checks, and wait until the
 #    Gateway is programmed. Before the storefront exists, only the API paths
 #    answer: the storefront build needs that public API (08-gke.md, step 3).
 #    Set B2B_SKIP_GATEWAY=1 to keep the release private.
@@ -27,6 +29,32 @@
 set -euo pipefail
 # shellcheck source=lib.sh source-path=SCRIPTDIR
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+# API scaling (K5), checked first, so a refused release changes and records
+# nothing: the HPA by default. B2B_API_SCALING=fixed removes the
+# HPA and runs B2B_API_REPLICAS API pods, 1 to 4, for the comparison runs.
+# B2B_API_REPLICAS has no default, and it is refused in HPA mode, so a run
+# cannot get a replica count or a mode that the operator did not choose.
+API_SCALING="${B2B_API_SCALING:-hpa}"
+API_REPLICAS="${B2B_API_REPLICAS:-}"
+case "$API_SCALING" in
+  hpa)
+    if [ -n "$API_REPLICAS" ]; then
+      echo "B2B_API_REPLICAS needs B2B_API_SCALING=fixed. Unset it for the autoscaler." >&2
+      exit 2
+    fi
+    ;;
+  fixed)
+    if ! [[ "$API_REPLICAS" =~ ^[1-4]$ ]]; then
+      echo "B2B_API_REPLICAS must be 1 to 4, the K2 bounds. Got: ${API_REPLICAS:-<unset>}" >&2
+      exit 2
+    fi
+    ;;
+  *)
+    echo "B2B_API_SCALING must be hpa or fixed. Got: $API_SCALING" >&2
+    exit 2
+    ;;
+esac
 
 MANIFESTS="$INFRA_DIR/kubernetes"
 NS=b2b
@@ -160,6 +188,17 @@ for workload in "${workloads[@]}"; do
     exit 1
   fi
 done
+
+# API scaling (K5), checked above before any change.
+if [ "$API_SCALING" = hpa ]; then
+  say "applying the API autoscaler"
+  render api-autoscaling.yaml | kubectl apply -f -
+else
+  say "fixed API scaling: removing the autoscaler and running $API_REPLICAS API pods"
+  kubectl -n "$NS" delete horizontalpodautoscaler api --ignore-not-found
+  kubectl -n "$NS" scale deployment/api --replicas="$API_REPLICAS"
+  kubectl -n "$NS" rollout status deployment/api --timeout="$ROLLOUT_TIMEOUT"
+fi
 
 if [ "${B2B_SKIP_GATEWAY:-}" != 1 ]; then
   say "applying the Gateway, the route and the health checks"

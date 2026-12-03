@@ -267,7 +267,7 @@ The HTTPS egress rule of the API and the worker allows every public address, not
 - `verify-identities.sh` failed once the K3 namespace existed, because Pod Security `restricted` refused its probe pods and the default-deny policy blocked them. Its pods now have a restricted security context and the label `b2b-starter/check=g3`, and a temporary network policy lets only them reach DNS, HTTPS and the metadata server. The script removes both at exit.
 - The firewall lets the whole pods range reach the data VMs, so the network policies of `b2b` protect only that namespace. Every application workload, the K4 storefront included, runs in `b2b`. The release also applies a default-deny egress policy to namespace `default`, and `verify-release.sh` fails when a namespace other than the GKE system namespaces has no default-deny egress policy. `verify-data-services.sh` and `k2-capacity-check.sh` make namespaces without one, so run `verify-release.sh` after them, when they have deleted their namespace.
 - `verify-release.sh` fails when it cannot read the logs, keeps its full output in `output.txt` of the session record, and the scripts print the `gcloud` error when the cluster credentials fail.
-- With one replica, a node drain stops the API. K5 adds a PodDisruptionBudget with `minAvailable: 1` when the API has at least two replicas; with one replica it would block the drain.
+- With one replica, a node drain stops the API. K5 adds a PodDisruptionBudget with `maxUnavailable: 1` together with the HPA: it never blocks the drain of a single replica, and it keeps one pod serving when the API has two or more. A budget of `minAvailable: 1` would block the drain at one replica.
 
 **Session of 3 December 2026.** The recreate deployed release 3 again and created the `default-deny-egress` policy in `default`.
 The first `verify-identities.sh` run failed every allow check: no pod in `b2b` could resolve a name.
@@ -373,5 +373,60 @@ Known limits, accepted:
 Network policies add up, so a namespace with default-deny and a second policy that allows egress to the data VMs still passes.
 Only `b2b` and `default` hold workloads, and their policies are reviewed.
 The data port probes of `verify-release.sh` prove the block inside `b2b` only.
+
+## K5 · Autoscaling, verified 3 December 2026
+
+The HPA, the disruption budget and both scaling modes were deployed on the K3 cluster after K4 and checked with two ramps through `https://b2b-starter-48a.site`.
+
+**Autoscaling.** `infra/kubernetes/api-autoscaling.yaml` scales only the API, from one to four replicas on CPU use, at 70 % of the 300m request.
+The maximum of four comes from the K2 check: the two-node cap fits five API replicas, and the fifth place is for the surge pod of a rollout.
+Scale-up adds at most one pod a minute, so a ramp shows each step. Scale-down waits five minutes of lower use and then removes one pod a minute.
+With no traffic the API used 4m CPU and 191 MiB on 3 December (`kubectl top`), far below the target. The 160m of K3 was the first minutes after the start.
+The storefront and the worker keep one replica each.
+The API Deployment has no `replicas` field, so a release keeps the count that the HPA set.
+
+**PodDisruptionBudget.** `maxUnavailable: 1` on the API pods, in `api.yaml`, so it applies in both modes. It never blocks a drain. With one API pod, a drain or a cluster autoscaler scale-down of that pod's node stops the API until the new pod passes its startup probe, because an eviction makes no surge pod.
+
+**Fixed replicas for comparison.** `B2B_API_SCALING=fixed B2B_API_REPLICAS=<1-4> infra/scripts/deploy-release.sh` removes the HPA and runs that many API pods. The count has no default, and the script refuses `B2B_API_REPLICAS` without `B2B_API_SCALING=fixed`. A later release without the variables applies the HPA again. P2 compares the HPA with four fixed pods, and optionally with one ([P2 arms](09-evaluation.md#experiment-design)).
+
+**Ramp.** `infra/scripts/k5-ramp.sh` first waits, for at most 25 minutes, until the API runs its baseline pod count (the HPA minimum or the fixed count), all ready, on the baseline node count, and stops when it does not. The baseline node count is one, or two for three or four fixed pods. It then checks that the metrics API is available, that the metrics server reports the API pods and that the HPA reads their CPU use.
+It then sends `GET /store/products` through the public URL with 2, 4, 8 and 16 parallel clients for three minutes each (`K5_STEPS`, `K5_STEP_SECONDS`).
+Every 15 s it records the HPA's current and desired replicas and CPU use, the ready API replicas, the Pending pods and the nodes.
+After the load it waits for the same baseline again, at most 25 minutes, because the cluster autoscaler removes the second node about ten minutes after the load ends.
+The scale-out check compares the peak during the load with the ready pods at its start, and the run fails when two samples, or the load start or the settle end and the nearest sample, are more than 60 s apart.
+A switch from four fixed pods to the HPA needs about 18 to 20 minutes before the one-node baseline: five minutes of HPA stabilization, three minutes to remove three pods and about ten minutes for the cluster autoscaler. Budget that wait in each P2 pair, or raise `K5_SETTLE_SECONDS`.
+It writes `samples.csv`, the HPA description before, at the peak and after, the Pending pods and events at the peak, the request results per step and `summary.txt` to `k5-ramp-<time>` in the session record.
+Run it once with the HPA and once with fixed replicas for the comparison.
+The P5 load generator is a separate tool; this ramp only checks the scaling behaviour.
+
+**Results.** Both ramps used the backend `9072e2a04cde` and the storefront `b169969eb03c` of the K4 release, with 2, 4, 8 and 16 clients for three minutes each.
+
+| Mode | Clients | Requests | Errors | p50 ms | p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| HPA, 1 to 4 | 2 | 982 | 0 | 338 | 554 |
+| HPA, 1 to 4 | 4 | 1,932 | 2 | 346 | 546 |
+| HPA, 1 to 4 | 8 | 3,739 | 1 | 357 | 593 |
+| HPA, 1 to 4 | 16 | 5,104 | 6 | 491 | 1,071 |
+| Fixed, 2 | 2 | 1,011 | 0 | 337 | 512 |
+| Fixed, 2 | 4 | 1,604 | 4 | 369 | 990 |
+| Fixed, 2 | 8 | 2,382 | 2 | 538 | 1,044 |
+| Fixed, 2 | 16 | 2,577 | 6 | 1,097 | 1,917 |
+
+- **HPA.** The metrics API was available and the HPA read the API CPU use (`ScalingActive=True`). At two clients the API used 235 % of its request, and the HPA added one pod a minute: two replicas at 08:50Z, four desired at 08:52Z and four ready at 08:54Z. The third pod was Pending from 08:50:23Z until the cluster autoscaler added a second node at 08:51:02Z. While that node started, the samples show up to eight Pending pods in all namespaces, for about two minutes. The HPA never went above four.
+- **Return to the baseline.** The load ended at 09:00:44Z. After the five-minute stabilization window the HPA removed one pod a minute and reached one replica at about 09:09Z. The cluster autoscaler removed the second node at about 09:23Z, and the cluster was back at one API replica on one node at 09:24:17Z.
+- **Fixed replicas.** `B2B_API_SCALING=fixed B2B_API_REPLICAS=2` removed the HPA and ran two API pods. They stayed at two on one node through the ramp. At 16 clients they served half the requests of the HPA run with twice its median latency.
+- **PodDisruptionBudget.** With two API pods, an eviction of the first pod was allowed and an eviction of the second was refused with HTTP 429 (`Cannot evict pod as it would violate the pod's disruption budget`). The budget allowed one disruption again when the replacement was ready.
+- **Back to the HPA.** A release without the variables applied the HPA again. It kept the two fixed pods for its five-minute scale-down window and then scaled to one. `verify-release.sh` (36 of 36) and `verify-public.sh` (50 of 50) passed afterwards.
+- **Errors.** Every failed request was an HTTP 503 with `backend_connection_closed_before_data_sent_to_client` in the load balancer log, in both modes, also without any scaling. It is the keep-alive race between the load balancer, which keeps backend connections for up to 600 s, and Node.js, which closes idle connections after 5 s. [#196](https://github.com/yegeb/b2b-starter/issues/196) tracks the fix before P2.
+- **Cost.** The second node ran from 08:51Z to about 09:23Z, about 32 minutes. Another node joined at 09:40:56Z, during the eviction check and the return to the HPA, with only the worker and the per-node system pods. The cluster autoscaler kept it while a `verify-release.sh` probe pod ran on it (`no.scale.down.node.pod.not.backed.by.controller`) and while the worker had no room on the first node (`no.scale.down.node.no.place.to.move.pods`), and removed it at 10:13:19Z, after about 32 minutes. The P4 ledger records both. The one-node baseline depends on this consolidation, and the ramp's baseline gate fails after 25 minutes when it does not happen.
+- **Scale-out without load.** After the restart check of `verify-release.sh` at 09:50:59Z, the HPA went to three pods with no ramp running and back to one by about 09:59Z. Medusa start-up and the check traffic pass the 210m target. The events show `HpaProfilePerformance`: GKE's performance profile for the HPA is active on this cluster, so it reacts faster than the upstream defaults.
+- **Comparison basis.** At 2 clients one API pod already used 167 to 235 % of its request, and four pods stayed at 165 to 245 %, so both nodes were saturated and the HPA ran at four pods from the 4-client step on. The throughput difference above is mostly two nodes against one. P2 therefore compares the HPA with four fixed pods ([P2 arms](09-evaluation.md#experiment-design)).
+
+The ramp records are `k5-ramp-20261203T084831Z` (HPA) and `k5-ramp-20261203T092643Z` (fixed) in the session record directory.
+
+**Short ramps after the review fixes.** Two short ramps checked the baseline gate and the scale-out from the load start, with the final `k5-ramp.sh`:
+
+- Four fixed pods, 4 clients for 60 s (`k5-ramp-20261203T102216Z`): the run started at its baseline of four pods on two nodes, kept it through the load and passed.
+- HPA, 2 clients for 120 s (`k5-ramp-20261203T104759Z`): after the switch from four fixed pods, the gate waited until the API was at one pod on one node. At the load start one pod was ready. The HPA went to two pods at 10:49Z and three at 10:50Z, and the third pod waited for a second node. After the load the HPA was back at one pod at 10:58Z, and the second node was removed at 11:13:40Z. The largest gap between samples was 21 s, and no request failed.
 
 **Recovery and evidence.** Keep previous image digests, resource requests, successful release job and migration compatibility notes. Test a failing readiness probe with an isolated release. Restore the prior application version if its schema remains compatible. Record DNS answers, certificate state, routing status, pod placement and worker isolation. [GKE Gateway](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/deploying-gateways) · [Horizontal autoscaling](https://cloud.google.com/kubernetes-engine/docs/concepts/horizontalpodautoscaler) · [Cluster autoscaler](https://cloud.google.com/kubernetes-engine/docs/concepts/cluster-autoscaler)
