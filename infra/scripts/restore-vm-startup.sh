@@ -9,9 +9,10 @@
 # Unix socket only. It reads the synthetic IDs from the instance metadata key
 # g5-check and writes what it finds to the guest attributes g5/*. The VM has
 # no service account, so it cannot read Secret Manager. The restored
-# PostgreSQL disk still holds the TLS private key of the server and the
-# password verifiers of every role: access to the snapshots or to this disk
-# equals access to those secrets. The script never prints them.
+# PostgreSQL disk holds the password verifiers of every role: access to the
+# snapshots or to this disk equals access to them. The script never prints
+# them. The server TLS key stays on the boot disk of the live VM, and the
+# script counts the key files on the restored disk.
 #
 # The tag b2b-g5-restore denies all egress to private addresses, and the
 # script records whether a TCP connection to the address in the metadata key
@@ -98,6 +99,9 @@ row() {
   echo "${r:-absent}"
 }
 attr pg_version "$PGV"
+# The number of key files on the restored disk. The live VM keeps its server
+# TLS key on the boot disk, so the expected value is 0.
+attr pg_key_files "$(find "$PG_MNT" -xdev -type f -name '*.key' | wc -l | tr -d ' ')"
 # A copy of a running disk needs crash recovery: PostgreSQL replays its log.
 attr pg_recovery "$(grep -oE 'redo done at [0-9A-F/]+|database system was not properly shut down; automatic recovery in progress' \
   /var/log/postgresql/g5-restore.log | tr '\n' ';')"
@@ -106,6 +110,14 @@ attr pg_after "$(row "$COMPANY_AFTER" || echo error)"
 attr pg_companies "$(psql_q 'select count(*) from company' || echo error)"
 # Read every table once: a damaged page anywhere fails the dump.
 if runuser -u postgres -- pg_dumpall -h "$PG_SOCK" >/dev/null 2>&1; then attr pg_dumpall ok; else attr pg_dumpall failed; fi
+# Check every table and every B-tree index against its table. pg_amcheck
+# installs the amcheck extension in the restored copy only.
+if runuser -u postgres -- "/usr/lib/postgresql/$PGV/bin/pg_amcheck" -h "$PG_SOCK" --all --install-missing \
+  --heapallindexed >/dev/null 2>/var/log/postgresql/g5-amcheck.log; then
+  attr pg_amcheck ok
+else
+  attr pg_amcheck failed
+fi
 attr pg_quotes "$(psql_q 'select count(*) from quote' || echo error)"
 attr pg_orders "$(psql_q 'select count(*) from "order"' || echo error)"
 

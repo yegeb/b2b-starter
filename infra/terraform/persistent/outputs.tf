@@ -101,3 +101,13 @@ output "data_snapshot_policy" {
   description = "Snapshot schedule of the data disks (G5)."
   value       = google_compute_resource_policy.data_snapshots.name
 }
+
+output "backup_interval_hours" {
+  description = "Hours between two scheduled snapshots. session-teardown.sh derives the maximum backup age from it (G5)."
+  value       = var.backup_interval_hours
+}
+
+output "vm_image" {
+  description = "Boot image of the data VMs, as <project>/<image family or image>. backup-restore-check.sh boots the restore VM from it (G5)."
+  value       = var.vm_image
+}
