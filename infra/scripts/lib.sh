@@ -151,6 +151,25 @@ backup_age() {
   echo $(($(date +%s) - $(date_s "$created")))
 }
 
+# locust_deletions: read a Terraform plan in JSON (terraform show -json) on
+# stdin. Print the address of each Locust generator resource (P5) that the
+# plan deletes, one on each line. Return 1 and print nothing when the input
+# is not a plan, so a failed show is never taken for a plan that keeps the VM.
+locust_deletions() {
+  jq -nr 'input | if (type == "object") and has("format_version") then
+      [(.resource_changes // [])[]
+        | select(.mode == "managed" and (.name | startswith("locust"))
+            and (.change.actions | index("delete")))
+        | .address][]
+    else error("not a Terraform plan") end' 2>/dev/null || return 1
+}
+
+# locust_hours <creation time, RFC 3339> <end time, Unix seconds>: print the
+# hours between the two with two decimals, for the 40-hour P5 allowance.
+locust_hours() {
+  awk -v s="$(( $2 - $(date_s "$1") ))" 'BEGIN { printf "%.2f\n", s / 3600 }'
+}
+
 vm_status() {
   gcloud compute instances describe "$1" --zone="$ZONE" --project="$PROJECT" --format='value(status)'
 }

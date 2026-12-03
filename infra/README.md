@@ -133,6 +133,11 @@ The edge root (`terraform/edge`) stays too: the Gateway address, the DNS authori
 Both scripts write the inventory, the start and stop times and the elapsed time to `~/.local/state/b2b-starter-48a/sessions` for the P4 ledger.
 Set `B2B_SESSION_LOG_DIR` to change that directory.
 
+An evaluation session can add the temporary Locust VM (P5) to the session root, as [`terraform/session/locust.md`](terraform/session/locust.md) describes.
+While it exists, start the session with `B2B_ENABLE_LOCUST=1`.
+Without that variable, the recreate stops before the apply when its plan deletes the VM.
+The teardown deletes the VM and records its hours.
+
 If Terraform reports `http2: client connection lost` on an unreliable network, set `GODEBUG=http2client=0` and run the command again.
 
 ## Backend release (K3)

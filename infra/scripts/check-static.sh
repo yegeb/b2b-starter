@@ -2,10 +2,12 @@
 # Static checks of the infrastructure code. It needs no cloud access.
 # - terraform fmt -check on every root
 # - terraform validate on every root, without the remote backend
-# - shellcheck on the scripts and on the rendered VM startup scripts
+# - shellcheck on the scripts, on the rendered VM startup scripts and on the
+#   Locust VM startup script
 # - the fail-closed tests of the VM startup scripts and of seed-secrets.sh
 # - the project guard test of bootstrap.sh
 # - the Gateway inventory and backup age tests of session-teardown.sh
+# - the Locust VM plan guard and hours test of the session scripts
 # - the TLS outcome test of verify-public.sh
 # - the render and entrypoint test of the Kubernetes manifests
 # - the plan scope test of function-triggers.sh and the function archive test
@@ -41,7 +43,7 @@ if grep -nE '\$\{[a-z_]+\}' "$WORK"/rendered/*.sh; then
   exit 1
 fi
 
-shellcheck -x "$INFRA_DIR"/scripts/*.sh "$WORK"/rendered/*.sh
+shellcheck -x "$INFRA_DIR"/scripts/*.sh "$WORK"/rendered/*.sh "$INFRA_DIR"/terraform/session/templates/*.sh
 for script in "$WORK"/rendered/*.sh; do
   bash -n "$script"
 done
@@ -50,6 +52,7 @@ done
 "$INFRA_DIR/scripts/test-bootstrap-project-guard.sh"
 "$INFRA_DIR/scripts/test-gateway-leftovers.sh"
 "$INFRA_DIR/scripts/test-backup-age.sh"
+"$INFRA_DIR/scripts/test-locust-plan.sh"
 "$INFRA_DIR/scripts/test-tls-outcome.sh"
 "$INFRA_DIR/scripts/test-manifests.sh"
 "$INFRA_DIR/scripts/test-function-triggers.sh"
