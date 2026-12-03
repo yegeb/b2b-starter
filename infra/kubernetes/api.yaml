@@ -61,6 +61,12 @@ spec:
               value: /tmp
             - name: MEDUSA_WORKER_MODE
               value: server
+            # Keep idle connections open longer than the load balancer's
+            # 600 s, so it never sends a request on a connection that the API
+            # is closing (#196). Medusa has no setting for this, so a preload
+            # module sets the server timeouts before `medusa start` listens.
+            - name: NODE_OPTIONS
+              value: --require=/app/src/preload/http-keep-alive.js
             - name: B2B_SECRETS
               value: database-url=DATABASE_URL redis-url=REDIS_URL jwt-secret=JWT_SECRET cookie-secret=COOKIE_SECRET
           envFrom:
