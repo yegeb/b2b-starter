@@ -9,17 +9,17 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
-const guidePath = fileURLToPath(
-  new URL("../docs/local-container-preview.md", import.meta.url)
-)
+const repoRoot = fileURLToPath(new URL("..", import.meta.url))
+const guidePath = join(repoRoot, "docs/local-container-preview.md")
 
 // The stub Docker engine keeps its state in a JSON file. It fails the way
 // Docker does when a command refers to a missing resource or removes a
@@ -82,7 +82,7 @@ if (command === "network" && rest[0] === "create") {
 } else if (command === "run") {
   const { flags, positional } = parse(
     rest,
-    ["--name", "--network", "-e", "-p"],
+    ["--name", "--network", "-e", "-p", "-v"],
     ["-d", "--rm"],
     true
   )
@@ -172,7 +172,9 @@ const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`
 // Runs the guide's shell blocks in order, as one shell session, with stub
 // docker, curl, pnpm and node commands first on PATH.
 const runGuide = (guide) => {
-  const dir = mkdtempSync(join(workDir, "run-"))
+  // The shell reports the resolved path in $PWD, for example /private/var
+  // instead of /var on macOS.
+  const dir = realpathSync(mkdtempSync(join(workDir, "run-")))
   const binDir = join(dir, "bin")
   const statePath = join(dir, "state.json")
   const logPath = join(dir, "calls.log")
@@ -215,6 +217,7 @@ const runGuide = (guide) => {
   })
 
   return {
+    dir,
     status: result.status,
     stderr: result.stderr,
     state: JSON.parse(readFileSync(statePath, "utf8")),
@@ -249,6 +252,7 @@ test("the guide creates the preview containers, network and images", () => {
   assert.deepEqual(named("run", "--name"), [
     "b2b-preview-api",
     "b2b-preview-db",
+    "b2b-preview-proxy",
     "b2b-preview-storage",
     "b2b-preview-storefront",
   ])
@@ -259,15 +263,20 @@ test("the guide creates the preview containers, network and images", () => {
   ])
 })
 
+const runCall = (name) =>
+  jsonCalls(run.calls, "docker").find(
+    (call) => call[1] === "run" && call[call.indexOf("--name") + 1] === name
+  )
+const flagValues = (call, flag) =>
+  call.flatMap((word, index) => (call[index - 1] === flag ? [word] : []))
+const runEnv = (call) =>
+  Object.fromEntries(
+    flagValues(call, "-e").map((pair) => pair.split(/=(.*)/s).slice(0, 2))
+  )
+
 test("the guide creates the File Module buckets that the backend uses on its emulator", () => {
-  const api = jsonCalls(run.calls, "docker").find(
-    (call) => call[1] === "run" && call.includes("b2b-preview-api")
-  )
-  const env = Object.fromEntries(
-    api
-      .flatMap((word, index) => (api[index - 1] === "-e" ? [word] : []))
-      .map((pair) => pair.split(/=(.*)/s).slice(0, 2))
-  )
+  const api = runCall("b2b-preview-api")
+  const env = runEnv(api)
   const emulator = `http://${env.CLOUD_STORAGE_EMULATOR_HOST}`
   assert.ok(
     api.includes(`127.0.0.1:${new URL(emulator).port}:${new URL(emulator).port}`),
@@ -285,6 +294,41 @@ test("the guide creates the File Module buckets that the backend uses on its emu
   ].sort())
 })
 
+// In production mode, Medusa marks the Admin session cookie Secure and sets it
+// only for a request that arrives over HTTPS. The guide must keep the image in
+// production mode and send every browser request to the API through the proxy
+// that forwards X-Forwarded-Proto: https.
+test("the guide serves the API in production mode behind the forwarding proxy", () => {
+  const api = runCall("b2b-preview-api")
+  const env = runEnv(api)
+  assert.equal(env.NODE_ENV, undefined, "the image sets NODE_ENV=production")
+
+  const adminUrl = new URL(env.ADMIN_CORS)
+  assert.equal(adminUrl.hostname, "localhost")
+  const published = flagValues(api, "-p").map((binding) => binding.split(":"))
+  for (const [address] of published) assert.equal(address, "127.0.0.1")
+  const proxyPorts = published
+    .filter(([, hostPort]) => hostPort === adminUrl.port)
+    .map(([, , containerPort]) => containerPort)
+  assert.equal(proxyPorts.length, 1, "the Admin URL port is published once")
+  assert.ok(
+    published.every(([, , containerPort]) => containerPort !== "9000"),
+    "the API port 9000 is not published"
+  )
+
+  const proxy = runCall("b2b-preview-proxy")
+  assert.deepEqual(flagValues(proxy, "--network"), ["container:b2b-preview-api"])
+  const [mount] = flagValues(proxy, "-v")
+  const [source, target, mode] = mount.split(":")
+  assert.ok(source.startsWith(`${run.dir}/`), "the guide mounts a repository file")
+  assert.equal(target, "/etc/nginx/nginx.conf")
+  assert.equal(mode, "ro")
+  const config = readFileSync(join(repoRoot, relative(run.dir, source)), "utf8")
+  assert.match(config, new RegExp(`^\\s*listen ${proxyPorts[0]};$`, "m"))
+  assert.match(config, /^\s*proxy_pass http:\/\/127\.0\.0\.1:9000;$/m)
+  assert.match(config, /^\s*proxy_set_header X-Forwarded-Proto https;$/m)
+})
+
 test("the cleanup leaves no preview container, network or image", () => {
   assert.deepEqual(run.state.containers, [])
   assert.deepEqual(run.state.networks, [])
@@ -294,6 +338,7 @@ test("the cleanup leaves no preview container, network or image", () => {
 test("the guide keeps the shared PostgreSQL and storage emulator images", () => {
   assert.deepEqual(run.state.pulled.sort(), [
     "fsouza/fake-gcs-server:1.56.1",
+    "nginx:1.27.4-alpine",
     "postgres:16-alpine",
   ])
 })
@@ -314,6 +359,7 @@ test("a guide without the cleanup step leaves the preview resources", () => {
   assert.deepEqual(leftover.state.containers.map(({ name }) => name).sort(), [
     "b2b-preview-api",
     "b2b-preview-db",
+    "b2b-preview-proxy",
     "b2b-preview-storage",
     "b2b-preview-storefront",
   ])

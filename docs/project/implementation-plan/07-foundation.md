@@ -80,7 +80,7 @@ If the team deletes the cluster first, these resources can remain in the project
 | G2 | G1 | Define Terraform bootstrap, version constraints, state access and service enablement. Create the billing budget with alerts at $50, $100, $150, $200 and $250 (PDF §3.4) before any other billable resource. Check the budget, its five thresholds and its recipients. Define the VPC, subnet, egress and firewall rules, including SSH through IAP TCP forwarding for P5. Split persistent and session resources into the two roots that G6 uses. Provision the registry, topic and bucket resources, and secret containers before binding G3 access. Run `terraform fmt -check`, `terraform validate` and a reviewed plan. After provisioning, a repeat plan should show no unintended changes. |
 | G3 | G2, K2, E2, N2, Q2, I1, I5 | Bind identities per topic, bucket and secret. API accesses originals, stock uploads, private File Module objects and quote downloads. Worker publishes events and reads image results. Notification writes its captured messages and private receipts and reads no secret (N2 delivery decision). Image and PDF functions receive only their required object permissions. Validate each identity without printing credentials. |
 | G4 | G2, K2, R1 | Configure PostgreSQL and Redis startup and data disks. Limit data ports to authorized application sources. Use authenticated connections, restricted runtime grants and a separate migration role. Enable PostgreSQL TLS as the decision above states. Verify authorized connections from a workload and denied access from an unrelated source. Verify that the server refuses a client without TLS and that the application refuses a server certificate from another CA. Install the Ops Agent on both VMs for P6, with metric and log writer roles only. |
-| G5 | G3, G4, R3 | Schedule database backup, Redis persistence and recovery. Restore to isolated resources using a synthetic business record and pending job. Compare IDs and recovered state. Record elapsed restore time, data-loss window, retained disk cost and recovery limitations of single-zone VMs. |
+| G5 ([#62](https://github.com/yegeb/b2b-starter/issues/62)) | G3, G4, R3 | Schedule database backup, Redis persistence and recovery. Restore to isolated resources using a synthetic business record and pending job. Compare IDs and recovered state. Record elapsed restore time, data-loss window, retained disk cost and recovery limitations of single-zone VMs. |
 | G6 ([#125](https://github.com/yegeb/b2b-starter/issues/125)) | G2 and K2 for the first run, K4 for the full run | Write versioned teardown and recreate scripts for the session resources in the G6 table. Teardown records the inventory and stop time for P4 and checks for a current G5 backup once G5 exists. It then deletes the Gateway and routes, waits for the controller cleanup, destroys the session root and stops both data VMs. Recreate applies the session root, starts the data VMs, deploys the recorded digests, updates DNS and runs the K4 smoke checks. Run both after K2 and again after K4. After teardown, check that only persistent resources remain. After recreate, check that a synthetic quote, order and uploaded image survive and that a repeat plan on both roots shows no changes. Record the elapsed teardown and recreate times. |
 
 ## Milestone 4 results
@@ -233,7 +233,7 @@ After the review fixes it passed 26 of 26:
 The persistent root and the session root share the state bucket and keep separate state, so the teardown cannot change a persistent resource.
 The teardown has no Gateway to delete before K4. It already deletes every Gateway and route and waits for the `gkegw` load-balancer resources to disappear before it destroys the cluster.
 It destroys the cluster only after an inventory with no failed list request finds none: a failed request counts as not clean, and `infra/scripts/test-gateway-leftovers.sh` checks this in CI.
-G5 adds its backup check to the teardown when database backups exist.
+The teardown checks for a current data disk backup before it deletes anything ([G5](#g5--backup-and-isolated-restore)).
 K3 added the release step to the recreate. K4 adds the DNS and smoke steps.
 
 | Run, 2 December 2026 (UTC) | Elapsed | Result |
@@ -268,8 +268,116 @@ Since 2 and 3 December the K4 edge root (`infra/terraform/edge`) also stays betw
 
 The team keeps the address, so the registrar A record stays valid between sessions. The P4 ledger records the actual charges.
 
-### G5 · Not started
+### G5 · Backup and isolated restore
 
-Backup recovery on isolated restore targets is open. The compressed plan runs it only if time allows.
+**Backups.** The persistent root has the snapshot schedule `b2b-data-snapshots` ([`backups.tf`](../../../infra/terraform/persistent/backups.tf)), applied on 3 December 2026.
+It snapshots `b2b-postgres-data` and `b2b-redis-data` every 4 hours from 00:00 UTC and keeps each snapshot for 3 days, at most 18 for each disk.
+The snapshots are regional (`us-central1`), so a restore can use another zone of the region.
+They stay when their source disk is deleted.
+The schedule also runs while the teardown keeps the VMs stopped, and a snapshot of a stopped disk is a clean copy.
+This statement comes from the Compute Engine documentation: no snapshot of a stopped data disk exists yet.
+A snapshot of a running disk is crash consistent.
+PostgreSQL replays its write-ahead log from the same disk, and Redis loads its append-only file.
+G4 already writes that file on the data disk (`appendonly yes`, `appendfsync everysec`), so G5 changes no setting of either VM.
+
+**Deviation: no logical PostgreSQL dump.**
+A scheduled dump to a bucket needs a new identity, a new bucket and a change to the running PostgreSQL VM.
+The snapshots already hold the complete database, and 3 days of snapshots also cover a logical error found within that time.
+A logical dump would add portability to another PostgreSQL version, which this term does not need.
+
+**Teardown check.** [`session-teardown.sh`](../../../infra/scripts/session-teardown.sh) checks before it deletes anything that each data disk has a snapshot younger than 5 hours: the interval plus one hour.
+A stale or missing backup, or a failed list request, does not stop the teardown, because the session resources cost more than a short delay.
+The summary records `data_disk_backup_current=no` and the script exits 1.
+`infra/scripts/test-backup-age.sh` checks the age logic with a stub `gcloud` in CI.
+
+**Restore check.** [`backup-restore-check.sh`](../../../infra/scripts/backup-restore-check.sh) runs in a session and takes about 4 minutes:
+
+1. Over IAP SSH, it writes a synthetic company row (`comp_g5_<time>_before`) to PostgreSQL and a synthetic waiting job (`g5-<time>-before`) to Redis.
+   The job uses the BullMQ key layout, a job hash and the wait list of the queue `g5-restore-check-<time>` of this run, which no worker consumes.
+2. It takes one snapshot of each data disk (`on-demand`, the default) or waits for the next scheduled snapshot (`scheduled`).
+   In `scheduled` mode the first row stays in the live database, and in the Admin company list, until that snapshot: up to about 4 hours.
+   The row bypasses the company module workflow. Do not run that mode during a demonstration.
+3. It writes a second row and job. They mark the data-loss window: a restore must not hold them.
+4. It creates the VM `g5-restore-<time>` in `us-central1-b` with two disks made from the snapshots.
+   Each run names its own VM and disks, so two runs never delete each other's resources.
+   [`restore-vm-startup.sh`](../../../infra/scripts/restore-vm-startup.sh) starts the restored PostgreSQL and Redis and reports through guest attributes.
+5. It compares the restored IDs and values with the values that the live stores returned.
+6. It deletes the VM, its disks, its on-demand snapshots and the four synthetic live records.
+   It then lists each of them again and exits 1 if one remains or if a list request or a record delete fails.
+
+**The snapshots hold secrets.** The PostgreSQL startup script keeps `/etc/postgresql` on the data disk.
+So every snapshot and every restored disk holds the server TLS private key and the password verifiers of every role.
+Access to the snapshots, or the permission to make a disk from one, equals access to those secrets.
+Only the two project owners have that access. Keep the Compute Engine snapshot and disk permissions with them.
+[#214](https://github.com/yegeb/b2b-starter/issues/214) tracks moving the key to the boot disk.
+
+The restore VM is isolated from the cluster and from Secret Manager:
+
+| Control | Restore VM |
+| --- | --- |
+| Network tags | Only `b2b-g5-restore`. No ingress rule names it. The persistent rule `b2b-deny-g5-restore-private-egress` denies its egress to `10.0.0.0/8`, `172.16.0.0/12` and `192.168.0.0/16`, so it reaches only the internet through Cloud NAT. The check fails unless a connection to the kubelet port of a GKE node times out |
+| Service account | None, so it cannot read Secret Manager or call a Google API |
+| External address | None. It uses Cloud NAT to install the packages |
+| Listeners | PostgreSQL with `listen_addresses=''` and Redis with `port 0`, each on a local Unix socket only. The check reads the TCP listeners from the VM and fails on port 5432 or 6379 |
+
+The GKE Gateway controller created the firewall rule `gkegw1-u90d-l7-b2b-vpc-global`.
+It has no target tag and allows all TCP ports from the Google front-end ranges `130.211.0.0/22` and `35.191.0.0/16` to every VM of the network, the data VMs included.
+The restored stores have no TCP listener, so it does not reach them. It does reach the SSH port of the restore VM.
+On the live data VMs, `pg_hba.conf` rejects these sources and Redis requires TLS and the password.
+
+| Run, 3 December 2026 (UTC) | Snapshot | Restore | Result |
+| --- | ---: | ---: | --- |
+| 1, on demand, 11:26 | 51 s | Not run | A bash 3.2 parse error stopped the script after the snapshots. The cleanup removed the snapshots and the live records. Fixed |
+| 2, on demand, 11:29 | 44 s | 97 s | PostgreSQL did not start: `pg_ctl` could not write its log to `/var/log`. Fixed. The cleanup removed every restore resource |
+| 3, on demand, 11:34 | 50 s | 100 s | All 8 checks passed. Every restore resource and live record was removed |
+| 4, scheduled, 11:40 | 12:12, from the schedule | Not run | The script did not find the scheduled snapshot: Compute Engine rejects a filter regular expression with `/` or `$`. The teardown backup check had the same fault. Both now compare the disk name in the script. The run was stopped, and its synthetic records were removed by hand |
+| 5, on demand, 12:42, after the review fixes | 32 s | 103 s | All 8 checks passed. PostgreSQL logged `automatic recovery in progress` and `redo done`. Every restore resource and live record was removed |
+| 6, on demand, 13:05, with a queue for each run | 46 s | 98 s | All 8 checks passed. Every restore resource and live record was removed |
+| 7, scheduled, 15:45 | 16:12, from the schedule | 99 s | All 8 checks passed on the 16:00 scheduled snapshots. PostgreSQL logged `automatic recovery in progress` and `redo done`. Every restore resource and live record was removed |
+| 8, on demand, 16:46, with the egress deny rule | 44 s | 103 s | All 10 checks passed. New checks: `pg_dumpall` read every restored table, Redis logged the load of its append-only file, and a connection to `10.10.0.22:10250` (a GKE node) timed out. The packages still installed through Cloud NAT. Every restore resource and live record was removed |
+
+Run 3 in detail, in seconds from the VM create request:
+
+| Step | Elapsed |
+| --- | ---: |
+| VM created with both restored disks | 30 |
+| Startup script running, both disks mounted | 63 |
+| PostgreSQL 15 and Redis packages installed | 92 |
+| PostgreSQL accepts connections after crash recovery | 92 |
+| Redis loaded its append-only file (1,040 keys) | 98 |
+| Both stores checked | 99 |
+
+The restored company row had the same ID, name, email and `created_at` as the live row.
+The restored job had the same ID and queue name and the same wait-list position.
+The row and the job written 50–60 seconds after the snapshot were absent.
+
+**Data-loss window.** A restore loses every write after the snapshot that it uses.
+With the 4-hour schedule, a running session can lose up to 4 hours of writes, plus the start delay of the schedule.
+The 12:00 and 16:00 UTC snapshots of 3 December both started 12 minutes and 13 seconds after the hour.
+Between sessions the VMs are stopped, so the first snapshot after a teardown holds every write.
+The two disks are not snapshotted at the same time: in run 3 the Redis snapshot started 2.1 seconds after the PostgreSQL snapshot.
+A restored Redis can therefore hold a job for a workflow that PostgreSQL does not have, or the opposite.
+Reconcile business state before replaying effects, as [02](02-runtime.md) requires.
+Run 3 did not measure a recovery into the production role.
+
+**Retained cost**, at the catalog prices of 3 December 2026:
+
+| Item | USD per month |
+| --- | ---: |
+| Data disks: 30 GiB and 10 GiB balanced at USD 0.10 per GiB | 4.00 |
+| Boot disks: two 10 GiB standard at USD 0.04 per GiB | 0.80 |
+| Snapshots: regional standard at USD 0.05 per GiB. The first full snapshots stored 12.0 MB and 0.8 MB. Later snapshots store only the changed blocks. 18 full copies of each would be 0.23 GB | Below 0.02 |
+| One restore check: an e2-small VM and 50 GiB of disks for about 3 minutes | Below 0.01 per run |
+
+The first incremental snapshot after the 12:12 scheduled one stored 0.87 MB for PostgreSQL and 0.62 MB for Redis.
+
+**Limits of single-zone VMs.**
+
+- Both data VMs, their disks and the GKE cluster are in `us-central1-a`. A zone outage stops the whole application, and nothing fails over.
+- Recovery is manual. The regional snapshots can make new data disks in another zone, as the check did in `us-central1-b`, but the persistent root names one zone for the VMs and disks. A recovery into the production role changes `zone` in both roots and replaces the VMs and disks.
+- The reserved internal addresses are regional, so a VM in another zone can keep them, and the server certificates stay valid.
+- A disk failure or a deleted disk loses the writes since the last snapshot: up to 4 hours during a session.
+- One snapshot schedule covers two disks without a shared point in time. The two stores can disagree by the seconds between their snapshots.
+- A regional outage loses the snapshots too. A multi-regional location costs USD 0.065 instead of 0.05 per GiB and is not used.
 
 **Handoff.** Give 08 the VPC, ranges, identities, registry, private endpoints, release credentials reference, and secret names. Give 09 the billable inventory, the G6 session inventory and actual start/stop timestamps. [Terraform GCS backend](https://developer.hashicorp.com/terraform/language/backend/gcs) · [GKE workload identities](https://cloud.google.com/kubernetes-engine/docs/concepts/workload-identity) · [Cloud NAT](https://cloud.google.com/nat/docs/overview) · [Pricing calculator](https://cloud.google.com/products/calculator)

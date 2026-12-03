@@ -8,7 +8,7 @@ The tasks, the decisions and the recorded results are in [07 · Foundation](../d
 | Path | Content | Scope |
 | --- | --- | --- |
 | `terraform/bootstrap/` | Project budget with five alerts, required APIs and the Terraform state bucket (G2) | Persistent |
-| `terraform/persistent/` | VPC, subnet, firewall rules, service accounts and grants, buckets, topics, registry, secret containers, PostgreSQL and Redis VMs with their data disks (G2, G3, G4) | Persistent |
+| `terraform/persistent/` | VPC, subnet, firewall rules, service accounts and grants, buckets, topics, registry, secret containers, PostgreSQL and Redis VMs with their data disks, the snapshot schedule of the data disks and the egress deny rule of the restore VM (G2, G3, G4, G5) | Persistent |
 | `terraform/persistent/templates/` | Startup scripts of the data VMs | Persistent |
 | [`terraform/functions/`](terraform/functions/README.md) | Three Cloud Run functions and their Eventarc triggers (I2, N4, Q5) | Persistent |
 | `terraform/session/` | Cloud Router, Cloud NAT, the GKE cluster and its node pool (K2) | Session |
@@ -21,11 +21,13 @@ The tasks, the decisions and the recorded results are in [07 · Foundation](../d
 | `scripts/verify-control-plane.sh` | Checks that the GKE control plane has no public IP access (G2) | |
 | `scripts/verify-data-services.sh` | PostgreSQL and Redis TLS, role and network checks from the cluster (G4) | |
 | `scripts/verify-session-persistence.sh` | Writes and checks a synthetic row, key and object across a session cycle (G6) | |
+| `scripts/backup-restore-check.sh`, `scripts/restore-vm-startup.sh` | Restores data disk snapshots to a temporary isolated VM and compares a synthetic company row and waiting job (G5) | |
 | `scripts/check-static.sh`, `scripts/test-startup-fail-closed.sh` | Formatting, validation, script lint and the fail-closed test of the startup scripts, without cloud access. CI runs them | |
 | `scripts/k2-capacity-check.sh` | Request budget and two-node peak scheduling check (K2) | |
-| `kubernetes/` | Manifests of namespace `b2b`: service accounts, Secret Manager mounts, network policies, configuration, the migration Job, the API and the worker (K3), the storefront and the Gateway with its route and health checks (K4). `release.env` records the image digests of the current release | Session |
-| `scripts/deploy-release.sh` | Renders the manifests, runs the migration Job, rolls out the API, the worker and the storefront, and applies the Gateway (K3, K4) | |
+| `kubernetes/` | Manifests of namespace `b2b`: service accounts, Secret Manager mounts, network policies, configuration, the migration Job, the API and the worker (K3), the storefront and the Gateway with its route and health checks (K4), and the API autoscaler and disruption budget (K5). `release.env` records the image digests of the current release | Session |
+| `scripts/deploy-release.sh` | Renders the manifests, runs the migration Job, rolls out the API, the worker and the storefront, applies the API autoscaler or a fixed API replica count, and applies the Gateway (K3, K4, K5) | |
 | `scripts/verify-public.sh` | Public checks through `https://b2b-starter-48a.site`: certificate, path routing, CORS, merchant and buyer sessions (K4) | |
+| `scripts/k5-ramp.sh` | Controlled load ramp on the API with a record of HPA conditions, replicas, Pending pods and nodes, and the return to the baseline (K5) | |
 | `scripts/verify-release.sh` | Release checks: Job, replicas, identities, data ports, worker consumption and restart (K3) | |
 | `scripts/test-manifests.sh` | Render and entrypoint test of the manifests, without cloud access. CI runs it | |
 
@@ -121,10 +123,12 @@ infra/scripts/session-recreate.sh
 infra/scripts/session-teardown.sh
 ```
 
+The session cluster uses the GKE autoscaling profile `OPTIMIZE_UTILIZATION`, so it returns to one node within minutes after a scale-out (#211).
 The recreate applies the session root, starts both data VMs, waits until both report ready, writes the `kubectl` credentials and checks that a repeat plan of both roots shows no changes.
 It then deploys the release that `kubernetes/release.env` records, as the next section describes. Set `B2B_SKIP_RELEASE=1` to start a session without the workloads.
 The teardown deletes every Gateway and route, waits until the Gateway controller deletes its load-balancer resources, destroys the session root and stops both data VMs.
 It then checks that only the persistent inventory remains and exits with an error if it finds a session resource.
+Before it deletes anything, it checks that each data disk has a snapshot from the last 5 hours (G5). A stale backup does not stop the teardown, but the script exits with an error.
 The edge root (`terraform/edge`) stays too: the Gateway address, the DNS authorization and the certificate. The teardown reads the kept address from that root.
 Both scripts write the inventory, the start and stop times and the elapsed time to `~/.local/state/b2b-starter-48a/sessions` for the P4 ledger.
 Set `B2B_SESSION_LOG_DIR` to change that directory.
@@ -155,6 +159,7 @@ It runs the Job `migrate-<first 12 digits of the digest>`, which runs `medusa db
 If the Job fails or runs longer than 15 minutes, the script stops: the API and the worker keep their earlier image.
 After the Job succeeds, it rolls out the API and then the worker, one surge pod at a time.
 A Job that already succeeded for the digest does not run again; `B2B_RERUN_MIGRATION=1` runs it again on the existing data.
+The release applies the API autoscaler (`kubernetes/api-autoscaling.yaml`, one to four replicas on CPU) and a PodDisruptionBudget of one unavailable API pod. For a comparison run with a fixed count, run `B2B_API_SCALING=fixed B2B_API_REPLICAS=<1-4> infra/scripts/deploy-release.sh`; the next release without the variable applies the autoscaler again.
 The pods read the Secret Manager files once, at start. After a secret rotation, restart them: `kubectl -n b2b rollout restart deployment/api deployment/worker`.
 To return to the previous image, deploy its digest from the git history of `release.env`, or run `kubectl -n b2b rollout undo deployment/api` and the same for the worker.
 Before a release, check that the earlier image works with the new schema, because the earlier pods serve while the Job migrates.
@@ -171,7 +176,7 @@ Settings of the workloads:
 
 | Workload | Service account | Requests | Memory limit | Probes and shutdown |
 | --- | --- | --- | --- | --- |
-| API | `api` → `b2b-api` | 300m, 768Mi | 1536Mi | Startup, readiness and liveness on `/health`. A 15 s `preStop` delay and a 45 s grace period |
+| API | `api` → `b2b-api` | 300m, 768Mi | 1536Mi | Startup, readiness and liveness on `/health`. A 15 s `preStop` delay and a 45 s grace period. One to four replicas (HPA) |
 | Worker | `worker` → `b2b-worker` | 200m, 512Mi | 1Gi | The same probes on `/health`. A 30 s grace period. No Service |
 | Migration Job | `migration` → `b2b-migration` | 200m, 512Mi | 1Gi | No retry. Deadline 900 s |
 
@@ -209,6 +214,7 @@ Certificate Manager renews the certificate through that CNAME.
 `deploy-release.sh` applies the Gateway after the workloads.
 A GKE Gateway of class `gke-l7-global-external-managed` makes a global external Application Load Balancer on the address, with an HTTPS listener only.
 A `GCPGatewayPolicy` attaches the edge root's SSL policy `b2b-gateway-tls`, so the load balancer accepts TLS 1.2 or later only, and the route sets HSTS (`max-age=31536000`) on every response.
+The API and the storefront keep idle connections open for 620 s, longer than the load balancer's 600 s, so the load balancer never sends a request on a connection that a backend is closing (#196).
 The route sends `/store`, `/admin`, `/auth`, `/app`, `/hooks`, `/health`, `/static`, `/cloud` and `/rbac` to the API and every other path to the storefront.
 Set `B2B_SKIP_GATEWAY=1` to keep a release private.
 

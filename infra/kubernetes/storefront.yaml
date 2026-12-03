@@ -68,6 +68,10 @@ spec:
               value: "8000"
             - name: MEDUSA_BACKEND_URL
               value: http://api.b2b.svc.cluster.local:9000
+            # Keep idle connections open longer than the load balancer's
+            # 600 s (#196). The standalone server reads it in milliseconds.
+            - name: KEEP_ALIVE_TIMEOUT
+              value: "620000"
           resources:
             requests:
               cpu: 250m

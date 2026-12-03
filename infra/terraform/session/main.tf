@@ -138,6 +138,17 @@ resource "google_container_cluster" "main" {
     }
   }
 
+  # Consolidate after a scale-out (#211). With the default BALANCED profile
+  # the scheduler places a restarted pod, such as the worker after a release,
+  # on the least allocated node, which is a near-empty second node after an
+  # HPA scale-out, and the cluster autoscaler then kept that node for up to
+  # an hour. OPTIMIZE_UTILIZATION schedules on the most allocated node that
+  # fits and removes unneeded nodes sooner. Node auto-provisioning stays off:
+  # the node pool below is the only pool, with its K2 bounds.
+  cluster_autoscaling {
+    autoscaling_profile = "OPTIMIZE_UTILIZATION"
+  }
+
   # System and workload logs only. No managed Prometheus collection
   # (PDF section 3.4: bounded log and metric volume).
   logging_config {

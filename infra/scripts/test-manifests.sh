@@ -74,6 +74,34 @@ if ! ruby -ryaml -e '
   fail "gateway.yaml: missing HSTS or TLS policy"
 fi
 
+# API scaling (K5): the Deployment leaves the replica count to the HPA or the
+# fixed mode, the HPA stays within the K2 bounds and the budget never blocks a
+# drain of one replica.
+if ! ruby -ryaml -e '
+  api = YAML.load_stream(File.read(ARGV[0])).compact
+  dep = api.find { |d| d["kind"] == "Deployment" }
+  pdb = api.find { |d| d["kind"] == "PodDisruptionBudget" }
+  hpa = YAML.load_stream(File.read(ARGV[1])).compact.find { |d| d["kind"] == "HorizontalPodAutoscaler" }
+  abort "replicas set" if dep["spec"].key?("replicas")
+  abort "budget" unless pdb && pdb["spec"] == {"maxUnavailable" => 1, "selector" => {"matchLabels" => dep["spec"]["selector"]["matchLabels"]}}
+  abort "bounds" unless hpa["spec"]["minReplicas"] == 1 && hpa["spec"]["maxReplicas"] == 4 && hpa["spec"]["scaleTargetRef"]["name"] == "api"' \
+  "$WORK/api.yaml" "$WORK/api-autoscaling.yaml"; then
+  fail "api.yaml or api-autoscaling.yaml: wrong API scaling"
+fi
+
+# Keep-alive (#196): the API preloads the timeout module, which the backend
+# build compiles from apps/backend/src to /app/src, and the storefront keeps
+# idle connections longer than the load balancer's 600 s.
+if ! ruby -ryaml -e '
+  env = lambda { |file, kind| YAML.load_stream(File.read(file)).compact.find { |d| d["kind"] == kind }["spec"]["template"]["spec"]["containers"][0]["env"].to_h { |e| [e["name"], e["value"]] } }
+  api = env.call(ARGV[0], "Deployment")
+  abort "api" unless api["NODE_OPTIONS"] == "--require=/app/src/preload/http-keep-alive.js" && File.file?(ARGV[2])
+  store = env.call(ARGV[1], "Deployment")
+  abort "storefront" unless store["KEEP_ALIVE_TIMEOUT"].to_i > 600_000' \
+  "$WORK/api.yaml" "$WORK/storefront.yaml" "$INFRA_DIR/../apps/backend/src/preload/http-keep-alive.ts"; then
+  fail "api.yaml or storefront.yaml: keep-alive timeouts"
+fi
+
 # The entrypoint script, run outside a container with a temporary directory.
 ruby -ryaml -e 'puts YAML.load_stream(File.read(ARGV[0])).find { |d| d["metadata"]["name"] == "backend-entrypoint" }["data"]["entrypoint.sh"]' \
   "$WORK/config.yaml" > "$WORK/entrypoint.sh"
