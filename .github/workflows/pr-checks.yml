@@ -41,6 +41,8 @@ jobs:
         run: node --test tests/local-container-preview-doc.test.mjs
       - name: Test that a CI browser test run needs both emulator hosts
         run: node --test tests/e2e-document-emulators.test.mjs
+      - name: Test the backend runtime dependency pruning
+        run: node --test tests/prune-runtime-dependencies.test.mjs
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Type-check the backend
