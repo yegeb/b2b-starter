@@ -52,6 +52,7 @@ An official Medusa starter for B2B ecommerce, built with [Medusa](https://medusa
 ## Getting Started
 
 For an isolated local container demo, see [Local container preview](./docs/local-container-preview.md).
+To deploy the CMPE 48A system to Google Cloud, see [Deploy to Google Cloud](#deploy-to-google-cloud).
 
 ### Deploy with Medusa Cloud
 
@@ -152,6 +153,258 @@ You can also run the following command from the root to start both backend and s
 pnpm dev
 ```
 
+## Deploy to Google Cloud
+
+This procedure deploys the CMPE 48A system to project `b2b-starter-48a`, region `us-central1`, zone `us-central1-a`, behind `https://b2b-starter-48a.site`.
+The scripts, Terraform roots and manifests that it names are at the same commit as this README.
+Each step links the detailed document of its area. Those documents give the options, the failure behavior and the recorded results.
+The [architecture PDF](docs/project/tentative-cloud-architecture.pdf) is the target design, and the [deviation register](docs/project/implementation-plan/10-integration.md#deviations-from-the-architecture-pdf) records each change to it.
+
+### 1. Tools
+
+| Tool | Version | Used by |
+| --- | --- | --- |
+| [Terraform](https://developer.hashicorp.com/terraform/install) | 1.14 or later, earlier than 2.0 (`required_version` of each root) | All Terraform roots |
+| [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) with the `gke-gcloud-auth-plugin` component | Current release | All scripts |
+| `kubectl` | A version that the GKE control plane supports | Release, checks and teardown |
+| Docker with `buildx` | An engine that builds `linux/amd64` images | [`scripts/build-release-images.mjs`](scripts/build-release-images.mjs) |
+| Node.js | 22.23.4 or later (`engines` in [`package.json`](package.json)) | Image build script |
+| pnpm | 9.15.0 (`packageManager` in [`package.json`](package.json)) | Local builds and tests |
+| Python | 3.11 or later | [`infra/scripts/package-functions.py`](infra/scripts/package-functions.py) and [`loadtest/`](loadtest/README.md#install), which pins Locust 2.47.0 |
+| `bash`, `curl`, `jq`, `openssl`, `envsubst` (GNU gettext) | Any current release | [`infra/scripts/`](infra/scripts) |
+
+### 2. Project and DNS prerequisites
+
+1. Get a Google Cloud project with billing. The Terraform roots, the scripts and the manifests name project `b2b-starter-48a` and its state bucket. A different project needs changes in those files.
+2. Sign in with a project Owner account. To create the budget, the account also needs a billing account role that can create budgets, such as Billing Account Costs Manager.
+
+   ```sh
+   gcloud auth login
+   gcloud auth application-default login
+   gcloud config set project b2b-starter-48a
+   gcloud auth configure-docker us-central1-docker.pkg.dev
+   ```
+
+   The last command lets `docker push` use your gcloud credentials for Artifact Registry. The image build script does no authentication of its own.
+
+3. Control a domain at a registrar. The edge root uses `b2b-starter-48a.site` (variable `domain` of [`infra/terraform/edge/variables.tf`](infra/terraform/edge/variables.tf)). Step 5 gives the two DNS records to add.
+
+### 3. State bootstrap and budget alerts
+
+Apply the bootstrap root first, so that the budget and its alerts exist before every other billable resource:
+
+```sh
+infra/scripts/bootstrap.sh
+```
+
+[`bootstrap.sh`](infra/scripts/bootstrap.sh) applies [`infra/terraform/bootstrap`](infra/terraform/bootstrap): the project budget with five alerts, the required APIs and the state bucket `gs://b2b-starter-48a-tfstate`.
+It moves the bootstrap state into that bucket and deletes the `default` network after you type the project ID.
+All other roots keep their state in the same bucket.
+See [First deployment, step 1](infra/README.md#first-deployment).
+
+### 4. Persistent infrastructure and secrets
+
+1. Plan and apply the persistent root without the Workload Identity bindings, because the identity pool exists only after the first cluster:
+
+   ```sh
+   terraform -chdir=infra/terraform/persistent init
+   terraform -chdir=infra/terraform/persistent plan -var workload_identity_bindings=false
+   terraform -chdir=infra/terraform/persistent apply -var workload_identity_bindings=false
+   ```
+
+   [`infra/terraform/persistent`](infra/terraform/persistent) makes the VPC, the firewall rules, the service accounts and their grants.
+   It also makes the buckets, the Pub/Sub topics, the Artifact Registry repository and the Secret Manager secret containers.
+   It also makes the PostgreSQL and Redis VMs with their data disks.
+
+2. Add the first version of each secret:
+
+   ```sh
+   infra/scripts/seed-secrets.sh
+   ```
+
+   [`seed-secrets.sh`](infra/scripts/seed-secrets.sh) generates the passwords, the team CA, the PostgreSQL and Redis TLS material and the connection strings, and writes them to Secret Manager only.
+   It keeps the CA private key in `~/.config/b2b-starter-48a/team-ca`. Keep an offline copy of that directory with the account owner.
+   No Terraform output, state file or Kubernetes Secret holds a secret value.
+
+### 5. Edge and DNS
+
+Apply the edge root ([`infra/terraform/edge`](infra/terraform/edge)).
+It holds the global address of the Gateway, the DNS authorization, the Google-managed certificate and its map.
+It also holds the TLS policy and the private `googleapis.com` zone.
+
+```sh
+terraform -chdir=infra/terraform/edge init
+terraform -chdir=infra/terraform/edge plan
+terraform -chdir=infra/terraform/edge apply
+terraform -chdir=infra/terraform/edge output dns_records
+```
+
+Add the two records that `dns_records` prints at the registrar: `A @` to the Gateway address and `CNAME _acme-challenge` to the DNS authorization target.
+Certificate Manager issues and renews the certificate through the CNAME record.
+The edge resources stay between sessions, so the address and the records do not change.
+See [Public entry point (K4)](infra/README.md#public-entry-point-k4).
+
+### 6. First session
+
+1. Apply the session root ([`infra/terraform/session`](infra/terraform/session)): Cloud Router, Cloud NAT, the GKE cluster and its node pool.
+   Then apply the persistent root again with the Workload Identity bindings:
+
+   ```sh
+   terraform -chdir=infra/terraform/session init
+   terraform -chdir=infra/terraform/session apply
+   terraform -chdir=infra/terraform/persistent apply
+   ```
+
+2. Restart the data VMs through the recreate script, so that their startup scripts run again with Cloud NAT in place:
+
+   ```sh
+   gcloud compute instances stop b2b-postgres b2b-redis --zone us-central1-a
+   B2B_SKIP_RELEASE=1 infra/scripts/session-recreate.sh
+   ```
+
+   `B2B_SKIP_RELEASE=1` starts the session without workloads, because step 7 builds the first images.
+   See [First deployment, steps 4 to 7](infra/README.md#first-deployment).
+
+From the second session on, start each session with [`session-recreate.sh`](infra/scripts/session-recreate.sh) alone.
+It applies the session root, starts both data VMs and waits until both report ready.
+It writes the `kubectl` credentials and checks that a repeat plan of the persistent and session roots shows no changes.
+Then it deploys the release that [`infra/kubernetes/release.env`](infra/kubernetes/release.env) records.
+
+### 7. Backend image, migration and seed
+
+1. Build and push the backend image from a clean checkout:
+
+   ```sh
+   RELEASE_PUSH=1 node scripts/build-release-images.mjs backend
+   ```
+
+   The script builds a `linux/amd64` image with the [`Dockerfile`](Dockerfile), checks it, pushes it to `us-central1-docker.pkg.dev/b2b-starter-48a/b2b-starter` and writes the digest to `release-images.json`.
+   See [K1 release images](docs/project/implementation-plan/08-gke.md#k1-release-images).
+
+2. Write the image with its digest to [`infra/kubernetes/release.env`](infra/kubernetes/release.env) as `BACKEND_IMAGE=<registry>/backend:<tag>@sha256:<digest>`, and commit it.
+   On a new database, also delete the `STOREFRONT_IMAGE` line. An earlier storefront image holds the publishable key of an earlier database, and `deploy-release.sh` deploys every image that `release.env` names.
+
+3. Deploy the release and check it:
+
+   ```sh
+   infra/scripts/deploy-release.sh
+   infra/scripts/verify-release.sh
+   ```
+
+   [`deploy-release.sh`](infra/scripts/deploy-release.sh) renders the manifests in [`infra/kubernetes/`](infra/kubernetes) with the persistent Terraform outputs and applies them.
+   It runs the migration Job ([`migration-job.yaml`](infra/kubernetes/migration-job.yaml)), which runs `medusa db:migrate`, and waits for it.
+   The migration also runs the seed [`initial-data-seed.ts`](apps/backend/src/migration-scripts/initial-data-seed.ts). It creates the parts of the demo store that do not exist yet.
+   These are the sales channel, the publishable key, the store, the region, the stock location, the shipping options and the catalog.
+   After the Job succeeds, the script rolls out the API ([`api.yaml`](infra/kubernetes/api.yaml)) and the worker ([`worker.yaml`](infra/kubernetes/worker.yaml)) and applies the Gateway ([`gateway.yaml`](infra/kubernetes/gateway.yaml)).
+   The API paths then answer at `https://b2b-starter-48a.site`. The shop paths fail until step 8.
+   See [Backend release (K3)](infra/README.md#backend-release-k3).
+
+4. Create an Admin user for the operator. Type a new password at the prompt. The command sends it to the pod on stdin, so it is not in a process list or in the shell history:
+
+   ```sh
+   read -rs ADMIN_PASSWORD
+   printf '%s\n' "$ADMIN_PASSWORD" | kubectl -n b2b exec -i deployment/api -- /opt/b2b/entrypoint.sh \
+     /bin/sh -c 'IFS= read -r p; exec medusa user -e "$1" -p "$p"' sh <admin email>
+   unset ADMIN_PASSWORD
+   ```
+
+### 8. Storefront image
+
+The storefront image holds the public URL and the publishable key, and its build prerenders the catalog from the public API.
+Build it after step 7.
+
+1. Sign in to the Admin at `https://b2b-starter-48a.site/app` and copy the publishable key from **Settings > Publishable API Keys**. The key is a browser value, not a secret.
+2. Build and push the image:
+
+   ```sh
+   NEXT_PUBLIC_MEDUSA_BACKEND_URL=https://b2b-starter-48a.site \
+   NEXT_PUBLIC_BASE_URL=https://b2b-starter-48a.site \
+   NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY=<publishable key> \
+   RELEASE_PUSH=1 node scripts/build-release-images.mjs storefront
+   ```
+
+   The script stops before the build when the public API does not answer with that key, or when no region serves the default country `gb`.
+3. Write the image to [`release.env`](infra/kubernetes/release.env) as `STOREFRONT_IMAGE=<registry>/storefront:<tag>@sha256:<digest>`, commit it and deploy again:
+
+   ```sh
+   infra/scripts/deploy-release.sh
+   ```
+
+   The script rolls out the storefront ([`storefront.yaml`](infra/kubernetes/storefront.yaml)). A Job that already succeeded for the backend digest does not run again.
+
+### 9. Cloud functions
+
+[`infra/terraform/functions`](infra/terraform/functions/README.md) deploys the notification, quote document and image functions with their Eventarc triggers.
+Build the source archive from the release checkout, then review and apply a saved plan:
+
+```sh
+python3 infra/scripts/package-functions.py /tmp/b2b-functions.zip
+terraform -chdir=infra/terraform/functions init
+terraform -chdir=infra/terraform/functions plan \
+  -var source_archive=/tmp/b2b-functions.zip -var pubsub_triggers_enabled=true \
+  -out=/tmp/b2b-functions.plan
+terraform -chdir=infra/terraform/functions apply /tmp/b2b-functions.plan
+```
+
+The functions stay between sessions.
+To pause and resume the Pub/Sub consumers for a measurement run, use [`function-triggers.sh`](infra/scripts/function-triggers.sh).
+See [Cloud functions](infra/terraform/functions/README.md) for the instance caps, the trigger pause and the cloud checks.
+
+### 10. Health checks
+
+Run the checks in a running session:
+
+| Script | Checks |
+| --- | --- |
+| [`verify-identities.sh`](infra/scripts/verify-identities.sh) | Least-privilege service accounts and project defaults (G3) |
+| [`verify-control-plane.sh`](infra/scripts/verify-control-plane.sh) | The GKE control plane has no public IP access (G2) |
+| [`verify-data-services.sh`](infra/scripts/verify-data-services.sh) | PostgreSQL and Redis TLS, roles and network access from the cluster (G4) |
+| [`verify-release.sh`](infra/scripts/verify-release.sh) | Migration Job, replicas, identities, data ports, network policies, worker consumption and restart (K3). Run it after `verify-data-services.sh` |
+| [`verify-public.sh`](infra/scripts/verify-public.sh) | Certificate, TLS versions, HSTS, path routing, CORS, and merchant and buyer sessions through `https://b2b-starter-48a.site` (K4) |
+| [`verify-session-persistence.sh`](infra/scripts/verify-session-persistence.sh) | A synthetic row, Redis key and object survive a teardown and a recreate (G6). Run `write` before the teardown and `check` after the next recreate |
+
+The API answers `GET https://b2b-starter-48a.site/health` with HTTP 200.
+The checks that sign in make their own synthetic users with generated passwords and delete them at the end.
+
+### 11. Autoscaling
+
+> **K5 placeholder:** the API HorizontalPodAutoscaler and the fixed-replica comparison mode are not in the repository at this commit. Their deployment steps follow K5 ([#67](https://github.com/yegeb/b2b-starter/issues/67)) in [08 · GKE](docs/project/implementation-plan/08-gke.md).
+
+### 12. Workload generator and telemetry
+
+The [Locust tests](loadtest/README.md) send the storefront and API requests of buyers, approvers and merchants to the public URL.
+
+1. Install the pinned Locust in a virtual environment ([Install](loadtest/README.md#install)).
+2. Create a fixture batch with [`seed_fixtures.py`](loadtest/seed_fixtures.py) ([Fixtures](loadtest/README.md#fixtures)). Keep the output file outside the repository.
+3. Run a calibration or a measurement with [`run_load.py`](loadtest/run_load.py), and check the outcomes with [`check_outcomes.py`](loadtest/check_outcomes.py) ([Run](loadtest/README.md#run)).
+4. Sample the cluster with `run_load.py --sample-cluster` and export the VM, cluster and function series of each run with [`export_telemetry.py`](loadtest/export_telemetry.py) ([Telemetry](loadtest/README.md#telemetry)).
+5. Compare the fixed and autoscaling runs with [`loadtest/analysis/`](loadtest/analysis/README.md).
+
+The P5 generator VM is not in the repository at this commit (P5, [#126](https://github.com/yegeb/b2b-starter/issues/126)).
+Until it is, run the generator from one operator machine and keep that location the same in all compared runs.
+
+### 13. Session shutdown
+
+End every session with the teardown:
+
+```sh
+infra/scripts/session-teardown.sh
+```
+
+[`session-teardown.sh`](infra/scripts/session-teardown.sh) deletes every Gateway and route and waits until the Gateway controller deletes its load-balancer resources too.
+It then destroys the session root and stops both data VMs.
+It exits with an error if a session resource remains.
+The persistent, edge and functions roots stay, with the state bucket, the images, the buckets, the secrets and the stopped VMs with their disks.
+Both session scripts write the inventory and the start and stop times to `~/.local/state/b2b-starter-48a/sessions` for the cost ledger ([P4](docs/project/implementation-plan/09-evaluation.md#p4-ledger-and-forecast)).
+See [Each cloud session](infra/README.md#each-cloud-session) and [Session teardown and recreate (G6)](docs/project/implementation-plan/07-foundation.md#session-teardown-and-recreate-g6).
+
+### Known gaps
+
+- **Backup recovery (G5, [#62](https://github.com/yegeb/b2b-starter/issues/62)):** no scheduled database backup, Redis persistence check or isolated restore exists in the repository. The data VMs keep their disks between sessions, but this procedure has no recovery step.
+- **Image result reconciliation (I4, [#57](https://github.com/yegeb/b2b-starter/issues/57)):** the worker logic exists and passed its local tests. Its check with real object generations in the deployed system is not done.
+- **Admin product import ([#193](https://github.com/yegeb/b2b-starter/issues/193)):** the persistent root gives the files bucket no CORS rule for `https://b2b-starter-48a.site`. The browser upload of a product import to that bucket fails its preflight until #193 is fixed.
+- **Autoscaling (K5) and the generator VM (P5):** see steps 11 and 12.
+
 ## Project Structure
 
 ```text
@@ -160,6 +413,8 @@ apps/
 ├── e2e/          # Playwright browser regression tests against a seeded backend (see apps/e2e/README.md)
 ├── functions/    # Event-triggered functions (shared Pub/Sub trigger, product image function) with versioned fixtures
 └── storefront/   # Next.js 15 App Router storefront
+infra/            # Terraform roots, Kubernetes manifests and operator scripts of the Google Cloud deployment
+loadtest/         # Locust tests, telemetry export and comparison charts
 ```
 
 The repo is a pnpm workspace orchestrated by [Turborepo](https://turborepo.com). Root scripts (`dev`, `build`, `lint`, `test:integration:http`) run in each app.
