@@ -38,16 +38,19 @@ COPY apps/backend apps/backend
 # into a self-contained node_modules directory for that build.
 # prune-runtime-dependencies.mjs then removes the Admin build tools and the
 # Admin extension libraries, which the build bundled into the Admin assets.
+# It stops the build when a kept file of node_modules or .medusa/server
+# imports a removed package.
 # The image serves only those built assets: it cannot run the Admin
 # development server (NODE_ENV=development). The last command checks that the
-# Admin server of `medusa start` still loads and finds the assets.
+# Admin server of `medusa start`, the copy that @medusajs/medusa resolves,
+# still loads and finds the assets.
 RUN --mount=type=cache,id=b2b-pnpm-store,target=/pnpm/store \
     pnpm --filter @b2b-starter/backend build \
     && test -f apps/backend/.medusa/server/public/admin/index.html \
     && pnpm --filter @b2b-starter/backend deploy --prod /deploy/backend \
-    && node apps/backend/scripts/prune-runtime-dependencies.mjs /deploy/backend \
+    && node apps/backend/scripts/prune-runtime-dependencies.mjs /deploy/backend apps/backend/.medusa/server \
     && cd /deploy/backend \
-    && node -e 'require("@medusajs/admin-bundler").serve({ outDir: process.argv[1] })' \
+    && node -e 'const medusa = require.resolve("@medusajs/medusa/package.json"); require(require.resolve("@medusajs/admin-bundler", { paths: [medusa] })).serve({ outDir: process.argv[1] })' \
       /workspace/apps/backend/.medusa/server/public/admin
 
 FROM ${NODE_RUNTIME_IMAGE} AS backend
