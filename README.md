@@ -376,10 +376,12 @@ A PodDisruptionBudget in [`api.yaml`](infra/kubernetes/api.yaml) allows one unav
 2. For the fixed configuration of a P2 comparison, remove the autoscaler and run a fixed number of API pods, 1 to 4:
 
    ```sh
-   B2B_API_SCALING=fixed B2B_API_REPLICAS=2 infra/scripts/deploy-release.sh
+   B2B_API_SCALING=fixed B2B_API_REPLICAS=4 infra/scripts/deploy-release.sh
    ```
 
-   A later release without these variables applies the autoscaler again. It keeps the fixed count for its five-minute scale-down window, so wait until the API is back at one pod before an autoscaling run.
+   P2 compares the autoscaler with four fixed pods, which need two nodes even at rest, and optionally with one.
+   A later release without these variables applies the autoscaler again. It keeps the fixed count for its five-minute scale-down window.
+   Start every measured run only after the baseline: the API at its baseline pod count on the baseline node count. `k5-ramp.sh` checks it before its load.
 3. Check the scaling with a stepped load through the public URL:
 
    ```sh

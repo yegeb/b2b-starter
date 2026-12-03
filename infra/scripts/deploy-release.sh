@@ -165,13 +165,19 @@ done
 
 # API scaling (K5): the HPA by default. B2B_API_SCALING=fixed removes the
 # HPA and runs B2B_API_REPLICAS API pods, 1 to 4, for the comparison runs.
+# B2B_API_REPLICAS has no default, and it is refused in HPA mode, so a run
+# cannot get a replica count or a mode that the operator did not choose.
 case "${B2B_API_SCALING:-hpa}" in
   hpa)
+    if [ -n "${B2B_API_REPLICAS:-}" ]; then
+      say "ERROR: B2B_API_REPLICAS needs B2B_API_SCALING=fixed. Unset it for the autoscaler."
+      exit 2
+    fi
     say "applying the API autoscaler"
     render api-autoscaling.yaml | kubectl apply -f -
     ;;
   fixed)
-    replicas="${B2B_API_REPLICAS:-2}"
+    replicas="${B2B_API_REPLICAS:-}"
     if ! [[ "$replicas" =~ ^[1-4]$ ]]; then
       say "ERROR: B2B_API_REPLICAS must be 1 to 4, the K2 bounds. Got: $replicas"
       exit 2

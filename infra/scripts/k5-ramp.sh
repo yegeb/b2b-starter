@@ -77,9 +77,10 @@ at_baseline() {
   local ready replicas nodes deadline
   deadline=$(($(date +%s) + SETTLE_SECONDS))
   while [ "$(date +%s)" -lt "$deadline" ]; do
-    ready="$(k get deployment api -o jsonpath='{.status.readyReplicas}')"
-    replicas="$(k get deployment api -o jsonpath='{.spec.replicas}')"
-    nodes="$(kubectl get nodes --no-headers | wc -l | tr -d ' ')"
+    # A failed read leaves a value empty and the loop tries again.
+    ready="$(k get deployment api -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)"
+    replicas="$(k get deployment api -o jsonpath='{.spec.replicas}' 2>/dev/null || true)"
+    nodes="$(kubectl get nodes --no-headers 2>/dev/null | wc -l | tr -d ' ' || true)"
     if [ "$replicas" = "$BASELINE" ] && [ "${ready:-0}" = "$BASELINE" ] && [ "$nodes" = "$BASELINE_NODES" ]; then
       return 0
     fi
@@ -119,17 +120,20 @@ const c = new Client({ connectionString: process.env.DATABASE_URL, ssl: { ca: fs
 expect "the sales channel has a publishable key" test -n "$PK"
 [ "$failures" -eq 0 ] || { echo "failures=$failures"; exit "$failures"; }
 
-# sample: one CSV line of the scaling state.
+# sample: one CSV line of the scaling state. A failed read skips the line, and
+# the gap check below fails the run when samples are missing for too long.
+# The Pending pods are those of all namespaces: a new node starts with its
+# DaemonSet pods Pending.
 sample() {
   local hpa ready pending nodes
   hpa="$(k get horizontalpodautoscaler api -o jsonpath='{.status.currentReplicas},{.status.desiredReplicas},{.status.currentMetrics[0].resource.current.averageUtilization}' 2>/dev/null || echo ",,")"
-  ready="$(k get deployment api -o jsonpath='{.status.readyReplicas}')"
-  pending="$(kubectl get pods -A --field-selector=status.phase=Pending --no-headers 2>/dev/null | wc -l | tr -d ' ')"
-  nodes="$(kubectl get nodes --no-headers | wc -l | tr -d ' ')"
+  ready="$(k get deployment api -o jsonpath='{.status.readyReplicas}')" || return 1
+  pending="$(kubectl get pods -A --field-selector=status.phase=Pending --no-headers | wc -l | tr -d ' ')" || return 1
+  nodes="$(kubectl get nodes --no-headers | wc -l | tr -d ' ')" || return 1
   echo "$(now),$hpa,${ready:-0},$pending,$nodes"
 }
-echo "time,hpa_current,hpa_desired,cpu_utilization_percent,api_ready,pending_pods,nodes" > "$RECORD/samples.csv"
-( while true; do sample >> "$RECORD/samples.csv"; sleep 15; done ) &
+echo "time,hpa_current,hpa_desired,cpu_utilization_percent,api_ready,pending_pods_all_namespaces,nodes" > "$RECORD/samples.csv"
+( while true; do line="$(sample 2>/dev/null)" && echo "$line" >> "$RECORD/samples.csv"; sleep 15; done ) &
 SAMPLER_PID=$!
 
 echo "== Load"
@@ -137,7 +141,8 @@ echo "== Load"
 # given seconds. It prints the request count, the count of failed or non-2xx
 # requests with their HTTP status or error code, and the 50th and 95th
 # latency percentiles in ms.
-LOAD='const [origin, pk, clients, seconds] = process.argv.slice(1);
+# The publishable key comes from the environment, not the command line.
+LOAD='const [origin, clients, seconds] = process.argv.slice(1), pk = process.env.K5_PK;
 const end = Date.now() + seconds * 1000, times = [], kinds = {}; let errors = 0;
 const failed = (kind) => { errors++; kinds[kind] = (kinds[kind] || 0) + 1; };
 const loop = async () => { while (Date.now() < end) { const t = Date.now();
@@ -148,12 +153,17 @@ Promise.all(Array.from({ length: +clients }, loop)).then(() => { times.sort((a, 
   const p = (q) => times[Math.min(times.length - 1, Math.floor(q * times.length))] || 0;
   console.log(JSON.stringify({ clients: +clients, requests: times.length, errors, error_kinds: kinds, p50_ms: p(0.5), p95_ms: p(0.95) })); });'
 LOAD_START="$(now)"
+START_REPLICAS="$(k get deployment api -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)"
+echo "api_ready_at_load_start=$START_REPLICAS"
 for clients in $STEPS; do
   echo "$(now) step: $clients clients for $STEP_SECONDS s"
-  node -e "$LOAD" "$ORIGIN" "$PK" "$clients" "$STEP_SECONDS" | tee -a "$RECORD/load.jsonl" &
+  # node writes the file itself, so LOAD_PID is the load generator and the
+  # EXIT trap stops it.
+  K5_PK="$PK" node -e "$LOAD" "$ORIGIN" "$clients" "$STEP_SECONDS" >> "$RECORD/load.jsonl" &
   LOAD_PID=$!
   wait "$LOAD_PID"
   LOAD_PID=""
+  tail -1 "$RECORD/load.jsonl"
   tail -1 "$RECORD/samples.csv"
 done
 LOAD_END="$(now)"
@@ -172,22 +182,31 @@ sample >> "$RECORD/samples.csv"
 k describe horizontalpodautoscaler api > "$RECORD/hpa-after.txt" 2>&1 || true
 expect "the API is back at $BASELINE replicas on $BASELINE_NODES node(s)" test "$settled" = 1
 
-peak_replicas="$(tail -n +2 "$RECORD/samples.csv" | cut -d, -f5 | sort -n | tail -1)"
-peak_nodes="$(tail -n +2 "$RECORD/samples.csv" | cut -d, -f7 | sort -n | tail -1)"
-peak_pending="$(tail -n +2 "$RECORD/samples.csv" | cut -d, -f6 | sort -n | tail -1)"
+# Peaks during the load only, from LOAD_START to the end of the settle wait.
+during() { awk -F, -v s="$LOAD_START" 'NR > 1 && $1 >= s' "$RECORD/samples.csv"; }
+peak_replicas="$(during | cut -d, -f5 | sort -n | tail -1)"
+# The largest gap between two samples, in seconds.
+max_gap="$(node -e 'const t = require("fs").readFileSync(process.argv[1], "utf8").trim().split("\n").slice(1).map((l) => Date.parse(l.split(",")[0]));
+let g = 0; for (let i = 1; i < t.length; i++) g = Math.max(g, (t[i] - t[i - 1]) / 1000); console.log(Math.round(g));' "$RECORD/samples.csv")"
+expect "no gap between samples is longer than 60 s (largest $max_gap s)" test "$max_gap" -le 60
+peak_nodes="$(during | cut -d, -f7 | sort -n | tail -1)"
+peak_pending="$(during | cut -d, -f6 | sort -n | tail -1)"
 if [ "$MODE" = hpa ]; then
-  expect "the HPA scaled the API out (peak $peak_replicas ready replicas)" test "${peak_replicas:-0}" -gt "$BASELINE"
+  expect "the HPA scaled the API out (from $START_REPLICAS to a peak of $peak_replicas ready replicas)" test "${peak_replicas:-0}" -gt "${START_REPLICAS:-0}"
   expect "the HPA stayed within its maximum of 4" test "${peak_replicas:-0}" -le 4
 fi
 {
   echo "mode=$MODE"
   echo "baseline_api_replicas=$BASELINE"
+  echo "baseline_nodes=$BASELINE_NODES"
+  echo "api_ready_at_load_start=$START_REPLICAS"
   echo "load_started=$LOAD_START"
   echo "load_ended=$LOAD_END"
   echo "settled=$settled at $SETTLED_AT"
   echo "peak_api_ready=$peak_replicas"
   echo "peak_nodes=$peak_nodes"
-  echo "peak_pending_pods=$peak_pending"
+  echo "peak_pending_pods_all_namespaces=$peak_pending"
+  echo "largest_sample_gap_seconds=$max_gap"
   echo "failures=$failures"
 } | tee "$RECORD/summary.txt"
 exit "$failures"

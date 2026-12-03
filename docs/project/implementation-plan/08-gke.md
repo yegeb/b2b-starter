@@ -385,14 +385,15 @@ With no traffic the API used 4m CPU and 191 MiB on 3 December (`kubectl top`), f
 The storefront and the worker keep one replica each.
 The API Deployment has no `replicas` field, so a release keeps the count that the HPA set.
 
-**PodDisruptionBudget.** `maxUnavailable: 1` on the API pods, in `api.yaml`, so it applies in both modes.
+**PodDisruptionBudget.** `maxUnavailable: 1` on the API pods, in `api.yaml`, so it applies in both modes. It never blocks a drain. With one API pod, a drain or a cluster autoscaler scale-down of that pod's node stops the API until the new pod passes its startup probe, because an eviction makes no surge pod.
 
-**Fixed replicas for comparison.** `B2B_API_SCALING=fixed B2B_API_REPLICAS=<1-4> infra/scripts/deploy-release.sh` removes the HPA and runs that many API pods. A later release without the variable applies the HPA again.
+**Fixed replicas for comparison.** `B2B_API_SCALING=fixed B2B_API_REPLICAS=<1-4> infra/scripts/deploy-release.sh` removes the HPA and runs that many API pods. The count has no default, and the script refuses `B2B_API_REPLICAS` without `B2B_API_SCALING=fixed`. A later release without the variables applies the HPA again. P2 compares the HPA with four fixed pods, and optionally with one ([P2 arms](09-evaluation.md#experiment-design)).
 
-**Ramp.** `infra/scripts/k5-ramp.sh` checks that the metrics API is available, that the metrics server reports the API pods and that the HPA reads their CPU use.
+**Ramp.** `infra/scripts/k5-ramp.sh` first waits, for at most 25 minutes, until the API runs its baseline pod count (the HPA minimum or the fixed count), all ready, on the baseline node count, and stops when it does not. The baseline node count is one, or two for three or four fixed pods. It then checks that the metrics API is available, that the metrics server reports the API pods and that the HPA reads their CPU use.
 It then sends `GET /store/products` through the public URL with 2, 4, 8 and 16 parallel clients for three minutes each (`K5_STEPS`, `K5_STEP_SECONDS`).
 Every 15 s it records the HPA's current and desired replicas and CPU use, the ready API replicas, the Pending pods and the nodes.
-After the load it waits until the API is back at its baseline count on one node, at most 25 minutes, because the cluster autoscaler removes the second node about ten minutes after the load ends.
+After the load it waits for the same baseline again, at most 25 minutes, because the cluster autoscaler removes the second node about ten minutes after the load ends.
+The scale-out check compares the peak during the load with the ready pods at its start, and the run fails when two samples are more than 60 s apart.
 It writes `samples.csv`, the HPA description before, at the peak and after, the Pending pods and events at the peak, the request results per step and `summary.txt` to `k5-ramp-<time>` in the session record.
 Run it once with the HPA and once with fixed replicas for the comparison.
 The P5 load generator is a separate tool; this ramp only checks the scaling behaviour.
@@ -416,7 +417,9 @@ The P5 load generator is a separate tool; this ramp only checks the scaling beha
 - **PodDisruptionBudget.** With two API pods, an eviction of the first pod was allowed and an eviction of the second was refused with HTTP 429 (`Cannot evict pod as it would violate the pod's disruption budget`). The budget allowed one disruption again when the replacement was ready.
 - **Back to the HPA.** A release without the variables applied the HPA again. It kept the two fixed pods for its five-minute scale-down window and then scaled to one. `verify-release.sh` (36 of 36) and `verify-public.sh` (50 of 50) passed afterwards.
 - **Errors.** Every failed request was an HTTP 503 with `backend_connection_closed_before_data_sent_to_client` in the load balancer log, in both modes, also without any scaling. It is the keep-alive race between the load balancer, which keeps backend connections for up to 600 s, and Node.js, which closes idle connections after 5 s. [#196](https://github.com/yegeb/b2b-starter/issues/196) tracks the fix before P2.
-- **Cost.** The second node ran from 08:51Z to about 09:23Z, about 32 minutes.
+- **Cost.** The second node ran from 08:51Z to about 09:23Z, about 32 minutes. Another node joined at 09:40:56Z, during the eviction check and the return to the HPA, and still ran at 10:15Z with only the worker and the per-node system pods: the cluster autoscaler reported `no.scale.down.node.no.place.to.move.pods`. The P4 ledger records both.
+- **Scale-out without load.** After the restart check of `verify-release.sh` at 09:50:59Z, the HPA went to three pods with no ramp running and back to one by about 09:59Z. Medusa start-up and the check traffic pass the 210m target. The events show `HpaProfilePerformance`: GKE's performance profile for the HPA is active on this cluster, so it reacts faster than the upstream defaults.
+- **Comparison basis.** At 2 clients one API pod already used 167 to 235 % of its request, and four pods stayed at 165 to 245 %, so both nodes were saturated and the HPA ran at four pods from the 4-client step on. The throughput difference above is mostly two nodes against one. P2 therefore compares the HPA with four fixed pods ([P2 arms](09-evaluation.md#experiment-design)).
 
 The ramp records are `k5-ramp-20261203T084831Z` (HPA) and `k5-ramp-20261203T092643Z` (fixed) in the session record directory.
 
