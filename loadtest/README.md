@@ -32,7 +32,14 @@ python3 -m venv ~/locust-venv
 ```
 
 The seed and check scripts use only the standard library.
-Run the unit tests with `python3 -m unittest discover -s loadtest/tests`.
+The analysis tests need matplotlib, so run the unit tests in a virtual environment with the analysis dependencies:
+
+```sh
+python3 -m venv ~/analysis-venv
+~/analysis-venv/bin/python -m pip install --require-hashes -r loadtest/analysis/requirements.txt
+~/analysis-venv/bin/python -m unittest discover -s loadtest/tests
+```
+
 The pull request checks run them too.
 Lint with ruff 0.14: `ruff check loadtest` and `ruff format --check loadtest` read `loadtest/ruff.toml`.
 

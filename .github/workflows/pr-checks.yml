@@ -26,7 +26,7 @@ jobs:
       - name: Test the Locust task helpers
         run: |
           python3 -m venv "$RUNNER_TEMP/loadtest-analysis"
-          "$RUNNER_TEMP/loadtest-analysis/bin/python" -m pip install -r loadtest/analysis/requirements.txt
+          "$RUNNER_TEMP/loadtest-analysis/bin/python" -m pip install --require-hashes -r loadtest/analysis/requirements.txt
           "$RUNNER_TEMP/loadtest-analysis/bin/python" -m unittest discover -s loadtest/tests
       - name: Lint the Locust tasks
         run: |

@@ -3,7 +3,7 @@
 Install the analysis dependency in a Python virtual environment.
 
 ```sh
-python -m pip install -r loadtest/analysis/requirements.txt
+python -m pip install --require-hashes -r loadtest/analysis/requirements.txt
 python loadtest/analysis/compare_runs.py \
   --output p2-report /path/to/fixed-run /path/to/hpa-run
 ```
