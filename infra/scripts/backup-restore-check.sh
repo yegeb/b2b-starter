@@ -11,8 +11,9 @@
 #    snapshot of the b2b-data-snapshots schedule.
 # 3. Write a second company row and job. A restore must not contain them:
 #    they mark the data-loss window.
-# 4. Restore both snapshots to disks of a temporary VM g5-restore in another
-#    zone. The VM has no network tag, no service account and no external
+# 4. Restore both snapshots to disks of a temporary VM g5-restore-<time> in
+#    another zone. Each run names its own VM and disks, so two runs never
+#    delete each other's resources. The VM has no network tag, no service account and no external
 #    address, and restore-vm-startup.sh starts both stores without a network
 #    listener. Compare the restored IDs and values with the live ones.
 # 5. Delete the VM, its disks, the on-demand snapshots and the synthetic live
@@ -31,11 +32,12 @@ case "$MODE" in on-demand | scheduled) ;; *)
 esac
 REGION="${ZONE%-*}"
 RESTORE_ZONE="${B2B_RESTORE_ZONE:-us-central1-b}"
-RESTORE_VM=g5-restore
 POLICY=b2b-data-snapshots
 QUEUE=g5-restore-check
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 LOWER_STAMP="$(tr '[:upper:]' '[:lower:]' <<<"$STAMP")"
+RESTORE_VM="g5-restore-$LOWER_STAMP"
+RESTORE_DISKS=("$RESTORE_VM-postgres" "$RESTORE_VM-redis")
 RECORD="$LOG_DIR/g5-restore-$STAMP"
 mkdir -p "$RECORD"
 SUMMARY="$RECORD/summary.txt"
@@ -81,7 +83,7 @@ REDIS_WRITE=$(cat <<'EOF'
 set -euo pipefail
 REDISCLI_AUTH=$(sed -n 's/^requirepass //p' /etc/redis/b2b-secret.conf)
 export REDISCLI_AUTH
-rc() { redis-cli --tls --cacert /etc/redis/tls/ca.crt -h 127.0.0.1 -p 6379 "$@"; }
+rc() { redis-cli -e --tls --cacert /etc/redis/tls/ca.crt -h 127.0.0.1 -p 6379 "$@"; }
 rc HSET "bull:$2:$1" name "$2" data "{\"company_id\":\"$3\"}" timestamp "$(date +%s%3N)" attemptsMade 0 >/dev/null
 rc LPUSH "bull:$2:wait" "$1" >/dev/null
 echo "$1|$(rc HGET "bull:$2:$1" name)|wait-position=$(rc LPOS "bull:$2:wait" "$1")"
@@ -91,64 +93,73 @@ REDIS_DELETE=$(cat <<'EOF'
 set -euo pipefail
 REDISCLI_AUTH=$(sed -n 's/^requirepass //p' /etc/redis/b2b-secret.conf)
 export REDISCLI_AUTH
-rc() { redis-cli --tls --cacert /etc/redis/tls/ca.crt -h 127.0.0.1 -p 6379 "$@"; }
+rc() { redis-cli -e --tls --cacert /etc/redis/tls/ca.crt -h 127.0.0.1 -p 6379 "$@"; }
 rc DEL "bull:$3:$1" "bull:$3:$2" >/dev/null
 rc LREM "bull:$3:wait" 0 "$1" >/dev/null
 rc LREM "bull:$3:wait" 0 "$2" >/dev/null
 EOF
 )
 
+# absent <kind> <name> [--zone=...]: succeed when the resource does not exist.
+# A failed list request fails, so it is never taken for an empty inventory.
+absent() {
+  local out
+  out="$(gcloud compute "$1" list --project="$PROJECT" --filter="name=$2" --format='value(name)' 2>/dev/null)" || return 1
+  [ -z "$out" ]
+}
+
 cleanup() {
-  local code=$?
+  local code=$? left="" name
   set +e
   # The startup script logs to the serial console. Keep it as evidence.
   gcloud compute instances get-serial-port-output "$RESTORE_VM" --zone="$RESTORE_ZONE" --project="$PROJECT" \
     2>/dev/null | grep -F 'google_metadata_script_runner' > "$RECORD/restore-serial.txt"
   say "cleanup: deleting the restore resources and the synthetic live records"
+  # A delete of a resource that this run never made fails. The inventory
+  # below decides whether anything remains.
   gcloud compute instances delete "$RESTORE_VM" --zone="$RESTORE_ZONE" --project="$PROJECT" --quiet >/dev/null 2>&1
-  for disk in g5-restore-postgres g5-restore-redis; do
-    gcloud compute disks delete "$disk" --zone="$RESTORE_ZONE" --project="$PROJECT" --quiet >/dev/null 2>&1
-  done
+  gcloud compute disks delete "${RESTORE_DISKS[@]}" --zone="$RESTORE_ZONE" --project="$PROJECT" --quiet >/dev/null 2>&1
   if [ "${#SNAPSHOTS_TAKEN[@]}" -gt 0 ]; then
     gcloud compute snapshots delete "${SNAPSHOTS_TAKEN[@]}" --project="$PROJECT" --quiet >/dev/null 2>&1
   fi
-  ssh_vm b2b-postgres "$COMPANY_BEFORE" "$COMPANY_AFTER" <<<"$PG_DELETE" >/dev/null
-  ssh_vm b2b-redis "$JOB_BEFORE" "$JOB_AFTER" "$QUEUE" <<<"$REDIS_DELETE" >/dev/null
-  local left
-  left="$(gcloud compute instances list --project="$PROJECT" --filter="name=$RESTORE_VM" --format='value(name)')
-$(gcloud compute disks list --project="$PROJECT" --filter='name~^g5-restore' --format='value(name)')
-$(gcloud compute snapshots list --project="$PROJECT" --filter='labels.purpose=g5-restore-check' --format='value(name)')"
-  left="$(grep . <<<"$left" | tr '\n' ' ' || true)"
+  ssh_vm b2b-postgres "$COMPANY_BEFORE" "$COMPANY_AFTER" <<<"$PG_DELETE" >/dev/null ||
+    left="$left live-postgres-records"
+  ssh_vm b2b-redis "$JOB_BEFORE" "$JOB_AFTER" "$QUEUE" <<<"$REDIS_DELETE" >/dev/null ||
+    left="$left live-redis-records"
+  absent instances "$RESTORE_VM" || left="$left $RESTORE_VM"
+  for name in "${RESTORE_DISKS[@]}"; do
+    absent disks "$name" || left="$left $name"
+  done
+  for name in ${SNAPSHOTS_TAKEN[@]+"${SNAPSHOTS_TAKEN[@]}"}; do
+    absent snapshots "$name" || left="$left $name"
+  done
+  left="${left# }"
   record restore_resources_left "${left:-none}"
   [ -z "$left" ] || code=1
   exit "$code"
 }
 
-# Refuse to start over a leftover restore VM: it may belong to another run.
-if [ -n "$(gcloud compute instances list --project="$PROJECT" --filter="name=$RESTORE_VM" --format='value(name)')" ]; then
-  say "ERROR: $RESTORE_VM exists. Delete it after you check that no run uses it."
-  exit 1
-fi
 trap cleanup EXIT
 say "G5 restore check ($MODE); records in $RECORD"
 record mode "$MODE"
 
 say "writing the synthetic records before the snapshot"
-written_at=$(date +%s)
 # write_records <company> <job> <when>: write both records and keep the values
 # that the live stores return. An empty value stops the check.
 write_records() {
   local company job
   company="$(ssh_vm b2b-postgres "$1" <<<"$PG_WRITE")"
   job="$(ssh_vm b2b-redis "$2" "$QUEUE" "$1" <<<"$REDIS_WRITE")"
-  [ "${company%%|*}" = "$1" ] && [ "${job%%|*}" = "$2" ] ||
+  [ "${company%%|*}" = "$1" ] && [[ "$job" =~ ^$2\|$QUEUE\|wait-position=[0-9]+$ ]] ||
     { say "ERROR: a synthetic record was not written"; exit 1; }
   record "live_company_$3" "$company"
   record "live_job_$3" "$job"
 }
 write_records "$COMPANY_BEFORE" "$JOB_BEFORE" before
-# Redis writes its append-only file to the disk every second.
+# Redis writes its append-only file to the disk every second. Only a
+# snapshot that starts after this point must hold the records.
 sleep 3
+written_at=$(date +%s)
 
 # newest_snapshot <disk> <after>: the newest READY snapshot of the disk made
 # by the schedule after the Unix time.
@@ -216,8 +227,8 @@ gcloud compute instances create "$RESTORE_VM" --project="$PROJECT" --zone="$REST
   --no-service-account --no-scopes --image-family=debian-12 --image-project=debian-cloud \
   --boot-disk-size=10GB --boot-disk-type=pd-standard \
   --shielded-secure-boot --shielded-vtpm --shielded-integrity-monitoring \
-  --create-disk="name=g5-restore-postgres,source-snapshot=$snap_postgres,device-name=g5-postgres,type=pd-balanced,auto-delete=yes" \
-  --create-disk="name=g5-restore-redis,source-snapshot=$snap_redis,device-name=g5-redis,type=pd-balanced,auto-delete=yes" \
+  --create-disk="name=${RESTORE_DISKS[0]},source-snapshot=$snap_postgres,device-name=g5-postgres,type=pd-balanced,auto-delete=yes" \
+  --create-disk="name=${RESTORE_DISKS[1]},source-snapshot=$snap_redis,device-name=g5-redis,type=pd-balanced,auto-delete=yes" \
   --metadata="enable-oslogin=TRUE,enable-guest-attributes=TRUE,block-project-ssh-keys=TRUE,g5-check=$COMPANY_BEFORE $COMPANY_AFTER $JOB_BEFORE $JOB_AFTER $QUEUE" \
   --metadata-from-file="startup-script=$(dirname "${BASH_SOURCE[0]}")/restore-vm-startup.sh" \
   --labels="project=b2b-starter,purpose=g5-restore-check" --quiet >/dev/null

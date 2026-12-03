@@ -295,10 +295,12 @@ The summary records `data_disk_backup_current=no` and the script exits 1.
    The job uses the BullMQ key layout, a job hash and the wait list of queue `g5-restore-check`, which no worker consumes.
 2. It takes one snapshot of each data disk (`on-demand`, the default) or waits for the next scheduled snapshot (`scheduled`).
 3. It writes a second row and job. They mark the data-loss window: a restore must not hold them.
-4. It creates the VM `g5-restore` in `us-central1-b` with two disks made from the snapshots.
+4. It creates the VM `g5-restore-<time>` in `us-central1-b` with two disks made from the snapshots.
+   Each run names its own VM and disks, so two runs never delete each other's resources.
    [`restore-vm-startup.sh`](../../../infra/scripts/restore-vm-startup.sh) starts the restored PostgreSQL and Redis and reports through guest attributes.
 5. It compares the restored IDs and values with the values that the live stores returned.
-6. It deletes the VM, its disks, its on-demand snapshots and the four synthetic live records, and checks that no restore resource remains.
+6. It deletes the VM, its disks, its on-demand snapshots and the four synthetic live records.
+   It then lists each of them again and exits 1 if one remains or if a list request or a record delete fails.
 
 The restore VM is isolated from the cluster and from the secrets:
 
@@ -320,6 +322,7 @@ On the live data VMs, `pg_hba.conf` rejects these sources and Redis requires TLS
 | 2, on demand, 11:29 | 44 s | 97 s | PostgreSQL did not start: `pg_ctl` could not write its log to `/var/log`. Fixed. The cleanup removed every restore resource |
 | 3, on demand, 11:34 | 50 s | 100 s | All 8 checks passed. Every restore resource and live record was removed |
 | 4, scheduled, 11:40 | 12:12, from the schedule | Not run | The script did not find the scheduled snapshot: Compute Engine rejects a filter regular expression with `/` or `$`. The teardown backup check had the same fault. Both now compare the disk name in the script. The run was stopped, and its synthetic records were removed by hand |
+| 5, on demand, 12:42, after the review fixes | 32 s | 103 s | All 8 checks passed. PostgreSQL logged `automatic recovery in progress` and `redo done`. Every restore resource and live record was removed |
 
 Run 3 in detail, in seconds from the VM create request:
 
@@ -353,6 +356,8 @@ Run 3 did not measure a recovery into the production role.
 | Boot disks: two 10 GiB standard at USD 0.04 per GiB | 0.80 |
 | Snapshots: regional standard at USD 0.05 per GiB. The first full snapshots stored 12.0 MB and 0.8 MB. Later snapshots store only the changed blocks. 18 full copies of each would be 0.23 GB | Below 0.02 |
 | One restore check: an e2-small VM and 50 GiB of disks for about 3 minutes | Below 0.01 per run |
+
+The first incremental snapshot after the 12:12 scheduled one stored 0.87 MB for PostgreSQL and 0.62 MB for Redis.
 
 **Limits of single-zone VMs.**
 
