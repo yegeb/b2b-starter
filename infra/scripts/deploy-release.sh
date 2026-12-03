@@ -106,6 +106,31 @@ render() {
   render_manifest "$1" | tee "$RECORD/$1"
 }
 
+# API scaling (K5): the HPA by default. B2B_API_SCALING=fixed removes the
+# HPA and runs B2B_API_REPLICAS API pods, 1 to 4, for the comparison runs.
+# B2B_API_REPLICAS has no default, and it is refused in HPA mode, so a run
+# cannot get a replica count or a mode that the operator did not choose.
+API_SCALING="${B2B_API_SCALING:-hpa}"
+API_REPLICAS="${B2B_API_REPLICAS:-}"
+case "$API_SCALING" in
+  hpa)
+    if [ -n "$API_REPLICAS" ]; then
+      echo "B2B_API_REPLICAS needs B2B_API_SCALING=fixed. Unset it for the autoscaler." >&2
+      exit 2
+    fi
+    ;;
+  fixed)
+    if ! [[ "$API_REPLICAS" =~ ^[1-4]$ ]]; then
+      echo "B2B_API_REPLICAS must be 1 to 4, the K2 bounds. Got: ${API_REPLICAS:-<unset>}" >&2
+      exit 2
+    fi
+    ;;
+  *)
+    echo "B2B_API_SCALING must be hpa or fixed. Got: $API_SCALING" >&2
+    exit 2
+    ;;
+esac
+
 [ "${B2B_SKIP_CREDENTIALS:-}" = 1 ] || kube_credentials
 kubectl config current-context > "$RECORD/context.txt"
 
@@ -163,35 +188,16 @@ for workload in "${workloads[@]}"; do
   fi
 done
 
-# API scaling (K5): the HPA by default. B2B_API_SCALING=fixed removes the
-# HPA and runs B2B_API_REPLICAS API pods, 1 to 4, for the comparison runs.
-# B2B_API_REPLICAS has no default, and it is refused in HPA mode, so a run
-# cannot get a replica count or a mode that the operator did not choose.
-case "${B2B_API_SCALING:-hpa}" in
-  hpa)
-    if [ -n "${B2B_API_REPLICAS:-}" ]; then
-      say "ERROR: B2B_API_REPLICAS needs B2B_API_SCALING=fixed. Unset it for the autoscaler."
-      exit 2
-    fi
-    say "applying the API autoscaler"
-    render api-autoscaling.yaml | kubectl apply -f -
-    ;;
-  fixed)
-    replicas="${B2B_API_REPLICAS:-}"
-    if ! [[ "$replicas" =~ ^[1-4]$ ]]; then
-      say "ERROR: B2B_API_REPLICAS must be 1 to 4, the K2 bounds. Got: $replicas"
-      exit 2
-    fi
-    say "fixed API scaling: removing the autoscaler and running $replicas API pods"
-    kubectl -n "$NS" delete horizontalpodautoscaler api --ignore-not-found
-    kubectl -n "$NS" scale deployment/api --replicas="$replicas"
-    kubectl -n "$NS" rollout status deployment/api --timeout="$ROLLOUT_TIMEOUT"
-    ;;
-  *)
-    say "ERROR: B2B_API_SCALING must be hpa or fixed. Got: $B2B_API_SCALING"
-    exit 2
-    ;;
-esac
+# API scaling (K5), checked above before any change.
+if [ "$API_SCALING" = hpa ]; then
+  say "applying the API autoscaler"
+  render api-autoscaling.yaml | kubectl apply -f -
+else
+  say "fixed API scaling: removing the autoscaler and running $API_REPLICAS API pods"
+  kubectl -n "$NS" delete horizontalpodautoscaler api --ignore-not-found
+  kubectl -n "$NS" scale deployment/api --replicas="$API_REPLICAS"
+  kubectl -n "$NS" rollout status deployment/api --timeout="$ROLLOUT_TIMEOUT"
+fi
 
 if [ "${B2B_SKIP_GATEWAY:-}" != 1 ]; then
   say "applying the Gateway, the route and the health checks"
