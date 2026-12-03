@@ -1,0 +1,51 @@
+name: Set up Node.js and pnpm
+description: >-
+  Install Node.js 22.23.4, then install the pnpm version that the
+  packageManager field of package.json pins through Corepack. A stalled
+  download of pnpm stops after 60 s and the step tries again, three times
+  at most, so one stalled connection cannot use the time of the job. Each
+  failed attempt adds an annotation that names the pnpm download: a
+  warning when the step tries again, an error when it stops.
+  Restore and save the pnpm store for the current pnpm-lock.yaml. Give the
+  calling step a timeout-minutes value, because a composite action cannot
+  set one for its own steps.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22.23.4'
+    - name: Install pnpm through Corepack
+      id: pnpm
+      shell: bash
+      env:
+        COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+      run: |
+        corepack enable pnpm
+        attempts=3
+        for attempt in $(seq 1 "$attempts"); do
+          # corepack install has no fetch timeout of its own.
+          status=0
+          timeout --kill-after=10s 60s corepack install || status=$?
+          if [ "$status" -eq 0 ]; then
+            break
+          fi
+          if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
+            reason="did not finish in 60 s"
+          else
+            reason="failed with exit status $status"
+          fi
+          message="Attempt $attempt of $attempts to download pnpm through Corepack $reason"
+          if [ "$attempt" -eq "$attempts" ]; then
+            echo "::error title=pnpm download::$message"
+            exit 1
+          fi
+          echo "::warning title=pnpm download::$message. Trying again."
+          sleep $((attempt * 5))
+        done
+        echo "pnpm $(pnpm --version) is ready"
+        echo "store-path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v4
+      with:
+        path: ${{ steps.pnpm.outputs.store-path }}
+        key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
