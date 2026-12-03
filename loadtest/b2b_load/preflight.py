@@ -1,0 +1,200 @@
+"""Check that the cluster runs the API scaling mode of a fixed or HPA run.
+
+``run_load.py`` records the mode of a run, but the cluster decides it: a
+release without ``B2B_API_SCALING=fixed`` applies the HPA again, and a
+fixed release removes it. Before a ``fixed`` or ``hpa`` run, the preflight
+reads the nodes, the HPA and the Deployments of the namespace and refuses
+the run when the cluster is not at the start state of that mode:
+
+- ``hpa``: the HPA exists, can compute a replica count, and the API runs
+  its minimum replica count, all ready, on one node. This is the baseline
+  that ``infra/scripts/k5-ramp.sh`` waits for.
+- ``fixed``: no HPA exists, and the API runs the fixed replica count that
+  the operator gives, all ready.
+
+The helpers use only the standard library and take the parsed answer of
+``kubectl get nodes,hpa,deployments -n <namespace> -o json``, so the unit
+tests run on recorded answers.
+"""
+
+from __future__ import annotations
+
+PREFLIGHT_MODES = ("fixed", "hpa")
+
+# The K2 bounds of the API replica count (08-gke.md, K5).
+FIXED_REPLICAS = (1, 2, 3, 4)
+
+# K2 leaves room for the baseline of the HPA, one API pod with the
+# storefront and the worker, on one node. A second node at the start would
+# give the HPA arm capacity that it must otherwise wait for.
+HPA_BASELINE_NODES = 1
+
+
+class PreflightError(ValueError):
+    """The kubectl answer does not have the expected form."""
+
+
+def _count(number: int, noun: str) -> str:
+    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
+
+
+def _condition(conditions: list | None, kind: str) -> str | None:
+    for condition in conditions or []:
+        if condition.get("type") == kind:
+            return condition.get("status")
+    return None
+
+
+def observe(objects: dict, deployment: str, hpa: str) -> dict:
+    """Summarize the scaling state from the kubectl answer.
+
+    Return the HPA (``None`` when it does not exist), the API Deployment
+    (``None`` when it does not exist) and the node counts.
+    """
+    if not isinstance(objects, dict) or not isinstance(objects.get("items"), list):
+        raise PreflightError("the kubectl answer is not a list of objects")
+    items = objects["items"]
+    nodes = [item for item in items if item.get("kind") == "Node"]
+    observed: dict = {
+        "hpa": None,
+        "api": None,
+        "nodes": len(nodes),
+        "ready_nodes": sum(
+            1 for n in nodes if _condition(n.get("status", {}).get("conditions"), "Ready") == "True"
+        ),
+    }
+    for item in items:
+        name = item.get("metadata", {}).get("name")
+        spec = item.get("spec", {})
+        status = item.get("status", {})
+        if item.get("kind") == "HorizontalPodAutoscaler" and name == hpa:
+            target = spec.get("scaleTargetRef", {})
+            observed["hpa"] = {
+                "name": name,
+                "target": f"{target.get('kind')}/{target.get('name')}",
+                # The API server sets minReplicas to 1 when the manifest omits it.
+                "min_replicas": spec.get("minReplicas", 1),
+                "max_replicas": spec.get("maxReplicas"),
+                "current_replicas": status.get("currentReplicas"),
+                "desired_replicas": status.get("desiredReplicas"),
+                "able_to_scale": _condition(status.get("conditions"), "AbleToScale"),
+                "scaling_active": _condition(status.get("conditions"), "ScalingActive"),
+            }
+        elif item.get("kind") == "Deployment" and name == deployment:
+            # Kubernetes omits the zero counts from the status.
+            observed["api"] = {
+                "name": name,
+                "spec_replicas": spec.get("replicas", 1),
+                "replicas": status.get("replicas", 0),
+                "updated_replicas": status.get("updatedReplicas", 0),
+                "ready_replicas": status.get("readyReplicas", 0),
+                "terminating_replicas": status.get("terminatingReplicas", 0),
+                "generation": item.get("metadata", {}).get("generation"),
+                "observed_generation": status.get("observedGeneration"),
+            }
+    return observed
+
+
+def expected_state(mode: str, observed: dict, fixed_replicas: int | None) -> dict:
+    """The start state of the mode: the HPA, the API replica count and the nodes.
+
+    In ``hpa`` mode the replica count is the HPA minimum, so it is ``None``
+    when the HPA is missing. The node count of a fixed run is not part of
+    its start state: its pods do not wait for a node during the run.
+    """
+    if mode == "hpa":
+        replicas = observed["hpa"]["min_replicas"] if observed["hpa"] else None
+        return {"hpa": True, "api_replicas": replicas, "nodes": HPA_BASELINE_NODES}
+    if mode == "fixed":
+        return {"hpa": False, "api_replicas": fixed_replicas, "nodes": None}
+    raise ValueError(f"no preflight for mode {mode}")
+
+
+def differences(
+    mode: str, observed: dict, fixed_replicas: int | None, namespace: str, deployment: str, hpa: str
+) -> list[str]:
+    """Each way in which the cluster differs from the start state of the mode.
+
+    An empty list means the run can start.
+    """
+    expected = expected_state(mode, observed, fixed_replicas)
+    found: list[str] = []
+    state = observed["hpa"]
+    if mode == "hpa":
+        if state is None:
+            found.append(
+                f"the HPA {hpa} does not exist in namespace {namespace}, so the API has a fixed "
+                "replica count. Run infra/scripts/deploy-release.sh without B2B_API_SCALING."
+            )
+        else:
+            if state["target"] != f"Deployment/{deployment}":
+                found.append(f"the HPA {hpa} scales {state['target']}, not Deployment/{deployment}")
+            if state["scaling_active"] != "True":
+                found.append(
+                    f"the HPA {hpa} cannot compute a replica count from the CPU use "
+                    f"(ScalingActive={state['scaling_active']}). Check the metrics server."
+                )
+    elif state is not None:
+        found.append(
+            f"the HPA {hpa} exists in namespace {namespace}, so it scales the API. Run "
+            f"B2B_API_SCALING=fixed B2B_API_REPLICAS={fixed_replicas} "
+            "infra/scripts/deploy-release.sh."
+        )
+
+    api = observed["api"]
+    want = expected["api_replicas"]
+    if api is None:
+        found.append(f"the Deployment {deployment} does not exist in namespace {namespace}")
+    elif want is not None:
+        if api["spec_replicas"] != want:
+            found.append(f"the API runs {_count(api['spec_replicas'], 'replica')}, not {want}")
+        counts = {
+            "existing": api["replicas"],
+            "updated": api["updated_replicas"],
+            "ready": api["ready_replicas"],
+        }
+        not_ready = {key: value for key, value in counts.items() if value != want}
+        if not_ready:
+            listed = ", ".join(f"{value} {key}" for key, value in not_ready.items())
+            found.append(
+                f"the API has {listed} of {_count(want, 'pod')}. Wait for the rollout to end."
+            )
+        if api["terminating_replicas"]:
+            found.append(f"the API has {_count(api['terminating_replicas'], 'terminating pod')}")
+        if api["observed_generation"] != api["generation"]:
+            found.append(
+                f"the Deployment status is from generation {api['observed_generation']}, not "
+                f"{api['generation']}. Wait for the rollout to end."
+            )
+
+    if expected["nodes"] is not None and observed["nodes"] != expected["nodes"]:
+        found.append(
+            f"the cluster has {_count(observed['nodes'], 'node')}, not {expected['nodes']}. "
+            "The cluster autoscaler removes an unused node about ten minutes after the load ends."
+        )
+    return found
+
+
+def preflight(
+    objects: dict,
+    mode: str,
+    fixed_replicas: int | None,
+    namespace: str,
+    deployment: str,
+    hpa: str,
+) -> dict:
+    """Check the cluster for a run of the mode and return the record for the manifest.
+
+    The record holds the expected and the observed state and the
+    differences. ``passed`` is true only when there are none.
+    """
+    observed = observe(objects, deployment, hpa)
+    found = differences(mode, observed, fixed_replicas, namespace, deployment, hpa)
+    return {
+        "mode": mode,
+        "namespace": namespace,
+        "expected": expected_state(mode, observed, fixed_replicas),
+        "observed": observed,
+        "differences": found,
+        "passed": not found,
+    }

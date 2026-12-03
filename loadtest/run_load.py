@@ -13,6 +13,15 @@ Examples:
     # Measured run: ramp, 2 min warm-up, 5 min measurement, 2 min cooldown.
     python3 loadtest/run_load.py hpa --users 25 --repeat 1 --host https://shop.example \\
         --fixtures ~/load/fixtures-b2.json --revision 3a14382 --out-dir ~/load/runs
+
+    # Measured run with four fixed API replicas.
+    python3 loadtest/run_load.py fixed --api-replicas 4 --users 25 --repeat 1 \\
+        --host https://shop.example --fixtures ~/load/fixtures-b2.json --revision 3a14382 \\
+        --out-dir ~/load/runs
+
+Before a fixed or hpa run, the script checks that the cluster runs that API
+scaling mode at its start state (b2b_load/preflight.py). It starts no load
+and creates no run directory when the check fails.
 """
 
 from __future__ import annotations
@@ -31,6 +40,13 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from b2b_load.plan import DEFAULT_MIX, PlanError, StagedProfile, parse_mix, run_id  # noqa: E402
+from b2b_load.preflight import (  # noqa: E402
+    FIXED_REPLICAS,
+    PREFLIGHT_MODES,
+    PreflightError,
+    preflight,
+)
+from sample_cluster import kubectl_json  # noqa: E402
 
 CALIBRATION_USERS = 4
 ASYNC_TRIGGERS = ("paused", "active", "absent")
@@ -97,6 +113,19 @@ def parse_args(argv: list[str] | None):
         "paused (P2), active, or absent (no functions, as in the local stack)",
     )
     parser.add_argument(
+        "--api-replicas",
+        type=int,
+        choices=FIXED_REPLICAS,
+        help="fixed mode only, required: the API replica count that the fixed release runs "
+        "(B2B_API_REPLICAS of deploy-release.sh). The preflight refuses another count.",
+    )
+    parser.add_argument(
+        "--skip-credentials",
+        action="store_true",
+        help="fixed and hpa modes: use the current kubectl context instead of getting the "
+        "cluster credentials with gcloud before the preflight",
+    )
+    parser.add_argument(
         "--sample-cluster",
         action="store_true",
         help="run sample_cluster.py beside Locust for the P6 telemetry export",
@@ -105,7 +134,7 @@ def parse_args(argv: list[str] | None):
         "--telemetry-targets",
         type=Path,
         default=HERE / "telemetry_targets.json",
-        help="cluster namespace, Deployments and HPA that --sample-cluster reads",
+        help="cluster namespace, Deployments and HPA that the preflight and --sample-cluster read",
     )
     parser.add_argument(
         "--insecure-tls",
@@ -138,6 +167,15 @@ def parse_args(argv: list[str] | None):
             "P2 runs measure the synchronous API. Pause the notification and quote document "
             "function triggers and pass --async-triggers paused (see loadtest/README.md)."
         )
+    if args.mode == "fixed" and args.api_replicas is None:
+        parser.error(
+            "A fixed run needs --api-replicas, the replica count of the fixed release: "
+            "4 for the main P2 arm, 1 for the optional arm."
+        )
+    if args.mode != "fixed" and args.api_replicas is not None:
+        parser.error("--api-replicas is only for fixed runs. The HPA sets the count of hpa runs.")
+    if args.skip_credentials and args.mode not in PREFLIGHT_MODES:
+        parser.error("--skip-credentials is only for fixed and hpa runs, which check the cluster.")
     if (args.out_dir / rid).exists():
         parser.error(f"{args.out_dir / rid} exists. Use a new repeat number or fixture batch.")
     return args, fixtures, users, rid, profile
@@ -168,6 +206,92 @@ def locust_env(args, users: int, run_dir: Path, inherited) -> dict[str, str]:
     if args.api_url:
         env["LOAD_API_URL"] = args.api_url
     return env
+
+
+KUBECTL_TIMEOUT_S = 60
+
+
+def cluster_credentials(cluster: dict, project: str) -> str | None:
+    """Get the kubectl credentials of the cluster like infra/scripts/lib.sh.
+
+    The DNS endpoint needs no network path to the control plane, only IAM.
+    Return None, or the reason when gcloud fails.
+    """
+    command = [
+        "gcloud",
+        "container",
+        "clusters",
+        "get-credentials",
+        cluster["name"],
+        f"--zone={cluster['location']}",
+        f"--project={project}",
+        "--dns-endpoint",
+    ]
+    try:
+        done = subprocess.run(
+            command, capture_output=True, text=True, timeout=KUBECTL_TIMEOUT_S, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"gcloud failed: {type(error).__name__}"
+    if done.returncode != 0:
+        lines = done.stderr.strip().splitlines()
+        return f"gcloud failed: {lines[-1][:300] if lines else done.returncode}"
+    return None
+
+
+def current_context() -> str | None:
+    try:
+        done = subprocess.run(
+            ["kubectl", "config", "current-context"],
+            capture_output=True,
+            text=True,
+            timeout=KUBECTL_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode != 0:
+        return None
+    return done.stdout.strip() or None
+
+
+def check_cluster(args) -> tuple[dict | None, str | None]:
+    """Run the scaling mode preflight of a fixed or hpa run.
+
+    Return the record for the manifest, and the reason when the run must
+    not start: the cluster cannot be read or differs from the start state
+    of the mode. The kubectl requests only read.
+    """
+    targets = json.loads(args.telemetry_targets.read_text())
+    cluster = targets["cluster"]
+    if not args.skip_credentials:
+        error = cluster_credentials(cluster, targets["project"])
+        if error:
+            return None, f"the cluster credentials are not available ({error})"
+    objects, error = kubectl_json(
+        ["get", "nodes,hpa,deployments", "-n", cluster["namespace"], "-o", "json"],
+        KUBECTL_TIMEOUT_S,
+    )
+    if error:
+        return None, f"kubectl cannot read the cluster ({error})"
+    try:
+        record = preflight(
+            objects,
+            args.mode,
+            args.api_replicas,
+            cluster["namespace"],
+            targets["deployments"]["api"],
+            targets["hpa"],
+        )
+    except PreflightError as error:
+        return None, f"the cluster answer is not usable ({error})"
+    record["context"] = current_context()
+    record["credentials"] = "current context" if args.skip_credentials else "gcloud dns endpoint"
+    record["checked_utc"] = datetime.now(UTC).isoformat(timespec="seconds")
+    if not record["passed"]:
+        listed = "\n".join(f"  - {item}" for item in record["differences"])
+        return record, f"the cluster is not at the start state of the {args.mode} mode:\n{listed}"
+    return record, None
 
 
 SAMPLER_START_TIMEOUT_S = 60
@@ -268,6 +392,20 @@ def main(argv: list[str] | None = None) -> int:
     args, fixtures, users, rid, profile = parse_args(argv)
     calibration = args.mode == "calibration"
     run_dir = args.out_dir / rid
+    preflight_record = None
+    if args.mode in PREFLIGHT_MODES:
+        # Before the run directory, so that a refused run keeps its run ID free.
+        preflight_record, error = check_cluster(args)
+        if error:
+            print(f"Run {rid}: no load started, because {error}", file=sys.stderr)
+            return 2
+        observed = preflight_record["observed"]
+        print(
+            f"Run {rid}: preflight passed: HPA "
+            f"{'present' if observed['hpa'] else 'absent'}, "
+            f"{observed['api']['ready_replicas']} API replicas ready, {observed['nodes']} nodes",
+            flush=True,
+        )
     run_dir.mkdir(parents=True)
 
     env = locust_env(args, users, run_dir, os.environ)
@@ -328,6 +466,8 @@ def main(argv: list[str] | None = None) -> int:
         "think_time_s": [args.wait_min, args.wait_max],
         "stop_timeout_s": args.stop_timeout,
         "async_triggers": args.async_triggers,
+        "api_replicas": args.api_replicas,
+        "cluster_preflight": preflight_record,
         "tls_verified": not args.insecure_tls,
         "locust": locust_version(),
         "python": platform.python_version(),
