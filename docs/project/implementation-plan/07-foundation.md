@@ -292,7 +292,7 @@ The summary records `data_disk_backup_current=no` and the script exits 1.
 **Restore check.** [`backup-restore-check.sh`](../../../infra/scripts/backup-restore-check.sh) runs in a session and takes about 4 minutes:
 
 1. Over IAP SSH, it writes a synthetic company row (`comp_g5_<time>_before`) to PostgreSQL and a synthetic waiting job (`g5-<time>-before`) to Redis.
-   The job uses the BullMQ key layout, a job hash and the wait list of queue `g5-restore-check`, which no worker consumes.
+   The job uses the BullMQ key layout, a job hash and the wait list of the queue `g5-restore-check-<time>` of this run, which no worker consumes.
 2. It takes one snapshot of each data disk (`on-demand`, the default) or waits for the next scheduled snapshot (`scheduled`).
 3. It writes a second row and job. They mark the data-loss window: a restore must not hold them.
 4. It creates the VM `g5-restore-<time>` in `us-central1-b` with two disks made from the snapshots.
@@ -323,6 +323,7 @@ On the live data VMs, `pg_hba.conf` rejects these sources and Redis requires TLS
 | 3, on demand, 11:34 | 50 s | 100 s | All 8 checks passed. Every restore resource and live record was removed |
 | 4, scheduled, 11:40 | 12:12, from the schedule | Not run | The script did not find the scheduled snapshot: Compute Engine rejects a filter regular expression with `/` or `$`. The teardown backup check had the same fault. Both now compare the disk name in the script. The run was stopped, and its synthetic records were removed by hand |
 | 5, on demand, 12:42, after the review fixes | 32 s | 103 s | All 8 checks passed. PostgreSQL logged `automatic recovery in progress` and `redo done`. Every restore resource and live record was removed |
+| 6, on demand, 13:05, with a queue for each run | 46 s | 98 s | All 8 checks passed. Every restore resource and live record was removed |
 
 Run 3 in detail, in seconds from the VM create request:
 

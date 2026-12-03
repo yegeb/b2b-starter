@@ -33,9 +33,11 @@ esac
 REGION="${ZONE%-*}"
 RESTORE_ZONE="${B2B_RESTORE_ZONE:-us-central1-b}"
 POLICY=b2b-data-snapshots
-QUEUE=g5-restore-check
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 LOWER_STAMP="$(tr '[:upper:]' '[:lower:]' <<<"$STAMP")"
+# Each run has its own queue, so the wait-list position of its job does not
+# depend on another run.
+QUEUE="g5-restore-check-$LOWER_STAMP"
 RESTORE_VM="g5-restore-$LOWER_STAMP"
 RESTORE_DISKS=("$RESTORE_VM-postgres" "$RESTORE_VM-redis")
 RECORD="$LOG_DIR/g5-restore-$STAMP"
