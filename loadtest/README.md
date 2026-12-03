@@ -32,7 +32,14 @@ python3 -m venv ~/locust-venv
 ```
 
 The seed and check scripts use only the standard library.
-Run the unit tests with `python3 -m unittest discover -s loadtest/tests`.
+The analysis tests need matplotlib, so run the unit tests in a virtual environment with the analysis dependencies:
+
+```sh
+python3 -m venv ~/analysis-venv
+~/analysis-venv/bin/python -m pip install --require-hashes -r loadtest/analysis/requirements.txt
+~/analysis-venv/bin/python -m unittest discover -s loadtest/tests
+```
+
 The pull request checks run them too.
 Lint with ruff 0.14: `ruff check loadtest` and `ruff format --check loadtest` read `loadtest/ruff.toml`.
 
@@ -169,6 +176,7 @@ A sample belongs to the phase in which it ended, so a long journey that ended ju
 `requests.csv` holds every request and journey sample with the Unix timestamp of its end, so other windows can be computed again.
 Do not compute phase percentiles from `locust_stats_history.csv`: its totals are cumulative from the start, and its percentile columns cover a sliding window of about ten seconds.
 Use the history for time series, such as requests per second and the user count, aligned with the P6 telemetry.
+Use the [P2 analysis script](analysis/README.md) to generate comparison figures and measurement tables.
 Read the generator CPU before the results: a Locust process near 100% of one core no longer keeps the request rate.
 
 ## Telemetry
