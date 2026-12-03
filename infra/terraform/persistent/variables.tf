@@ -101,9 +101,9 @@ variable "workload_identity_bindings" {
 }
 
 variable "files_bucket_cors_origins" {
-  description = "Admin origins that may PUT to the files bucket with a signed URL (06-images.md, I5). K4 sets the Admin hostname."
+  description = "Admin origins that may PUT to the files bucket with a signed URL (06-images.md, I5). The default is the one public origin of K4. The edge root domain variable names the same host."
   type        = list(string)
-  default     = []
+  default     = ["https://b2b-starter-48a.site"]
 }
 
 variable "labels" {

@@ -402,7 +402,6 @@ See [Each cloud session](infra/README.md#each-cloud-session) and [Session teardo
 
 - **Backup recovery (G5, [#62](https://github.com/yegeb/b2b-starter/issues/62)):** no scheduled database backup, Redis persistence check or isolated restore exists in the repository. The data VMs keep their disks between sessions, but this procedure has no recovery step.
 - **Image result reconciliation (I4, [#57](https://github.com/yegeb/b2b-starter/issues/57)):** the worker logic exists and passed its local tests. Its check with real object generations in the deployed system is not done.
-- **Admin product import ([#193](https://github.com/yegeb/b2b-starter/issues/193)):** the persistent root gives the files bucket no CORS rule for `https://b2b-starter-48a.site`. The browser upload of a product import to that bucket fails its preflight until #193 is fixed.
 - **Autoscaling (K5) and the generator VM (P5):** see steps 11 and 12.
 
 ## Project Structure

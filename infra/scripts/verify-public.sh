@@ -10,7 +10,8 @@
 #   and allows framing by its own origin only.
 # - Path routing: the Medusa prefixes reach the API and every other path the
 #   storefront.
-# - CORS allows the public origin only.
+# - CORS allows the public origin only. The files bucket allows the signed
+#   PUT of a product import from the public origin only.
 # - Merchant session: a new Admin user signs in through the public URL, gets
 #   a Secure, HttpOnly session cookie and reads its user with that cookie only.
 #   The Admin dashboard and one of its assets load.
@@ -216,6 +217,16 @@ echo "== CORS"
 allow() { curl -s -o /dev/null -D - -m 20 -X OPTIONS -H "Origin: $1" -H 'Access-Control-Request-Method: GET' "$ORIGIN/store/products" | tr -d '\r' | sed -n 's/^access-control-allow-origin: //Ip'; }
 expect "the public origin is allowed" is "$(allow "$ORIGIN")" "$ORIGIN"
 expect "another origin is not allowed" is "$(allow https://other.invalid)" ""
+# files_allow <origin>: the CORS answer of the files bucket to the preflight of
+# a signed product import upload, such as the Admin sends (I5).
+files_allow() {
+  curl -s -o /dev/null -D - -m 20 -X OPTIONS -H "Origin: $1" -H 'Access-Control-Request-Method: PUT' \
+    -H 'Access-Control-Request-Headers: content-type' "https://storage.googleapis.com/$PROJECT-files/private-files/preflight.csv" |
+    tr -d '\r' | sed -En 's/^access-control-allow-(origin|methods|headers): /\1=/Ip' | sort | paste -sd ' ' -
+}
+expect "the files bucket allows the signed PUT from the public origin" is \
+  "$(files_allow "$ORIGIN")" "headers=Content-Type methods=PUT origin=$ORIGIN"
+expect "the files bucket allows no other origin" is "$(files_allow https://other.invalid)" ""
 
 # session <name>: exchange the bearer token of <name> for the session cookie
 # in $WORK/<name>.jar.
