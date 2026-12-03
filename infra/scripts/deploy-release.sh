@@ -30,6 +30,32 @@ set -euo pipefail
 # shellcheck source=lib.sh source-path=SCRIPTDIR
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
+# API scaling (K5), checked first, so a refused release changes and records
+# nothing: the HPA by default. B2B_API_SCALING=fixed removes the
+# HPA and runs B2B_API_REPLICAS API pods, 1 to 4, for the comparison runs.
+# B2B_API_REPLICAS has no default, and it is refused in HPA mode, so a run
+# cannot get a replica count or a mode that the operator did not choose.
+API_SCALING="${B2B_API_SCALING:-hpa}"
+API_REPLICAS="${B2B_API_REPLICAS:-}"
+case "$API_SCALING" in
+  hpa)
+    if [ -n "$API_REPLICAS" ]; then
+      echo "B2B_API_REPLICAS needs B2B_API_SCALING=fixed. Unset it for the autoscaler." >&2
+      exit 2
+    fi
+    ;;
+  fixed)
+    if ! [[ "$API_REPLICAS" =~ ^[1-4]$ ]]; then
+      echo "B2B_API_REPLICAS must be 1 to 4, the K2 bounds. Got: ${API_REPLICAS:-<unset>}" >&2
+      exit 2
+    fi
+    ;;
+  *)
+    echo "B2B_API_SCALING must be hpa or fixed. Got: $API_SCALING" >&2
+    exit 2
+    ;;
+esac
+
 MANIFESTS="$INFRA_DIR/kubernetes"
 NS=b2b
 PUBLIC_ORIGIN="${B2B_PUBLIC_ORIGIN:-https://b2b-starter-48a.site}"
@@ -105,31 +131,6 @@ export "${MANIFEST_VARS[@]}"
 render() {
   render_manifest "$1" | tee "$RECORD/$1"
 }
-
-# API scaling (K5): the HPA by default. B2B_API_SCALING=fixed removes the
-# HPA and runs B2B_API_REPLICAS API pods, 1 to 4, for the comparison runs.
-# B2B_API_REPLICAS has no default, and it is refused in HPA mode, so a run
-# cannot get a replica count or a mode that the operator did not choose.
-API_SCALING="${B2B_API_SCALING:-hpa}"
-API_REPLICAS="${B2B_API_REPLICAS:-}"
-case "$API_SCALING" in
-  hpa)
-    if [ -n "$API_REPLICAS" ]; then
-      echo "B2B_API_REPLICAS needs B2B_API_SCALING=fixed. Unset it for the autoscaler." >&2
-      exit 2
-    fi
-    ;;
-  fixed)
-    if ! [[ "$API_REPLICAS" =~ ^[1-4]$ ]]; then
-      echo "B2B_API_REPLICAS must be 1 to 4, the K2 bounds. Got: ${API_REPLICAS:-<unset>}" >&2
-      exit 2
-    fi
-    ;;
-  *)
-    echo "B2B_API_SCALING must be hpa or fixed. Got: $API_SCALING" >&2
-    exit 2
-    ;;
-esac
 
 [ "${B2B_SKIP_CREDENTIALS:-}" = 1 ] || kube_credentials
 kubectl config current-context > "$RECORD/context.txt"

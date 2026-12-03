@@ -63,6 +63,10 @@ else
   BASELINE="$(k get deployment api -o jsonpath='{.spec.replicas}')"
 fi
 if [ -n "${K5_BASELINE_NODES:-}" ]; then
+  if ! [[ "$K5_BASELINE_NODES" =~ ^[12]$ ]]; then
+    echo "K5_BASELINE_NODES must be 1 or 2, the K2 node cap. Got: $K5_BASELINE_NODES" >&2
+    exit 2
+  fi
   BASELINE_NODES="$K5_BASELINE_NODES"
 elif [ "$BASELINE" -le 2 ]; then
   BASELINE_NODES=1
@@ -185,9 +189,14 @@ expect "the API is back at $BASELINE replicas on $BASELINE_NODES node(s)" test "
 # Peaks during the load only, from LOAD_START to the end of the settle wait.
 during() { awk -F, -v s="$LOAD_START" 'NR > 1 && $1 >= s' "$RECORD/samples.csv"; }
 peak_replicas="$(during | cut -d, -f5 | sort -n | tail -1)"
-# The largest gap between two samples, in seconds.
-max_gap="$(node -e 'const t = require("fs").readFileSync(process.argv[1], "utf8").trim().split("\n").slice(1).map((l) => Date.parse(l.split(",")[0]));
-let g = 0; for (let i = 1; i < t.length; i++) g = Math.max(g, (t[i] - t[i - 1]) / 1000); console.log(Math.round(g));' "$RECORD/samples.csv")"
+# The largest gap, in seconds, between the samples from the load start to the
+# end of the settle wait, with those two times as end points: a sampler that
+# wrote nothing gives the whole interval.
+max_gap="$(node -e 'const [file, start, end] = process.argv.slice(1);
+const t = require("fs").readFileSync(file, "utf8").trim().split("\n").slice(1).map((l) => Date.parse(l.split(",")[0]))
+  .filter((x) => x >= Date.parse(start) && x <= Date.parse(end));
+const p = [Date.parse(start), ...t, Date.parse(end)];
+let g = 0; for (let i = 1; i < p.length; i++) g = Math.max(g, (p[i] - p[i - 1]) / 1000); console.log(Math.round(g));' "$RECORD/samples.csv" "$LOAD_START" "$SETTLED_AT")"
 expect "no gap between samples is longer than 60 s (largest $max_gap s)" test "$max_gap" -le 60
 peak_nodes="$(during | cut -d, -f7 | sort -n | tail -1)"
 peak_pending="$(during | cut -d, -f6 | sort -n | tail -1)"
