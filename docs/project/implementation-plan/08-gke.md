@@ -355,6 +355,12 @@ On 3 December 2026, `verify-public.sh` passed 53 of 53 checks against the live s
 A copy that stopped after the quote creation left no check user, customer, cart, quote or draft order.
 The new cleanup also removed two check carts that earlier runs left.
 
+**Files bucket CORS ([#193](https://github.com/yegeb/b2b-starter/issues/193)).** The first K4 apply left `files_bucket_cors_origins` empty, so the files bucket had no CORS rule and the browser preflight of the Admin product import upload got no `Access-Control-Allow-Origin` header.
+The persistent root now sets `https://b2b-starter-48a.site` as the default, with `PUT`, `Content-Type` and a maximum age of 3600 s.
+On 3 December the saved plan changed only the CORS block of `b2b-starter-48a-files`, the apply changed 1 resource and the repeat plan showed no changes.
+A preflight from the public origin now gets that origin, `PUT` and `Content-Type`. A preflight from another origin gets no CORS header.
+`verify-public.sh` checks both answers. It also imports one draft check product as the Admin import dialog does: a signed upload URL, a `PUT` of the CSV with the public origin, the import and its confirmation. It then deletes the product and the CSV.
+
 Known limits, accepted:
 
 - The storefront root filesystem stays writable, because Next.js writes regenerated pages under `.next`. The image gives the `node` user only that directory.

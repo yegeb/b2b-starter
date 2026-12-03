@@ -360,7 +360,7 @@ Run the checks in a running session:
 | [`verify-control-plane.sh`](infra/scripts/verify-control-plane.sh) | The GKE control plane has no public IP access (G2) |
 | [`verify-data-services.sh`](infra/scripts/verify-data-services.sh) | PostgreSQL and Redis TLS, roles and network access from the cluster (G4) |
 | [`verify-release.sh`](infra/scripts/verify-release.sh) | Migration Job, replicas, identities, data ports, network policies, worker consumption and restart (K3). Run it after `verify-data-services.sh` |
-| [`verify-public.sh`](infra/scripts/verify-public.sh) | Certificate, TLS versions, HSTS, path routing, CORS, and merchant and buyer sessions through `https://b2b-starter-48a.site` (K4) |
+| [`verify-public.sh`](infra/scripts/verify-public.sh) | Certificate, TLS versions, HSTS, path routing, CORS, merchant and buyer sessions, and an Admin product import through `https://b2b-starter-48a.site` (K4) |
 | [`verify-session-persistence.sh`](infra/scripts/verify-session-persistence.sh) | A synthetic row, Redis key and object survive a teardown and a recreate (G6). Run `write` before the teardown and `check` after the next recreate |
 
 The API answers `GET https://b2b-starter-48a.site/health` with HTTP 200.
@@ -402,7 +402,6 @@ See [Each cloud session](infra/README.md#each-cloud-session) and [Session teardo
 
 - **Backup recovery (G5, [#62](https://github.com/yegeb/b2b-starter/issues/62)):** no scheduled database backup, Redis persistence check or isolated restore exists in the repository. The data VMs keep their disks between sessions, but this procedure has no recovery step.
 - **Image result reconciliation (I4, [#57](https://github.com/yegeb/b2b-starter/issues/57)):** the worker logic exists and passed its local tests. Its check with real object generations in the deployed system is not done.
-- **Admin product import ([#193](https://github.com/yegeb/b2b-starter/issues/193)):** the persistent root gives the files bucket no CORS rule for `https://b2b-starter-48a.site`. The browser upload of a product import to that bucket fails its preflight until #193 is fixed.
 - **Autoscaling (K5) and the generator VM (P5):** see steps 11 and 12.
 
 ## Project Structure
