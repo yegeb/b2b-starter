@@ -182,7 +182,10 @@ The [architecture PDF](docs/project/tentative-cloud-architecture.pdf) is the tar
    gcloud auth login
    gcloud auth application-default login
    gcloud config set project b2b-starter-48a
+   gcloud auth configure-docker us-central1-docker.pkg.dev
    ```
+
+   The last command lets `docker push` use your gcloud credentials for Artifact Registry. The image build script does no authentication of its own.
 
 3. Control a domain at a registrar. The edge root uses `b2b-starter-48a.site` (variable `domain` of [`infra/terraform/edge/variables.tf`](infra/terraform/edge/variables.tf)). Step 5 gives the two DNS records to add.
 
@@ -399,6 +402,7 @@ See [Each cloud session](infra/README.md#each-cloud-session) and [Session teardo
 
 - **Backup recovery (G5, [#62](https://github.com/yegeb/b2b-starter/issues/62)):** no scheduled database backup, Redis persistence check or isolated restore exists in the repository. The data VMs keep their disks between sessions, but this procedure has no recovery step.
 - **Image result reconciliation (I4, [#57](https://github.com/yegeb/b2b-starter/issues/57)):** the worker logic exists and passed its local tests. Its check with real object generations in the deployed system is not done.
+- **Admin product import ([#193](https://github.com/yegeb/b2b-starter/issues/193)):** the persistent root gives the files bucket no CORS rule for `https://b2b-starter-48a.site`. The browser upload of a product import to that bucket fails its preflight until #193 is fixed.
 - **Autoscaling (K5) and the generator VM (P5):** see steps 11 and 12.
 
 ## Project Structure
