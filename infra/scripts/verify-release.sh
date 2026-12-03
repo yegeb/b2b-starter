@@ -189,7 +189,9 @@ for workload in api worker; do
 done
 
 echo "== Worker consumption"
-k port-forward service/api "$PORT:9000" > "$RECORD/port-forward.log" 2>&1 &
+# kubectl itself in the background, not the k function: $! of a function is
+# a subshell, and killing it would leave kubectl forwarding the port.
+kubectl -n "$NS" port-forward service/api "$PORT:9000" > "$RECORD/port-forward.log" 2>&1 &
 PF_PID=$!
 for _ in $(seq 1 30); do curl -fsS "$API/health" >/dev/null 2>&1 && break; sleep 1; done
 expect "API /health through the Service" curl -fsS -o /dev/null "$API/health"
@@ -255,7 +257,7 @@ k logs -l app.kubernetes.io/component=worker --since-time="$SINCE" --prefix | gr
 k rollout restart deployment/api
 k rollout status deployment/api --timeout=5m
 kill "$PF_PID" 2>/dev/null || true
-k port-forward service/api "$PORT:9000" >> "$RECORD/port-forward.log" 2>&1 &
+kubectl -n "$NS" port-forward service/api "$PORT:9000" >> "$RECORD/port-forward.log" 2>&1 &
 PF_PID=$!
 for _ in $(seq 1 30); do curl -fsS "$API/health" >/dev/null 2>&1 && break; sleep 1; done
 expect "API /health after the restart" curl -fsS -o /dev/null "$API/health"
