@@ -211,6 +211,7 @@ Certificate Manager renews the certificate through that CNAME.
 `deploy-release.sh` applies the Gateway after the workloads.
 A GKE Gateway of class `gke-l7-global-external-managed` makes a global external Application Load Balancer on the address, with an HTTPS listener only.
 A `GCPGatewayPolicy` attaches the edge root's SSL policy `b2b-gateway-tls`, so the load balancer accepts TLS 1.2 or later only, and the route sets HSTS (`max-age=31536000`) on every response.
+The API and the storefront keep idle connections open for 620 s, longer than the load balancer's 600 s, so the load balancer never sends a request on a connection that a backend is closing (#196).
 The route sends `/store`, `/admin`, `/auth`, `/app`, `/hooks`, `/health`, `/static`, `/cloud` and `/rbac` to the API and every other path to the storefront.
 Set `B2B_SKIP_GATEWAY=1` to keep a release private.
 
