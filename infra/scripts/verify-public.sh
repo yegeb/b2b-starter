@@ -23,9 +23,16 @@
 #   draft order.
 #
 # The check accounts are k4-check-<time>@b2b-starter.invalid with random
-# passwords. At the end, also after a failure, the script removes every
-# k4-check user and customer from the database through the API pod, with
-# the quotes of those customers. Passwords and tokens go to curl on stdin or
+# passwords. At the end, also after a failure, the script removes the check
+# data:
+# - The check Admin user deletes each draft order of a check customer through
+#   the Admin API. If it cannot, the script prints the ID of each draft order
+#   that is left. Delete it with DELETE /admin/draft-orders/<ID> and an Admin
+#   session, or in the Admin dashboard.
+# - Through the API pod, one database transaction removes every k4-check user
+#   and customer, the quotes of those customers, and the carts of those
+#   customers with their line items and links.
+# Passwords and tokens go to curl on stdin or
 # in files of a private directory, never on a command line. The Admin
 # password goes to the API pod on stdin. No check prints a secret.
 # The full output goes to output.txt in the session record.
@@ -49,16 +56,33 @@ expect() { if "${@:2}"; then pass "$1"; else fail "$1"; fi; }
 [ "${B2B_SKIP_CREDENTIALS:-}" = 1 ] || kube_credentials
 k() { kubectl -n "$NS" "$@"; }
 
-# Remove every k4-check Admin user and customer with their identities.
-# JavaScript, not shell code.
+# The scripts below are JavaScript for node in the API pod, not shell code.
+# DB_CLIENT: a database client that verifies the server certificate.
 # shellcheck disable=SC2016
-REMOVE_CHECK_ACCOUNTS='const { Client } = require("pg");
+DB_CLIENT='const { Client } = require("pg");
 const tls = require("tls"), fs = require("fs");
 const host = new URL(process.env.DATABASE_URL).hostname;
 const c = new Client({ connectionString: process.env.DATABASE_URL, ssl: { ca: fs.readFileSync(process.env.DATABASE_CA_CERT_FILE, "utf8"),
   rejectUnauthorized: true, checkServerIdentity: (_n, cert) => tls.checkServerIdentity(host, cert) } });
 const pattern = "k4-check-%@b2b-starter.invalid";
-(async () => {
+'
+# Print the IDs of the draft orders of the k4-check customers that are not
+# deleted.
+# shellcheck disable=SC2016
+LIST_CHECK_DRAFT_ORDERS="$DB_CLIENT"'(async () => {
+  await c.connect();
+  const r = await c.query("select o.id from \"order\" o join customer cu on cu.id = o.customer_id where cu.email like $1 and o.is_draft_order and o.deleted_at is null", [pattern]);
+  console.log(r.rows.map((x) => x.id).join(" "));
+  await c.end();
+})().catch((e) => { console.error(e.message); process.exit(1); });'
+# Remove every k4-check Admin user and customer with their identities, the
+# quotes of those customers, and the carts of those customers. Medusa links
+# and some modules keep a cart in a cart_id column: remove those rows of
+# every table. The line items, their adjustments and tax lines, and the
+# shipping methods go with the cart (on delete cascade). Print the number of
+# removed users and customers, then the number of removed carts.
+# shellcheck disable=SC2016
+REMOVE_CHECK_ACCOUNTS="$DB_CLIENT"'(async () => {
   await c.connect();
   await c.query("begin");
   const ids = await c.query("delete from provider_identity where provider = $1 and entity_id like $2 returning auth_identity_id", ["emailpass", pattern]);
@@ -69,18 +93,46 @@ const pattern = "k4-check-%@b2b-starter.invalid";
   await c.query("delete from quote_revision where quote_id = any($1)", [quoteIds]);
   await c.query("delete from quote where id = any($1)", [quoteIds]);
   const left = await c.query("select id from \"order\" where id = any($1) and deleted_at is null", [quotes.rows.map((r) => r.draft_order_id)]);
-  if (left.rows.length) console.error("draft orders of check quotes left: " + left.rows.map((r) => r.id).join(" "));
+  if (left.rows.length) console.error("draft orders of check quotes left, delete each with DELETE /admin/draft-orders/<ID>: " + left.rows.map((r) => r.id).join(" "));
+  const carts = await c.query("select ca.id, ca.shipping_address_id, ca.billing_address_id from cart ca left join customer cu on cu.id = ca.customer_id where cu.email like $1 or ca.email like $1", [pattern]);
+  const cartIds = carts.rows.map((r) => r.id);
+  const tables = await c.query("select c.table_name from information_schema.columns c join pg_tables t on t.schemaname = c.table_schema and t.tablename = c.table_name where c.table_schema = current_schema() and c.column_name = $1 order by 1", ["cart_id"]);
+  for (const { table_name } of tables.rows) await c.query("delete from \"" + table_name + "\" where cart_id = any($1)", [cartIds]);
+  const removedCarts = await c.query("delete from cart where id = any($1)", [cartIds]);
+  await c.query("delete from cart_address where id = any($1)", [carts.rows.flatMap((r) => [r.shipping_address_id, r.billing_address_id]).filter(Boolean)]);
   const users = await c.query("delete from \"user\" where email like $1", [pattern]);
   const customers = await c.query("delete from customer where email like $1", [pattern]);
   await c.query("commit");
-  console.log(users.rowCount + customers.rowCount);
+  console.log(users.rowCount + customers.rowCount, removedCarts.rowCount);
   await c.end();
 })().catch((e) => { console.error(e.message); process.exit(1); });'
 ACCOUNTS=""
+# Delete the draft orders of the check customers through the Admin API with
+# the session of the check Admin user. Print the ID of each draft order that
+# is left.
+remove_check_draft_orders() {
+  local ids id deleted
+  if ! ids="$(k exec deployment/api -- /opt/b2b/entrypoint.sh node -e "$LIST_CHECK_DRAFT_ORDERS")"; then
+    echo "cannot list the draft orders of the check customers"
+    return 0
+  fi
+  for id in $ids; do
+    deleted=""
+    if [ -s "$WORK/admin.jar" ]; then
+      deleted="$(curl -fsS -m 30 -X DELETE -b "$WORK/admin.jar" "$ORIGIN/admin/draft-orders/$id" | jq -r .deleted || true)"
+    fi
+    if [ "$deleted" = true ]; then
+      echo "deleted the draft order $id of a check customer"
+    else
+      echo "draft order $id of a check customer left: delete it with DELETE /admin/draft-orders/$id and an Admin session"
+    fi
+  done
+}
 # shellcheck disable=SC2329 # called by the EXIT trap
 cleanup() {
   if [ -n "$ACCOUNTS" ]; then
-    echo "removed check accounts: $(k exec deployment/api -- /opt/b2b/entrypoint.sh node -e "$REMOVE_CHECK_ACCOUNTS" 2>&1 || true)"
+    remove_check_draft_orders
+    echo "removed check accounts and carts: $(k exec deployment/api -- /opt/b2b/entrypoint.sh node -e "$REMOVE_CHECK_ACCOUNTS" 2>&1 || true)"
   fi
   rm -rf "$WORK"
 }
@@ -196,7 +248,7 @@ echo "== Buyer session"
 # The publishable key of the sales channel, a browser value. The storefront
 # image holds the same key.
 # shellcheck disable=SC2016
-PK="$(k exec deployment/api -- /opt/b2b/entrypoint.sh node -e "${REMOVE_CHECK_ACCOUNTS%%const pattern*}"'
+PK="$(k exec deployment/api -- /opt/b2b/entrypoint.sh node -e "$DB_CLIENT"'
 (async () => { await c.connect();
   const r = await c.query("select token from api_key where type = $1 and revoked_at is null and deleted_at is null order by created_at limit 1", ["publishable"]);
   console.log(r.rows[0] ? r.rows[0].token : ""); await c.end(); })().catch((e) => { console.error(e.message); process.exit(1); });' || true)"
@@ -249,9 +301,12 @@ draft="$(jq -r .quote.draft_order_id <<<"$admin_quote")"
 expect "the merchant deletes the draft order $draft of the quote" is \
   "$(curl -fsS -m 30 -X DELETE -b "$WORK/admin.jar" "$ORIGIN/admin/draft-orders/$draft" | jq -r .deleted)" true
 
+remove_check_draft_orders
 removed="$(k exec deployment/api -- /opt/b2b/entrypoint.sh node -e "$REMOVE_CHECK_ACCOUNTS")"
 ACCOUNTS=""
-expect "removed the check user and customer ($removed)" test "$removed" -ge 2
+read -r removed_accounts removed_carts <<<"$removed"
+expect "removed the check user and customer ($removed_accounts)" test "${removed_accounts:-0}" -ge 2
+expect "removed the check cart ($removed_carts)" test "${removed_carts:-0}" -ge 1
 
 echo "failures=$failures" | tee "$RECORD/summary.txt"
 exit "$failures"

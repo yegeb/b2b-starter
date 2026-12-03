@@ -218,7 +218,9 @@ The storefront image holds the public values of the domain and the publishable k
 2. Build and push the storefront image with the public values (`08-gke.md`, K1) and the publishable key of the database.
 3. Write it to `release.env` as `STOREFRONT_IMAGE=<registry>/storefront:<tag>@sha256:<digest>`, deploy again and run `infra/scripts/verify-public.sh`.
 
-`verify-public.sh` signs in with a new Admin user and registers a new customer, `k4-check-<time>@b2b-starter.invalid`, through the public URL, and removes both at the end.
+`verify-public.sh` signs in with a new Admin user and registers a new customer, `k4-check-<time>@b2b-starter.invalid`, through the public URL.
+At the end, also after a failure, it removes both with the quotes, carts and draft orders of the check customers.
+If it cannot delete a draft order, it prints its ID: delete it with `DELETE /admin/draft-orders/<ID>` and an Admin session.
 
 ## Cluster access
 

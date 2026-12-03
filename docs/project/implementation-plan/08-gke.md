@@ -299,6 +299,18 @@ The teardown looks up the cluster and the kept address before it destroys anythi
 A checkout with `core.autocrlf=true` wrote `release.env` with CRLF line endings, and `deploy-release.sh` refused the image names. `.gitattributes` now keeps LF for `infra/kubernetes/*`.
 `verify-public.sh` also checks the TLS versions, the headers and a buyer quote through the Store API, the storefront quote page and the Admin API.
 
+**Follow-up of the security re-review ([#190](https://github.com/yegeb/b2b-starter/issues/190)).** The TLS check counted a missing `Protocol version` line as a refusal.
+A local `openssl` that cannot offer TLS 1.0 or 1.1 passed the check without a server refusal.
+`verify-public.sh` now counts a version as refused only when the server sends the `protocol_version` alert (`tls_outcome` in `lib.sh`, tested by `test-tls-outcome.sh` in CI).
+It also checks that the HTTPS proxy of the Gateway uses the SSL policy `b2b-gateway-tls` and that the policy requires TLS 1.2.
+The cleanup left the cart and line item of the check buyer, and a run that stopped after the quote creation left its draft order.
+The cleanup now deletes each draft order of a check customer through the Admin API with the check Admin session.
+It prints the ID of each draft order that it cannot delete.
+The same transaction that removes the check accounts removes their carts, with the rows of every table that holds a `cart_id`.
+On 3 December 2026, `verify-public.sh` passed 53 of 53 checks against the live site.
+A copy that stopped after the quote creation left no check user, customer, cart, quote or draft order.
+The new cleanup also removed two check carts that earlier runs left.
+
 Known limits, accepted:
 
 - The storefront root filesystem stays writable, because Next.js writes regenerated pages under `.next`. The image gives the `node` user only that directory.
