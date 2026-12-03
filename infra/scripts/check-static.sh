@@ -6,6 +6,7 @@
 # - the fail-closed tests of the VM startup scripts and of seed-secrets.sh
 # - the project guard test of bootstrap.sh
 # - the Gateway inventory test of session-teardown.sh
+# - the render and entrypoint test of the Kubernetes manifests
 set -euo pipefail
 
 INFRA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -46,4 +47,5 @@ done
 "$INFRA_DIR/scripts/test-seed-secrets-fail-closed.sh"
 "$INFRA_DIR/scripts/test-bootstrap-project-guard.sh"
 "$INFRA_DIR/scripts/test-gateway-leftovers.sh"
+"$INFRA_DIR/scripts/test-manifests.sh"
 echo "infrastructure static checks passed"

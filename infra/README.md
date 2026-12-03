@@ -21,6 +21,10 @@ The tasks, the decisions and the recorded results are in [07 · Foundation](../d
 | `scripts/verify-session-persistence.sh` | Writes and checks a synthetic row, key and object across a session cycle (G6) | |
 | `scripts/check-static.sh`, `scripts/test-startup-fail-closed.sh` | Formatting, validation, script lint and the fail-closed test of the startup scripts, without cloud access. CI runs them | |
 | `scripts/k2-capacity-check.sh` | Request budget and two-node peak scheduling check (K2) | |
+| `kubernetes/` | Manifests of namespace `b2b`: service accounts, Secret Manager mounts, network policies, configuration, the migration Job, the API and the worker (K3). `release.env` records the backend image digest of the current release | Session |
+| `scripts/deploy-release.sh` | Renders the manifests, runs the migration Job and rolls out the API and the worker (K3) | |
+| `scripts/verify-release.sh` | Release checks: Job, replicas, identities, data ports, worker consumption and restart (K3) | |
+| `scripts/test-manifests.sh` | Render and entrypoint test of the manifests, without cloud access. CI runs it | |
 
 All roots keep their state in `gs://b2b-starter-48a-tfstate`, under the prefixes `bootstrap`, `persistent` and `session`.
 The session root reads the persistent outputs from that bucket and changes no persistent resource.
@@ -115,12 +119,80 @@ infra/scripts/session-teardown.sh
 ```
 
 The recreate applies the session root, starts both data VMs, waits until both report ready, writes the `kubectl` credentials and checks that a repeat plan of both roots shows no changes.
+It then deploys the release that `kubernetes/release.env` records, as the next section describes. Set `B2B_SKIP_RELEASE=1` to start a session without the workloads.
 The teardown deletes every Gateway and route, waits until the Gateway controller deletes its load-balancer resources, destroys the session root and stops both data VMs.
 It then checks that only the persistent inventory remains and exits with an error if it finds a session resource.
 Both scripts write the inventory, the start and stop times and the elapsed time to `~/.local/state/b2b-starter-48a/sessions` for the P4 ledger.
 Set `B2B_SESSION_LOG_DIR` to change that directory.
 
 If Terraform reports `http2: client connection lost` on an unreliable network, set `GODEBUG=http2client=0` and run the command again.
+
+## Backend release (K3)
+
+A release deploys one backend image, by digest, as three workloads in namespace `b2b`: the migration Job, the API (`MEDUSA_WORKER_MODE=server`) and the worker (`MEDUSA_WORKER_MODE=worker`).
+
+1. Build and push the image from a clean commit:
+
+   ```sh
+   RELEASE_PUSH=1 node scripts/build-release-images.mjs backend
+   ```
+
+   The script prints the registry digest and writes it to `release-images.json`.
+2. Write the image with its digest to `infra/kubernetes/release.env`, as `BACKEND_IMAGE=<registry>/backend:<tag>@sha256:<digest>`, and commit it.
+3. Deploy it in a running session:
+
+   ```sh
+   infra/scripts/deploy-release.sh
+   infra/scripts/verify-release.sh
+   ```
+
+`deploy-release.sh` renders the manifests in `kubernetes/` with the persistent Terraform outputs and applies them.
+It runs the Job `migrate-<first 12 digits of the digest>`, which runs `medusa db:migrate` as the schema owner, and waits for it.
+If the Job fails or runs longer than 15 minutes, the script stops: the API and the worker keep their earlier image.
+After the Job succeeds, it rolls out the API and then the worker, one surge pod at a time.
+A Job that already succeeded for the digest does not run again; `B2B_RERUN_MIGRATION=1` runs it again on the existing data.
+The pods read the Secret Manager files once, at start. After a secret rotation, restart them: `kubectl -n b2b rollout restart deployment/api deployment/worker`.
+To return to the previous image, deploy its digest from the git history of `release.env`, or run `kubectl -n b2b rollout undo deployment/api` and the same for the worker.
+Before a release, check that the earlier image works with the new schema, because the earlier pods serve while the Job migrates.
+The script writes the rendered manifests, the Job log and the rollout state to `~/.local/state/b2b-starter-48a/sessions/release-<time>`.
+
+Settings of the workloads:
+
+| Setting | Source |
+| --- | --- |
+| `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `COOKIE_SECRET` | Secret Manager. The GKE Secret Manager add-on mounts each secret as a file, as the pod's own Google service account. The container command `/opt/b2b/entrypoint.sh` exports the files that `B2B_SECRETS` names and stops when one is missing or empty. No Kubernetes Secret holds a value |
+| CA certificate | Secret `b2b-ca-cert`, mounted at `/var/run/b2b/secrets/ca.crt`. `DATABASE_CA_CERT_FILE` and `REDIS_CA_CERT_FILE` name it, so every PostgreSQL and Redis connection verifies the server certificate |
+| Buckets, topics, `STORE_CORS`, `ADMIN_CORS`, `AUTH_CORS` | ConfigMap `backend-config`, from the `bucket_env` and `pubsub_env` outputs. The three CORS values are `https://b2b-starter-48a.site` |
+| Migration Job | Only `b2b-database-migration-url` and the CA certificate. Medusa needs a JWT and a cookie secret to load its configuration, so the Job makes random ones at start: it serves no request |
+
+| Workload | Service account | Requests | Memory limit | Probes and shutdown |
+| --- | --- | --- | --- | --- |
+| API | `api` → `b2b-api` | 300m, 768Mi | 1536Mi | Startup, readiness and liveness on `/health`. A 15 s `preStop` delay and a 45 s grace period |
+| Worker | `worker` → `b2b-worker` | 200m, 512Mi | 1Gi | The same probes on `/health`. A 30 s grace period. No Service |
+| Migration Job | `migration` → `b2b-migration` | 200m, 512Mi | 1Gi | No retry. Deadline 900 s |
+
+Every pod runs as the `node` user with a read-only root filesystem, no capability and no Kubernetes API token. Namespace `b2b` enforces the Pod Security Standard `restricted`.
+`HOME` is `/tmp`, an `emptyDir`, because the Medusa CLI writes its settings under `$HOME/.config`.
+
+The network policies of namespace `b2b` refuse every connection that they do not allow:
+
+| Pods | Allowed |
+| --- | --- |
+| All | DNS to kube-dns and to the NodeLocal DNSCache pods (`node-local-dns`) |
+| API, worker, migration Job | PostgreSQL, TCP 5432 |
+| API, worker | Redis, TCP 6379. HTTPS to public addresses (Google APIs). The GKE metadata server (Workload Identity) |
+| API, incoming | TCP 9000 from storefront pods and from the Google load balancer ranges `130.211.0.0/22` and `35.191.0.0/16` |
+
+The VPC firewall lets the whole pods range reach the data VMs, so the policies of `b2b` protect that namespace only.
+Every application workload runs in `b2b`, and the release applies a default-deny egress policy to namespace `default` (`kubernetes/namespace-guards.yaml`).
+`verify-release.sh` fails when a namespace other than the GKE system namespaces has no default-deny egress policy.
+Check scripts that make their own namespace, such as `verify-data-services.sh`, delete it at the end; run `verify-release.sh` after them.
+
+The HTTPS rule allows every public address, not only Google APIs ([#185](https://github.com/yegeb/b2b-starter/issues/185)).
+
+`verify-release.sh` checks the release.
+It signs in to the Admin with a new user, `k3-check-<time>@b2b-starter.invalid`, and a random password that it sends to the API pod on stdin.
+Medusa does not let a user delete itself, so at the end, also after a failure, the script removes every `k3-check` user from the database through the API pod and checks that the sign-in fails.
 
 ## Cluster access
 
@@ -160,8 +232,8 @@ The API and the worker read `b2b-database-url`, `b2b-redis-url`, `b2b-jwt-secret
 The migration Job reads `b2b-database-migration-url` and `b2b-ca-cert`.
 Mount the CA certificate as a file and set both `DATABASE_CA_CERT_FILE` and `REDIS_CA_CERT_FILE` to its path.
 Every database and Redis connection then verifies the server certificate ([database TLS](../apps/backend/src/utils/database-tls.ts), [Redis TLS](../apps/backend/src/utils/redis-config.ts)).
-Do not add `sslmode` to a database URL. The Redis URL uses `rediss://`, because Redis accepts only TLS.
-K3 adds a NetworkPolicy that lets only the API, worker and migration pods reach ports 5432 and 6379 ([08 · K3 input](../docs/project/implementation-plan/08-gke.md#k3-inputs-from-the-foundation)).
+Do not add `ssl`, `sslmode`, `sslcert`, `sslkey` or `sslrootcert` to a database URL. The Redis URL uses `rediss://`, because Redis accepts only TLS.
+The network policies of namespace `b2b` let only the API, worker and migration pods reach ports 5432 and 6379 ([Backend release](#backend-release-k3)).
 
 The default Compute Engine and App Engine service accounts have no project role.
 Every deploy names a dedicated account:

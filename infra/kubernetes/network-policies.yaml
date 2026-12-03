@@ -1,0 +1,164 @@
+# Network policies of namespace b2b (K3, review finding S2 of 07-foundation.md).
+# GKE Dataplane V2 enforces them. The VPC firewall lets the whole pods range
+# reach the data VMs, so these policies decide which pods reach them:
+# only the API, the worker and the migration Job reach PostgreSQL 5432, and
+# only the API and the worker reach Redis 6379. Every other connection of a
+# pod in this namespace is refused unless a policy below allows it.
+# The policies cover namespace b2b only. Check namespaces, such as b2b-verify
+# of verify-data-services.sh, are deleted after use.
+
+# Refuse all incoming and outgoing connections of every pod in the namespace.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: b2b
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+# Name resolution. GKE runs NodeLocal DNSCache: Dataplane V2 sends the DNS
+# queries of a pod to the node-local-dns pod of its node, which asks kube-dns.
+# Both must be allowed, or no name resolves.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: b2b
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: node-local-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# PostgreSQL: the API, the worker and the migration Job.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-postgres
+  namespace: b2b
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: [api, worker, migration]
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: ${POSTGRES_HOST}/32
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+# Redis: the API and the worker. The migration Job runs without Redis.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-redis
+  namespace: b2b
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: [api, worker]
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: ${REDIS_HOST}/32
+      ports:
+        - protocol: TCP
+          port: 6379
+---
+# Google APIs (Cloud Storage, Pub/Sub, IAM Credentials) over HTTPS, and the
+# GKE metadata server that gives a pod the tokens of its Google service
+# account (Workload Identity). Private addresses stay refused, so this rule
+# opens no path to the data VMs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-google-apis
+  namespace: b2b
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: [api, worker]
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+      ports:
+        - protocol: TCP
+          port: 80
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.252/32
+      ports:
+        - protocol: TCP
+          port: 988
+---
+# The API serves port 9000 to the storefront pods and to the Google load
+# balancer proxies and health checks (130.211.0.0/22, 35.191.0.0/16).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-api-ingress
+  namespace: b2b
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: api
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: storefront
+        - ipBlock:
+            cidr: 130.211.0.0/22
+        - ipBlock:
+            cidr: 35.191.0.0/16
+      ports:
+        - protocol: TCP
+          port: 9000

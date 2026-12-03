@@ -1,0 +1,120 @@
+# Medusa worker (K3): the backend image in worker mode. It consumes events,
+# workflow jobs and scheduled jobs from Redis and publishes the outbox rows to
+# Pub/Sub. It serves only /health, for the probes, and no Service selects it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+    app.kubernetes.io/component: worker
+    b2b-starter/release: "${RELEASE_ID}"
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: b2b-starter
+      app.kubernetes.io/component: worker
+  # One extra pod during a rollout. The deploy script rolls out the worker
+  # after the API, so only one surge pod exists at a time.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: b2b-starter
+        app.kubernetes.io/component: worker
+        b2b-starter/release: "${RELEASE_ID}"
+    spec:
+      serviceAccountName: worker
+      automountServiceAccountToken: false
+      # No traffic reaches the worker, so it needs no preStop delay. Medusa
+      # stops its queue workers within a few seconds of SIGTERM (K1).
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: worker
+          image: ${BACKEND_IMAGE}
+          command: ["/opt/b2b/entrypoint.sh"]
+          args: ["medusa", "start"]
+          ports:
+            - name: health
+              containerPort: 9000
+          env:
+            # The Medusa CLI writes its settings under $HOME/.config, and the
+            # root filesystem is read-only.
+            - name: HOME
+              value: /tmp
+            - name: MEDUSA_WORKER_MODE
+              value: worker
+            - name: B2B_SECRETS
+              value: database-url=DATABASE_URL redis-url=REDIS_URL jwt-secret=JWT_SECRET cookie-secret=COOKIE_SECRET
+          envFrom:
+            - configMapRef:
+                name: backend-config
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: health
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: health
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: secrets
+              mountPath: /var/run/b2b/secrets
+              readOnly: true
+            - name: entrypoint
+              mountPath: /opt/b2b
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: secrets
+          csi:
+            driver: secrets-store-gke.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: worker
+        - name: entrypoint
+          configMap:
+            name: backend-entrypoint
+            defaultMode: 0555
+        - name: tmp
+          emptyDir:
+            sizeLimit: 512Mi
