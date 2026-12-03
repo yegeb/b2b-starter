@@ -45,3 +45,23 @@ resource "google_compute_disk_resource_policy_attachment" "data_snapshots" {
   disk = each.value
   zone = var.zone
 }
+
+# The temporary restore VM of backup-restore-check.sh carries this tag. It
+# holds a full copy of the production data and installs packages from the
+# internet, so it may reach only the internet through Cloud NAT: no private
+# address, such as a GKE node, a data VM or the control plane. No ingress
+# rule names the tag.
+resource "google_compute_firewall" "restore_deny_private_egress" {
+  name        = "b2b-deny-g5-restore-private-egress"
+  network     = google_compute_network.vpc.id
+  direction   = "EGRESS"
+  priority    = 900
+  description = "The G5 restore VM reaches no private address."
+
+  destination_ranges = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+  target_tags        = ["b2b-g5-restore"]
+
+  deny {
+    protocol = "all"
+  }
+}

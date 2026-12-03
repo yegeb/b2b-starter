@@ -274,7 +274,8 @@ The team keeps the address, so the registrar A record stays valid between sessio
 It snapshots `b2b-postgres-data` and `b2b-redis-data` every 4 hours from 00:00 UTC and keeps each snapshot for 3 days, at most 18 for each disk.
 The snapshots are regional (`us-central1`), so a restore can use another zone of the region.
 They stay when their source disk is deleted.
-The schedule also runs while the teardown keeps the VMs stopped: a snapshot of a stopped disk is a clean copy.
+The schedule also runs while the teardown keeps the VMs stopped, and a snapshot of a stopped disk is a clean copy.
+This statement comes from the Compute Engine documentation: no snapshot of a stopped data disk exists yet.
 A snapshot of a running disk is crash consistent.
 PostgreSQL replays its write-ahead log from the same disk, and Redis loads its append-only file.
 G4 already writes that file on the data disk (`appendonly yes`, `appendfsync everysec`), so G5 changes no setting of either VM.
@@ -294,6 +295,8 @@ The summary records `data_disk_backup_current=no` and the script exits 1.
 1. Over IAP SSH, it writes a synthetic company row (`comp_g5_<time>_before`) to PostgreSQL and a synthetic waiting job (`g5-<time>-before`) to Redis.
    The job uses the BullMQ key layout, a job hash and the wait list of the queue `g5-restore-check-<time>` of this run, which no worker consumes.
 2. It takes one snapshot of each data disk (`on-demand`, the default) or waits for the next scheduled snapshot (`scheduled`).
+   In `scheduled` mode the first row stays in the live database, and in the Admin company list, until that snapshot: up to about 4 hours.
+   The row bypasses the company module workflow. Do not run that mode during a demonstration.
 3. It writes a second row and job. They mark the data-loss window: a restore must not hold them.
 4. It creates the VM `g5-restore-<time>` in `us-central1-b` with two disks made from the snapshots.
    Each run names its own VM and disks, so two runs never delete each other's resources.
@@ -302,18 +305,24 @@ The summary records `data_disk_backup_current=no` and the script exits 1.
 6. It deletes the VM, its disks, its on-demand snapshots and the four synthetic live records.
    It then lists each of them again and exits 1 if one remains or if a list request or a record delete fails.
 
-The restore VM is isolated from the cluster and from the secrets:
+**The snapshots hold secrets.** The PostgreSQL startup script keeps `/etc/postgresql` on the data disk.
+So every snapshot and every restored disk holds the server TLS private key and the password verifiers of every role.
+Access to the snapshots, or the permission to make a disk from one, equals access to those secrets.
+Only the two project owners have that access. Keep the Compute Engine snapshot and disk permissions with them.
+[#214](https://github.com/yegeb/b2b-starter/issues/214) tracks moving the key to the boot disk.
+
+The restore VM is isolated from the cluster and from Secret Manager:
 
 | Control | Restore VM |
 | --- | --- |
-| Network tags | None, so no firewall rule of the data VMs or of the cluster nodes allows traffic to it |
-| Service account | None, so it cannot read a secret or call a Google API |
+| Network tags | Only `b2b-g5-restore`. No ingress rule names it. The persistent rule `b2b-deny-g5-restore-private-egress` denies its egress to `10.0.0.0/8`, `172.16.0.0/12` and `192.168.0.0/16`, so it reaches only the internet through Cloud NAT. The check fails unless a connection to the kubelet port of a GKE node times out |
+| Service account | None, so it cannot read Secret Manager or call a Google API |
 | External address | None. It uses Cloud NAT to install the packages |
 | Listeners | PostgreSQL with `listen_addresses=''` and Redis with `port 0`, each on a local Unix socket only. The check reads the TCP listeners from the VM and fails on port 5432 or 6379 |
 
 The GKE Gateway controller created the firewall rule `gkegw1-u90d-l7-b2b-vpc-global`.
 It has no target tag and allows all TCP ports from the Google front-end ranges `130.211.0.0/22` and `35.191.0.0/16` to every VM of the network, the data VMs included.
-The restored stores have no TCP listener, so it does not reach them.
+The restored stores have no TCP listener, so it does not reach them. It does reach the SSH port of the restore VM.
 On the live data VMs, `pg_hba.conf` rejects these sources and Redis requires TLS and the password.
 
 | Run, 3 December 2026 (UTC) | Snapshot | Restore | Result |
@@ -325,6 +334,7 @@ On the live data VMs, `pg_hba.conf` rejects these sources and Redis requires TLS
 | 5, on demand, 12:42, after the review fixes | 32 s | 103 s | All 8 checks passed. PostgreSQL logged `automatic recovery in progress` and `redo done`. Every restore resource and live record was removed |
 | 6, on demand, 13:05, with a queue for each run | 46 s | 98 s | All 8 checks passed. Every restore resource and live record was removed |
 | 7, scheduled, 15:45 | 16:12, from the schedule | 99 s | All 8 checks passed on the 16:00 scheduled snapshots. PostgreSQL logged `automatic recovery in progress` and `redo done`. Every restore resource and live record was removed |
+| 8, on demand, 16:46, with the egress deny rule | 44 s | 103 s | All 10 checks passed. New checks: `pg_dumpall` read every restored table, Redis logged the load of its append-only file, and a connection to `10.10.0.22:10250` (a GKE node) timed out. The packages still installed through Cloud NAT. Every restore resource and live record was removed |
 
 Run 3 in detail, in seconds from the VM create request:
 
@@ -345,7 +355,7 @@ The row and the job written 50–60 seconds after the snapshot were absent.
 With the 4-hour schedule, a running session can lose up to 4 hours of writes, plus the start delay of the schedule.
 The 12:00 and 16:00 UTC snapshots of 3 December both started 12 minutes and 13 seconds after the hour.
 Between sessions the VMs are stopped, so the first snapshot after a teardown holds every write.
-The two disks are not snapshotted atomically: in run 3 the Redis snapshot started 2.1 seconds after the PostgreSQL snapshot.
+The two disks are not snapshotted at the same time: in run 3 the Redis snapshot started 2.1 seconds after the PostgreSQL snapshot.
 A restored Redis can therefore hold a job for a workflow that PostgreSQL does not have, or the opposite.
 Reconcile business state before replaying effects, as [02](02-runtime.md) requires.
 Run 3 did not measure a recovery into the production role.

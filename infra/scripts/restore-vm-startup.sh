@@ -7,8 +7,15 @@
 # The script starts each restored store without any network listener:
 # PostgreSQL with listen_addresses='' and Redis with port 0, each on a local
 # Unix socket only. It reads the synthetic IDs from the instance metadata key
-# g5-check and writes what it finds to the guest attributes g5/*. It never
-# reads or prints a secret: the VM has no service account.
+# g5-check and writes what it finds to the guest attributes g5/*. The VM has
+# no service account, so it cannot read Secret Manager. The restored
+# PostgreSQL disk still holds the TLS private key of the server and the
+# password verifiers of every role: access to the snapshots or to this disk
+# equals access to those secrets. The script never prints them.
+#
+# The tag b2b-g5-restore denies all egress to private addresses, and the
+# script records whether a TCP connection to the address in the metadata key
+# g5-probe (a GKE node and the kubelet port) opens.
 set -uo pipefail
 
 MD=http://metadata.google.internal/computeMetadata/v1
@@ -97,6 +104,8 @@ attr pg_recovery "$(grep -oE 'redo done at [0-9A-F/]+|database system was not pr
 attr pg_before "$(row "$COMPANY_BEFORE" || echo error)"
 attr pg_after "$(row "$COMPANY_AFTER" || echo error)"
 attr pg_companies "$(psql_q 'select count(*) from company' || echo error)"
+# Read every table once: a damaged page anywhere fails the dump.
+if runuser -u postgres -- pg_dumpall -h "$PG_SOCK" >/dev/null 2>&1; then attr pg_dumpall ok; else attr pg_dumpall failed; fi
 attr pg_quotes "$(psql_q 'select count(*) from quote' || echo error)"
 attr pg_orders "$(psql_q 'select count(*) from "order"' || echo error)"
 
@@ -124,10 +133,26 @@ job() {
 attr redis_before "$(job "$JOB_BEFORE")"
 attr redis_after "$(job "$JOB_AFTER")"
 attr redis_keys "$(rc DBSIZE)"
-attr redis_aof "$(rc INFO persistence | grep -E '^aof_enabled:' | tr -d '\r')"
+# The command line enables the append-only file, so read the load from the log.
+attr redis_aof_loaded "$(grep -c 'DB loaded from append only file' /var/log/redis/g5-restore.log || true)"
 
 # Every TCP listener of the VM. Neither store may appear here.
 attr tcp_listeners "$(ss -Hltn | awk '{print $4}' | sort -u | tr '\n' ' ')"
+
+# "timeout" is the expected result of the egress deny rule. "refused" means
+# that a packet reached the host.
+PROBE=$(curl -fsS -H 'Metadata-Flavor: Google' "$MD/instance/attributes/g5-probe" 2>/dev/null || true)
+if [[ "$PROBE" =~ ^[0-9.]+:[0-9]+$ ]]; then
+  err=$(timeout 8 bash -c "exec 3<>/dev/tcp/${PROBE%:*}/${PROBE#*:}" 2>&1)
+  case "$?:$err" in
+    0:*) attr private_probe open ;;
+    124:*) attr private_probe timeout ;;
+    *refused*) attr private_probe refused ;;
+    *) attr private_probe "error" ;;
+  esac
+else
+  attr private_probe skipped
+fi
 attr t_done "$(date +%s)"
 attr state finished
 log "restore check finished"

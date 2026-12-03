@@ -34,12 +34,13 @@ check() {
 
 n=0
 # One hour, with a few seconds for the test to run.
-check "snapshot one hour old" 0 '36[0-9][0-9]' "echo b2b-postgres-data $HOUR_AGO"
+check "snapshot one hour old" 0 '36[0-9][0-9]' "echo b2b-postgres-data b2b-data-snapshots $HOUR_AGO"
+check "only a manual snapshot" 1 '' "echo b2b-postgres-data '' $HOUR_AGO"
 check "no snapshot" 1 '' 'exit 0'
 check "a failed list request" 1 '' 'echo "UNAVAILABLE" >&2; exit 1'
-check "only a snapshot of another disk" 1 '' "echo b2b-postgres-data-old $HOUR_AGO"
+check "only a snapshot of another disk" 1 '' "echo b2b-postgres-data-old b2b-data-snapshots $HOUR_AGO"
 check "the newest READY snapshot of the disk counts" 0 '36[0-9][0-9]' \
-  "case \"\$*\" in *'--filter=status=READY'*'--sort-by=~creationTimestamp'*) printf '%s\\n' 'b2b-redis-data 2099-01-01T00:00:00+00:00' 'b2b-postgres-data $HOUR_AGO' 'b2b-postgres-data 2000-01-01T00:00:00+00:00' ;; esac"
+  "case \"\$*\" in *'--filter=status=READY'*'--sort-by=~creationTimestamp'*) printf '%s\\n' 'b2b-redis-data b2b-data-snapshots 2099-01-01T00:00:00+00:00' 'b2b-postgres-data b2b-data-snapshots $HOUR_AGO' 'b2b-postgres-data b2b-data-snapshots 2000-01-01T00:00:00+00:00' ;; esac"
 
 echo "failures=$failures"
 exit "$failures"

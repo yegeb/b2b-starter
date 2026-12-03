@@ -8,7 +8,7 @@ The tasks, the decisions and the recorded results are in [07 · Foundation](../d
 | Path | Content | Scope |
 | --- | --- | --- |
 | `terraform/bootstrap/` | Project budget with five alerts, required APIs and the Terraform state bucket (G2) | Persistent |
-| `terraform/persistent/` | VPC, subnet, firewall rules, service accounts and grants, buckets, topics, registry, secret containers, PostgreSQL and Redis VMs with their data disks, and the snapshot schedule of the data disks (G2, G3, G4, G5) | Persistent |
+| `terraform/persistent/` | VPC, subnet, firewall rules, service accounts and grants, buckets, topics, registry, secret containers, PostgreSQL and Redis VMs with their data disks, the snapshot schedule of the data disks and the egress deny rule of the restore VM (G2, G3, G4, G5) | Persistent |
 | `terraform/persistent/templates/` | Startup scripts of the data VMs | Persistent |
 | [`terraform/functions/`](terraform/functions/README.md) | Three Cloud Run functions and their Eventarc triggers (I2, N4, Q5) | Persistent |
 | `terraform/session/` | Cloud Router, Cloud NAT, the GKE cluster and its node pool (K2) | Session |

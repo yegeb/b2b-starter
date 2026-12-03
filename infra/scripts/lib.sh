@@ -136,15 +136,17 @@ tls_outcome() {
 date_s() { python3 -c 'import datetime, sys; print(int(datetime.datetime.fromisoformat(sys.argv[1]).timestamp()))' "$1"; }
 
 # backup_age <disk>: print the age in seconds of the newest READY snapshot of
-# the disk. Return 1 and print nothing when the list request fails or the
+# the disk that the schedule b2b-data-snapshots made. A manual snapshot does
+# not count, so a removed schedule shows as a stale backup. Return 1 and print nothing when the list request fails or the
 # disk has no snapshot, so a failed list is never taken for a current backup.
 # The disk name is compared here: a server-side regular expression with a "/"
 # or a "$" is an invalid Compute Engine filter.
 backup_age() {
   local list created
   list="$(gcloud compute snapshots list --project="$PROJECT" --filter="status=READY" \
-    --sort-by=~creationTimestamp --format='value(sourceDisk.basename(),creationTimestamp)' 2>/dev/null)" || return 1
-  created="$(awk -v disk="$1" '$1 == disk { print $2; exit }' <<<"$list")"
+    --sort-by=~creationTimestamp \
+    --format='value(sourceDisk.basename(),sourceSnapshotSchedulePolicy.basename(),creationTimestamp)' 2>/dev/null)" || return 1
+  created="$(awk -v disk="$1" '$1 == disk && $2 == "b2b-data-snapshots" { print $3; exit }' <<<"$list")"
   [ -n "$created" ] || return 1
   echo $(($(date +%s) - $(date_s "$created")))
 }

@@ -9,13 +9,20 @@
 # 2. Get one snapshot of each data disk that is newer than the records:
 #    on-demand (the default) takes one now; scheduled waits for the next
 #    snapshot of the b2b-data-snapshots schedule.
+#    In scheduled mode the first row stays in the live database, and in the
+#    Admin company list, until that snapshot: up to about 4 hours. Do not
+#    run that mode during a demonstration.
 # 3. Write a second company row and job. A restore must not contain them:
 #    they mark the data-loss window.
 # 4. Restore both snapshots to disks of a temporary VM g5-restore-<time> in
 #    another zone. Each run names its own VM and disks, so two runs never
-#    delete each other's resources. The VM has no network tag, no service account and no external
-#    address, and restore-vm-startup.sh starts both stores without a network
-#    listener. Compare the restored IDs and values with the live ones.
+#    delete each other's resources. The VM has no service account and no
+#    external address. Its tag b2b-g5-restore matches no ingress rule, and
+#    the persistent root denies its egress to every private address.
+#    restore-vm-startup.sh starts both stores without a network listener.
+#    The restored PostgreSQL disk holds the server TLS key and the role
+#    password verifiers. Compare the restored IDs and values with the live
+#    ones, and check that the VM cannot connect to a GKE node.
 # 5. Delete the VM, its disks, the on-demand snapshots and the synthetic live
 #    records, and confirm that no restore resource remains.
 #
@@ -222,16 +229,22 @@ done
 say "writing the synthetic records after the snapshot"
 write_records "$COMPANY_AFTER" "$JOB_AFTER" after
 
+# The kubelet port of one GKE node: the egress deny rule must block it.
+node_ip=$(gcloud compute instances list --project="$PROJECT" --filter="name~^gke-$CLUSTER-" \
+  --format='value(networkInterfaces[0].networkIP)' | head -1)
+PROBE="${node_ip:+$node_ip:10250}"
+record private_probe_target "${PROBE:-none}"
+
 say "restoring both snapshots to $RESTORE_VM in $RESTORE_ZONE"
 restore_started=$(date +%s)
 gcloud compute instances create "$RESTORE_VM" --project="$PROJECT" --zone="$RESTORE_ZONE" \
-  --machine-type=e2-small --subnet="$(tf "$PERSISTENT_ROOT" output -raw subnetwork)" --no-address \
+  --machine-type=e2-small --tags=b2b-g5-restore --subnet="$(tf "$PERSISTENT_ROOT" output -raw subnetwork)" --no-address \
   --no-service-account --no-scopes --image-family=debian-12 --image-project=debian-cloud \
   --boot-disk-size=10GB --boot-disk-type=pd-standard \
   --shielded-secure-boot --shielded-vtpm --shielded-integrity-monitoring \
   --create-disk="name=${RESTORE_DISKS[0]},source-snapshot=$snap_postgres,device-name=g5-postgres,type=pd-balanced,auto-delete=yes" \
   --create-disk="name=${RESTORE_DISKS[1]},source-snapshot=$snap_redis,device-name=g5-redis,type=pd-balanced,auto-delete=yes" \
-  --metadata="enable-oslogin=TRUE,enable-guest-attributes=TRUE,block-project-ssh-keys=TRUE,g5-check=$COMPANY_BEFORE $COMPANY_AFTER $JOB_BEFORE $JOB_AFTER $QUEUE" \
+  --metadata="enable-oslogin=TRUE,enable-guest-attributes=TRUE,block-project-ssh-keys=TRUE,g5-check=$COMPANY_BEFORE $COMPANY_AFTER $JOB_BEFORE $JOB_AFTER $QUEUE,g5-probe=$PROBE" \
   --metadata-from-file="startup-script=$(dirname "${BASH_SOURCE[0]}")/restore-vm-startup.sh" \
   --labels="project=b2b-starter,purpose=g5-restore-check" --quiet >/dev/null
 record restore_vm_created_seconds "$(($(date +%s) - restore_started))"
@@ -255,12 +268,12 @@ for key in t_boot t_mounted t_installed t_postgres t_redis t_done; do
   value="$(g5_attr "$key")"
   [ -n "$value" ] && record "restore_${key#t_}_after_seconds" "$((value - restore_started))"
 done
-for key in error pg_version pg_recovery pg_companies pg_quotes pg_orders redis_keys redis_aof tcp_listeners; do
+for key in error pg_version pg_recovery pg_dumpall pg_companies pg_quotes pg_orders redis_keys redis_aof_loaded tcp_listeners private_probe; do
   record "restored_$key" "$(g5_attr "$key")"
 done
 
 # Isolation of the restore VM, read back from Compute Engine.
-ISOLATION_FILTER='"tags=\((.tags.items // []) | length) service_accounts=\((.serviceAccounts // []) | length) external_addresses=\((.networkInterfaces[0].accessConfigs // []) | length)"'
+ISOLATION_FILTER='"tags=\((.tags.items // []) | join(",")) service_accounts=\((.serviceAccounts // []) | length) external_addresses=\((.networkInterfaces[0].accessConfigs // []) | length)"'
 isolation=$(gcloud compute instances describe "$RESTORE_VM" --zone="$RESTORE_ZONE" --project="$PROJECT" --format=json |
   jq -r "$ISOLATION_FILTER")
 record restore_vm_isolation "$isolation"
@@ -282,10 +295,14 @@ check "company row written before the snapshot is restored with the same values"
 check "company row written after the snapshot is absent" "$(g5_attr pg_after)" absent
 check "waiting job written before the snapshot is restored in the wait list" "$(g5_attr redis_before)" "$live_job"
 check "job written after the snapshot is absent" "$(g5_attr redis_after)" "$JOB_AFTER||wait-position="
-check "Redis loaded the append-only file" "$(g5_attr redis_aof)" "aof_enabled:1"
+check "PostgreSQL dumps every restored table" "$(g5_attr pg_dumpall)" ok
+check "Redis loaded the append-only file" "$(g5_attr redis_aof_loaded)" 1
 data_ports=$(tr ' ' '\n' <<<"$(g5_attr tcp_listeners)" | grep -cE "$DATA_PORT_PATTERN" || true)
 check "no TCP listener on the PostgreSQL or Redis port" "$data_ports" 0
-check "restore VM has no network tag, service account or external address" "$isolation" \
-  "tags=0 service_accounts=0 external_addresses=0"
+check "restore VM has only the restore tag, no service account and no external address" "$isolation" \
+  "tags=b2b-g5-restore service_accounts=0 external_addresses=0"
+if [ -n "$PROBE" ]; then
+  check "a connection from the restore VM to a GKE node times out" "$(g5_attr private_probe)" timeout
+fi
 record failures "$failures"
 [ "$failures" -eq 0 ]
