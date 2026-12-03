@@ -16,6 +16,7 @@ import { z } from "zod";
 import { QueryQuote } from "../../../../types";
 import { Form } from "@medusajs/dashboard/components";
 import { useCreateQuoteMessage } from "../../../hooks/api/quotes";
+import { formatFullName } from "../../../utils";
 import { QuoteItem } from "./quote-details";
 
 export const CreateQuoteMessageForm = z.object({
@@ -96,11 +97,9 @@ export function QuoteMessages({
             })}
           >
             <div className="font-medium font-sans txt-compact-small text-ui-fg-subtle ">
-              {!!message.admin &&
-                `${message.admin.first_name} ${message.admin.last_name}`}
+              {!!message.admin && formatFullName(message.admin)}
 
-              {!!message.customer &&
-                `${message.customer.first_name} ${message.customer.last_name}`}
+              {!!message.customer && formatFullName(message.customer)}
             </div>
 
             {!!message.item_id && (
