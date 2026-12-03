@@ -1,0 +1,246 @@
+#!/usr/bin/env bash
+# Verify the public entry point (K4). Run it after deploy-release.sh with a
+# storefront image, in a running session.
+#
+# - The certificate of the domain is the Google-managed one and valid; port
+#   80 does not answer. TLS 1.2 and 1.3 connect, TLS 1.0 and 1.1 are refused.
+# - Every response carries HSTS. The storefront does not name its framework
+#   and allows framing by its own origin only.
+# - Path routing: the Medusa prefixes reach the API and every other path the
+#   storefront.
+# - CORS allows the public origin only.
+# - Merchant session: a new Admin user signs in through the public URL, gets
+#   a Secure, HttpOnly session cookie and reads its user with that cookie only.
+#   The Admin dashboard and one of its assets load.
+# - Buyer session: a new customer registers and signs in through the public
+#   URL, gets a Secure, HttpOnly session cookie and reads its account with that
+#   cookie only. The shop serves the home, catalog and product pages.
+# - Quote detail: the buyer puts a product in a cart and requests a quote. The
+#   buyer reads it through the Store API and the storefront quote page, and the
+#   merchant reads it through the Admin API. The merchant then deletes its
+#   draft order.
+#
+# The check accounts are k4-check-<time>@b2b-starter.invalid with random
+# passwords. At the end, also after a failure, the script removes every
+# k4-check user and customer from the database through the API pod, with
+# the quotes of those customers. Passwords and tokens go to curl on stdin or
+# in files of a private directory, never on a command line. The Admin
+# password goes to the API pod on stdin. No check prints a secret.
+# The full output goes to output.txt in the session record.
+set -euo pipefail
+# shellcheck source=lib.sh source-path=SCRIPTDIR
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+NS=b2b
+ORIGIN="${B2B_PUBLIC_ORIGIN:-https://b2b-starter-48a.site}"
+HOST="${ORIGIN#https://}"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+RECORD="$LOG_DIR/verify-public-$STAMP"
+mkdir -p "$RECORD"
+exec > >(tee "$RECORD/output.txt") 2>&1
+WORK="$(mktemp -d)"
+failures=0
+pass() { printf 'PASS %s\n' "$*"; }
+fail() { printf 'FAIL %s\n' "$*"; failures=$((failures + 1)); }
+expect() { if "${@:2}"; then pass "$1"; else fail "$1"; fi; }
+
+[ "${B2B_SKIP_CREDENTIALS:-}" = 1 ] || kube_credentials
+k() { kubectl -n "$NS" "$@"; }
+
+# Remove every k4-check Admin user and customer with their identities.
+# JavaScript, not shell code.
+# shellcheck disable=SC2016
+REMOVE_CHECK_ACCOUNTS='const { Client } = require("pg");
+const tls = require("tls"), fs = require("fs");
+const host = new URL(process.env.DATABASE_URL).hostname;
+const c = new Client({ connectionString: process.env.DATABASE_URL, ssl: { ca: fs.readFileSync(process.env.DATABASE_CA_CERT_FILE, "utf8"),
+  rejectUnauthorized: true, checkServerIdentity: (_n, cert) => tls.checkServerIdentity(host, cert) } });
+const pattern = "k4-check-%@b2b-starter.invalid";
+(async () => {
+  await c.connect();
+  await c.query("begin");
+  const ids = await c.query("delete from provider_identity where provider = $1 and entity_id like $2 returning auth_identity_id", ["emailpass", pattern]);
+  await c.query("delete from auth_identity where id = any($1)", [ids.rows.map((r) => r.auth_identity_id)]);
+  const quotes = await c.query("select q.id, q.draft_order_id from quote q join customer cu on cu.id = q.customer_id where cu.email like $1", [pattern]);
+  const quoteIds = quotes.rows.map((r) => r.id);
+  await c.query("delete from message where quote_id = any($1)", [quoteIds]);
+  await c.query("delete from quote_revision where quote_id = any($1)", [quoteIds]);
+  await c.query("delete from quote where id = any($1)", [quoteIds]);
+  const left = await c.query("select id from \"order\" where id = any($1) and deleted_at is null", [quotes.rows.map((r) => r.draft_order_id)]);
+  if (left.rows.length) console.error("draft orders of check quotes left: " + left.rows.map((r) => r.id).join(" "));
+  const users = await c.query("delete from \"user\" where email like $1", [pattern]);
+  const customers = await c.query("delete from customer where email like $1", [pattern]);
+  await c.query("commit");
+  console.log(users.rowCount + customers.rowCount);
+  await c.end();
+})().catch((e) => { console.error(e.message); process.exit(1); });'
+ACCOUNTS=""
+# shellcheck disable=SC2329 # called by the EXIT trap
+cleanup() {
+  if [ -n "$ACCOUNTS" ]; then
+    echo "removed check accounts: $(k exec deployment/api -- /opt/b2b/entrypoint.sh node -e "$REMOVE_CHECK_ACCOUNTS" 2>&1 || true)"
+  fi
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+# Secrets go to curl in files of $WORK (mode 700) or on stdin.
+# auth_header <name> <token>: write the Authorization header file.
+auth_header() { umask 077; printf 'Authorization: Bearer %s\n' "$2" > "$WORK/$1.auth"; }
+# post <path> <JSON> [curl options]: POST the JSON from stdin and print the
+# response body.
+post() { curl -fsS -m 30 -H 'content-type: application/json' --data-binary @- "${@:3}" "$ORIGIN$1" <<<"$2"; }
+
+# get <path> [curl options]: print the status code of a public request.
+get() { curl -s -o /dev/null -m 20 -w '%{http_code}' "${@:2}" "$ORIGIN$1" || true; }
+# shellcheck disable=SC2329 # called through expect
+is() { [ "$1" = "$2" ]; }
+
+echo "== Certificate"
+echo | openssl s_client -connect "$HOST:443" -servername "$HOST" 2>/dev/null |
+  openssl x509 -noout -subject -issuer -enddate -ext subjectAltName > "$WORK/cert.txt" || true
+cat "$WORK/cert.txt"
+expect "the certificate names $HOST" grep -q "DNS:$HOST" "$WORK/cert.txt"
+expect "Google Trust Services issued the certificate" grep -q "O=Google Trust Services" "$WORK/cert.txt"
+expect "curl verifies the certificate chain" curl -fsS -o /dev/null -m 20 "$ORIGIN/health"
+state="$(gcloud certificate-manager certificates describe b2b-starter-48a-site --location=global --project="$PROJECT" --format='value(managed.state)')"
+expect "Certificate Manager reports the certificate ACTIVE (got $state)" is "$state" ACTIVE
+# shellcheck disable=SC2329
+port_80_closed() { ! curl -s -o /dev/null -m 8 "http://$HOST/"; }
+expect "port 80 does not answer" port_80_closed
+# tls <version>: the TLS version that the server negotiates when the client
+# offers only <version> and every cipher, or nothing when it refuses.
+tls() {
+  openssl s_client -brief -connect "$HOST:443" -servername "$HOST" "-$1" -cipher 'DEFAULT:@SECLEVEL=0' </dev/null 2>&1 |
+    sed -n 's/^Protocol version: *//p' | head -1 || true
+}
+for version in tls1_2 tls1_3; do
+  got="$(tls "$version")"
+  expect "$version connects (${got:-refused})" test -n "$got"
+done
+for version in tls1 tls1_1; do
+  got="$(tls "$version")"
+  expect "$version is refused (${got:-refused})" test -z "$got"
+done
+
+echo "== Path routing"
+# The API answers /health with OK; the storefront answers HTML.
+expect "/health reaches the API" is "$(curl -fsS -m 20 "$ORIGIN/health")" OK
+for path in /store/products /admin/users/me /auth/user/emailpass /rbac/roles; do
+  code="$(get "$path")"
+  # Medusa refuses these without a key or a session: 400 or 401 from the API.
+  expect "$path reaches the API ($code)" test "$code" = 400 -o "$code" = 401
+done
+app_html="$(curl -fsS -m 20 "$ORIGIN/app" || true)"
+expect "/app serves the Admin dashboard" grep -q '<div id="medusa"' <<<"$app_html"
+for path in / /gb /gb/store /robots.txt; do
+  code="$(get "$path" -L)"
+  expect "$path reaches the storefront ($code)" is "$code" 200
+done
+shop_html="$(curl -fsS -m 20 "$ORIGIN/gb" || true)"
+expect "/gb is the storefront page" grep -q '/_next/static/' <<<"$shop_html"
+
+echo "== Response headers"
+# header <path> <name>: the value of a response header, or nothing.
+header() { curl -s -o /dev/null -D - -m 20 "$ORIGIN$1" | tr -d '\r' | sed -n "s/^$2: //Ip" | head -1; }
+for path in / /gb /health /store/products /app; do
+  expect "HSTS on $path" is "$(header "$path" strict-transport-security)" max-age=31536000
+done
+expect "the storefront does not send x-powered-by" is "$(header /gb x-powered-by)" ""
+expect "the storefront allows framing by its own origin only" is "$(header /gb content-security-policy)" "frame-ancestors 'self'"
+
+echo "== CORS"
+allow() { curl -s -o /dev/null -D - -m 20 -X OPTIONS -H "Origin: $1" -H 'Access-Control-Request-Method: GET' "$ORIGIN/store/products" | tr -d '\r' | sed -n 's/^access-control-allow-origin: //Ip'; }
+expect "the public origin is allowed" is "$(allow "$ORIGIN")" "$ORIGIN"
+expect "another origin is not allowed" is "$(allow https://other.invalid)" ""
+
+# session <name>: exchange the bearer token of <name> for the session cookie
+# in $WORK/<name>.jar.
+# shellcheck disable=SC2329 # called through expect
+session() {
+  curl -fsS -o /dev/null -D "$WORK/$1.jar.headers" -c "$WORK/$1.jar" -m 20 -X POST -H @"$WORK/$1.auth" "$ORIGIN/auth/session"
+}
+# shellcheck disable=SC2329
+cookie_flags_ok() { grep -i '^set-cookie: connect.sid=' "$WORK/$1.jar.headers" | grep -qi 'secure' && grep -i '^set-cookie: connect.sid=' "$WORK/$1.jar.headers" | grep -qi 'httponly'; }
+
+echo "== Merchant session"
+ACCOUNTS=1
+EMAIL="k4-check-admin-$(date +%s)@b2b-starter.invalid"
+PASSWORD="$(openssl rand -hex 24)"
+# The command line is shell code for the pod: $1 and $p expand there.
+# shellcheck disable=SC2016
+printf '%s\n' "$PASSWORD" | k exec -i deployment/api -- /opt/b2b/entrypoint.sh /bin/sh -c \
+  'IFS= read -r p; exec medusa user -e "$1" -p "$p"' sh "$EMAIL" > "$RECORD/create-user.log" 2>&1
+TOKEN="$(post /auth/user/emailpass "$(P="$PASSWORD" jq -n --arg e "$EMAIL" '{email: $e, password: env.P}')" | jq -er .token)"
+expect "the Admin user signs in through $ORIGIN" test -n "$TOKEN"
+auth_header admin "$TOKEN"
+expect "the Admin session starts" session admin
+expect "the Admin session cookie is Secure and HttpOnly" cookie_flags_ok admin
+expect "the Admin session cookie alone reads the user" is \
+  "$(curl -fsS -m 20 -b "$WORK/admin.jar" "$ORIGIN/admin/users/me" | jq -r .user.email)" "$EMAIL"
+asset="$(grep -oE '/app/assets/[^"]+\.js' <<<"$app_html" | head -1 || true)"
+expect "the Admin asset ${asset:-none} loads" is "$(get "${asset:-/app/assets/none.js}")" 200
+
+echo "== Buyer session"
+# The publishable key of the sales channel, a browser value. The storefront
+# image holds the same key.
+# shellcheck disable=SC2016
+PK="$(k exec deployment/api -- /opt/b2b/entrypoint.sh node -e "${REMOVE_CHECK_ACCOUNTS%%const pattern*}"'
+(async () => { await c.connect();
+  const r = await c.query("select token from api_key where type = $1 and revoked_at is null and deleted_at is null order by created_at limit 1", ["publishable"]);
+  console.log(r.rows[0] ? r.rows[0].token : ""); await c.end(); })().catch((e) => { console.error(e.message); process.exit(1); });' || true)"
+expect "the sales channel has a publishable key" test -n "$PK"
+BUYER="k4-check-buyer-$(date +%s)@b2b-starter.invalid"
+BUYER_PASSWORD="$(openssl rand -hex 24)"
+creds="$(P="$BUYER_PASSWORD" jq -n --arg e "$BUYER" '{email: $e, password: env.P}')"
+PKH=(-H "x-publishable-api-key: $PK")
+auth_header registration "$(post /auth/customer/emailpass/register "$creds" | jq -er .token)"
+expect "the buyer registers through $ORIGIN" post /store/customers \
+  "$(jq -n --arg e "$BUYER" '{email: $e, first_name: "K4", last_name: "Check"}')" -o /dev/null -H @"$WORK/registration.auth" "${PKH[@]}"
+BUYER_TOKEN="$(post /auth/customer/emailpass "$creds" | jq -er .token)"
+expect "the buyer signs in" test -n "$BUYER_TOKEN"
+auth_header buyer "$BUYER_TOKEN"
+expect "the buyer session starts" session buyer
+expect "the buyer session cookie is Secure and HttpOnly" cookie_flags_ok buyer
+expect "the buyer session cookie alone reads the account" is \
+  "$(curl -fsS -m 20 -b "$WORK/buyer.jar" "${PKH[@]}" "$ORIGIN/store/customers/me" | jq -r .customer.email)" "$BUYER"
+handle="$(curl -fsS -m 20 "${PKH[@]}" "$ORIGIN/store/products?limit=1&fields=handle" | jq -r '.products[0].handle')"
+expect "the product page /gb/products/$handle loads" is "$(get "/gb/products/$handle")" 200
+
+echo "== Quote detail"
+region="$(curl -fsS -m 20 "${PKH[@]}" "$ORIGIN/store/regions" | jq -r '.regions[0].id')"
+# A variant that the cart accepts: in stock, without inventory management or
+# with backorders.
+variant="$(curl -fsS -m 20 "${PKH[@]}" "$ORIGIN/store/products?limit=50&region_id=$region&fields=*variants,+variants.inventory_quantity" |
+  jq -r '[.products[].variants[] | select(.manage_inventory == false or .allow_backorder == true or (.inventory_quantity // 0) > 0)][0].id')"
+expect "a product variant can be ordered ($variant)" test -n "$variant" -a "$variant" != null
+cart="$(post /store/carts "$(jq -n --arg r "$region" '{region_id: $r}')" -H @"$WORK/buyer.auth" "${PKH[@]}" | jq -r .cart.id)"
+expect "the buyer adds the variant to a cart ($cart)" post "/store/carts/$cart/line-items" \
+  "$(jq -n --arg v "$variant" '{variant_id: $v, quantity: 1}')" -o /dev/null -H @"$WORK/buyer.auth" "${PKH[@]}"
+quote="$(post /store/quotes "$(jq -n --arg c "$cart" '{cart_id: $c}')" -H @"$WORK/buyer.auth" "${PKH[@]}" | jq -r .quote.id)"
+expect "the buyer requests a quote ($quote)" test -n "$quote" -a "$quote" != null
+expect "the buyer reads the quote through the Store API" is \
+  "$(curl -fsS -m 20 -H @"$WORK/buyer.auth" "${PKH[@]}" "$ORIGIN/store/quotes/$quote" | jq -r .quote.id)" "$quote"
+# The storefront reads the buyer token from its _medusa_jwt cookie.
+umask 077
+printf '%s\tFALSE\t/\tTRUE\t0\t_medusa_jwt\t%s\n' "$HOST" "$BUYER_TOKEN" > "$WORK/storefront.jar"
+quote_page="$(curl -fsS -m 30 -b "$WORK/storefront.jar" "$ORIGIN/gb/account/quotes/details/$quote" || true)"
+# The page renders the quote number, #<display id of the draft order>, only
+# when it could read the quote. The quote ID itself is in every page's route
+# data, so it proves nothing.
+expect "the storefront quote page /gb/account/quotes/details/$quote renders the quote" grep -qE '#<span>[0-9]+</span>' <<<"$quote_page"
+anonymous_code="$(get "/gb/account/quotes/details/$quote")"
+anonymous_page="$(curl -s -m 30 "$ORIGIN/gb/account/quotes/details/$quote" || true)"
+expect "without the buyer session the quote page is not found ($anonymous_code)" test "$anonymous_code" = 404 -a "$(grep -cE '#<span>[0-9]+</span>' <<<"$anonymous_page" || true)" = 0
+admin_quote="$(curl -fsS -m 20 -b "$WORK/admin.jar" "$ORIGIN/admin/quotes/$quote" || true)"
+expect "the merchant reads the quote through the Admin API" is "$(jq -r .quote.id <<<"$admin_quote")" "$quote"
+draft="$(jq -r .quote.draft_order_id <<<"$admin_quote")"
+expect "the merchant deletes the draft order $draft of the quote" is \
+  "$(curl -fsS -m 30 -X DELETE -b "$WORK/admin.jar" "$ORIGIN/admin/draft-orders/$draft" | jq -r .deleted)" true
+
+removed="$(k exec deployment/api -- /opt/b2b/entrypoint.sh node -e "$REMOVE_CHECK_ACCOUNTS")"
+ACCOUNTS=""
+expect "removed the check user and customer ($removed)" test "$removed" -ge 2
+
+echo "failures=$failures" | tee "$RECORD/summary.txt"
+exit "$failures"

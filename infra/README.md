@@ -12,6 +12,7 @@ The tasks, the decisions and the recorded results are in [07 · Foundation](../d
 | `terraform/persistent/templates/` | Startup scripts of the data VMs | Persistent |
 | [`terraform/functions/`](terraform/functions/README.md) | Three Cloud Run functions and their Eventarc triggers (I2, N4, Q5) | Persistent |
 | `terraform/session/` | Cloud Router, Cloud NAT, the GKE cluster and its node pool (K2) | Session |
+| `terraform/edge/` | Global address of the Gateway, Certificate Manager DNS authorization, managed certificate and certificate map, and the private `googleapis.com` zone (K4) | Persistent |
 | `scripts/bootstrap.sh` | Applies the bootstrap root, moves its state into the state bucket on the first run and removes the default network | |
 | `scripts/seed-secrets.sh` | Adds the first version of each secret: generated passwords, the team CA certificate, the PostgreSQL and Redis TLS material and the connection strings | |
 | `scripts/session-recreate.sh` | Starts a cloud session (G6) | |
@@ -22,12 +23,13 @@ The tasks, the decisions and the recorded results are in [07 · Foundation](../d
 | `scripts/verify-session-persistence.sh` | Writes and checks a synthetic row, key and object across a session cycle (G6) | |
 | `scripts/check-static.sh`, `scripts/test-startup-fail-closed.sh` | Formatting, validation, script lint and the fail-closed test of the startup scripts, without cloud access. CI runs them | |
 | `scripts/k2-capacity-check.sh` | Request budget and two-node peak scheduling check (K2) | |
-| `kubernetes/` | Manifests of namespace `b2b`: service accounts, Secret Manager mounts, network policies, configuration, the migration Job, the API and the worker (K3). `release.env` records the backend image digest of the current release | Session |
-| `scripts/deploy-release.sh` | Renders the manifests, runs the migration Job and rolls out the API and the worker (K3) | |
+| `kubernetes/` | Manifests of namespace `b2b`: service accounts, Secret Manager mounts, network policies, configuration, the migration Job, the API and the worker (K3), the storefront and the Gateway with its route and health checks (K4). `release.env` records the image digests of the current release | Session |
+| `scripts/deploy-release.sh` | Renders the manifests, runs the migration Job, rolls out the API, the worker and the storefront, and applies the Gateway (K3, K4) | |
+| `scripts/verify-public.sh` | Public checks through `https://b2b-starter-48a.site`: certificate, path routing, CORS, merchant and buyer sessions (K4) | |
 | `scripts/verify-release.sh` | Release checks: Job, replicas, identities, data ports, worker consumption and restart (K3) | |
 | `scripts/test-manifests.sh` | Render and entrypoint test of the manifests, without cloud access. CI runs it | |
 
-All roots keep their state in `gs://b2b-starter-48a-tfstate`, under the prefixes `bootstrap`, `persistent` and `session`.
+All roots keep their state in `gs://b2b-starter-48a-tfstate`, under the prefixes `bootstrap`, `persistent`, `session`, `functions` and `edge`.
 The session root reads the persistent outputs from that bucket and changes no persistent resource.
 No Terraform output or state holds a secret value.
 
@@ -123,6 +125,7 @@ The recreate applies the session root, starts both data VMs, waits until both re
 It then deploys the release that `kubernetes/release.env` records, as the next section describes. Set `B2B_SKIP_RELEASE=1` to start a session without the workloads.
 The teardown deletes every Gateway and route, waits until the Gateway controller deletes its load-balancer resources, destroys the session root and stops both data VMs.
 It then checks that only the persistent inventory remains and exits with an error if it finds a session resource.
+The edge root (`terraform/edge`) stays too: the Gateway address, the DNS authorization and the certificate. The teardown reads the kept address from that root.
 Both scripts write the inventory, the start and stop times and the elapsed time to `~/.local/state/b2b-starter-48a/sessions` for the P4 ledger.
 Set `B2B_SESSION_LOG_DIR` to change that directory.
 
@@ -172,7 +175,7 @@ Settings of the workloads:
 | Worker | `worker` → `b2b-worker` | 200m, 512Mi | 1Gi | The same probes on `/health`. A 30 s grace period. No Service |
 | Migration Job | `migration` → `b2b-migration` | 200m, 512Mi | 1Gi | No retry. Deadline 900 s |
 
-Every pod runs as the `node` user with a read-only root filesystem, no capability and no Kubernetes API token. Namespace `b2b` enforces the Pod Security Standard `restricted`.
+Every backend pod runs as the `node` user with a read-only root filesystem, no capability and no Kubernetes API token. The storefront pod also runs as `node` without a capability or a token; its root filesystem stays writable, because Next.js writes its cache under `.next`. Namespace `b2b` enforces the Pod Security Standard `restricted`.
 `HOME` is `/tmp`, an `emptyDir`, because the Medusa CLI writes its settings under `$HOME/.config`.
 
 The network policies of namespace `b2b` refuse every connection that they do not allow:
@@ -181,19 +184,41 @@ The network policies of namespace `b2b` refuse every connection that they do not
 | --- | --- |
 | All | DNS to kube-dns and to the NodeLocal DNSCache pods (`node-local-dns`) |
 | API, worker, migration Job | PostgreSQL, TCP 5432 |
-| API, worker | Redis, TCP 6379. HTTPS to public addresses (Google APIs). The GKE metadata server (Workload Identity) |
+| API, worker | Redis, TCP 6379. HTTPS to `private.googleapis.com`, `199.36.153.8/30`, only. The GKE metadata server (Workload Identity) |
 | API, incoming | TCP 9000 from storefront pods and from the Google load balancer ranges `130.211.0.0/22` and `35.191.0.0/16` |
+| Storefront | The API, TCP 9000. Incoming TCP 8000 from the Google load balancer ranges |
 
 The VPC firewall lets the whole pods range reach the data VMs, so the policies of `b2b` protect that namespace only.
 Every application workload runs in `b2b`, and the release applies a default-deny egress policy to namespace `default` (`kubernetes/namespace-guards.yaml`).
 `verify-release.sh` fails when a namespace other than the GKE system namespaces has no default-deny egress policy.
 Check scripts that make their own namespace, such as `verify-data-services.sh`, delete it at the end; run `verify-release.sh` after them.
 
-The HTTPS rule allows every public address, not only Google APIs ([#185](https://github.com/yegeb/b2b-starter/issues/185)).
+The private Cloud DNS zone `googleapis.com` of the edge root resolves every Google API name in `b2b-vpc` to `private.googleapis.com`, which Private Google Access serves. The API and the worker therefore reach the Google APIs and no other public address ([#185](https://github.com/yegeb/b2b-starter/issues/185)).
 
 `verify-release.sh` checks the release.
 It signs in to the Admin with a new user, `k3-check-<time>@b2b-starter.invalid`, and a random password that it sends to the API pod on stdin.
 Medusa does not let a user delete itself, so at the end, also after a failure, the script removes every `k3-check` user from the database through the API pod and checks that the sign-in fails.
+
+## Public entry point (K4)
+
+The shop and Medusa share one origin, `https://b2b-starter-48a.site`.
+The edge root holds the parts that survive a session: the global address `b2b-gateway`, the Certificate Manager DNS authorization, the Google-managed certificate in the certificate map `b2b-gateway`, the SSL policy and the private `googleapis.com` zone. `prevent_destroy` guards the address, the authorization, the certificate and the map, because the registrar records depend on them.
+The registrar has two records: `A @` to the address and `CNAME _acme-challenge` to the target of the DNS authorization (`terraform -chdir=infra/terraform/edge output dns_records`).
+Certificate Manager renews the certificate through that CNAME.
+
+`deploy-release.sh` applies the Gateway after the workloads.
+A GKE Gateway of class `gke-l7-global-external-managed` makes a global external Application Load Balancer on the address, with an HTTPS listener only.
+A `GCPGatewayPolicy` attaches the edge root's SSL policy `b2b-gateway-tls`, so the load balancer accepts TLS 1.2 or later only, and the route sets HSTS (`max-age=31536000`) on every response.
+The route sends `/store`, `/admin`, `/auth`, `/app`, `/hooks`, `/health`, `/static`, `/cloud` and `/rbac` to the API and every other path to the storefront.
+Set `B2B_SKIP_GATEWAY=1` to keep a release private.
+
+The storefront image holds the public values of the domain and the publishable key, so it is built after the API answers at the domain:
+
+1. Deploy the backend release. The shop paths fail until the storefront exists; the API paths work.
+2. Build and push the storefront image with the public values (`08-gke.md`, K1) and the publishable key of the database.
+3. Write it to `release.env` as `STOREFRONT_IMAGE=<registry>/storefront:<tag>@sha256:<digest>`, deploy again and run `infra/scripts/verify-public.sh`.
+
+`verify-public.sh` signs in with a new Admin user and registers a new customer, `k4-check-<time>@b2b-starter.invalid`, through the public URL, and removes both at the end.
 
 ## Cluster access
 

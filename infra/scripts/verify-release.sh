@@ -162,8 +162,10 @@ probe_pod() {
    "securityContext": {"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}}}]}}
 EOF
 }
-probe_pod k3-probe-storefront '{"app.kubernetes.io/part-of": "b2b-starter", "app.kubernetes.io/component": "storefront"}'
-probe_pod k3-probe-unlabeled '{"app.kubernetes.io/part-of": "b2b-starter"}'
+# The network policies select pods by component. The probe pods do not carry
+# app.kubernetes.io/part-of, so no Service selects them.
+probe_pod k3-probe-storefront '{"app.kubernetes.io/component": "storefront"}'
+probe_pod k3-probe-unlabeled '{"b2b-starter/check": "k3"}'
 k wait --for=condition=Ready pod/k3-probe-storefront pod/k3-probe-unlabeled --timeout=5m >/dev/null
 for pod in k3-probe-storefront k3-probe-unlabeled; do
   for target in "$PG_HOST 5432" "$REDIS_HOST 6379"; do
@@ -173,6 +175,17 @@ for pod in k3-probe-storefront k3-probe-unlabeled; do
     # nothing and fails the check.
     expect "$pod cannot reach ${target/ /:} (${result:-no probe result})" refused "$result"
   done
+done
+
+echo "== HTTPS egress (#185)"
+# Google API names resolve to private.googleapis.com, 199.36.153.8/30, in the
+# VPC, and the API and the worker reach only that range on 443.
+for workload in api worker; do
+  expect "$workload resolves storage.googleapis.com to 199.36.153.8/30" k exec "deployment/$workload" -- node -e \
+    'require("dns").lookup("storage.googleapis.com",{all:true},(e,a)=>process.exit(!e&&a.length&&a.every(x=>/^199\.36\.153\.(8|9|10|11)$/.test(x.address))?0:1))'
+  expect "$workload reaches storage.googleapis.com:443" k exec "deployment/$workload" -- node -e "$(tcp_probe storage.googleapis.com 443)"
+  result="$(k exec "deployment/$workload" -- node -e "$(tcp_probe 1.1.1.1 443)" 2>/dev/null || true)"
+  expect "$workload cannot reach a public address outside Google, 1.1.1.1:443 (${result:-no probe result})" refused "$result"
 done
 
 echo "== Worker consumption"

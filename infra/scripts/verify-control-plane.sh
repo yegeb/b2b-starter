@@ -43,7 +43,7 @@ echo "     DNS endpoint: $(field controlPlaneEndpointsConfig.dnsEndpointConfig.e
 echo "     private IP endpoint: $(field privateClusterConfig.privateEndpoint)"
 
 code=0
-kube_credentials >/dev/null 2>&1
+kube_credentials
 kubectl get --raw /readyz --request-timeout=20s >/dev/null 2>&1 || code=$?
 check "kubectl through the DNS endpoint (exit code)" "$code" 0
 

@@ -82,6 +82,7 @@ The Gateway sends these path prefixes to the Medusa API Service and every other 
 | `/app` | Admin dashboard and its assets |
 | `/hooks` | Medusa webhook routes, such as payment webhooks |
 | `/health` | API health check |
+| `/static` | Files of the local File Module provider. The release uses Cloud Storage, so it serves nothing, but Medusa registers it. |
 | `/cloud`, `/rbac` | Medusa Cloud sign-in and role routes. This deployment does not use them, but Medusa 2.22.7 registers them. |
 
 The storefront owns `/`, the country paths such as `/gb/store` and its own `/api` routes.
@@ -242,5 +243,73 @@ The API and the worker therefore could not reach Cloud Storage, Pub/Sub or the I
 **Measured use, one node.** Requests on the node were 1345m CPU (69 %) and 2.8 GiB memory (47 %) with the API, the worker and the two check pods.
 At rest the API used about 160m CPU and 250 MiB, and the worker about 50m and 215 MiB. Each process used up to about 0.9 CPU for its first minute.
 Memory is well under the requests, so the K2 budget stays.
+
+## K4 results, observed 3 December 2026
+
+**Edge root.** `infra/terraform/edge` has its own state prefix, so a persistent or session plan from another branch cannot remove these resources.
+The teardown keeps all of them.
+
+| Resource | Name | State |
+| --- | --- | --- |
+| Global external address of the Gateway | `b2b-gateway`, 136.68.239.28 | Applied on 2 December. About USD 0.24 per day while no forwarding rule uses it |
+| Certificate Manager DNS authorization | `b2b-starter-48a-site` | Applied on 2 December |
+| Google-managed certificate, certificate map and map entry | `b2b-starter-48a-site`, map `b2b-gateway` | Applied on 3 December at 05:49 UTC. `ACTIVE` within a minute, issued by Google Trust Services, valid until 3 March 2027 |
+| Private Cloud DNS zone `googleapis.com` for `b2b-vpc` | `googleapis-private` | Applied on 3 December |
+
+The teardown reads the kept address from the `gateway_address_name` output of the edge root and fails when that output or an address list fails.
+
+The domain needs two records at the registrar: `A @ 136.68.239.28` and `CNAME _acme-challenge` to the target of the DNS authorization (`terraform output dns_records`).
+Certificate Manager issues and renews the certificate through the CNAME, without a load balancer.
+
+**Gateway.** `infra/kubernetes/gateway.yaml` has one Gateway of class `gke-l7-global-external-managed` on the named address `b2b-gateway`, with the certificate map in the `networking.gke.io/certmap` annotation.
+It has one HTTPS listener only: a listener on port 80 would add a second forwarding rule.
+One HTTPRoute sends the prefixes above to the API Service and every other path to the storefront Service.
+A `HealthCheckPolicy` for each Service checks `/health` on the API and `/robots.txt` on the storefront.
+`deploy-release.sh` applies them after the workloads and waits until the Gateway is programmed.
+The storefront Service is part of `gateway.yaml`: in the first run it was part of the storefront manifest, and the route of the backend-only release named a missing Service, so the Gateway reported `GWCER102: services b2b/storefront not found`.
+The load balancer answered about 3 minutes after the Gateway was programmed.
+
+**Storefront.** `infra/kubernetes/storefront.yaml` runs the standalone server in namespace `b2b` with `HOSTNAME=0.0.0.0`, port 8000, a 15 s `preStop` sleep and 45 s of grace.
+At run time it calls the API through the in-cluster Service.
+Its service account has no Google identity, and its network policies allow only the load balancer ranges in and the API on port 9000 out.
+`deploy-release.sh` rolls it out when `STOREFRONT_IMAGE` is set, so the first release can make the API public for the storefront build.
+
+**HTTPS egress of the API and the worker (#185).** Choice: Private Google Access through `private.googleapis.com`.
+The private zone resolves every `*.googleapis.com` name in `b2b-vpc` to 199.36.153.8/30, and the network policy allows HTTPS to that range only.
+The other options were the `restricted.googleapis.com` range, which serves only the APIs that VPC Service Controls supports and needs a perimeter to add protection, and FQDN network policies, which need GKE Enterprise.
+The application calls only Cloud Storage, Pub/Sub, IAM Credentials and Secret Manager, which all have `googleapis.com` names.
+The nodes and the data VMs use the same zone and reach the range through the subnet's Private Google Access.
+`verify-release.sh` checks the name resolution, a connection to `storage.googleapis.com:443` and a timed-out connection to a public address outside Google.
+
+**Release.** Backend `39d7ade4eb5e@sha256:9072e2a0…` (release 3), storefront `b169969eb03c@sha256:52c9c139…` (first `dfc78cdb787d@sha256:412bf505…`, rebuilt for the review's header fix), built against `https://b2b-starter-48a.site` with the publishable key of the database and pushed. The build found the default region through the public API and had no static path failure.
+
+| Check | Result |
+| --- | --- |
+| `verify-public.sh` | 50 of 50 passed after the review fixes: certificate and chain, port 80 closed, TLS 1.2 and 1.3 accepted and TLS 1.0 and 1.1 refused, HSTS on the API and shop paths, the storefront headers, the API and storefront paths, CORS for the public origin only, a merchant session and a buyer session through the public URL, and a buyer quote read through the Store API, the storefront quote page and the Admin API. Both session cookies are `Secure` and `HttpOnly`. The check accounts, their quote and its draft order were removed |
+| `verify-release.sh` | 36 of 36 passed, with the egress checks: the API and the worker resolve `storage.googleapis.com` to 199.36.153.8/30, reach it on 443 and time out on 1.1.1.1:443 |
+| `verify-identities.sh` | 54 of 54 passed with the narrowed egress |
+| Browser | The shop home page renders over HTTPS with the catalog. The only console error is the Vercel Web Analytics script, which does not exist outside Vercel ([#188](https://github.com/yegeb/b2b-starter/issues/188)) |
+
+**Security review of the K4 PR.** It found that the load balancer accepted TLS 1.0 and 1.1, because the Google default SSL policy allows them.
+The edge root now has the SSL policy `b2b-gateway-tls` (profile MODERN, TLS 1.2 or later), and a `GCPGatewayPolicy` attaches it to the Gateway.
+Both rules of the route set `Strict-Transport-Security: max-age=31536000`. Port 80 still has no listener: a redirect would need a second forwarding rule.
+The storefront sends no `x-powered-by` header and allows framing by its own origin only.
+The edge root takes its project from the persistent root, and `prevent_destroy` guards the address, the DNS authorization, the certificate and the map.
+The teardown looks up the cluster and the kept address before it destroys anything, and stops when a lookup fails.
+A checkout with `core.autocrlf=true` wrote `release.env` with CRLF line endings, and `deploy-release.sh` refused the image names. `.gitattributes` now keeps LF for `infra/kubernetes/*`.
+`verify-public.sh` also checks the TLS versions, the headers and a buyer quote through the Store API, the storefront quote page and the Admin API.
+
+Known limits, accepted:
+
+- The storefront root filesystem stays writable, because Next.js writes regenerated pages under `.next`. The image gives the `node` user only that directory.
+- `verify-public.sh` does not request `/hooks`, `/static` or `/cloud`. They reach the API, which answers 404 for paths it does not serve.
+- The GKE Gateway controller creates the firewall rule `gkegw1-…-l7-b2b-vpc-global`, which allows the Google load balancer ranges to every VM of `b2b-vpc` on all TCP ports, the data VMs included. Only Google proxies use those ranges, and no backend points at the data VMs.
+- The storefront cookie `_medusa_cache_id` has no `Secure`, `HttpOnly` or `SameSite` attribute. It is a cache key, not a credential.
+- `/auth` has no rate limit. Cloud Armor would add one, but the PDF excludes paid security services.
+
+**Known limit of the namespace guard.** `verify-release.sh` proves that each application namespace has a default-deny egress policy, not that its pods cannot reach PostgreSQL and Redis.
+Network policies add up, so a namespace with default-deny and a second policy that allows egress to the data VMs still passes.
+Only `b2b` and `default` hold workloads, and their policies are reviewed.
+The data port probes of `verify-release.sh` prove the block inside `b2b` only.
 
 **Recovery and evidence.** Keep previous image digests, resource requests, successful release job and migration compatibility notes. Test a failing readiness probe with an isolated release. Restore the prior application version if its schema remains compatible. Record DNS answers, certificate state, routing status, pod placement and worker isolation. [GKE Gateway](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/deploying-gateways) · [Horizontal autoscaling](https://cloud.google.com/kubernetes-engine/docs/concepts/horizontalpodautoscaler) · [Cluster autoscaler](https://cloud.google.com/kubernetes-engine/docs/concepts/cluster-autoscaler)

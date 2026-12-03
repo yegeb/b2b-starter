@@ -18,12 +18,18 @@ const nextConfig = {
     outputFileTracingRoot: path.join(__dirname, "../.."),
   }),
   reactStrictMode: true,
+  // Do not name the framework in the x-powered-by response header.
+  poweredByHeader: false,
   agentRules: false,
   async headers() {
     return [
       {
         source: "/:path*",
-        headers: [{ key: "Link", value: '</.well-known/ucp>; rel="ucp"' }],
+        headers: [
+          { key: "Link", value: '</.well-known/ucp>; rel="ucp"' },
+          // Only pages of this origin may frame the shop (clickjacking).
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
+        ],
       },
       {
         source: "/:countryCode/products/:handle",

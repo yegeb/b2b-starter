@@ -23,7 +23,7 @@ OBJECT="gs://$PROJECT-files/g6-probe/token.txt"
 
 latest() { gcloud secrets versions access latest --secret="$1" --project="$PROJECT" --quiet; }
 
-kube_credentials >/dev/null 2>&1
+kube_credentials
 kubectl delete namespace "$NS" --ignore-not-found --wait=true >/dev/null
 kubectl create namespace "$NS" >/dev/null
 trap 'kubectl delete namespace "$NS" --wait=false >/dev/null 2>&1 || true' EXIT

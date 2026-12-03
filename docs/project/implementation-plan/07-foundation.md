@@ -258,6 +258,16 @@ Both data VMs stopped, their 10 GiB standard boot disks and the 30 GiB and 10 Gi
 It costs about USD 0.19 per day, mostly disks ([P4](09-evaluation.md#p4-ledger-and-forecast)).
 Nothing in the session root remains: no cluster, node disk, Cloud Router, NAT address, external address or forwarding rule.
 
+Since 2 and 3 December the K4 edge root (`infra/terraform/edge`) also stays between sessions, at catalog prices of 3 December 2026:
+
+| Edge resource | USD per day | Note |
+| --- | ---: | --- |
+| Global external address `b2b-gateway`, unattached | about 0.24 | USD 0.01 per hour while no forwarding rule uses it. About USD 19 if kept for the rest of the term (about 80 days), a quarter of the USD 75 reserve of the PDF estimate. During a session the forwarding rule uses it |
+| Private Cloud DNS zone `googleapis-private` | about 0.007 | USD 0.20 per managed zone per month, plus USD 0.40 per million queries |
+| Google-managed certificate, map, map entry, DNS authorization, SSL policy | 0 | Certificate Manager charges no certificate below 100 |
+
+The team keeps the address, so the registrar A record stays valid between sessions. The P4 ledger records the actual charges.
+
 ### G5 · Not started
 
 Backup recovery on isolated restore targets is open. The compressed plan runs it only if time allows.
