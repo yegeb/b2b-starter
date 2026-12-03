@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import bisect
 import csv
 import json
 import math
 import sys
+import textwrap
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
@@ -18,22 +20,47 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from b2b_load.plan import latency_summary  # noqa: E402
 
 PERCENTILES = {"median_ms": "p50", "p95_ms": "p95", "p99_ms": "p99"}
-COLORS = ("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#332288")
+COMPARED = ("fixed", "hpa")
+# Run parameters that must be equal for the runs of one user level.
+MATCHED = (
+    "application_revision",
+    "loadtest_revision",
+    "phases_s",
+    "spawn_rate",
+    "mix",
+    "think_time_s",
+    "async_triggers",
+    "csv_stats_interval_s",
+    "locust",
+)
+# Blue shades for fixed runs, orange shades for HPA runs, grey for other modes.
+PALETTES = {
+    "fixed": ("#0072B2", "#56B4E9", "#003F63", "#2B9BD8"),
+    "hpa": ("#D55E00", "#E69F00", "#8A3D00", "#F0A35E"),
+}
+OTHER_PALETTE = ("#009E73", "#CC79A7", "#555555", "#332288")
 DASHES = ("-", "--", "-.", ":")
-MARKERS = ("o", "s", "D", "^")
+MARKERS = ("o", "s", "D", "^", "v", "P")
 MIB = 1024**2
+COUNTS = {"replicas", "pods", "nodes", "users"}
+ROLLING_S = 10
+NO_SAMPLE = {"count": 0, "failures": 0, **dict.fromkeys(PERCENTILES)}
 
 
 @dataclass
 class Run:
     manifest: dict
     summary: dict
-    operations: set[tuple[str, str]]
     history: dict[int, dict]
+    requests: list[tuple[float, float, bool]]
+    generator: dict[str, dict[int, float]]
+    generator_interval: int
     telemetry: dict[str, dict[int, float]]
     telemetry_interval: int
     phases: dict[str, tuple[float, float]]
     phase_stats: dict[str, list[dict]]
+    color: str = "#000000"
+    marker: str = "o"
 
     @property
     def label(self):
@@ -71,14 +98,18 @@ def number(value):
 def read_run(directory):
     manifest = json.loads((directory / "manifest.json").read_text())
     summary = json.loads((directory / "summary.json").read_text())
-    operations = {
-        (row["Type"], row["Name"]) for row in rows(directory / "locust_stats.csv") if row["Type"]
-    }
     history = {
         int(row["Timestamp"]): row
         for row in rows(directory / "locust_stats_history.csv", optional=True)
         if row["Name"] == "Aggregated" and not row["Type"]
     }
+    generator = defaultdict(dict)
+    for row in rows(directory / "generator_cpu.csv", optional=True):
+        for column in ("process_cpu_percent", "host_cpu_percent"):
+            generator[column][int(row["timestamp"])] = number(row[column])
+    generator_interval = int(
+        (summary.get("generator_process_cpu_percent") or {}).get("interval_s") or 5
+    )
     telemetry = defaultdict(dict)
     for row in rows(directory / "telemetry" / "telemetry.csv", optional=True):
         if row["status"] != "gap":
@@ -90,14 +121,18 @@ def read_run(directory):
         row["phase"]: (timestamp(row["start"]), timestamp(row["end"]))
         for row in summary.get("phases_utc") or []
     }
+    requests = []
     samples = defaultdict(list)
     for row in rows(directory / "requests.csv", optional=True):
         ended = float(row["timestamp"])
+        sample = float(row["response_time_ms"]), row["ok"] == "1"
+        if row["type"] != "JOURNEY":
+            requests.append((ended, *sample))
         for phase, (start, end) in phases.items():
             if phase != "measure" and start <= ended < end:
-                key = phase, row["type"], row["name"]
-                samples[key].append((float(row["response_time_ms"]), row["ok"] == "1"))
+                samples[phase, row["type"], row["name"]].append(sample)
                 break
+    requests.sort()
     phase_stats = {phase: [] for phase in phases}
     for (phase, kind, name), values in sorted(samples.items()):
         phase_stats[phase].append({"type": kind, "name": name, **latency_summary(values)})
@@ -105,8 +140,10 @@ def read_run(directory):
     return Run(
         manifest,
         summary,
-        operations,
         history,
+        requests,
+        dict(generator),
+        generator_interval,
         dict(telemetry),
         telemetry_interval,
         phases,
@@ -114,13 +151,61 @@ def read_run(directory):
     )
 
 
-def measurement_rows(runs):
+def by_users(runs):
+    groups = defaultdict(list)
+    for run in runs:
+        groups[run.manifest["users"]].append(run)
+    return dict(sorted(groups.items()))
+
+
+def mismatches(runs):
+    """Yield (users, problem) for each user level that is not a like-for-like comparison."""
+    for users, group in by_users(runs).items():
+        modes = {run.manifest["mode"] for run in group}
+        for run in group:
+            if run.manifest["mode"] not in COMPARED:
+                yield users, f"run {run.manifest['run_id']} has mode {run.manifest['mode']}"
+        for mode in COMPARED:
+            if mode not in modes:
+                yield users, f"no {mode} run"
+        for field in MATCHED:
+            values = {
+                run.manifest["run_id"]: json.dumps(run.manifest.get(field), sort_keys=True)
+                for run in group
+            }
+            if len(set(values.values())) > 1:
+                listed = ", ".join(f"{run_id}={value}" for run_id, value in values.items())
+                yield users, f"{field} differs: {listed}"
+
+
+def unmeasured(runs):
+    """Name the runs that give no measurement-phase rows, with the reason."""
     for run in runs:
         if "measure" not in run.phases:
-            continue
+            yield run.manifest["run_id"], "no measurement phase"
+        elif not run.phase_stats["measure"]:
+            yield run.manifest["run_id"], "no measurement samples"
+
+
+def measurement_rows(runs):
+    """Yield one row for each run and each operation measured at its user level.
+
+    An operation without samples in a run that has other measurement samples
+    gives a row with a zero count and blank percentiles. The zero is real, so
+    the configuration table keeps the run time of that run.
+    """
+    measured = [run for run in runs if "measure" in run.phases and run.phase_stats["measure"]]
+    operations = defaultdict(set)
+    for run in measured:
+        operations[run.manifest["users"]] |= {
+            (stat["type"], stat["name"]) for stat in run.phase_stats["measure"]
+        }
+    for run in measured:
         start, end = run.phases["measure"]
         duration = end - start
-        for stat in run.phase_stats["measure"]:
+        stats = {(stat["type"], stat["name"]): stat for stat in run.phase_stats["measure"]}
+        for kind, name in sorted(operations[run.manifest["users"]]):
+            stat = stats.get((kind, name), NO_SAMPLE)
             count = stat["count"]
             yield {
                 "run_id": run.manifest["run_id"],
@@ -128,8 +213,8 @@ def measurement_rows(runs):
                 "loadtest_revision": run.manifest.get("loadtest_revision", ""),
                 "configuration": run.manifest["mode"],
                 "users": run.manifest["users"],
-                "type": stat["type"],
-                "name": stat["name"],
+                "type": kind,
+                "name": name,
                 "measure_s": duration,
                 "count": count,
                 "failures": stat["failures"],
@@ -148,12 +233,14 @@ def configuration_rows(measurements):
         duration = sum(row["measure_s"] for row in group)
         count = sum(row["count"] for row in group)
         failures = sum(row["failures"] for row in group)
+        sampled = [row for row in group if row["count"]]
         yield {
             "configuration": mode,
             "users": users,
             "type": kind,
             "name": name,
             "runs": len(group),
+            "runs_with_samples": len(sampled),
             "run_ids": ", ".join(row["run_id"] for row in group),
             "application_revisions": ", ".join(row["application_revision"] for row in group),
             "loadtest_revisions": ", ".join(row["loadtest_revision"] for row in group),
@@ -163,7 +250,7 @@ def configuration_rows(measurements):
             "samples_per_s": count / duration,
             "error_percent": 100 * failures / count if count else None,
             **{
-                f"median_run_{label}_ms": median(row[field] for row in group)
+                f"median_run_{label}_ms": median(row[field] for row in sampled) if sampled else None
                 for field, label in PERCENTILES.items()
             },
         }
@@ -177,7 +264,7 @@ def write_table(output, name, data, fields, note):
 
     def cell(value):
         if value is None:
-            return "—"
+            return ""
         if isinstance(value, float):
             return f"{value:.3f}"
         return str(value).replace("|", r"\|")
@@ -194,11 +281,50 @@ def write_table(output, name, data, fields, note):
 
 
 def window(run, series, interval):
-    if not series:
-        return [], []
-    # Insert NaNs for unrecorded grid ticks, including omitted telemetry gap rows.
-    ticks = sorted(set(series) | set(range(min(series), max(series) + 1, interval)))
-    return [tick - run.start for tick in ticks], [series.get(tick, math.nan) for tick in ticks]
+    """Return x and y lists of a series with a NaN in each gap of more than one interval.
+
+    Telemetry omits gap rows, and generator samples drift off a fixed grid, so
+    a gap is a step between two samples that is longer than 1.5 intervals.
+    """
+    xs, ys = [], []
+    previous = None
+    for tick in sorted(series):
+        if previous is not None and tick - previous > 1.5 * interval:
+            xs.append(previous + interval - run.start)
+            ys.append(math.nan)
+        xs.append(tick - run.start)
+        ys.append(series[tick])
+        previous = tick
+    return xs, ys
+
+
+def request_series(run, field, interval, rolling=ROLLING_S):
+    """A rolling series of the HTTP requests of a run, without journey samples.
+
+    The value at a grid tick covers the requests that ended in the preceding
+    ``rolling`` seconds, or since the run started. Percentiles use the
+    nearest-rank method of the measurement tables. A window without requests
+    has zero throughput and blank percentiles and error rate.
+    """
+    if not run.requests:
+        return {}
+    ends = [sample[0] for sample in run.requests]
+    first = math.ceil(run.start / interval) * interval + interval
+    last = math.ceil(ends[-1] / interval) * interval
+    values = {}
+    for tick in range(first, last + 1, interval):
+        span = min(rolling, tick - run.start)
+        low = bisect.bisect_right(ends, tick - span)
+        high = bisect.bisect_right(ends, tick)
+        stats = latency_summary([(time, ok) for _end, time, ok in run.requests[low:high]])
+        if field == "samples_per_s":
+            value = stats["count"] / span
+        elif field == "error_percent":
+            value = 100 * stats["failures"] / stats["count"] if stats["count"] else None
+        else:
+            value = stats[field]
+        values[tick] = math.nan if value is None else value
+    return values
 
 
 def history_series(run, field):
@@ -215,81 +341,114 @@ def history_series(run, field):
     return values
 
 
-def line_panels(plt, output, slug, title, runs, panels):
+def series_of(run, source, field):
+    """Return the series of a run and its grid interval in seconds."""
+    interval = int(run.manifest.get("csv_stats_interval_s", 1))
+    if source == "requests":
+        return request_series(run, field, interval), interval
+    if source == "history":
+        return history_series(run, field), interval
+    if source == "generator":
+        return run.generator.get(field, {}), run.generator_interval
+    return run.telemetry.get(field, {}), run.telemetry_interval
+
+
+def shade_measurement(axis, runs):
+    """Shade the measurement window of each distinct phase layout."""
+    windows = {
+        (round(start - run.start, 1), round(end - run.start, 1))
+        for run in runs
+        if "measure" in run.phases
+        for start, end in [run.phases["measure"]]
+    }
+    for start, end in windows:
+        axis.axvspan(start, end, color="#999999", alpha=0.12, linewidth=0)
+
+
+def line_panels(plt, output, slug, title, runs, panels, notes):
+    from matplotlib.lines import Line2D
+
     figure, axes = plt.subplots(len(panels), 1, sharex=True, figsize=(13, 2.4 * len(panels)))
+    axes = list(axes) if len(panels) > 1 else [axes]
     for axis, (name, unit, metrics) in zip(axes, panels, strict=True):
-        for index, run in enumerate(runs):
-            for slot, (label, source, field, scale) in enumerate(metrics):
-                series = (
-                    history_series(run, field)
-                    if source == "history"
-                    else run.telemetry.get(field, {})
-                )
-                interval = (
-                    run.manifest.get("csv_stats_interval_s", 1)
-                    if source == "history"
-                    else run.telemetry_interval
-                )
-                xs, ys = window(run, series, int(interval))
-                color = COLORS[index % len(COLORS)]
-                linestyle = DASHES[(slot + index // len(COLORS)) % len(DASHES)]
+        shade_measurement(axis, runs)
+        for run in runs:
+            for slot, (_label, source, field, scale) in enumerate(metrics):
+                series, interval = series_of(run, source, field)
+                xs, ys = window(run, series, interval)
                 axis.plot(
                     xs,
                     [value / scale for value in ys],
-                    color=color,
-                    linestyle=linestyle,
-                    marker=MARKERS[index // len(COLORS) % len(MARKERS)],
+                    color=run.color,
+                    linestyle=DASHES[slot % len(DASHES)],
+                    marker=run.marker,
                     markersize=2,
-                    label=f"{index + 1} {label}".strip(),
                 )
-        if not any(math.isfinite(value) for line in axis.lines for value in line.get_ydata()):
+        if any(math.isfinite(value) for line in axis.lines for value in line.get_ydata()):
+            # Every plotted quantity is a count, rate, size or share.
+            axis.set_ylim(bottom=0, top=max(axis.get_ylim()[1], 1) if unit in COUNTS else None)
+        else:
+            axis.set_yticks([])
             axis.text(0.5, 0.5, "No samples", transform=axis.transAxes, ha="center")
         axis.set_title(name, loc="left")
         axis.set_ylabel(unit)
         axis.grid(alpha=0.25)
         if len(metrics) > 1:
-            axis.legend(loc="upper right", fontsize=8, ncols=min(len(runs), 4))
+            # Colors and markers name the runs in the figure legend; line styles name the series.
+            styles = [
+                Line2D([], [], color="#333333", linestyle=DASHES[slot % len(DASHES)], label=label)
+                for slot, (label, *_rest) in enumerate(metrics)
+            ]
+            axis.legend(
+                handles=styles,
+                loc="upper left",
+                bbox_to_anchor=(1.01, 1),
+                fontsize=8,
+                frameon=False,
+            )
     axes[-1].set_xlabel("Seconds since run start")
-    save_figure(plt, figure, output / f"{slug}.png", title, runs)
+    axes[-1].set_xlim(left=min(axes[-1].get_xlim()[0], 0))
+    save_figure(plt, figure, output / f"{slug}.png", title, runs, notes, shaded=True)
 
 
-def save_figure(plt, figure, path, title, runs):
+def save_figure(plt, figure, path, title, runs, notes, *, shaded=False):
     from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
 
     keys = [
         Line2D(
             [],
             [],
-            color=COLORS[index % len(COLORS)],
+            color=run.color,
             linestyle="none",
-            marker=MARKERS[index // len(COLORS) % len(MARKERS)],
+            marker=run.marker,
             label=f"{index + 1}   {run.label}",
         )
         for index, run in enumerate(runs)
     ]
-    figure.suptitle(title)
-    margin = 0.22 + 0.19 * len(runs)
-    figure.set_figheight(figure.get_figheight() + margin)
+    if shaded:
+        keys.append(Patch(color="#999999", alpha=0.25, label="Measurement window"))
+    lines = textwrap.wrap("Mismatch: " + "; ".join(notes), 150) if notes else []
+    figure.suptitle("\n".join([title, *lines]))
+    margin = 0.22 + 0.19 * len(keys)
+    heading = 0.25 * len(lines)
+    figure.set_figheight(figure.get_figheight() + margin + heading)
+    top = 0.97 - heading / figure.get_figheight()
     figure.legend(handles=keys, loc="lower left", fontsize=8, frameon=False)
-    figure.tight_layout(rect=(0, margin / figure.get_figheight(), 1, 0.97))
+    figure.tight_layout(rect=(0, margin / figure.get_figheight(), 1, top))
     figure.savefig(path, dpi=140)
     plt.close(figure)
 
 
-def phase_panels(plt, output, users, runs):
+def phase_panels(plt, output, users, runs, notes):
+    from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
+
     phases = dict.fromkeys(phase for run in runs for phase in run.phase_stats)
     for phase in phases:
         operations = sorted(
-            {
-                operation
-                for run in runs
-                for operation in run.operations
-                | {(row["type"], row["name"]) for row in run.phase_stats.get(phase, [])}
-            }
+            {(row["type"], row["name"]) for run in runs for row in run.phase_stats.get(phase, [])}
         )
-        if not operations:
-            continue
-        has_samples = any(run.phase_stats.get(phase) for run in runs)
+        has_samples = bool(operations)
         height = max(2.2, len(operations) * 0.24) if has_samples else 2.2
         figure, axes = plt.subplots(1, 3, sharey=True, figsize=(13, height))
         for axis, (field, label) in zip(axes, PERCENTILES.items(), strict=True):
@@ -299,14 +458,22 @@ def phase_panels(plt, output, users, runs):
                 }
                 offset = 0.66 * ((index + 0.5) / len(runs) - 0.5)
                 axis.scatter(
-                    [data.get(key, math.nan) for key in operations],
+                    [math.nan if data.get(key) is None else data[key] for key in operations],
                     [i + offset for i in range(len(operations))],
-                    color=COLORS[index % len(COLORS)],
-                    marker=MARKERS[index // len(COLORS) % len(MARKERS)],
+                    color=run.color,
+                    marker=run.marker,
                     s=18,
                 )
-            axis.set_xlabel(f"{label} (ms)")
-            axis.grid(axis="x", alpha=0.25)
+            axis.set_xlabel(f"{label} (ms, log scale)")
+            if has_samples:
+                # Journeys take seconds, requests milliseconds.
+                axis.set_xscale("log")
+                low, high = axis.get_xlim()
+                subs = (1, 2, 5) if high / low < 100 else (1,)
+                axis.xaxis.set_major_locator(LogLocator(subs=subs))
+                axis.xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:g}"))
+                axis.xaxis.set_minor_formatter(NullFormatter())
+            axis.grid(axis="x", which="both", alpha=0.25)
         if has_samples:
             axes[0].set_yticks(range(len(operations)), [" ".join(key) for key in operations])
             axes[0].tick_params(axis="y", labelsize=7)
@@ -318,8 +485,9 @@ def phase_panels(plt, output, users, runs):
             plt,
             figure,
             output / f"u{users}_{phase}_latency.png",
-            f"{users} users · {phase} phase latency",
+            f"{users} users · {phase} phase latency (requests and journeys, failures included)",
             runs,
+            notes,
         )
 
 
@@ -327,28 +495,47 @@ def telemetry_metric(field, label="", scale=1):
     return label, "telemetry", field, scale
 
 
-def plot_runs(plt, output, runs):
-    groups = defaultdict(list)
+def assign_styles(runs):
+    """Color each run by its configuration and give each repeat its own marker."""
+    seen = defaultdict(int)
     for run in runs:
-        groups[run.manifest["users"]].append(run)
-    for users, group in sorted(groups.items()):
-        plot_group(plt, output, users, group)
+        mode = run.manifest["mode"]
+        palette = PALETTES.get(mode, OTHER_PALETTE)
+        repeat = seen[mode]
+        seen[mode] += 1
+        run.color = palette[repeat % len(palette)]
+        run.marker = MARKERS[repeat % len(MARKERS)]
 
 
-def plot_group(plt, output, users, group):
+def plot_runs(plt, output, runs, problems):
+    for users, group in by_users(runs).items():
+        notes = [problem for level, problem in problems if level == users]
+        plot_group(plt, output, users, group, notes)
+
+
+def plot_group(plt, output, users, group, notes):
     def plot(slug, title, panels):
-        line_panels(plt, output, f"u{users}_{slug}", f"{users} users · {title}", group, panels)
+        line_panels(
+            plt, output, f"u{users}_{slug}", f"{users} users · {title}", group, panels, notes
+        )
 
+    if all(run.requests for run in group):
+        source, title = "requests", f"HTTP requests, rolling {ROLLING_S} s, journeys excluded"
+        fields = ("median_ms", "p95_ms", "p99_ms", "samples_per_s", "error_percent")
+    else:
+        source, title = "history", "Locust aggregate history, journeys included"
+        fields = ("50%", "95%", "99%", "Requests/s", "error_percent")
     plot(
         "locust",
-        "Locust history (requests and journeys)",
+        title,
         [
-            (f"Rolling {label}", "ms", [("", "history", column, 1)])
-            for label, column in (("p50", "50%"), ("p95", "95%"), ("p99", "99%"))
+            (f"{label} latency", "ms", [("", source, field, 1)])
+            for label, field in zip(("p50", "p95", "p99"), fields[:3], strict=True)
         ]
         + [
-            ("Throughput", "samples/s", [("", "history", "Requests/s", 1)]),
-            ("Error rate", "%", [("", "history", "error_percent", 1)]),
+            ("Throughput", "requests/s", [("", source, fields[3], 1)]),
+            ("Error rate", "% of requests", [("", source, fields[4], 1)]),
+            ("Users", "users", [("", "history", "User Count", 1)]),
         ],
     )
     plot(
@@ -365,17 +552,25 @@ def plot_group(plt, output, users, group):
                     telemetry_metric("api_replicas_ready", "Deployment ready"),
                 ],
             ),
-            ("Pending pods", "pods", [telemetry_metric("pending_pods")]),
+            (
+                "HPA CPU utilization",
+                "% of CPU request",
+                [telemetry_metric("api_hpa_cpu_utilization_percent")],
+            ),
+            (
+                "Pending pods in the cluster",
+                "pods",
+                [
+                    telemetry_metric("pending_pods", "All"),
+                    telemetry_metric("pending_pods_unschedulable", "Unschedulable"),
+                ],
+            ),
         ],
     )
-    for resource in ("api", "worker", "storefront", "node"):
-        source = [
-            ("CPU", "cores", f"{resource}_cpu_cores", 1),
-            ("Memory", "MiB", f"{resource}_memory_bytes", MIB),
-        ]
+    for resource in ("api", "worker", "storefront"):
         plot(
             resource,
-            f"{resource.capitalize()} resource usage",
+            f"{resource.capitalize()} Deployment resource usage, sum over pods",
             [
                 (
                     title,
@@ -383,30 +578,47 @@ def plot_group(plt, output, users, group):
                     [
                         telemetry_metric(field, "Cloud Monitoring", scale),
                         telemetry_metric(f"{field}_metrics_api", "Metrics API", scale),
-                    ]
-                    if resource != "node"
-                    else [telemetry_metric(field, scale=scale)],
+                    ],
                 )
-                for title, unit, field, scale in source
+                for title, unit, field, scale in (
+                    ("CPU", "cores", f"{resource}_cpu_cores", 1),
+                    ("Memory", "MiB", f"{resource}_memory_bytes", MIB),
+                )
             ],
         )
+    plot(
+        "node",
+        "Cluster nodes",
+        [
+            (
+                "Nodes",
+                "nodes",
+                [
+                    telemetry_metric("node_count", "Cloud Monitoring"),
+                    telemetry_metric("cluster_nodes", "Cluster API"),
+                ],
+            ),
+            ("Total CPU across nodes", "cores", [telemetry_metric("node_cpu_cores")]),
+            (
+                "Total non-evictable memory across nodes",
+                "MiB",
+                [telemetry_metric("node_memory_bytes", scale=MIB)],
+            ),
+        ],
+    )
     plot(
         "node_utilization",
         "Peak utilization across nodes",
         [
             (
                 "Maximum CPU utilization",
-                "%",
-                [
-                    telemetry_metric("node_cpu_allocatable_percent_max"),
-                ],
+                "% of allocatable",
+                [telemetry_metric("node_cpu_allocatable_percent_max")],
             ),
             (
                 "Maximum memory utilization",
-                "%",
-                [
-                    telemetry_metric("node_memory_allocatable_percent_max"),
-                ],
+                "% of allocatable",
+                [telemetry_metric("node_memory_allocatable_percent_max")],
             ),
         ],
     )
@@ -423,19 +635,53 @@ def plot_group(plt, output, users, group):
             for metric in ("cpu", "memory")
         ],
     )
-    phase_panels(plt, output, users, group)
+    plot(
+        "generator",
+        "Load generator CPU",
+        [
+            (
+                "Locust process CPU",
+                "% of one core",
+                [("", "generator", "process_cpu_percent", 1)],
+            ),
+            (
+                "Generator host CPU",
+                "% of all cores",
+                [
+                    ("generator_cpu.csv", "generator", "host_cpu_percent", 1),
+                    telemetry_metric("generator_vm_cpu_percent", "Cloud Monitoring"),
+                ],
+            ),
+        ],
+    )
+    phase_panels(plt, output, users, group, notes)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runs", type=Path, nargs="+")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--allow-mismatch",
+        action="store_true",
+        help="compare user levels without a fixed and hpa run or with different run parameters",
+    )
     args = parser.parse_args(argv)
     runs = [read_run(path) for path in args.runs]
     ids = [run.manifest["run_id"] for run in runs]
     if len(set(ids)) != len(ids):
         parser.error("Run IDs must be unique.")
+    problems = [f"{users} users: {problem}" for users, problem in mismatches(runs)]
+    if problems and not args.allow_mismatch:
+        parser.error(
+            "The runs are not like-for-like fixed and hpa comparisons:\n  "
+            + "\n  ".join(problems)
+            + "\nPass --allow-mismatch to compare them anyway."
+        )
+    for problem in problems:
+        print(f"Warning: {problem}", file=sys.stderr)
     runs.sort(key=lambda run: (run.manifest["mode"] != "fixed", run.manifest["mode"], run.label))
+    assign_styles(runs)
     args.output.mkdir(parents=True, exist_ok=True)
     measurements = list(measurement_rows(runs))
     configurations = list(configuration_rows(measurements))
@@ -444,25 +690,38 @@ def main(argv=None):
         "measure_s count failures samples_per_s error_percent median_ms p95_ms p99_ms"
     ).split()
     config_fields = (
-        "configuration users type name runs run_ids application_revisions loadtest_revisions "
-        "measure_s count failures samples_per_s error_percent "
+        "configuration users type name runs runs_with_samples run_ids application_revisions "
+        "loadtest_revisions measure_s count failures samples_per_s error_percent "
         "median_run_p50_ms median_run_p95_ms median_run_p99_ms"
     ).split()
     provenance = "\n".join(f"- {run.label}" for run in runs)
+    caveats = "".join(
+        f"\n\n{title}:\n\n" + "\n".join(f"- {line}" for line in lines)
+        for title, lines in (
+            ("Mismatches", problems),
+            ("No rows", [f"{run_id}: {reason}" for run_id, reason in unmeasured(runs)]),
+        )
+        if lines
+    )
+    percentiles = (
+        "Percentiles include failed samples. "
+        "A zero count leaves the error rate and percentiles blank."
+    )
     write_table(
         args.output,
         "measurement_by_run",
         measurements,
         run_fields,
-        f"Source: summary.json measure_stats.\n\n{provenance}",
+        f"Source: summary.json measure_stats. {percentiles}\n\n{provenance}{caveats}",
     )
     write_table(
         args.output,
         "measurement_by_configuration",
         configurations,
         config_fields,
-        "Rates weight measurement time. Percentiles are medians of the run percentiles.\n\n"
-        f"{provenance}",
+        "Rates weight the measurement time of every run, also of runs without samples of an "
+        f"operation. Percentiles are medians of the run percentiles. {percentiles}\n\n"
+        f"{provenance}{caveats}",
     )
 
     import matplotlib
@@ -470,7 +729,7 @@ def main(argv=None):
     matplotlib.use("Agg")
     from matplotlib import pyplot as plt
 
-    plot_runs(plt, args.output, runs)
+    plot_runs(plt, args.output, runs, list(mismatches(runs)))
 
 
 if __name__ == "__main__":

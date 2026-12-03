@@ -7,6 +7,7 @@ import math
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -17,12 +18,13 @@ LOADTEST = Path(__file__).resolve().parents[1]
 
 
 class CompareRunsTest(unittest.TestCase):
-    def make_run(self, root, mode, percentile):
-        path = root / mode
+    def make_run(self, root, mode, percentile, *, name=None, revision="abc123", stats=None):
+        name = name or mode
+        path = root / name
         (path / "telemetry").mkdir(parents=True)
         manifest = {
-            "run_id": f"run-{mode}",
-            "application_revision": "abc123",
+            "run_id": f"run-{name}",
+            "application_revision": revision,
             "loadtest_revision": "def456",
             "users": 10,
             "mode": mode,
@@ -48,7 +50,9 @@ class CompareRunsTest(unittest.TestCase):
                     "p95_ms": percentile + 1,
                     "p99_ms": percentile + 2,
                 }
-            ],
+            ]
+            if stats is None
+            else stats,
         }
         (path / "summary.json").write_text(json.dumps(summary))
         (path / "locust_stats.csv").write_text(
@@ -64,6 +68,7 @@ class CompareRunsTest(unittest.TestCase):
             "timestamp,type,name,response_time_ms,ok\n"
             "1796169601,GET,/store,3,1\n"
             "1796169602,GET,/store,999,0\n"
+            "1796169602,JOURNEY,browse,30000,0\n"
         )
         (path / "telemetry" / "telemetry.csv").write_text(
             "timestamp,series,value,status\n"
@@ -123,6 +128,7 @@ class CompareRunsTest(unittest.TestCase):
                 "node",
                 "node_utilization",
                 "data_vms",
+                "generator",
                 "ramp_latency",
                 "measure_latency",
             ):
@@ -137,6 +143,116 @@ class CompareRunsTest(unittest.TestCase):
                 self.assertEqual([entry["configuration"] for entry in entries], ["fixed", "hpa"])
                 self.assertTrue(all(entry["count"] == "20" for entry in entries))
                 self.assertTrue(all(entry["samples_per_s"] == "2.0" for entry in entries))
+
+    def test_request_series_excludes_journeys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = report.read_run(self.make_run(Path(tmp), "fixed", 17))
+            self.assertEqual(
+                [sample[1] for sample in run.requests], [3, 999], "journeys are not requests"
+            )
+            # Ticks start one interval after the run start (1796169600).
+            p99 = report.request_series(run, "p99_ms", 1)
+            self.assertEqual(p99[1796169601], 3)
+            self.assertEqual(p99[1796169602], 999)
+            rate = report.request_series(run, "samples_per_s", 1)
+            self.assertEqual(rate[1796169602], 1.0)
+            errors = report.request_series(run, "error_percent", 1)
+            self.assertEqual(errors[1796169602], 50)
+            # A window without requests has no throughput and blank percentiles.
+            run.requests.append((1796169605.0, 4.0, True))
+            quiet = report.request_series(run, "p99_ms", 1, rolling=1)
+            self.assertTrue(math.isnan(quiet[1796169604]))
+            self.assertEqual(quiet[1796169605], 4)
+            self.assertEqual(report.request_series(run, "samples_per_s", 1, 1)[1796169604], 0)
+
+    def test_repeat_without_an_operation_keeps_its_run_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixed = self.make_run(root, "fixed", 17)
+            first = self.make_run(root, "hpa", 27, name="hpa-1")
+            second = self.make_run(
+                root,
+                "hpa",
+                27,
+                name="hpa-2",
+                stats=[
+                    {
+                        "type": "POST",
+                        "name": "/carts",
+                        "count": 10,
+                        "failures": 0,
+                        "median_ms": 5,
+                        "p95_ms": 6,
+                        "p99_ms": 7,
+                    }
+                ],
+            )
+            output = root / "report"
+            report.main([str(fixed), str(first), str(second), "--output", str(output)])
+            with (output / "measurement_by_configuration.csv").open() as source:
+                entries = {
+                    (entry["configuration"], entry["name"]): entry
+                    for entry in csv.DictReader(source)
+                }
+            store = entries["hpa", "/store"]
+            self.assertEqual((store["runs"], store["runs_with_samples"]), ("2", "1"))
+            self.assertEqual(float(store["samples_per_s"]), 20 / 20)
+            self.assertEqual(store["median_run_p50_ms"], "27")
+            carts = entries["fixed", "/carts"]
+            self.assertEqual((carts["count"], carts["samples_per_s"]), ("0", "0.0"))
+            self.assertEqual(carts["median_run_p50_ms"], "")
+            with (output / "measurement_by_run.csv").open() as source:
+                zero = [
+                    entry
+                    for entry in csv.DictReader(source)
+                    if (entry["run_id"], entry["name"]) == ("run-hpa-2", "/store")
+                ]
+            self.assertEqual(len(zero), 1)
+            self.assertEqual((zero[0]["count"], zero[0]["error_percent"]), ("0", ""))
+            self.assertEqual(zero[0]["p99_ms"], "")
+
+    def test_mismatched_pairs_need_an_explicit_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixed = self.make_run(root, "fixed", 17)
+            hpa = self.make_run(root, "hpa", 27, revision="fff999")
+            output = root / "report"
+            with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit):
+                report.main([str(fixed), "--output", str(output)])
+            self.assertIn("10 users: no hpa run", errors.getvalue())
+            with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit):
+                report.main([str(fixed), str(hpa), "--output", str(output)])
+            self.assertIn("application_revision differs", errors.getvalue())
+            self.assertFalse(output.exists())
+            with redirect_stderr(io.StringIO()):
+                report.main([str(fixed), str(hpa), "--output", str(output), "--allow-mismatch"])
+            markdown = (output / "measurement_by_run.md").read_text()
+            self.assertIn("Mismatches:", markdown)
+            self.assertIn("application_revision differs", markdown)
+
+    def test_runs_without_measurement_rows_are_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixed = self.make_run(root, "fixed", 17)
+            hpa = self.make_run(root, "hpa", 27, stats=[])
+            output = root / "report"
+            report.main([str(fixed), str(hpa), "--output", str(output)])
+            markdown = (output / "measurement_by_configuration.md").read_text()
+            self.assertIn("- run-hpa: no measurement samples", markdown)
+            self.assertNotIn("| hpa |", markdown)
+
+    def test_committed_results_need_the_mismatch_flag(self):
+        paths = [str(path) for path in sorted((LOADTEST / "results").glob("*/manifest.json"))]
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "report"
+            runs = [str(Path(path).parent) for path in paths]
+            with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit):
+                report.main([*runs, "--output", str(output)])
+            self.assertIn("has mode smoke", errors.getvalue())
+            with redirect_stderr(io.StringIO()):
+                report.main([*runs, "--output", str(output), "--allow-mismatch"])
+            markdown = (output / "measurement_by_run.md").read_text()
+            self.assertIn("3a14382-p1cal3-calibration-u4-r1: no measurement phase", markdown)
 
 
 if __name__ == "__main__":

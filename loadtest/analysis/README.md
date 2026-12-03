@@ -1,6 +1,6 @@
 # P2 charts and tables
 
-Install the analysis dependency in a Python virtual environment.
+Install the analysis dependencies in a Python virtual environment.
 
 ```sh
 python -m pip install --require-hashes -r loadtest/analysis/requirements.txt
@@ -10,28 +10,46 @@ python loadtest/analysis/compare_runs.py \
 
 Pass all repeats as separate run directories. The script overlays runs
 with the same user count and labels each run with its application and
-load test commits. The PNG figures use elapsed time since Locust started.
+load test commits. Blue shades mark fixed runs and orange shades mark
+HPA runs. Each repeat has its own marker. The PNG figures use elapsed
+time since Locust started and shade the measurement window.
 
-The Locust history plots use the aggregate stream, which includes HTTP
-requests and synthetic journey samples. The latency curves use Locust's
-rolling percentiles. The error curve divides failures per second by
-samples per second. It leaves idle intervals blank.
+Each user level must hold at least one `fixed` and one `hpa` run. Its
+runs must have the same application and load test revisions, phases,
+spawn rate, mix, think time, function trigger state, sampling interval
+and Locust version. Otherwise the script stops and lists the
+differences. `--allow-mismatch` compares the runs anyway and writes the
+differences into the figure titles and the table notes.
 
-The phase plots compare operations by sample end time. The measurement
-phase uses `measure_stats` from `summary.json`. Other phases require
-`requests.csv` for exact percentiles. Missing samples leave gaps. The
-final `locust_stats.csv` supplies operation names for the plots.
+The request figure uses `requests.csv`. It shows the HTTP requests that
+ended in the preceding 10 seconds, without the synthetic journey
+samples: nearest-rank p50, p95 and p99, requests per second and the
+share of failed requests. A window without requests leaves the
+percentiles and the error rate blank. If a run has no `requests.csv`,
+the figure falls back to the aggregate Locust history, which includes
+journeys, and its title says so.
 
-Both table formats use only `measure_stats`. The configuration table
-combines counts and durations for runs that reported each operation.
-Its percentiles are medians of the reported run percentiles. Use the
-per-run table for individual observations.
+The phase plots compare operations by sample end time on a logarithmic
+latency axis. The measurement phase uses `measure_stats` from
+`summary.json`. Other phases require `requests.csv` for exact
+percentiles. Missing samples leave gaps.
+
+Both table formats use only `measure_stats`. An operation without
+samples in a run gets a zero count and blank percentiles. The
+configuration table adds the counts and the measurement time of all
+runs of the configuration, also of runs without samples of an
+operation. Its percentiles are medians of the run percentiles. Use the
+per-run table for individual observations. Percentiles include failed
+samples. A note names each run that gives no rows.
 
 Scaling figures label Deployment ready replicas separately from HPA
-current replicas. The P6 export supplies cluster-wide node sums and
+current replicas and show the HPA CPU utilization. The node figure shows
+the node count, and the P6 export supplies cluster-wide node sums and
 maximum utilization across nodes. It does not export individual nodes.
-A missing telemetry sample or series leaves a gap in the figures.
+The generator figure reads `generator_cpu.csv` of each run. A missing
+telemetry sample or series leaves a gap in the figures.
 
 To reproduce the committed smoke-run analysis, pass the directories in
-`loadtest/results/` that contain a manifest. Those runs have measurement
+`loadtest/results/` that contain a manifest, with `--allow-mismatch`.
+Those runs are smoke and calibration runs. They have measurement
 summaries but omit history, request samples, and deployed telemetry.
