@@ -96,15 +96,18 @@ SAMPLER_PID=$!
 echo "== Load"
 # A Node.js client: <clients> parallel loops of GET /store/products for the
 # given seconds. It prints the request count, the count of failed or non-2xx
-# requests and the 50th and 95th latency percentiles in ms.
+# requests with their HTTP status or error code, and the 50th and 95th
+# latency percentiles in ms.
 LOAD='const [origin, pk, clients, seconds] = process.argv.slice(1);
-const end = Date.now() + seconds * 1000, times = []; let errors = 0;
+const end = Date.now() + seconds * 1000, times = [], kinds = {}; let errors = 0;
+const failed = (kind) => { errors++; kinds[kind] = (kinds[kind] || 0) + 1; };
 const loop = async () => { while (Date.now() < end) { const t = Date.now();
   try { const r = await fetch(origin + "/store/products?limit=12", { headers: { "x-publishable-api-key": pk } });
-    await r.arrayBuffer(); if (!r.ok) errors++; } catch { errors++; } times.push(Date.now() - t); } };
+    await r.arrayBuffer(); if (!r.ok) failed(String(r.status)); }
+  catch (e) { failed(e.cause?.code || e.name); } times.push(Date.now() - t); } };
 Promise.all(Array.from({ length: +clients }, loop)).then(() => { times.sort((a, b) => a - b);
   const p = (q) => times[Math.min(times.length - 1, Math.floor(q * times.length))] || 0;
-  console.log(JSON.stringify({ clients: +clients, requests: times.length, errors, p50_ms: p(0.5), p95_ms: p(0.95) })); });'
+  console.log(JSON.stringify({ clients: +clients, requests: times.length, errors, error_kinds: kinds, p50_ms: p(0.5), p95_ms: p(0.95) })); });'
 LOAD_START="$(now)"
 for clients in $STEPS; do
   echo "$(now) step: $clients clients for $STEP_SECONDS s"
@@ -134,6 +137,7 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
 done
 SETTLED_AT="$(now)"
 kill "$SAMPLER_PID" 2>/dev/null || true
+wait "$SAMPLER_PID" 2>/dev/null || true
 SAMPLER_PID=""
 sample >> "$RECORD/samples.csv"
 k describe horizontalpodautoscaler api > "$RECORD/hpa-after.txt" 2>&1 || true
