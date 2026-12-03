@@ -196,7 +196,8 @@ It does not enable log exports, VPC Flow Logs or Managed Service for Prometheus 
 `telemetry_targets.json` names the project, the cluster, the namespace, the Deployments, the HPA, the VMs and the functions.
 The cluster name and zone come from the cluster credentials of the foundation work, and the VM names from the PostgreSQL and Redis VMs.
 The namespace `b2b` and the Deployment names `api` and `worker` match the namespace and the workload service accounts of the foundation Terraform.
-The storefront Deployment `storefront`, the HPA `api`, the generator VM `b2b-locust` and the function service names `notification`, `quote-document` and `image` are proposals. The function names follow the function service accounts `fn-notification`, `fn-quote-document` and `fn-image`.
+The function service names `b2b-notification`, `b2b-quote-document` and `b2b-image` match the [functions Terraform root](../infra/terraform/functions/README.md).
+The storefront Deployment `storefront`, the HPA `api` and the generator VM `b2b-locust` are proposals.
 Change them in the file when the K3, K5, P5 and function deployments name them differently.
 A wrong name gives a series of gaps, and for a function also a warning in the report.
 The export selects the pods of a Deployment by their names, `<deployment>-<template hash>-<suffix>`.
