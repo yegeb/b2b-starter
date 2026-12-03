@@ -10,6 +10,7 @@ import {
 } from "@medusajs/ui";
 import { QueryCompany } from "../../../types";
 import { useAdminCustomerGroups, useCompanies } from "../../hooks/api";
+import { formatAddress, formatDisplayValue } from "../../utils";
 import { CompanyActionsMenu, CompanyCreateDrawer } from "./components";
 
 const Companies = () => {
@@ -58,9 +59,9 @@ const Companies = () => {
                     />
                   </Table.Cell>
                   <Table.Cell>{company.name}</Table.Cell>
-                  <Table.Cell>{company.phone}</Table.Cell>
+                  <Table.Cell>{formatDisplayValue(company.phone)}</Table.Cell>
                   <Table.Cell>{company.email}</Table.Cell>
-                  <Table.Cell>{`${company.address}, ${company.city}, ${company.state} ${company.zip}`}</Table.Cell>
+                  <Table.Cell>{formatAddress(company)}</Table.Cell>
                   <Table.Cell>{company.employees?.length || 0}</Table.Cell>
                   <Table.Cell>
                     {company.customer_group?.name ? (

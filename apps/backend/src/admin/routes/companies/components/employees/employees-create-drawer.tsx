@@ -6,6 +6,7 @@ import {
   useAdminCreateCustomer,
   useCreateEmployee,
 } from "../../../../hooks/api";
+import { formatFullName } from "../../../../utils";
 import { EmployeesCreateForm } from "./employees-create-form";
 
 export function EmployeeCreateDrawer({ company }: { company: QueryCompany }) {
@@ -52,7 +53,7 @@ export function EmployeeCreateDrawer({ company }: { company: QueryCompany }) {
 
     setOpen(false);
     toast.success(
-      `Employee ${customer?.first_name} ${customer?.last_name} created successfully`
+      `Employee ${formatFullName(customer ?? {})} created successfully`
     );
   };
 
