@@ -69,7 +69,8 @@ clusters=$(gcloud container clusters list --project="$PROJECT" --format='value(n
 [ -n "$clusters" ] && { say "ERROR: clusters remain: $clusters"; problems=1; }
 routers=$(gcloud compute routers list --project="$PROJECT" --format='value(name)')
 [ -n "$routers" ] && { say "ERROR: Cloud Routers remain: $routers"; problems=1; }
-external=$(gcloud compute addresses list --project="$PROJECT" --filter='addressType=EXTERNAL' --format='value(name)')
+# The edge root keeps the global address b2b-gateway between sessions (K4).
+external=$(gcloud compute addresses list --project="$PROJECT" --filter='addressType=EXTERNAL' --format='value(name)' | grep -v -x b2b-gateway || true)
 [ -n "$external" ] && { say "ERROR: external addresses remain: $external"; problems=1; }
 rules=$(gcloud compute forwarding-rules list --project="$PROJECT" --format='value(name)')
 [ -n "$rules" ] && { say "ERROR: forwarding rules remain: $rules"; problems=1; }

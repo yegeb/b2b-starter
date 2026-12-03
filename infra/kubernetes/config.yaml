@@ -1,0 +1,62 @@
+# Settings of the backend workloads that are not secret. The bucket and topic
+# names come from the persistent Terraform outputs bucket_env and pubsub_env.
+# The deploy script renders the ${...} values.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-config
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+data:
+  # The shop, the Store API, the Admin and authentication share one origin
+  # (08-gke.md, K1 build-time public values).
+  STORE_CORS: "${PUBLIC_ORIGIN}"
+  ADMIN_CORS: "${PUBLIC_ORIGIN}"
+  AUTH_CORS: "${PUBLIC_ORIGIN}"
+  # Verified TLS to PostgreSQL and Redis (G4). The CSI driver mounts the CA
+  # certificate at this path.
+  DATABASE_CA_CERT_FILE: /var/run/b2b/secrets/ca.crt
+  REDIS_CA_CERT_FILE: /var/run/b2b/secrets/ca.crt
+  CLOUD_STORAGE_ORIGINALS_BUCKET: "${CLOUD_STORAGE_ORIGINALS_BUCKET}"
+  CLOUD_STORAGE_CATALOG_BUCKET: "${CLOUD_STORAGE_CATALOG_BUCKET}"
+  CLOUD_STORAGE_FILES_BUCKET: "${CLOUD_STORAGE_FILES_BUCKET}"
+  CLOUD_STORAGE_IMAGE_RESULTS_BUCKET: "${CLOUD_STORAGE_IMAGE_RESULTS_BUCKET}"
+  CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET: "${CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET}"
+  PUBSUB_PROJECT_ID: "${PUBSUB_PROJECT_ID}"
+  PUBSUB_TOPIC_NOTIFICATIONS: "${PUBSUB_TOPIC_NOTIFICATIONS}"
+  PUBSUB_TOPIC_QUOTE_DOCUMENTS: "${PUBSUB_TOPIC_QUOTE_DOCUMENTS}"
+---
+# Start command wrapper of the backend containers. It exports the secret files
+# that the CSI driver mounts and then runs its arguments, so the values reach
+# the process environment without a Kubernetes Secret. It stops when a
+# required file is missing or empty. Use it also for commands run with
+# `kubectl exec`, which do not inherit the environment of the main process.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-entrypoint
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+data:
+  entrypoint.sh: |
+    #!/bin/sh
+    set -eu
+    dir=/var/run/b2b/secrets
+    # B2B_SECRETS lists the files to load as FILE=VARIABLE pairs.
+    for pair in ${B2B_SECRETS:?B2B_SECRETS is not set}; do
+      file="${pair%%=*}"
+      name="${pair#*=}"
+      if [ ! -s "$dir/$file" ]; then
+        echo "entrypoint: secret file $dir/$file is missing or empty" >&2
+        exit 1
+      fi
+      value="$(cat "$dir/$file")"
+      export "$name=$value"
+    done
+    if [ ! -s "$dir/ca.crt" ]; then
+      echo "entrypoint: CA certificate $dir/ca.crt is missing or empty" >&2
+      exit 1
+    fi
+    exec "$@"

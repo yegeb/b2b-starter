@@ -7,9 +7,11 @@
 # 3. Start both data VMs and wait until their startup scripts report ready.
 # 4. Write the kubectl credentials of the cluster.
 # 5. Check that a repeat plan of both roots shows no changes.
+# 6. Deploy the recorded backend release (infra/kubernetes/release.env) with
+#    deploy-release.sh: the migration Job, then the API and the worker. Set
+#    B2B_SKIP_RELEASE=1 to start the session without the workloads.
 #
-# K3 and K4 add the release steps after step 4: deploy the recorded digests,
-# update the DNS records of both hostnames and run the K4 smoke checks.
+# K4 adds the storefront, the DNS update and the public smoke checks.
 set -euo pipefail
 # shellcheck source=lib.sh source-path=SCRIPTDIR
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -67,13 +69,27 @@ for root in "$PERSISTENT_ROOT" "$SESSION_ROOT"; do
   fi
 done
 
+plans_clean=$([ "$problems" -eq 0 ] && echo yes || echo no)
+
+if [ "${B2B_SKIP_RELEASE:-}" = 1 ]; then
+  say "B2B_SKIP_RELEASE=1: no release deployed"
+  released=skipped
+elif B2B_SKIP_CREDENTIALS=1 "$(dirname "${BASH_SOURCE[0]}")/deploy-release.sh" 2>&1 | tee "$RECORD/release.txt"; then
+  released=yes
+else
+  say "ERROR: the release failed; read $RECORD/release.txt"
+  released=no
+  problems=1
+fi
+
 END=$(date +%s)
 inventory "$RECORD/inventory.txt"
 {
   echo "recreate_started=$(date -u -r "$START" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$START" +%Y-%m-%dT%H:%M:%SZ)"
   echo "recreate_finished=$(now)"
   echo "recreate_seconds=$((END - START))"
-  echo "repeat_plans_clean=$([ "$problems" -eq 0 ] && echo yes || echo no)"
+  echo "repeat_plans_clean=$plans_clean"
+  echo "release_deployed=$released"
 } | tee "$RECORD/summary.txt"
 
 exit "$problems"

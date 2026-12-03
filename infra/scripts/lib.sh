@@ -15,12 +15,41 @@ CLUSTER=b2b-gke
 LOG_DIR="${B2B_SESSION_LOG_DIR:-$HOME/.local/state/b2b-starter-48a/sessions}"
 mkdir -p "$LOG_DIR"
 
+# Variables that deploy-release.sh renders in the manifests of
+# infra/kubernetes. Every other ${...} in a manifest is shell code that must
+# stay as it is. test-manifests.sh checks both.
+MANIFEST_VARS=(BACKEND_IMAGE RELEASE_ID PUBLIC_ORIGIN PROJECT_ID POSTGRES_HOST REDIS_HOST
+  API_GSA WORKER_GSA MIGRATION_GSA
+  CLOUD_STORAGE_ORIGINALS_BUCKET CLOUD_STORAGE_CATALOG_BUCKET CLOUD_STORAGE_FILES_BUCKET
+  CLOUD_STORAGE_IMAGE_RESULTS_BUCKET CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET
+  PUBSUB_PROJECT_ID PUBSUB_TOPIC_NOTIFICATIONS PUBSUB_TOPIC_QUOTE_DOCUMENTS)
+
+# render_manifest <file>: print a manifest of infra/kubernetes with the
+# exported values of MANIFEST_VARS. Stop when one of them is empty.
+render_manifest() {
+  local name list=""
+  for name in "${MANIFEST_VARS[@]}"; do
+    if [ -z "${!name:-}" ]; then
+      echo "render_manifest: $name is empty" >&2
+      return 1
+    fi
+    list="$list \${$name}"
+  done
+  envsubst "$list" < "$INFRA_DIR/kubernetes/$1"
+}
+
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 # Write kubectl credentials for the DNS-based control-plane endpoint. The
 # cluster has no public IP endpoint (B2 in 07-foundation.md, G2).
+# It prints nothing on success and the gcloud error on failure.
 kube_credentials() {
-  gcloud container clusters get-credentials "$CLUSTER" --zone="$ZONE" --project="$PROJECT" --dns-endpoint
+  local out
+  if ! out="$(gcloud container clusters get-credentials "$CLUSTER" --zone="$ZONE" --project="$PROJECT" --dns-endpoint 2>&1)"; then
+    echo "$out" >&2
+    echo "cannot write the kubectl credentials of $CLUSTER" >&2
+    return 1
+  fi
 }
 say() { echo "[$(now)] $*"; }
 
