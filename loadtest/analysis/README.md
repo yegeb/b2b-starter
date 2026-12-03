@@ -22,6 +22,12 @@ and CPU count. Otherwise the script stops and lists the
 differences. `--allow-mismatch` compares the runs anyway and writes the
 differences into the figure titles and the table notes.
 
+`summary.json` holds the planned phases even when Locust stopped early,
+so the script compares them with `test_stop_utc`. It stops when a run
+ended before its measurement phase did. `--allow-incomplete` uses the
+observed measurement time of such a run instead and marks the run
+incomplete in the tables, the table notes and the figure legends.
+
 The request figure uses `requests.csv`. It shows the HTTP requests that
 ended in the preceding 10 seconds, without the synthetic journey
 samples: nearest-rank p50, p95 and p99, requests per second and the

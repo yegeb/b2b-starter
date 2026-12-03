@@ -68,11 +68,30 @@ class Run:
 
     @property
     def label(self):
-        return (
+        label = (
             f"{self.manifest['mode']} | {self.manifest['run_id']} | "
             f"app {self.manifest['application_revision']} | "
             f"load {self.manifest.get('loadtest_revision', 'unknown')}"
         )
+        if self.incomplete:
+            start, end = self.phases["measure"]
+            observed = self.measure_window[1] - start
+            label += f" | INCOMPLETE: {max(observed, 0):.0f} of {end - start:.0f} s measured"
+        return label
+
+    @property
+    def measure_window(self):
+        """The observed measurement window: the planned one, cut at the recorded stop.
+
+        ``phases_utc`` holds the planned profile even when Locust stopped
+        early, so the stop time decides how much of the window was measured.
+        """
+        start, end = self.phases["measure"]
+        return start, min(end, self.stop) if self.stop else end
+
+    @property
+    def incomplete(self):
+        return "measure" in self.phases and self.measure_window[1] < self.phases["measure"][1]
 
     @property
     def start(self):
@@ -198,6 +217,8 @@ def unmeasured(runs):
     for run in runs:
         if "measure" not in run.phases:
             yield run.manifest["run_id"], "no measurement phase"
+        elif run.measure_window[1] <= run.measure_window[0]:
+            yield run.manifest["run_id"], "stopped before the measurement phase"
         elif not run.phase_stats["measure"]:
             yield run.manifest["run_id"], "no measurement samples"
 
@@ -209,14 +230,20 @@ def measurement_rows(runs):
     gives a row with a zero count and blank percentiles. The zero is real, so
     the configuration table keeps the run time of that run.
     """
-    measured = [run for run in runs if "measure" in run.phases and run.phase_stats["measure"]]
+    measured = [
+        run
+        for run in runs
+        if "measure" in run.phases
+        and run.phase_stats["measure"]
+        and run.measure_window[1] > run.measure_window[0]
+    ]
     operations = defaultdict(set)
     for run in measured:
         operations[run.manifest["users"]] |= {
             (stat["type"], stat["name"]) for stat in run.phase_stats["measure"]
         }
     for run in measured:
-        start, end = run.phases["measure"]
+        start, end = run.measure_window
         duration = end - start
         stats = {(stat["type"], stat["name"]): stat for stat in run.phase_stats["measure"]}
         for kind, name in sorted(operations[run.manifest["users"]]):
@@ -231,6 +258,7 @@ def measurement_rows(runs):
                 "type": kind,
                 "name": name,
                 "measure_s": duration,
+                "measure_complete": not run.incomplete,
                 "count": count,
                 "failures": stat["failures"],
                 "samples_per_s": count / duration,
@@ -249,6 +277,7 @@ def configuration_rows(measurements):
         count = sum(row["count"] for row in group)
         failures = sum(row["failures"] for row in group)
         sampled = [row for row in group if row["count"]]
+        incomplete = [row for row in group if not row["measure_complete"]]
         yield {
             "configuration": mode,
             "users": users,
@@ -256,6 +285,7 @@ def configuration_rows(measurements):
             "name": name,
             "runs": len(group),
             "runs_with_samples": len(sampled),
+            "incomplete_runs": len(incomplete),
             "run_ids": ", ".join(row["run_id"] for row in group),
             "application_revisions": ", ".join(row["application_revision"] for row in group),
             "loadtest_revisions": ", ".join(row["loadtest_revision"] for row in group),
@@ -696,6 +726,11 @@ def main(argv=None):
         action="store_true",
         help="compare user levels without a fixed and hpa run or with different run parameters",
     )
+    parser.add_argument(
+        "--allow-incomplete",
+        action="store_true",
+        help="use the observed measurement time of runs that stopped during the measurement phase",
+    )
     args = parser.parse_args(argv)
     runs = [read_run(path) for path in args.runs]
     ids = [run.manifest["run_id"] for run in runs]
@@ -708,8 +743,21 @@ def main(argv=None):
             + "\n  ".join(problems)
             + "\nPass --allow-mismatch to compare them anyway."
         )
+    incomplete = [run for run in runs if run.incomplete]
+    if incomplete and not args.allow_incomplete:
+        parser.error(
+            "These runs stopped before the end of the measurement phase:\n  "
+            + "\n  ".join(
+                f"{run.manifest['run_id']}: stopped "
+                f"{run.phases['measure'][1] - run.measure_window[1]:.1f} s early"
+                for run in incomplete
+            )
+            + "\nPass --allow-incomplete to use their observed measurement time."
+        )
     for problem in problems:
         print(f"Warning: {problem}", file=sys.stderr)
+    for run in incomplete:
+        print(f"Warning: {run.manifest['run_id']} has an incomplete measurement", file=sys.stderr)
     runs.sort(key=lambda run: (run.manifest["mode"] != "fixed", run.manifest["mode"], run.label))
     assign_styles(runs)
     args.output.mkdir(parents=True, exist_ok=True)
@@ -717,10 +765,12 @@ def main(argv=None):
     configurations = list(configuration_rows(measurements))
     run_fields = (
         "run_id application_revision loadtest_revision configuration users type name "
-        "measure_s count failures samples_per_s error_percent median_ms p95_ms p99_ms"
+        "measure_s measure_complete count failures samples_per_s error_percent "
+        "median_ms p95_ms p99_ms"
     ).split()
     config_fields = (
-        "configuration users type name runs runs_with_samples run_ids application_revisions "
+        "configuration users type name runs runs_with_samples incomplete_runs run_ids "
+        "application_revisions "
         "loadtest_revisions measure_s count failures samples_per_s error_percent "
         "median_run_p50_ms median_run_p95_ms median_run_p99_ms"
     ).split()
@@ -729,6 +779,10 @@ def main(argv=None):
         f"\n\n{title}:\n\n" + "\n".join(f"- {line}" for line in lines)
         for title, lines in (
             ("Mismatches", problems),
+            (
+                "Incomplete measurement, rates use the observed time",
+                [run.label for run in incomplete],
+            ),
             ("No rows", [f"{run_id}: {reason}" for run_id, reason in unmeasured(runs)]),
         )
         if lines

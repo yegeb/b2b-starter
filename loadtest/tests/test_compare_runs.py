@@ -28,6 +28,7 @@ class CompareRunsTest(unittest.TestCase):
         revision="abc123",
         stats=None,
         host="https://shop.example",
+        stop="2026-12-02T00:00:12Z",
     ):
         name = name or mode
         path = root / name
@@ -43,7 +44,7 @@ class CompareRunsTest(unittest.TestCase):
         }
         (path / "manifest.json").write_text(json.dumps(manifest))
         summary = {
-            "test_stop_utc": "2026-12-02T00:00:12Z",
+            "test_stop_utc": stop,
             "phases_utc": [
                 {"phase": "ramp", "start": "2026-12-02T00:00:00Z", "end": "2026-12-02T00:00:02Z"},
                 {
@@ -297,6 +298,45 @@ class CompareRunsTest(unittest.TestCase):
                 report.main([*runs, "--output", str(output), "--allow-mismatch"])
             markdown = (output / "measurement_by_run.md").read_text()
             self.assertIn("3a14382-p1cal3-calibration-u4-r1: no measurement phase", markdown)
+
+    def test_incomplete_measurement_needs_an_explicit_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixed = self.make_run(root, "fixed", 17)
+            # The measurement phase runs from 00:00:02 to 00:00:12.
+            hpa = self.make_run(root, "hpa", 27, stop="2026-12-02T00:00:07Z")
+            output = root / "report"
+            with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit):
+                report.main([str(fixed), str(hpa), "--output", str(output)])
+            self.assertIn("run-hpa: stopped 5.0 s early", errors.getvalue())
+            self.assertFalse(output.exists())
+            with redirect_stderr(io.StringIO()):
+                report.main([str(fixed), str(hpa), "--output", str(output), "--allow-incomplete"])
+            with (output / "measurement_by_run.csv").open() as source:
+                entries = {entry["configuration"]: entry for entry in csv.DictReader(source)}
+            self.assertEqual(entries["fixed"]["measure_complete"], "True")
+            self.assertEqual(entries["hpa"]["measure_complete"], "False")
+            self.assertEqual(float(entries["hpa"]["measure_s"]), 5)
+            self.assertEqual(float(entries["hpa"]["samples_per_s"]), 20 / 5)
+            with (output / "measurement_by_configuration.csv").open() as source:
+                configurations = {entry["configuration"]: entry for entry in csv.DictReader(source)}
+            self.assertEqual(configurations["hpa"]["incomplete_runs"], "1")
+            self.assertEqual(configurations["fixed"]["incomplete_runs"], "0")
+            markdown = (output / "measurement_by_configuration.md").read_text()
+            self.assertIn("Incomplete measurement, rates use the observed time:", markdown)
+            self.assertIn("run-hpa | app abc123 | load def456 | INCOMPLETE: 5 of 10 s", markdown)
+
+    def test_run_stopped_before_measurement_gives_no_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixed = self.make_run(root, "fixed", 17)
+            hpa = self.make_run(root, "hpa", 27, stop="2026-12-02T00:00:01Z")
+            output = root / "report"
+            with redirect_stderr(io.StringIO()):
+                report.main([str(fixed), str(hpa), "--output", str(output), "--allow-incomplete"])
+            markdown = (output / "measurement_by_run.md").read_text()
+            self.assertIn("- run-hpa: stopped before the measurement phase", markdown)
+            self.assertNotIn("\n| run-hpa | abc123", markdown)
 
 
 if __name__ == "__main__":
