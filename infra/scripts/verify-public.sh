@@ -112,7 +112,7 @@ expect "port 80 does not answer" port_80_closed
 # offers only <version> and every cipher, or nothing when it refuses.
 tls() {
   openssl s_client -brief -connect "$HOST:443" -servername "$HOST" "-$1" -cipher 'DEFAULT:@SECLEVEL=0' </dev/null 2>&1 |
-    sed -n 's/^Protocol version: *//p' | head -1
+    sed -n 's/^Protocol version: *//p' | head -1 || true
 }
 for version in tls1_2 tls1_3; do
   got="$(tls "$version")"
@@ -225,9 +225,13 @@ expect "the buyer reads the quote through the Store API" is \
 umask 077
 printf '%s\tFALSE\t/\tTRUE\t0\t_medusa_jwt\t%s\n' "$HOST" "$BUYER_TOKEN" > "$WORK/storefront.jar"
 quote_page="$(curl -fsS -m 30 -b "$WORK/storefront.jar" "$ORIGIN/gb/account/quotes/details/$quote" || true)"
-expect "the storefront quote page /gb/account/quotes/details/$quote shows the quote" grep -q "$quote" <<<"$quote_page"
-anonymous_page="$(curl -s -L -m 30 "$ORIGIN/gb/account/quotes/details/$quote" || true)"
-expect "the storefront quote page does not show the quote without the buyer session" test -n "$anonymous_page" -a "$(grep -c "$quote" <<<"$anonymous_page" || true)" = 0
+# The page renders the quote number, #<display id of the draft order>, only
+# when it could read the quote. The quote ID itself is in every page's route
+# data, so it proves nothing.
+expect "the storefront quote page /gb/account/quotes/details/$quote renders the quote" grep -qE '#<span>[0-9]+</span>' <<<"$quote_page"
+anonymous_code="$(get "/gb/account/quotes/details/$quote")"
+anonymous_page="$(curl -s -m 30 "$ORIGIN/gb/account/quotes/details/$quote" || true)"
+expect "without the buyer session the quote page is not found ($anonymous_code)" test "$anonymous_code" = 404 -a "$(grep -cE '#<span>[0-9]+</span>' <<<"$anonymous_page" || true)" = 0
 admin_quote="$(curl -fsS -m 20 -b "$WORK/admin.jar" "$ORIGIN/admin/quotes/$quote" || true)"
 expect "the merchant reads the quote through the Admin API" is "$(jq -r .quote.id <<<"$admin_quote")" "$quote"
 draft="$(jq -r .quote.draft_order_id <<<"$admin_quote")"

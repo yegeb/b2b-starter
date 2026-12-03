@@ -201,12 +201,13 @@ Medusa does not let a user delete itself, so at the end, also after a failure, t
 ## Public entry point (K4)
 
 The shop and Medusa share one origin, `https://b2b-starter-48a.site`.
-The edge root holds the parts that survive a session: the global address `b2b-gateway`, the Certificate Manager DNS authorization and the Google-managed certificate in the certificate map `b2b-gateway`.
+The edge root holds the parts that survive a session: the global address `b2b-gateway`, the Certificate Manager DNS authorization, the Google-managed certificate in the certificate map `b2b-gateway`, the SSL policy and the private `googleapis.com` zone. `prevent_destroy` guards the address, the authorization, the certificate and the map, because the registrar records depend on them.
 The registrar has two records: `A @` to the address and `CNAME _acme-challenge` to the target of the DNS authorization (`terraform -chdir=infra/terraform/edge output dns_records`).
 Certificate Manager renews the certificate through that CNAME.
 
 `deploy-release.sh` applies the Gateway after the workloads.
 A GKE Gateway of class `gke-l7-global-external-managed` makes a global external Application Load Balancer on the address, with an HTTPS listener only.
+A `GCPGatewayPolicy` attaches the edge root's SSL policy `b2b-gateway-tls`, so the load balancer accepts TLS 1.2 or later only, and the route sets HSTS (`max-age=31536000`) on every response.
 The route sends `/store`, `/admin`, `/auth`, `/app`, `/hooks`, `/health`, `/static`, `/cloud` and `/rbac` to the API and every other path to the storefront.
 Set `B2B_SKIP_GATEWAY=1` to keep a release private.
 

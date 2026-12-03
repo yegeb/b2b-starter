@@ -281,14 +281,31 @@ The application calls only Cloud Storage, Pub/Sub, IAM Credentials and Secret Ma
 The nodes and the data VMs use the same zone and reach the range through the subnet's Private Google Access.
 `verify-release.sh` checks the name resolution, a connection to `storage.googleapis.com:443` and a timed-out connection to a public address outside Google.
 
-**Release.** Backend `39d7ade4eb5e@sha256:9072e2a0…` (release 3), storefront `dfc78cdb787d@sha256:412bf505…`, built against `https://b2b-starter-48a.site` with the publishable key of the database and pushed. The build found the default region through the public API and had no static path failure.
+**Release.** Backend `39d7ade4eb5e@sha256:9072e2a0…` (release 3), storefront `b169969eb03c@sha256:52c9c139…` (first `dfc78cdb787d@sha256:412bf505…`, rebuilt for the review's header fix), built against `https://b2b-starter-48a.site` with the publishable key of the database and pushed. The build found the default region through the public API and had no static path failure.
 
 | Check | Result |
 | --- | --- |
-| `verify-public.sh` | 28 of 28 passed: certificate and chain, port 80 closed, the API and storefront paths, CORS for the public origin only, a merchant session and a buyer session through the public URL. Both session cookies are `Secure` and `HttpOnly`. The check accounts were removed |
+| `verify-public.sh` | 50 of 50 passed after the review fixes: certificate and chain, port 80 closed, TLS 1.2 and 1.3 accepted and TLS 1.0 and 1.1 refused, HSTS on the API and shop paths, the storefront headers, the API and storefront paths, CORS for the public origin only, a merchant session and a buyer session through the public URL, and a buyer quote read through the Store API, the storefront quote page and the Admin API. Both session cookies are `Secure` and `HttpOnly`. The check accounts, their quote and its draft order were removed |
 | `verify-release.sh` | 36 of 36 passed, with the egress checks: the API and the worker resolve `storage.googleapis.com` to 199.36.153.8/30, reach it on 443 and time out on 1.1.1.1:443 |
 | `verify-identities.sh` | 54 of 54 passed with the narrowed egress |
 | Browser | The shop home page renders over HTTPS with the catalog. The only console error is the Vercel Web Analytics script, which does not exist outside Vercel ([#188](https://github.com/yegeb/b2b-starter/issues/188)) |
+
+**Security review of the K4 PR.** It found that the load balancer accepted TLS 1.0 and 1.1, because the Google default SSL policy allows them.
+The edge root now has the SSL policy `b2b-gateway-tls` (profile MODERN, TLS 1.2 or later), and a `GCPGatewayPolicy` attaches it to the Gateway.
+Both rules of the route set `Strict-Transport-Security: max-age=31536000`. Port 80 still has no listener: a redirect would need a second forwarding rule.
+The storefront sends no `x-powered-by` header and allows framing by its own origin only.
+The edge root takes its project from the persistent root, and `prevent_destroy` guards the address, the DNS authorization, the certificate and the map.
+The teardown looks up the cluster and the kept address before it destroys anything, and stops when a lookup fails.
+A checkout with `core.autocrlf=true` wrote `release.env` with CRLF line endings, and `deploy-release.sh` refused the image names. `.gitattributes` now keeps LF for `infra/kubernetes/*`.
+`verify-public.sh` also checks the TLS versions, the headers and a buyer quote through the Store API, the storefront quote page and the Admin API.
+
+Known limits, accepted:
+
+- The storefront root filesystem stays writable, because Next.js writes regenerated pages under `.next`. The image gives the `node` user only that directory.
+- `verify-public.sh` does not request `/hooks`, `/static` or `/cloud`. They reach the API, which answers 404 for paths it does not serve.
+- The GKE Gateway controller creates the firewall rule `gkegw1-…-l7-b2b-vpc-global`, which allows the Google load balancer ranges to every VM of `b2b-vpc` on all TCP ports, the data VMs included. Only Google proxies use those ranges, and no backend points at the data VMs.
+- The storefront cookie `_medusa_cache_id` has no `Secure`, `HttpOnly` or `SameSite` attribute. It is a cache key, not a credential.
+- `/auth` has no rate limit. Cloud Armor would add one, but the PDF excludes paid security services.
 
 **Known limit of the namespace guard.** `verify-release.sh` proves that each application namespace has a default-deny egress policy, not that its pods cannot reach PostgreSQL and Redis.
 Network policies add up, so a namespace with default-deny and a second policy that allows egress to the data VMs still passes.
