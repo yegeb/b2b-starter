@@ -44,21 +44,23 @@ trap 'rm -f "$scratch/plan"; rmdir "$scratch"' EXIT
 terraform -chdir="$root" plan -out="$scratch/plan" \
   -var "source_archive=$archive" -var "pubsub_triggers_enabled=$enabled"
 
-if ! terraform -chdir="$root" show -json "$scratch/plan" | jq -e --arg action "$action" '
-  [.resource_changes[]
+# Accept one or both triggers, so a pause or resume that stopped after the
+# first trigger can be completed with a new plan.
+if ! changes="$(terraform -chdir="$root" show -json "$scratch/plan" | jq -r -e --arg action "$action" '
+  [.resource_changes[]?
     | select(.mode == "managed" and .change.actions != ["no-op"])
     | {address, actions: .change.actions}]
-  | sort_by(.address)
-  | . == [
-      {address: "google_eventarc_trigger.pubsub[\"notification\"]", actions: [$action]},
-      {address: "google_eventarc_trigger.pubsub[\"quote-document\"]", actions: [$action]}
-    ]
-' >/dev/null; then
-  echo "Plan does not change exactly the two Pub/Sub triggers." >&2
+  | select(length > 0 and all(
+      (.address == "google_eventarc_trigger.pubsub[\"notification\"]"
+        or .address == "google_eventarc_trigger.pubsub[\"quote-document\"]")
+      and .actions == [$action]))
+  | map(.address) | sort | join(", ")
+')"; then
+  echo "Plan does not change only the two Pub/Sub triggers." >&2
   exit 1
 fi
 
 ln "$scratch/plan" "$plan"
 
-echo "Reviewed scope: $action only the two Pub/Sub triggers in $project/$region."
+echo "Reviewed scope: $action $changes in $project/$region."
 echo "Apply the saved plan only after the session coordinator approves."

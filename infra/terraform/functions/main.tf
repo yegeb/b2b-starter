@@ -28,6 +28,8 @@ locals {
   accounts   = local.foundation.service_accounts
   project    = local.foundation.project_id
   region     = local.foundation.region
+  # The repository ID is the last segment of the registry path.
+  repository = basename(local.foundation.registry)
 
   functions = {
     image = {
@@ -72,10 +74,11 @@ variable "source_archive" {
   description = "Path to the ZIP from infra/scripts/package-functions.py."
 }
 
+# No default: every plan states the trigger state, so a source update during
+# P2 cannot re-create the paused consumers unnoticed.
 variable "pubsub_triggers_enabled" {
   type        = bool
-  default     = true
-  description = "Create the two Pub/Sub consumers. Disable them for P2."
+  description = "Create the two Pub/Sub consumers. Set false for P2."
 }
 
 resource "google_storage_bucket" "source" {
@@ -83,6 +86,12 @@ resource "google_storage_bucket" "source" {
   location                    = local.region
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
+  labels                      = { project = "b2b-starter", scope = "persistent" }
+
+  # Replaced archives need no recovery copy (PDF section 3.4).
+  soft_delete_policy {
+    retention_duration_seconds = 0
+  }
 }
 
 resource "google_storage_bucket_iam_member" "build_read" {
@@ -126,7 +135,7 @@ resource "google_cloudfunctions2_function" "function" {
     runtime           = "nodejs22"
     entry_point       = each.value.entry
     service_account   = "projects/${local.project}/serviceAccounts/${local.accounts.build}"
-    docker_repository = "projects/${local.project}/locations/${local.region}/repositories/b2b-starter"
+    docker_repository = "projects/${local.project}/locations/${local.region}/repositories/${local.repository}"
 
     source {
       storage_source {

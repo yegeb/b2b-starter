@@ -6,6 +6,7 @@
 # - the fail-closed tests of the VM startup scripts and of seed-secrets.sh
 # - the project guard test of bootstrap.sh
 # - the Gateway inventory test of session-teardown.sh
+# - the plan scope test of function-triggers.sh and the function archive test
 set -euo pipefail
 
 INFRA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -46,4 +47,6 @@ done
 "$INFRA_DIR/scripts/test-seed-secrets-fail-closed.sh"
 "$INFRA_DIR/scripts/test-bootstrap-project-guard.sh"
 "$INFRA_DIR/scripts/test-gateway-leftovers.sh"
+"$INFRA_DIR/scripts/test-function-triggers.sh"
+python3 "$INFRA_DIR/scripts/test-package-functions.py"
 echo "infrastructure static checks passed"
