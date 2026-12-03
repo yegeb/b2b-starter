@@ -426,7 +426,6 @@ See [Each cloud session](infra/README.md#each-cloud-session) and [Session teardo
 - **Single-zone data (G5, [#62](https://github.com/yegeb/b2b-starter/issues/62)):** the schedule `b2b-data-snapshots` snapshots both data disks every 4 hours and keeps the snapshots for 3 days, so a restore can lose up to 4 hours of writes. Recovery into the production role is manual. See [G5](docs/project/implementation-plan/07-foundation.md#g5--backup-and-isolated-restore) for the restore time, cost and limits.
 - **Image result reconciliation (I4, [#57](https://github.com/yegeb/b2b-starter/issues/57)):** the worker logic exists and passed its local tests. Its check with real object generations in the deployed system is not done.
 - **The generator VM (P5):** see step 12.
-- **Load balancer keep-alive ([#196](https://github.com/yegeb/b2b-starter/issues/196)):** about 0.1 % of requests under load get HTTP 503, because Node.js closes idle connections before the load balancer does. Fix it before the P2 runs.
 
 ## Project Structure
 

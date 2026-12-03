@@ -133,9 +133,14 @@ If a sign-in still fails, the user does not start, and Locust does not replace i
 python loadtest/run_load.py calibration --async-triggers active --host https://<host> \
   --fixtures ~/load/fixtures-b20261205a.json --revision <deployed commit> --out-dir ~/load/runs
 
-# Measured run of the fixed or HPA configuration, with the function triggers paused.
+# Measured run of the HPA configuration, with the function triggers paused.
 python loadtest/run_load.py hpa --users 25 --repeat 1 --async-triggers paused --host https://<host> \
   --fixtures ~/load/fixtures-b20261205b.json --revision <deployed commit> --out-dir ~/load/runs
+
+# Measured run of the fixed configuration with four API replicas.
+python loadtest/run_load.py fixed --api-replicas 4 --users 25 --repeat 1 --async-triggers paused \
+  --host https://<host> --fixtures ~/load/fixtures-b20261205b.json --revision <deployed commit> \
+  --out-dir ~/load/runs
 
 # Outcome check after each run.
 python3 loadtest/check_outcomes.py --run-dir ~/load/runs/<run id> \
@@ -147,6 +152,9 @@ The run ID contains the application revision, the fixture batch, the mode, the u
 The modes are `calibration`, `smoke`, `fixed` and `hpa`.
 `--async-triggers` records the state of the notification and quote document function triggers: `paused`, `active` or `absent`.
 The `fixed` and `hpa` modes refuse `active` (see [Side effects](#side-effects)).
+A `fixed` run needs `--api-replicas`, the API replica count of the fixed release: 4 for the main P2 arm, 1 for the optional arm.
+It has no default, and the other modes refuse it.
+The `fixed` and `hpa` modes check the cluster first (see [Scaling mode preflight](#scaling-mode-preflight)).
 Locust checks the TLS certificate of the host.
 Use `--insecure-tls` only for a local stack with a self-signed certificate.
 The script refuses an existing run directory.
@@ -156,7 +164,7 @@ Each run directory holds these files:
 
 | File | Content |
 | --- | --- |
-| `manifest.json` | Run ID, application and load test revisions, batch, host, users, phases, seed, mix, think time, stop timeout, async trigger state, TLS check, Locust and Python versions, start and end times in UTC and the Locust exit code |
+| `manifest.json` | Run ID, application and load test revisions, batch, host, users, phases, seed, mix, think time, stop timeout, async trigger state, the fixed API replica count and the [scaling mode preflight](#scaling-mode-preflight), TLS check, Locust and Python versions, start and end times in UTC and the Locust exit code |
 | `locust_stats.csv`, `locust_failures.csv`, `locust_exceptions.csv` | Totals for each request and journey |
 | `locust_stats_history.csv` | Rows every second for each request name and journey, with the Unix timestamp and the user count |
 | `requests.csv` | Every request and journey sample: Unix timestamp of its end, type, name, response time in ms and result |
@@ -178,6 +186,25 @@ Do not compute phase percentiles from `locust_stats_history.csv`: its totals are
 Use the history for time series, such as requests per second and the user count, aligned with the P6 telemetry.
 Use the [P2 analysis script](analysis/README.md) to generate comparison figures and measurement tables.
 Read the generator CPU before the results: a Locust process near 100% of one core no longer keeps the request rate.
+
+### Scaling mode preflight
+
+The cluster, not the argument, decides the scaling mode: a release without `B2B_API_SCALING=fixed` applies the HPA again ([K5](../docs/project/implementation-plan/08-gke.md)).
+Before a `fixed` or `hpa` run, `run_load.py` gets the cluster credentials as `infra/scripts/lib.sh` does (`gcloud container clusters get-credentials --dns-endpoint`, with the cluster in `telemetry_targets.json`).
+It then reads the nodes, the HPA and the Deployments of the namespace with one read-only kubectl request and checks the start state of the mode:
+
+| Mode | Start state |
+| --- | --- |
+| `hpa` | The HPA `api` exists, scales the Deployment `api` and reads its CPU use (`ScalingActive=True`). The API runs the HPA minimum replica count, all updated and ready, on one node. This is the baseline that `infra/scripts/k5-ramp.sh` waits for. |
+| `fixed` | No HPA `api` exists. The API runs the `--api-replicas` count, all updated and ready. The node count is only recorded: four fixed pods need two nodes. |
+
+In both modes no API pod may be terminating, and the Deployment status must be from its current generation.
+When the cluster differs, the script prints each difference, starts no load and creates no run directory, so the run ID stays free.
+Wait or release again, then repeat the command.
+A switch from four fixed pods to the HPA took about 18 to 20 minutes to reach the one-node baseline under the earlier `BALANCED` autoscaling profile ([K5 ramp](../docs/project/implementation-plan/08-gke.md)). With `OPTIMIZE_UTILIZATION` the cluster left its second node about 3 to 4 minutes after the HPA reached one pod ([#211](https://github.com/yegeb/b2b-starter/issues/211)).
+`--skip-credentials` uses the current kubectl context instead of gcloud.
+`manifest.json` records the check as `cluster_preflight`: the expected and the observed HPA, API replica counts and node count, the kubectl context and the check time.
+The `calibration` and `smoke` modes do not read the cluster.
 
 ## Telemetry
 
@@ -230,7 +257,8 @@ python loadtest/run_load.py hpa --users 25 --repeat 1 --async-triggers paused --
 ```
 
 The sampler uses the current kubectl context.
-Get it with `gcloud container clusters get-credentials b2b-gke --zone us-central1-a --project b2b-starter-48a`.
+In `fixed` and `hpa` runs, the preflight sets it before the sampler starts.
+Otherwise get it with `gcloud container clusters get-credentials b2b-gke --zone us-central1-a --project b2b-starter-48a --dns-endpoint`.
 Each sample sends three read-only requests: the nodes, the HPA and the Deployments of the namespace, the pending pods of all namespaces, and the pod metrics of the namespace.
 If the generator VM cannot reach the cluster API, run the sampler on a workstation beside the run instead:
 

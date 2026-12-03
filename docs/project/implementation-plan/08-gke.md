@@ -134,8 +134,16 @@ It does not enter the Admin build packages (`vite`, `@vitejs/plugin-react`, `@me
 It deletes every store entry that the walk does not reach, with the links and commands that point to them.
 These include esbuild, rollup, TypeScript and the glibc and musl builds of `@swc/core`, which no runtime package depends on.
 The script stops the build when a listed package is no longer installed.
-It also stops the build when another runtime package depends on a listed package and is not in its reviewed list of exceptions.
-The build then checks that `serve()` loads from the pruned dependencies and finds the Admin files.
+The walk follows only the declared and peer dependencies of each store entry.
+So the script also stops the build when another kept package *declares* a listed package as a dependency and is not in its reviewed list of exceptions.
+The root `.npmrc` sets `shamefully-hoist=true`, so a package can also load an undeclared ("phantom") dependency through the hoisted links, and the walk does not see that import.
+Issue [#202](https://github.com/yegeb/b2b-starter/issues/202) added a static check for these imports.
+Before the script deletes anything, it reads the JavaScript files of the kept packages and of `.medusa/server`.
+It stops the build when a `require()`, `require.resolve()`, `import()` or `import ... from` names a package that resolves now and does not resolve after the deletion.
+Its second reviewed list holds the files that can do this, each with the packages it can import and the reason that the runtime does not load them.
+On Medusa 2.22.7 these are the built Admin files, the Admin extensions of plugins, the Tailwind CSS setup of the Admin bundler, the TypeScript build tools, the ts-node block of the `medusa` command and the Flow type generator of the Relay compiler.
+The check does not see a package name that the code builds at run time.
+The build then checks that the `serve()` copy that `@medusajs/medusa` resolves loads from the pruned dependencies and finds the Admin files.
 
 The image no longer holds the Admin development server, so it cannot run with `NODE_ENV=development`.
 That mode already failed before this change, because the `node` user cannot create `/app/.medusa`.
@@ -151,6 +159,8 @@ Compressed is the content size of `docker image inspect` on the containerd image
 Unpacked is the disk usage of `docker image ls --tree`.
 The `node_modules` value is `du -sm`.
 The script deleted 227 store entries (276.4 MB of files), 188 links and 18 commands, such as `vite`, `tsc` and `esbuild`.
+Since issue #202, it also deletes the 5 commands in the `node_modules/.bin` folders of `@medusajs/admin-bundler` and `@medusajs/types` that pointed to deleted packages, and it checks the imports in 22,586 files in about 9 seconds.
+`node_modules/.modules.yaml` still names the deleted packages, but only pnpm reads that file, and the image does not contain pnpm.
 
 Both images ran against the same local stack.
 It had PostgreSQL 16, Redis 7 with a generated password, the Pub/Sub emulator, and fake-gcs-server 1.56.1 with its public host set.
@@ -394,7 +404,7 @@ It then sends `GET /store/products` through the public URL with 2, 4, 8 and 16 p
 Every 15 s it records the HPA's current and desired replicas and CPU use, the ready API replicas, the Pending pods and the nodes.
 After the load it waits for the same baseline again, at most 25 minutes, because the cluster autoscaler removes the second node about ten minutes after the load ends.
 The scale-out check compares the peak during the load with the ready pods at its start, and the run fails when two samples, or the load start or the settle end and the nearest sample, are more than 60 s apart.
-A switch from four fixed pods to the HPA needs about 18 to 20 minutes before the one-node baseline: five minutes of HPA stabilization, three minutes to remove three pods and about ten minutes for the cluster autoscaler. Budget that wait in each P2 pair, or raise `K5_SETTLE_SECONDS`.
+A switch from four fixed pods to the HPA needs about 18 to 20 minutes before the one-node baseline: five minutes of HPA stabilization, three minutes to remove three pods and about ten minutes for the cluster autoscaler under the earlier `BALANCED` profile; about 3 to 4 minutes with `OPTIMIZE_UTILIZATION` ([#211](https://github.com/yegeb/b2b-starter/issues/211)), so about 12 minutes. Budget that wait in each P2 pair, or raise `K5_SETTLE_SECONDS`.
 It writes `samples.csv`, the HPA description before, at the peak and after, the Pending pods and events at the peak, the request results per step and `summary.txt` to `k5-ramp-<time>` in the session record.
 Run it once with the HPA and once with fixed replicas for the comparison.
 The P5 load generator is a separate tool; this ramp only checks the scaling behaviour.
@@ -417,7 +427,7 @@ The P5 load generator is a separate tool; this ramp only checks the scaling beha
 - **Fixed replicas.** `B2B_API_SCALING=fixed B2B_API_REPLICAS=2` removed the HPA and ran two API pods. They stayed at two on one node through the ramp. At 16 clients they served half the requests of the HPA run with twice its median latency.
 - **PodDisruptionBudget.** With two API pods, an eviction of the first pod was allowed and an eviction of the second was refused with HTTP 429 (`Cannot evict pod as it would violate the pod's disruption budget`). The budget allowed one disruption again when the replacement was ready.
 - **Back to the HPA.** A release without the variables applied the HPA again. It kept the two fixed pods for its five-minute scale-down window and then scaled to one. `verify-release.sh` (36 of 36) and `verify-public.sh` (50 of 50) passed afterwards.
-- **Errors.** Every failed request was an HTTP 503 with `backend_connection_closed_before_data_sent_to_client` in the load balancer log, in both modes, also without any scaling. It is the keep-alive race between the load balancer, which keeps backend connections for up to 600 s, and Node.js, which closes idle connections after 5 s. [#196](https://github.com/yegeb/b2b-starter/issues/196) tracks the fix before P2.
+- **Errors.** Every failed request was an HTTP 503 with `backend_connection_closed_before_data_sent_to_client` in the load balancer log, in both modes, also without any scaling. It is the keep-alive race between the load balancer, which keeps backend connections for up to 600 s, and Node.js, which closes idle connections after 5 s. [#196](https://github.com/yegeb/b2b-starter/issues/196) fixed it; see below.
 - **Cost.** The second node ran from 08:51Z to about 09:23Z, about 32 minutes. Another node joined at 09:40:56Z, during the eviction check and the return to the HPA, with only the worker and the per-node system pods. The cluster autoscaler kept it while a `verify-release.sh` probe pod ran on it (`no.scale.down.node.pod.not.backed.by.controller`) and while the worker had no room on the first node (`no.scale.down.node.no.place.to.move.pods`), and removed it at 10:13:19Z, after about 32 minutes. The P4 ledger records both. The one-node baseline depends on this consolidation, and the ramp's baseline gate fails after 25 minutes when it does not happen.
 - **Scale-out without load.** After the restart check of `verify-release.sh` at 09:50:59Z, the HPA went to three pods with no ramp running and back to one by about 09:59Z. Medusa start-up and the check traffic pass the 210m target. The events show `HpaProfilePerformance`: GKE's performance profile for the HPA is active on this cluster, so it reacts faster than the upstream defaults.
 - **Comparison basis.** At 2 clients one API pod already used 167 to 235 % of its request, and four pods stayed at 165 to 245 %, so both nodes were saturated and the HPA ran at four pods from the 4-client step on. The throughput difference above is mostly two nodes against one. P2 therefore compares the HPA with four fixed pods ([P2 arms](09-evaluation.md#experiment-design)).
@@ -428,5 +438,33 @@ The ramp records are `k5-ramp-20261203T084831Z` (HPA) and `k5-ramp-20261203T0926
 
 - Four fixed pods, 4 clients for 60 s (`k5-ramp-20261203T102216Z`): the run started at its baseline of four pods on two nodes, kept it through the load and passed.
 - HPA, 2 clients for 120 s (`k5-ramp-20261203T104759Z`): after the switch from four fixed pods, the gate waited until the API was at one pod on one node. At the load start one pod was ready. The HPA went to two pods at 10:49Z and three at 10:50Z, and the third pod waited for a second node. After the load the HPA was back at one pod at 10:58Z, and the second node was removed at 11:13:40Z. The largest gap between samples was 21 s, and no request failed.
+
+**Keep-alive fix, 3 December 2026 ([#196](https://github.com/yegeb/b2b-starter/issues/196)).** The global external Application Load Balancer reuses an idle backend connection for up to 600 s, and Node.js closes one after 5 s.
+The API containers set `NODE_OPTIONS=--require=/app/src/preload/http-keep-alive.js`. The module, `apps/backend/src/preload/http-keep-alive.ts`, makes every HTTP server of the process set `keepAliveTimeout` to 620 s and `headersTimeout` to 621 s before it listens, because Medusa has no setting for them.
+The storefront sets `KEEP_ALIVE_TIMEOUT=620000`, which the Next.js standalone server reads.
+In Node.js 22 the `headersTimeout` timer starts at the first byte of a request, so idle time does not count against it; it is raised above the keep-alive timeout only as Google recommends.
+
+- Release: backend and storefront `2d56f5497b2e` (backend `sha256:ecf897eb…`, storefront `sha256:58a05c68…`). The storefront image also ships the #188 fix: the store page no longer requests the Vercel analytics script.
+- In both pods, a connection left idle for 10 s served a second request, and both servers send `Keep-Alive: timeout=620`.
+- A full HPA ramp (2, 4, 8 and 16 clients for three minutes each, `k5-ramp-20261203T121926Z`) sent 12,090 requests with no error, against 9 of 11,757 before the fix. The load balancer log of the load interval holds 12,090 requests, all HTTP 200, and no 5xx response.
+- The ramp failed its return to the baseline: the API was back at one pod, but the cluster stayed on two nodes for more than 25 minutes, because the worker sat on the second node ([#211](https://github.com/yegeb/b2b-starter/issues/211), fixed below).
+- Afterwards `verify-release.sh` passed 36 of 36 and `verify-public.sh` 63 of 63, with the first live run of its Admin product import check.
+
+**Consolidation after a scale-out, 3 December 2026 ([#211](https://github.com/yegeb/b2b-starter/issues/211)).** With the default `BALANCED` autoscaling profile the cluster twice kept a second node long after the API was back at one pod: node `-xgsw` for 32 minutes, and node `-6tck` from about 12:35Z to 13:41:15Z, 66 minutes.
+The cluster autoscaler visibility log shows several blockers, each in its own interval:
+
+- `no.scale.down.node.no.place.to.move.pods` for the second node, from 12:51Z to 13:26Z, while it held only the worker (200m, 512Mi), a second `konnectivity-agent` replica and DaemonSet pods. By requests the first node had room (1485m of 1930m CPU, 47 % of memory). The worker has no affinity, spread constraint, init container, local storage or PDB, and the `konnectivity-agent` spread is `ScheduleAnyway`, so the log does not show what failed in the autoscaler's simulation.
+- `no.scale.down.node.pod.not.enough.pdb` while an API pod was not ready: the API budget allowed no disruption.
+- `no.scale.down.node.pod.not.backed.by.controller` while the `verify-release.sh` probe pods ran.
+- `no.scale.down.node.pod.kube.system.unmovable` (a `kube-dns` replica without a PDB) when the autoscaler chose the first node as the one to remove.
+
+Each restart made it worse: the default scheduler scores the least allocated node highest, so the `verify-release.sh` restart check and each release put the worker back on the near-empty second node.
+The session root now sets the GKE autoscaling profile `OPTIMIZE_UTILIZATION` (`cluster_autoscaling.autoscaling_profile`). GKE then schedules pods on the most allocated node that fits and removes unneeded nodes sooner. Node auto-provisioning stays off, and the node pool keeps its bounds of one and two nodes. The plan changed the cluster in place (0 to add, 1 to change, 0 to destroy), and the apply took about 11 minutes with the workloads running.
+
+- A full HPA ramp (`k5-ramp-20261203T135633Z`, 2 to 16 clients) scaled the API from 1 to 4 pods with no failed request. The load ended at 14:08:51Z, the HPA was back at one pod at about 14:17:42Z, and the cluster was back on one node at 14:20:41Z: 12 minutes after the load and 3 minutes after the HPA. Before the change the same return took 14 minutes after the HPA in the best case.
+- A `verify-release.sh` run then restarted the worker and the API. Its probe pods, the restart surge and the HPA's second pod did not fit on one node, so the autoscaler added node `-jnhx` at 14:49:23Z. The HPA was back at one pod at about 14:56Z, and the autoscaler removed the node at 14:57:47Z, evicting the worker, the second API pod and the `konnectivity-agent` replica. The cluster was on one node at 15:00:42Z, about 4 minutes after the HPA.
+- The scaling mode preflight of `loadtest/run_load.py` passed in HPA mode before the ramp and after each return.
+- Expect the one-node baseline about 5 minutes after the HPA reaches its minimum. `k5-ramp.sh` and the preflight still check it before every run.
+- `verify-release.sh` started its port-forward through the `k` shell function, so its cleanup stopped a subshell and left `kubectl` forwarding the port. A run at 13:16Z left one, and the next run failed its `/health` check on the taken port. The script now starts `kubectl` itself in the background, and a run leaves no port-forward.
 
 **Recovery and evidence.** Keep previous image digests, resource requests, successful release job and migration compatibility notes. Test a failing readiness probe with an isolated release. Restore the prior application version if its schema remains compatible. Record DNS answers, certificate state, routing status, pod placement and worker isolation. [GKE Gateway](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/deploying-gateways) · [Horizontal autoscaling](https://cloud.google.com/kubernetes-engine/docs/concepts/horizontalpodautoscaler) · [Cluster autoscaler](https://cloud.google.com/kubernetes-engine/docs/concepts/cluster-autoscaler)

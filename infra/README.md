@@ -123,6 +123,7 @@ infra/scripts/session-recreate.sh
 infra/scripts/session-teardown.sh
 ```
 
+The session cluster uses the GKE autoscaling profile `OPTIMIZE_UTILIZATION`, so it returns to one node within minutes after a scale-out (#211).
 The recreate applies the session root, starts both data VMs, waits until both report ready, writes the `kubectl` credentials and checks that a repeat plan of both roots shows no changes.
 It then deploys the release that `kubernetes/release.env` records, as the next section describes. Set `B2B_SKIP_RELEASE=1` to start a session without the workloads.
 The teardown deletes every Gateway and route, waits until the Gateway controller deletes its load-balancer resources, destroys the session root and stops both data VMs.
@@ -213,6 +214,7 @@ Certificate Manager renews the certificate through that CNAME.
 `deploy-release.sh` applies the Gateway after the workloads.
 A GKE Gateway of class `gke-l7-global-external-managed` makes a global external Application Load Balancer on the address, with an HTTPS listener only.
 A `GCPGatewayPolicy` attaches the edge root's SSL policy `b2b-gateway-tls`, so the load balancer accepts TLS 1.2 or later only, and the route sets HSTS (`max-age=31536000`) on every response.
+The API and the storefront keep idle connections open for 620 s, longer than the load balancer's 600 s, so the load balancer never sends a request on a connection that a backend is closing (#196).
 The route sends `/store`, `/admin`, `/auth`, `/app`, `/hooks`, `/health`, `/static`, `/cloud` and `/rbac` to the API and every other path to the storefront.
 Set `B2B_SKIP_GATEWAY=1` to keep a release private.
 
