@@ -12,8 +12,15 @@
 # 3. Every 15 s, record the HPA's current and desired replicas and CPU use,
 #    the ready API replicas, the Pending pods and the nodes in samples.csv.
 # 4. After the load, keep sampling until the API is back at its baseline
-#    replica count (the HPA minimum, or the fixed count) and one node, or
+#    replica count (the HPA minimum, or the fixed count) and node count, or
 #    K5_SETTLE_SECONDS pass (default 1500).
+#
+# Before step 1 it waits, for at most K5_SETTLE_SECONDS, until the cluster is
+# at that baseline, so that a run right after another one or after a switch
+# of the scaling mode starts from the same state. The baseline node count is
+# one, or two for three or four fixed API pods: K2 leaves 1105m CPU per node
+# for workloads, and three 300m API pods, the storefront and the worker
+# request 1350m. K5_BASELINE_NODES overrides it.
 #
 # The record goes to k5-ramp-<time> in the session record directory: the
 # samples, the HPA description at the peak and at the end, the request
@@ -55,7 +62,39 @@ else
   MODE=fixed
   BASELINE="$(k get deployment api -o jsonpath='{.spec.replicas}')"
 fi
-echo "mode=$MODE baseline_api_replicas=$BASELINE steps=$STEPS step_seconds=$STEP_SECONDS"
+if [ -n "${K5_BASELINE_NODES:-}" ]; then
+  BASELINE_NODES="$K5_BASELINE_NODES"
+elif [ "$BASELINE" -le 2 ]; then
+  BASELINE_NODES=1
+else
+  BASELINE_NODES=2
+fi
+echo "mode=$MODE baseline_api_replicas=$BASELINE baseline_nodes=$BASELINE_NODES steps=$STEPS step_seconds=$STEP_SECONDS"
+
+# Waits, for at most K5_SETTLE_SECONDS, until the API runs its baseline replica
+# count, all ready, on the baseline node count. Returns nonzero on timeout.
+at_baseline() {
+  local ready replicas nodes deadline
+  deadline=$(($(date +%s) + SETTLE_SECONDS))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    ready="$(k get deployment api -o jsonpath='{.status.readyReplicas}')"
+    replicas="$(k get deployment api -o jsonpath='{.spec.replicas}')"
+    nodes="$(kubectl get nodes --no-headers | wc -l | tr -d ' ')"
+    if [ "$replicas" = "$BASELINE" ] && [ "${ready:-0}" = "$BASELINE" ] && [ "$nodes" = "$BASELINE_NODES" ]; then
+      return 0
+    fi
+    sleep 30
+  done
+  return 1
+}
+
+echo "== Baseline"
+if at_baseline; then
+  pass "the API starts at $BASELINE replicas on $BASELINE_NODES node(s)"
+else
+  fail "the API did not reach $BASELINE replicas on $BASELINE_NODES node(s) before the load"
+  exit 1
+fi
 
 echo "== Metrics"
 available="$(kubectl get apiservice v1beta1.metrics.k8s.io -o jsonpath='{.status.conditions[?(@.type=="Available")].status}')"
@@ -124,24 +163,14 @@ k get events --sort-by=.lastTimestamp > "$RECORD/events-at-peak.txt" 2>&1 || tru
 
 echo "== Return to the baseline"
 settled=0
-deadline=$(($(date +%s) + SETTLE_SECONDS))
-while [ "$(date +%s)" -lt "$deadline" ]; do
-  ready="$(k get deployment api -o jsonpath='{.status.readyReplicas}')"
-  replicas="$(k get deployment api -o jsonpath='{.spec.replicas}')"
-  nodes="$(kubectl get nodes --no-headers | wc -l | tr -d ' ')"
-  if [ "$replicas" = "$BASELINE" ] && [ "${ready:-0}" = "$BASELINE" ] && [ "$nodes" = 1 ]; then
-    settled=1
-    break
-  fi
-  sleep 30
-done
+if at_baseline; then settled=1; fi
 SETTLED_AT="$(now)"
 kill "$SAMPLER_PID" 2>/dev/null || true
 wait "$SAMPLER_PID" 2>/dev/null || true
 SAMPLER_PID=""
 sample >> "$RECORD/samples.csv"
 k describe horizontalpodautoscaler api > "$RECORD/hpa-after.txt" 2>&1 || true
-expect "the API is back at $BASELINE replicas on one node" test "$settled" = 1
+expect "the API is back at $BASELINE replicas on $BASELINE_NODES node(s)" test "$settled" = 1
 
 peak_replicas="$(tail -n +2 "$RECORD/samples.csv" | cut -d, -f5 | sort -n | tail -1)"
 peak_nodes="$(tail -n +2 "$RECORD/samples.csv" | cut -d, -f7 | sort -n | tail -1)"
