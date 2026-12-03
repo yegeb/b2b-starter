@@ -14,17 +14,19 @@ load test commits. Blue shades mark fixed runs and orange shades mark
 HPA runs. Each repeat has its own marker. The PNG figures use elapsed
 time since Locust started and shade the measurement window.
 
-Each user level must hold at least one `fixed` and one `hpa` run. Its
-runs must have the same application and load test revisions, phases,
-spawn rate, mix, think time, function trigger state, sampling interval
-and Locust version. Otherwise the script stops and lists the
+Each user level must hold as many `fixed` as `hpa` runs, at least one
+of each. Its runs must have the same request targets, application and
+load test revisions, phases, spawn rate, mix, think time, function
+trigger state, sampling interval, Locust version and generator platform
+and CPU count. Otherwise the script stops and lists the
 differences. `--allow-mismatch` compares the runs anyway and writes the
 differences into the figure titles and the table notes.
 
 The request figure uses `requests.csv`. It shows the HTTP requests that
 ended in the preceding 10 seconds, without the synthetic journey
 samples: nearest-rank p50, p95 and p99, requests per second and the
-share of failed requests. A window without requests leaves the
+share of failed requests. The series runs to the recorded end of the
+run. A window without requests has zero throughput and leaves the
 percentiles and the error rate blank. If a run has no `requests.csv`,
 the figure falls back to the aggregate Locust history, which includes
 journeys, and its title says so.

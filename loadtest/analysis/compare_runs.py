@@ -23,6 +23,8 @@ PERCENTILES = {"median_ms": "p50", "p95_ms": "p95", "p99_ms": "p99"}
 COMPARED = ("fixed", "hpa")
 # Run parameters that must be equal for the runs of one user level.
 MATCHED = (
+    "host",
+    "api_url",
     "application_revision",
     "loadtest_revision",
     "phases_s",
@@ -32,6 +34,8 @@ MATCHED = (
     "async_triggers",
     "csv_stats_interval_s",
     "locust",
+    "generator_cpus",
+    "generator_platform",
 )
 # Blue shades for fixed runs, orange shades for HPA runs, grey for other modes.
 PALETTES = {
@@ -74,6 +78,11 @@ class Run:
     def start(self):
         start = self.summary.get("test_start_utc") or self.manifest["started_utc"]
         return timestamp(start)
+
+    @property
+    def stop(self):
+        stop = self.summary.get("test_stop_utc") or self.manifest.get("finished_utc")
+        return timestamp(stop) if stop else None
 
 
 def timestamp(value):
@@ -168,6 +177,12 @@ def mismatches(runs):
         for mode in COMPARED:
             if mode not in modes:
                 yield users, f"no {mode} run"
+        counts = {
+            mode: sum(run.manifest["mode"] == mode for run in group) for mode in sorted(modes)
+        }
+        if len(set(counts.values())) > 1:
+            listed = ", ".join(f"{count} {mode}" for mode, count in counts.items())
+            yield users, f"unequal repeats: {listed}"
         for field in MATCHED:
             values = {
                 run.manifest["run_id"]: json.dumps(run.manifest.get(field), sort_keys=True)
@@ -304,13 +319,15 @@ def request_series(run, field, interval, rolling=ROLLING_S):
     The value at a grid tick covers the requests that ended in the preceding
     ``rolling`` seconds, or since the run started. Percentiles use the
     nearest-rank method of the measurement tables. A window without requests
-    has zero throughput and blank percentiles and error rate.
+    has zero throughput and blank percentiles and error rate. The ticks run
+    to the recorded end of the run, so a period without requests before it,
+    such as the end of the cool-down, shows as zero throughput.
     """
     if not run.requests:
         return {}
     ends = [sample[0] for sample in run.requests]
     first = math.ceil(run.start / interval) * interval + interval
-    last = math.ceil(ends[-1] / interval) * interval
+    last = math.ceil(max(ends[-1], run.stop or ends[-1]) / interval) * interval
     values = {}
     for tick in range(first, last + 1, interval):
         span = min(rolling, tick - run.start)
@@ -367,6 +384,7 @@ def shade_measurement(axis, runs):
 
 def line_panels(plt, output, slug, title, runs, panels, notes):
     from matplotlib.lines import Line2D
+    from matplotlib.ticker import MaxNLocator
 
     figure, axes = plt.subplots(len(panels), 1, sharex=True, figsize=(13, 2.4 * len(panels)))
     axes = list(axes) if len(panels) > 1 else [axes]
@@ -387,6 +405,8 @@ def line_panels(plt, output, slug, title, runs, panels, notes):
         if any(math.isfinite(value) for line in axis.lines for value in line.get_ydata()):
             # Every plotted quantity is a count, rate, size or share.
             axis.set_ylim(bottom=0, top=max(axis.get_ylim()[1], 1) if unit in COUNTS else None)
+            if unit in COUNTS:
+                axis.yaxis.set_major_locator(MaxNLocator(integer=True))
         else:
             axis.set_yticks([])
             axis.text(0.5, 0.5, "No samples", transform=axis.transAxes, ha="center")
@@ -513,18 +533,28 @@ def plot_runs(plt, output, runs, problems):
         plot_group(plt, output, users, group, notes)
 
 
+def locust_source(group):
+    """Choose the source of the request figure: requests.csv when every run has it."""
+    if all(run.requests for run in group):
+        return (
+            "requests",
+            f"HTTP requests, rolling {ROLLING_S} s, journeys excluded",
+            ("median_ms", "p95_ms", "p99_ms", "samples_per_s", "error_percent"),
+        )
+    return (
+        "history",
+        "Locust aggregate history, journeys included",
+        ("50%", "95%", "99%", "Requests/s", "error_percent"),
+    )
+
+
 def plot_group(plt, output, users, group, notes):
     def plot(slug, title, panels):
         line_panels(
             plt, output, f"u{users}_{slug}", f"{users} users · {title}", group, panels, notes
         )
 
-    if all(run.requests for run in group):
-        source, title = "requests", f"HTTP requests, rolling {ROLLING_S} s, journeys excluded"
-        fields = ("median_ms", "p95_ms", "p99_ms", "samples_per_s", "error_percent")
-    else:
-        source, title = "history", "Locust aggregate history, journeys included"
-        fields = ("50%", "95%", "99%", "Requests/s", "error_percent")
+    source, title, fields = locust_source(group)
     plot(
         "locust",
         title,

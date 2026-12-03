@@ -18,7 +18,17 @@ LOADTEST = Path(__file__).resolve().parents[1]
 
 
 class CompareRunsTest(unittest.TestCase):
-    def make_run(self, root, mode, percentile, *, name=None, revision="abc123", stats=None):
+    def make_run(
+        self,
+        root,
+        mode,
+        percentile,
+        *,
+        name=None,
+        revision="abc123",
+        stats=None,
+        host="https://shop.example",
+    ):
         name = name or mode
         path = root / name
         (path / "telemetry").mkdir(parents=True)
@@ -28,10 +38,12 @@ class CompareRunsTest(unittest.TestCase):
             "loadtest_revision": "def456",
             "users": 10,
             "mode": mode,
+            "host": host,
             "started_utc": "2026-12-02T00:00:00Z",
         }
         (path / "manifest.json").write_text(json.dumps(manifest))
         summary = {
+            "test_stop_utc": "2026-12-02T00:00:12Z",
             "phases_utc": [
                 {"phase": "ramp", "start": "2026-12-02T00:00:00Z", "end": "2026-12-02T00:00:02Z"},
                 {
@@ -164,11 +176,31 @@ class CompareRunsTest(unittest.TestCase):
             self.assertTrue(math.isnan(quiet[1796169604]))
             self.assertEqual(quiet[1796169605], 4)
             self.assertEqual(report.request_series(run, "samples_per_s", 1, 1)[1796169604], 0)
+            # The series runs to test_stop_utc, past the last request.
+            tail = report.request_series(run, "samples_per_s", 1, rolling=1)
+            self.assertEqual(max(tail), 1796169612)
+            self.assertEqual(tail[1796169612], 0)
+            p99_tail = report.request_series(run, "p99_ms", 1, rolling=1)
+            self.assertTrue(math.isnan(p99_tail[1796169612]))
+
+    def test_request_figure_falls_back_to_history_only_without_samples(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixed = report.read_run(self.make_run(root, "fixed", 17))
+            hpa = report.read_run(self.make_run(root, "hpa", 27))
+            source, title, fields = report.locust_source([fixed, hpa])
+            self.assertEqual((source, fields[3]), ("requests", "samples_per_s"))
+            self.assertIn("journeys excluded", title)
+            hpa.requests = []
+            source, title, fields = report.locust_source([fixed, hpa])
+            self.assertEqual((source, fields[3]), ("history", "Requests/s"))
+            self.assertIn("journeys included", title)
 
     def test_repeat_without_an_operation_keeps_its_run_time(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             fixed = self.make_run(root, "fixed", 17)
+            fixed_again = self.make_run(root, "fixed", 18, name="fixed-2")
             first = self.make_run(root, "hpa", 27, name="hpa-1")
             second = self.make_run(
                 root,
@@ -188,7 +220,8 @@ class CompareRunsTest(unittest.TestCase):
                 ],
             )
             output = root / "report"
-            report.main([str(fixed), str(first), str(second), "--output", str(output)])
+            runs = [str(path) for path in (fixed, fixed_again, first, second)]
+            report.main([*runs, "--output", str(output)])
             with (output / "measurement_by_configuration.csv").open() as source:
                 entries = {
                     (entry["configuration"], entry["name"]): entry
@@ -223,6 +256,17 @@ class CompareRunsTest(unittest.TestCase):
             with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit):
                 report.main([str(fixed), str(hpa), "--output", str(output)])
             self.assertIn("application_revision differs", errors.getvalue())
+            elsewhere = self.make_run(
+                root, "hpa", 27, name="hpa-elsewhere", host="http://localhost"
+            )
+            with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit):
+                report.main([str(fixed), str(elsewhere), "--output", str(output)])
+            self.assertIn("host differs", errors.getvalue())
+            again = self.make_run(root, "fixed", 18, name="fixed-2")
+            matched = self.make_run(root, "hpa", 27, name="hpa-matched")
+            with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit):
+                report.main([str(fixed), str(again), str(matched), "--output", str(output)])
+            self.assertIn("unequal repeats: 2 fixed, 1 hpa", errors.getvalue())
             self.assertFalse(output.exists())
             with redirect_stderr(io.StringIO()):
                 report.main([str(fixed), str(hpa), "--output", str(output), "--allow-mismatch"])
