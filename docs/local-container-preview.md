@@ -44,12 +44,11 @@ The migration runs the initial seed, which creates eight products and a European
 Run these commands only against the new demo database.
 The `sslmode=disable` option applies to this local database, which does not support TLS.
 
-3. Start the backend and its storage emulator.
+3. Start the backend, its local proxy and its storage emulator.
 
 ```sh
 docker run -d --name b2b-preview-api --network b2b-preview-net \
-  -p 127.0.0.1:19000:9000 -p 127.0.0.1:19443:19443 \
-  -e NODE_ENV=development \
+  -p 127.0.0.1:19000:9080 -p 127.0.0.1:19443:19443 \
   -e 'DATABASE_URL=postgres://demo:demo-local-only@b2b-preview-db:5432/medusa_demo?sslmode=disable' \
   -e JWT_SECRET=local-demo-only-jwt -e COOKIE_SECRET=local-demo-only-cookie \
   -e STORE_CORS=http://localhost:18000 -e ADMIN_CORS=http://localhost:19000 \
@@ -58,6 +57,9 @@ docker run -d --name b2b-preview-api --network b2b-preview-net \
   -e CLOUD_STORAGE_CATALOG_BUCKET=b2b-preview-catalog \
   -e CLOUD_STORAGE_FILES_BUCKET=b2b-preview-files \
   b2b-preview-backend
+docker run -d --name b2b-preview-proxy --network container:b2b-preview-api \
+  -v "$PWD/docs/local-container-preview.nginx.conf:/etc/nginx/nginx.conf:ro" \
+  nginx:1.27.4-alpine
 docker run -d --name b2b-preview-storage --network container:b2b-preview-api \
   fsouza/fake-gcs-server:1.56.1 \
   -scheme http -port 19443 -external-url http://127.0.0.1:19443 -public-host 127.0.0.1
@@ -68,13 +70,26 @@ for bucket in b2b-preview-catalog b2b-preview-files; do
 done
 ```
 
-The emulator shares the network of the backend container, so the backend and your browser both reach it at `http://127.0.0.1:19443`.
+The backend runs in production mode, as in the cluster.
+In production mode, Medusa marks the Admin session cookie `Secure`, and the API sets the cookie only for a request that arrives over HTTPS.
+In the cluster, the Gateway terminates TLS and sends `X-Forwarded-Proto: https` to the API.
+The `b2b-preview-proxy` container does the same for the local HTTP URL, with the configuration in [`local-container-preview.nginx.conf`](local-container-preview.nginx.conf).
+The proxy shares the network of the backend container and forwards port 19000 to the API, so every request to `http://localhost:19000` passes through it.
+The API port 9000 is not published.
+
+The proxy tells the API that a plain HTTP request is secure.
+This is safe only because Docker publishes port 19000 on host loopback.
+Do not publish it on another address.
+Chrome treats `http://localhost` as a secure context and accepts the `Secure` cookie from it.
+Some other browsers refuse a `Secure` cookie over HTTP, also on `localhost`.
+If the Admin does not keep the session after the login, use Chrome.
+
+The emulator also shares the network of the backend container, so the backend and your browser both reach it at `http://127.0.0.1:19443`.
 The Admin uploads product images to the public catalog bucket and keeps product imports and exports in the private files bucket.
 The emulator keeps the files in its container, so preserve `b2b-preview-storage` while you need them.
 
 Check `http://localhost:19000/health` before building the storefront.
 The backend must be reachable while Next.js builds the product pages.
-Development mode allows the admin session cookie over the local HTTP URL.
 
 4. Read the generated publishable key and build the storefront.
 
@@ -93,7 +108,8 @@ preview_build_network=host
 preview_build_backend=http://127.0.0.1:19000
 ```
 
-The `Linux container build networking check` job in the pull request checks runs steps 1 to 6 with the host network on a Linux engine, except the admin user creation in step 2 and the storage emulator in step 3.
+The `Linux container build networking check` job in the pull request checks runs steps 1 to 6 with the host network on a Linux engine, except the storage emulator in step 3.
+It also signs in to the Admin API through the proxy and checks that the session cookie alone reads the admin user.
 To run it on your own Linux engine, use `node scripts/check-linux-container-build.mjs`.
 It uses new names and free ports, and removes the containers, network, and images that it creates.
 
@@ -154,11 +170,12 @@ Remove the containers, network and images when you no longer need the demo.
 Removing `b2b-preview-db` permanently deletes the demo database, and removing `b2b-preview-storage` deletes the uploaded files.
 
 ```sh
-docker rm -f b2b-preview-storefront b2b-preview-storage b2b-preview-api b2b-preview-db
+docker rm -f b2b-preview-storefront b2b-preview-storage b2b-preview-proxy \
+  b2b-preview-api b2b-preview-db
 docker network rm b2b-preview-net
 docker rmi b2b-preview-storefront b2b-preview-backend
 ```
 
 The migration and admin user commands use `--rm`, so Docker removes those containers when they stop.
-These commands keep the `postgres:16-alpine` and `fsouza/fake-gcs-server:1.56.1` images and the Docker build cache, because other projects can use them.
-To remove the images too, run `docker rmi postgres:16-alpine fsouza/fake-gcs-server:1.56.1` when no other container uses them.
+These commands keep the `postgres:16-alpine`, `nginx:1.27.4-alpine` and `fsouza/fake-gcs-server:1.56.1` images and the Docker build cache, because other projects can use them.
+To remove the images too, run `docker rmi postgres:16-alpine nginx:1.27.4-alpine fsouza/fake-gcs-server:1.56.1` when no other container uses them.

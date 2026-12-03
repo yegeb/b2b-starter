@@ -6,25 +6,32 @@
 //      container on a new Docker network.
 //   2. Build the release backend image with scripts/build-release-images.mjs,
 //      migrate and seed the database with the release job command
-//      (`medusa db:migrate`), and start the API (`MEDUSA_WORKER_MODE=server`)
-//      with its port published only on host loopback (127.0.0.1). Start the
-//      worker (`MEDUSA_WORKER_MODE=worker`) from the same image. Both run the
-//      production start command of the image. The API serves `/health` and
-//      the Admin at `/app`. The worker serves `/health` and not `/app`.
-//   3. Build the release storefront image with `--network host` against the
-//      loopback API, as the documentation tells Linux users to do.
-//   4. Confirm that the build reached the API: the image must contain a
+//      (`medusa db:migrate`), create an Admin user (`medusa user`), and start
+//      the API (`MEDUSA_WORKER_MODE=server`) with its ports published only on
+//      host loopback (127.0.0.1). Start the local proxy of the guide
+//      (docs/local-container-preview.nginx.conf) in the network of the API.
+//      Start the worker (`MEDUSA_WORKER_MODE=worker`) from the same image.
+//      Both run the production start command of the image. The API serves
+//      `/health` and the Admin at `/app`. The worker serves `/health` and not
+//      `/app`.
+//   3. Sign in to the Admin API through the proxy. The API must set a Secure,
+//      HttpOnly session cookie, and the cookie alone must read the Admin user.
+//      A request straight to the API port, without the proxy, must not get
+//      the cookie: this is why the guide puts the proxy in front of the API.
+//   4. Build the release storefront image with `--network host` against the
+//      loopback proxy URL, as the documentation tells Linux users to do.
+//   5. Confirm that the build reached the API: the image must contain a
 //      prerendered page for each seeded product. The storefront build succeeds
 //      without the API and renders the pages on demand, so a successful build
 //      alone does not prove that the build network works.
-//   5. Start the storefront container and confirm that it serves a seeded
+//   6. Start the storefront container and confirm that it serves a seeded
 //      product page and a sitemap that lists it.
-//   6. Run the catalog browser check (scripts/verify-local-preview.mjs) against
+//   7. Run the catalog browser check (scripts/verify-local-preview.mjs) against
 //      the storefront container: the store lists the eight seeded products and
 //      the Laptops filter narrows the list to the laptop. The browser uses the
 //      public localhost URLs, as a person who opens the preview does.
 //
-//   7. Check that both images run as the node user, that the node user can
+//   8. Check that both images run as the node user, that the node user can
 //      write the Next.js cache (.next/cache) in the storefront image, and that
 //      the API and the worker exit with status 0 within 10 seconds of
 //      `docker stop --time 10`.
@@ -36,7 +43,7 @@
 //   - The repository dependencies (`pnpm install --frozen-lockfile`) and the
 //     Playwright browser
 //     (`pnpm --filter @b2b-starter/e2e exec playwright install chromium`) for
-//     step 6.
+//     step 7.
 //
 // Optional:
 //   - CONTAINER_CHECK_OUTPUT_DIR: directory for logs and summary.json.
@@ -45,7 +52,7 @@
 // container, network and image with a random `b2b-lbc-<id>` prefix. When it
 // ends, also on failure or on SIGINT, SIGTERM or SIGHUP, it removes only those
 // containers, the network and the two images. It leaves the shared Docker
-// build cache and the pulled base images in place. summary.json records the
+// build cache and the pulled base and proxy images in place. summary.json records the
 // digest and size of both images.
 
 import { spawn } from "node:child_process"
@@ -70,9 +77,11 @@ const names = {
   database: `${prefix}-db`,
   redis: `${prefix}-redis`,
   api: `${prefix}-api`,
+  proxy: `${prefix}-proxy`,
   worker: `${prefix}-worker`,
   storefront: `${prefix}-storefront`,
   migrate: `${prefix}-migrate`,
+  adminUser: `${prefix}-admin-user`,
   manifest: `${prefix}-manifest`,
   cacheCheck: `${prefix}-cache-check`,
   backendImage: `${prefix}/backend:check`,
@@ -93,6 +102,12 @@ const runtimeSecrets = {
   ...backendSecrets,
   REDIS_URL: `redis://:${redisPassword}@${names.redis}:6379`,
 }
+const admin = { ADMIN_EMAIL: `admin-${id}@check.local`, ADMIN_PASSWORD: secret() }
+// The proxy of docs/local-container-preview.md. It listens on this port in the
+// network of the API container and forwards X-Forwarded-Proto: https.
+const proxyConfig = join(checkout, "docs", "local-container-preview.nginx.conf")
+const proxyImage = "nginx:1.27.4-alpine"
+const proxyContainerPort = 9080
 
 const delay = (ms) => new Promise((done) => setTimeout(done, ms))
 
@@ -287,6 +302,42 @@ async function seededProducts(apiUrl, key) {
   return products
 }
 
+// The session cookie in the Set-Cookie headers of a response: its name=value
+// pair and its attribute names in lower case, or null.
+function sessionCookie(response) {
+  for (const header of response.headers.getSetCookie()) {
+    const [pair, ...attributes] = header.split(";").map((part) => part.trim())
+    if (pair.startsWith("connect.sid=")) {
+      return {
+        pair,
+        attributes: attributes.map((attribute) => attribute.split("=")[0].toLowerCase()),
+      }
+    }
+  }
+  return null
+}
+
+// Sign in to the Admin API at `proxyUrl` as the Admin user of the check. Open
+// a session at `sessionUrl` with the bearer token, and return the session
+// cookie of that response. The token and cookie are not logged.
+async function adminSession(proxyUrl, sessionUrl) {
+  const login = await fetch(`${proxyUrl}/auth/user/emailpass`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: admin.ADMIN_EMAIL, password: admin.ADMIN_PASSWORD }),
+  })
+  if (!login.ok) throw new Error(`The Admin sign-in returned HTTP ${login.status}.`)
+  const { token } = await login.json()
+  const session = await fetch(`${sessionUrl}/auth/session`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}` },
+  })
+  if (!session.ok) {
+    throw new Error(`Opening the Admin session returned HTTP ${session.status}.`)
+  }
+  return sessionCookie(session)
+}
+
 async function prerenderedRoutes() {
   created.containers.push(names.manifest)
   const output = await step("storefront-prerender-manifest", [
@@ -382,8 +433,10 @@ function cleanUp() {
     for (const name of created.containers) {
       await saveLogs(name).catch(() => {})
     }
+    // Remove the containers in reverse order, so the proxy goes before the
+    // API container whose network it shares.
     const removals = [
-      ...created.containers.map((name) => ["rm", "--force", "--volumes", name]),
+      ...created.containers.toReversed().map((name) => ["rm", "--force", "--volumes", name]),
       ...(created.network ? [["network", "rm", names.network]] : []),
       ...created.images.map((image) => ["image", "rm", "--force", image]),
     ]
@@ -483,11 +536,32 @@ try {
     "db:migrate",
   ], { env: backendSecrets })
   const key = await publishableKey()
+  created.containers.push(names.adminUser)
+  await step("admin-user", [
+    "run",
+    "--rm",
+    "--name",
+    names.adminUser,
+    "--network",
+    names.network,
+    ...backendEnv,
+    "--env",
+    "ADMIN_EMAIL",
+    "--env",
+    "ADMIN_PASSWORD",
+    names.backendImage,
+    "sh",
+    "-c",
+    'exec medusa user -e "$ADMIN_EMAIL" -p "$ADMIN_PASSWORD"',
+  ], { env: { ...backendSecrets, ...admin } })
 
   const apiPort = await freePort()
+  const proxyPort = await freePort()
   const workerPort = await freePort()
   const storefrontPort = await freePort()
-  const browserApiUrl = `http://localhost:${apiPort}`
+  // The browser and the storefront build reach the API through the proxy, as
+  // in the guide.
+  const browserApiUrl = `http://localhost:${proxyPort}`
   const storefrontUrl = `http://localhost:${storefrontPort}`
   const cors = [
     "--env",
@@ -507,12 +581,26 @@ try {
     names.network,
     "--publish",
     `127.0.0.1:${apiPort}:9000`,
+    "--publish",
+    `127.0.0.1:${proxyPort}:${proxyContainerPort}`,
     "--env",
     "MEDUSA_WORKER_MODE=server",
     ...runtimeEnv,
     ...cors,
     names.backendImage,
   ], { env: runtimeSecrets })
+  created.containers.push(names.proxy)
+  await step("proxy-start", [
+    "run",
+    "--detach",
+    "--name",
+    names.proxy,
+    "--network",
+    `container:${names.api}`,
+    "--volume",
+    `${proxyConfig}:/etc/nginx/nginx.conf:ro`,
+    proxyImage,
+  ])
   created.containers.push(names.worker)
   await step("worker-start", [
     "run",
@@ -532,17 +620,23 @@ try {
   if ((await loopbackPort(names.api, 9000)) !== apiPort) {
     throw new Error(`${names.api} is not published on 127.0.0.1:${apiPort}.`)
   }
+  if ((await loopbackPort(names.api, proxyContainerPort)) !== proxyPort) {
+    throw new Error(`${names.api} does not publish the proxy on 127.0.0.1:${proxyPort}.`)
+  }
   if ((await loopbackPort(names.worker, 9000)) !== workerPort) {
     throw new Error(`${names.worker} is not published on 127.0.0.1:${workerPort}.`)
   }
   const apiUrl = `http://127.0.0.1:${apiPort}`
+  const proxyUrl = `http://127.0.0.1:${proxyPort}`
   const workerUrl = `http://127.0.0.1:${workerPort}`
   const ok = async (url) => (await fetch(url)).ok
   await waitForContainer(names.api, "backend", 180_000, () => ok(`${apiUrl}/health`))
+  await waitForContainer(names.proxy, "proxy", 60_000, () => ok(`${proxyUrl}/health`))
   await waitForContainer(names.worker, "worker", 180_000, () => ok(`${workerUrl}/health`))
   const status = async (url) => (await fetch(url, { redirect: "manual" })).status
   const roles = {
     apiAdmin: await status(`${apiUrl}/app`),
+    proxyAdmin: await status(`${proxyUrl}/app`),
     workerAdmin: await status(`${workerUrl}/app`),
     workerStore: await status(`${workerUrl}/store/regions`),
   }
@@ -553,19 +647,49 @@ try {
     roles,
     products: products.length,
   })
-  if (roles.apiAdmin !== 200) {
-    throw new Error(`The API returned HTTP ${roles.apiAdmin} for /app, not 200.`)
+  if (roles.apiAdmin !== 200 || roles.proxyAdmin !== 200) {
+    throw new Error(
+      `The API returned HTTP ${roles.apiAdmin} for /app and HTTP ` +
+        `${roles.proxyAdmin} through the proxy, not 200.`
+    )
   }
   if (roles.workerAdmin !== 404 || roles.workerStore !== 404) {
     throw new Error("The worker must serve only /health, not /app or /store/regions.")
   }
 
-  // 3. Release storefront image built on the host network against the
-  // loopback API.
+  // 3. The Admin keeps its session through the proxy. In production mode the
+  // session cookie is Secure, and the API sets it only for a request that
+  // arrives over HTTPS, so a request straight to the API gets no cookie.
+  const proxied = await adminSession(proxyUrl, proxyUrl)
+  const direct = await adminSession(proxyUrl, apiUrl)
+  const me = proxied
+    ? await fetch(`${proxyUrl}/admin/users/me`, { headers: { cookie: proxied.pair } })
+    : null
+  const meEmail = me?.ok ? (await me.json()).user?.email : null
+  record("admin-session", {
+    proxyCookieAttributes: proxied?.attributes ?? null,
+    cookieReadsUser: me?.status ?? null,
+    directCookie: direct !== null,
+  })
+  if (!proxied) throw new Error("The API set no Admin session cookie through the proxy.")
+  if (!proxied.attributes.includes("secure") || !proxied.attributes.includes("httponly")) {
+    throw new Error(
+      `The Admin session cookie is not Secure and HttpOnly: ${proxied.attributes.join(", ")}.`
+    )
+  }
+  if (meEmail !== admin.ADMIN_EMAIL) {
+    throw new Error(`The session cookie alone did not read the Admin user: HTTP ${me?.status}.`)
+  }
+  if (direct) {
+    throw new Error("The API set the Secure session cookie for a plain HTTP request.")
+  }
+
+  // 4. Release storefront image built on the host network against the
+  // loopback proxy URL.
   created.images.push(names.storefrontImage)
   const storefrontImage = await releaseImage("storefront", {
     RELEASE_BUILD_NETWORK: "host",
-    MEDUSA_BACKEND_URL: apiUrl,
+    MEDUSA_BACKEND_URL: proxyUrl,
     NEXT_PUBLIC_MEDUSA_BACKEND_URL: browserApiUrl,
     NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: key,
     NEXT_PUBLIC_DEFAULT_REGION: region,
@@ -576,7 +700,7 @@ try {
   }
   record("storefront-image", storefrontImage)
 
-  // 4. The build must have reached the API and prerendered every product.
+  // 5. The build must have reached the API and prerendered every product.
   const { staticPathFailures } = storefrontImage
   const routes = await prerenderedRoutes()
   const productRoutes = routes.filter((route) => route.startsWith(`/${region}/products/`))
@@ -585,7 +709,7 @@ try {
   )
   record("storefront-prerender", {
     network: "host",
-    buildBackend: apiUrl,
+    buildBackend: proxyUrl,
     staticPathFailures,
     prerenderedProductPages: productRoutes.length,
     missingProductPages: missing.map((product) => product.handle),
@@ -602,7 +726,7 @@ try {
     )
   }
 
-  // 5. The storefront container serves a seeded product page.
+  // 6. The storefront container serves a seeded product page.
   created.containers.push(names.storefront)
   await step("storefront-start", [
     "run",
@@ -656,11 +780,11 @@ try {
     throw new Error(`${sitemapUrl} does not list ${laptopUrl}.`)
   }
 
-  // 6. The seeded catalog and the laptop filter work in a browser.
+  // 7. The seeded catalog and the laptop filter work in a browser.
   await catalogBrowserCheck(storefrontUrl)
   record("catalog-browser-check", { url: storefrontUrl, result: "passed" })
 
-  // 7. Both images run as the unprivileged node user, and the API and the
+  // 8. Both images run as the unprivileged node user, and the API and the
   // worker stop cleanly on SIGTERM within the grace period.
   for (const image of [names.backendImage, names.storefrontImage]) {
     const user = (
@@ -724,8 +848,9 @@ if (summary.errors.length) {
 }
 console.log(
   "PASS: the release backend image migrated the database and ran the API and the " +
-    "worker. The release storefront image built with --network host against the " +
-    "loopback API, served a seeded product page and sitemap, and passed the catalog " +
+    "worker. The Admin kept a Secure session cookie through the local proxy. The " +
+    "release storefront image built with --network host against the loopback proxy " +
+    "URL, served a seeded product page and sitemap, and passed the catalog " +
     "browser check. Both images run as node, node can write the storefront cache, " +
     "and the API and the worker stopped cleanly."
 )
