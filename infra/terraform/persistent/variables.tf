@@ -76,6 +76,18 @@ variable "boot_disk_gb" {
   default     = 10
 }
 
+variable "backup_interval_hours" {
+  description = "Hours between two scheduled snapshots of each data disk (G5). It bounds the data-loss window of a restore."
+  type        = number
+  default     = 4
+}
+
+variable "backup_retention_days" {
+  description = "Days that a scheduled snapshot of a data disk stays (G5)."
+  type        = number
+  default     = 3
+}
+
 variable "vm_image" {
   description = "Boot image of the data VMs."
   type        = string

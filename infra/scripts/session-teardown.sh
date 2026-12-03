@@ -10,6 +10,10 @@
 #    resources stay.
 # 5. Check that only the persistent inventory remains.
 #
+# Before step 2 it checks that each data disk has a current snapshot (G5). A
+# stale backup does not stop the teardown, because the session resources cost
+# more than the risk, but the summary reports it and the script exits 1.
+#
 # The script changes no resource of the persistent root.
 set -euo pipefail
 # shellcheck source=lib.sh source-path=SCRIPTDIR
@@ -22,7 +26,16 @@ START=$(date +%s)
 say "teardown started; records in $RECORD"
 inventory "$RECORD/inventory-before.txt"
 
-# G5 adds its backup check here once database backups exist (07-foundation.md).
+backup_current=yes
+for disk in "${DATA_DISKS[@]}"; do
+  if age=$(backup_age "$disk"); then
+    say "the newest snapshot of $disk is $((age / 60)) minutes old"
+    [ "$age" -le "$BACKUP_MAX_AGE_SECONDS" ] || { say "ERROR: the backup of $disk is older than $((BACKUP_MAX_AGE_SECONDS / 3600)) hours"; backup_current=no; }
+  else
+    say "ERROR: no snapshot of $disk, or the snapshot list failed"
+    backup_current=no
+  fi
+done
 
 # Read what must survive and what exists before anything is destroyed. Each
 # lookup runs on its own, so a failed lookup stops the script and is never
@@ -94,6 +107,8 @@ disks=$(grep -v -x -E 'b2b-postgres|b2b-redis|b2b-postgres-data|b2b-redis-data' 
   echo "teardown_finished=$(now)"
   echo "teardown_seconds=$((END - START))"
   echo "only_persistent_inventory_remains=$([ "$problems" -eq 0 ] && echo yes || echo no)"
+  echo "data_disk_backup_current=$backup_current"
 } | tee "$RECORD/summary.txt"
+[ "$backup_current" = yes ] || problems=1
 
 exit "$problems"

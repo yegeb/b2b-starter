@@ -8,7 +8,7 @@ The tasks, the decisions and the recorded results are in [07 · Foundation](../d
 | Path | Content | Scope |
 | --- | --- | --- |
 | `terraform/bootstrap/` | Project budget with five alerts, required APIs and the Terraform state bucket (G2) | Persistent |
-| `terraform/persistent/` | VPC, subnet, firewall rules, service accounts and grants, buckets, topics, registry, secret containers, PostgreSQL and Redis VMs with their data disks (G2, G3, G4) | Persistent |
+| `terraform/persistent/` | VPC, subnet, firewall rules, service accounts and grants, buckets, topics, registry, secret containers, PostgreSQL and Redis VMs with their data disks, the snapshot schedule of the data disks and the egress deny rule of the restore VM (G2, G3, G4, G5) | Persistent |
 | `terraform/persistent/templates/` | Startup scripts of the data VMs | Persistent |
 | [`terraform/functions/`](terraform/functions/README.md) | Three Cloud Run functions and their Eventarc triggers (I2, N4, Q5) | Persistent |
 | `terraform/session/` | Cloud Router, Cloud NAT, the GKE cluster and its node pool (K2) | Session |
@@ -21,6 +21,7 @@ The tasks, the decisions and the recorded results are in [07 · Foundation](../d
 | `scripts/verify-control-plane.sh` | Checks that the GKE control plane has no public IP access (G2) | |
 | `scripts/verify-data-services.sh` | PostgreSQL and Redis TLS, role and network checks from the cluster (G4) | |
 | `scripts/verify-session-persistence.sh` | Writes and checks a synthetic row, key and object across a session cycle (G6) | |
+| `scripts/backup-restore-check.sh`, `scripts/restore-vm-startup.sh` | Restores data disk snapshots to a temporary isolated VM and compares a synthetic company row and waiting job (G5) | |
 | `scripts/check-static.sh`, `scripts/test-startup-fail-closed.sh` | Formatting, validation, script lint and the fail-closed test of the startup scripts, without cloud access. CI runs them | |
 | `scripts/k2-capacity-check.sh` | Request budget and two-node peak scheduling check (K2) | |
 | `kubernetes/` | Manifests of namespace `b2b`: service accounts, Secret Manager mounts, network policies, configuration, the migration Job, the API and the worker (K3), the storefront and the Gateway with its route and health checks (K4), and the API autoscaler and disruption budget (K5). `release.env` records the image digests of the current release | Session |
@@ -127,6 +128,7 @@ The recreate applies the session root, starts both data VMs, waits until both re
 It then deploys the release that `kubernetes/release.env` records, as the next section describes. Set `B2B_SKIP_RELEASE=1` to start a session without the workloads.
 The teardown deletes every Gateway and route, waits until the Gateway controller deletes its load-balancer resources, destroys the session root and stops both data VMs.
 It then checks that only the persistent inventory remains and exits with an error if it finds a session resource.
+Before it deletes anything, it checks that each data disk has a snapshot from the last 5 hours (G5). A stale backup does not stop the teardown, but the script exits with an error.
 The edge root (`terraform/edge`) stays too: the Gateway address, the DNS authorization and the certificate. The teardown reads the kept address from that root.
 Both scripts write the inventory, the start and stop times and the elapsed time to `~/.local/state/b2b-starter-48a/sessions` for the P4 ledger.
 Set `B2B_SESSION_LOG_DIR` to change that directory.

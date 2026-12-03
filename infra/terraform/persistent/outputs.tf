@@ -96,3 +96,8 @@ output "redis_host" {
 output "data_vms" {
   value = [google_compute_instance.postgres.name, google_compute_instance.redis.name]
 }
+
+output "data_snapshot_policy" {
+  description = "Snapshot schedule of the data disks (G5)."
+  value       = google_compute_resource_policy.data_snapshots.name
+}
