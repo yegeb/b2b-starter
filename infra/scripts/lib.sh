@@ -11,10 +11,6 @@ PROJECT="${B2B_PROJECT_ID:-b2b-starter-48a}"
 ZONE="${B2B_ZONE:-us-central1-a}"
 DATA_VMS=(b2b-postgres b2b-redis)
 DATA_DISKS=(b2b-postgres-data b2b-redis-data)
-# A data disk backup is current when its newest snapshot is younger than the
-# snapshot interval of the persistent root (backup_interval_hours, 4) plus one
-# hour for the snapshot to finish (G5).
-BACKUP_MAX_AGE_SECONDS=$(((4 + 1) * 3600))
 CLUSTER=b2b-gke
 
 # Session records for the P4 ledger: inventories and start and stop times.
@@ -149,6 +145,18 @@ backup_age() {
   created="$(awk -v disk="$1" '$1 == disk && $2 == "b2b-data-snapshots" { print $3; exit }' <<<"$list")"
   [ -n "$created" ] || return 1
   echo $(($(date +%s) - $(date_s "$created")))
+}
+
+# backup_max_age_seconds: print the age in seconds up to which a data disk
+# backup is current (G5): the snapshot interval of the persistent root (output
+# backup_interval_hours) plus one hour for the snapshot to finish. Return 1 and
+# print nothing when the output cannot be read or is not a positive whole
+# number. The persistent root must be initialized.
+backup_max_age_seconds() {
+  local hours
+  hours="$(tf "$PERSISTENT_ROOT" output -raw backup_interval_hours 2>/dev/null)" || return 1
+  [[ "$hours" =~ ^[1-9][0-9]*$ ]] || return 1
+  echo $(((hours + 1) * 3600))
 }
 
 vm_status() {

@@ -27,15 +27,22 @@ say "teardown started; records in $RECORD"
 inventory "$RECORD/inventory-before.txt"
 
 backup_current=yes
-for disk in "${DATA_DISKS[@]}"; do
-  if age=$(backup_age "$disk"); then
-    say "the newest snapshot of $disk is $((age / 60)) minutes old"
-    [ "$age" -le "$BACKUP_MAX_AGE_SECONDS" ] || { say "ERROR: the backup of $disk is older than $((BACKUP_MAX_AGE_SECONDS / 3600)) hours"; backup_current=no; }
-  else
-    say "ERROR: no snapshot of $disk, or the snapshot list failed"
-    backup_current=no
-  fi
-done
+# The maximum backup age follows the snapshot interval of the persistent root.
+tf "$PERSISTENT_ROOT" init -input=false >/dev/null || say "ERROR: cannot initialize the persistent root"
+if max_age=$(backup_max_age_seconds); then
+  for disk in "${DATA_DISKS[@]}"; do
+    if age=$(backup_age "$disk"); then
+      say "the newest snapshot of $disk is $((age / 60)) minutes old"
+      [ "$age" -le "$max_age" ] || { say "ERROR: the backup of $disk is older than $((max_age / 3600)) hours"; backup_current=no; }
+    else
+      say "ERROR: no snapshot of $disk, or the snapshot list failed"
+      backup_current=no
+    fi
+  done
+else
+  say "ERROR: cannot read backup_interval_hours from the persistent root"
+  backup_current=no
+fi
 
 # Read what must survive and what exists before anything is destroyed. Each
 # lookup runs on its own, so a failed lookup stops the script and is never

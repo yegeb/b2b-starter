@@ -423,7 +423,7 @@ See [Each cloud session](infra/README.md#each-cloud-session) and [Session teardo
 
 ### Known gaps
 
-- **Single-zone data (G5, [#62](https://github.com/yegeb/b2b-starter/issues/62)):** the schedule `b2b-data-snapshots` snapshots both data disks every 4 hours and keeps the snapshots for 3 days, so a restore can lose about 4 hours of writes: 4 hours plus the start delay of the schedule, at most 5 hours, which the teardown checks. The snapshots hold the PostgreSQL TLS key and the role password verifiers, so keep snapshot access with the project owners. Recovery into the production role is manual. See [G5](docs/project/implementation-plan/07-foundation.md#g5--backup-and-isolated-restore) for the restore time, cost and limits.
+- **Single-zone data (G5, [#62](https://github.com/yegeb/b2b-starter/issues/62)):** the schedule `b2b-data-snapshots` snapshots both data disks every 4 hours and keeps the snapshots for 3 days, so a restore can lose about 4 hours of writes: 4 hours plus the start delay of the schedule, at most 5 hours, which the teardown checks. The snapshots hold the PostgreSQL role password verifiers, so keep snapshot access with the project owners. The PostgreSQL TLS key stays on the boot disk ([#214](https://github.com/yegeb/b2b-starter/issues/214)). Recovery into the production role is manual. See [G5](docs/project/implementation-plan/07-foundation.md#g5--backup-and-isolated-restore) for the restore time, cost and limits.
 - **Image result reconciliation (I4, [#57](https://github.com/yegeb/b2b-starter/issues/57)):** the worker logic exists and passed its local tests. Its check with real object generations in the deployed system is not done.
 - **The generator VM (P5):** see step 12.
 

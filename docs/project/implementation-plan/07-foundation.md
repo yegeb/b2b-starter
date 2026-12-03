@@ -186,6 +186,7 @@ The same checks, run with `gcloud` after the default network removal at 18:24 UT
 Both VMs run Debian 12 in `us-central1-a`, with a 10 GiB standard boot disk and a balanced data disk: 30 GiB for PostgreSQL and 10 GiB for Redis.
 The four disks total 60 GiB, inside the 70 GiB allowance.
 The startup script formats the data disk once, mounts it by UUID, keeps the PostgreSQL data and configuration on it, installs the service and the Ops Agent on the first boot and applies the versioned configuration on every boot.
+It writes the PostgreSQL server certificate and key from Secret Manager to `/etc/ssl/b2b` on the boot disk on every boot, so the data disk and its snapshots hold no TLS key (G5, [#214](https://github.com/yegeb/b2b-starter/issues/214)).
 It sets the guest attribute `b2b/ready` to the time at which the service accepts connections. The attribute survives a stop and start, so the G6 recreate waits for a value newer than its own start.
 PostgreSQL 15 accepts only TLS connections from the pods range with a password, on database `medusa`.
 `b2b_owner` owns the schema for migrations and `b2b_app` has data manipulation rights on present and future tables and sequences.
@@ -286,9 +287,10 @@ The snapshots already hold the complete database, and 3 days of snapshots also c
 A logical dump would add portability to another PostgreSQL version, which this term does not need.
 
 **Teardown check.** [`session-teardown.sh`](../../../infra/scripts/session-teardown.sh) checks before it deletes anything that each data disk has a snapshot younger than 5 hours: the interval plus one hour.
-A stale or missing backup, or a failed list request, does not stop the teardown, because the session resources cost more than a short delay.
+It reads the interval from the persistent output `backup_interval_hours`, so the limit follows a change of the schedule.
+A stale or missing backup, a failed list request, or an interval that it cannot read does not stop the teardown, because the session resources cost more than a short delay.
 The summary records `data_disk_backup_current=no` and the script exits 1.
-`infra/scripts/test-backup-age.sh` checks the age logic with a stub `gcloud` in CI.
+`infra/scripts/test-backup-age.sh` checks the age logic and the interval read with a stub `gcloud` and a stub `terraform` in CI.
 
 **Restore check.** [`backup-restore-check.sh`](../../../infra/scripts/backup-restore-check.sh) runs in a session and takes about 4 minutes:
 
@@ -299,17 +301,31 @@ The summary records `data_disk_backup_current=no` and the script exits 1.
    The row bypasses the company module workflow. Do not run that mode during a demonstration.
 3. It writes a second row and job. They mark the data-loss window: a restore must not hold them.
 4. It creates the VM `g5-restore-<time>` in `us-central1-b` with two disks made from the snapshots.
+   The VM boots the image of the data VMs, the persistent output `vm_image`, so the restore finds the PostgreSQL version of the snapshot.
    Each run names its own VM and disks, so two runs never delete each other's resources.
    [`restore-vm-startup.sh`](../../../infra/scripts/restore-vm-startup.sh) starts the restored PostgreSQL and Redis and reports through guest attributes.
 5. It compares the restored IDs and values with the values that the live stores returned.
+   `pg_dumpall` reads every restored table, and `pg_amcheck --heapallindexed` checks every table and B-tree index.
+   It also counts the key files on the restored PostgreSQL disk and fails unless there is none.
 6. It deletes the VM, its disks, its on-demand snapshots and the four synthetic live records.
    It then lists each of them again and exits 1 if one remains or if a list request or a record delete fails.
 
 **The snapshots hold secrets.** The PostgreSQL startup script keeps `/etc/postgresql` on the data disk.
-So every snapshot and every restored disk holds the server TLS private key and the password verifiers of every role.
-Access to the snapshots, or the permission to make a disk from one, equals access to those secrets.
+So every snapshot and every restored disk holds the password verifiers of every role.
+Access to the snapshots, or the permission to make a disk from one, equals access to them.
 Only the two project owners have that access. Keep the Compute Engine snapshot and disk permissions with them.
-[#214](https://github.com/yegeb/b2b-starter/issues/214) tracks moving the key to the boot disk.
+
+**The server TLS key is on the boot disk** ([#214](https://github.com/yegeb/b2b-starter/issues/214)).
+Until 3 December 2026 at 18:43 UTC the startup script wrote the key to `/etc/postgresql/15/main/tls` on the data disk.
+It now writes the key and the certificate to `/etc/ssl/b2b` on the boot disk on every boot, and it removes the old directory with `shred`.
+The data disk is mounted with `discard`, so the freed blocks are unmapped.
+On 3 December at 18:42 UTC the saved persistent plan updated only the startup script metadata of `b2b-postgres`, in place: no replacement and no disk change.
+At 18:43 UTC a re-run of the startup script restarted PostgreSQL once, and the data disk then held no key file.
+After it, `verify-data-services.sh`, `verify-release.sh` and `verify-public.sh` passed: clients still verify the server certificate.
+Restore run 9 below found no key file on a disk made from a new snapshot.
+The check counts files. It does not scan the freed blocks of the disk.
+The scheduled snapshots made before 18:43 UTC still hold the key until they expire, 3 days later.
+The key was not rotated. A new server certificate and key, issued as the [infrastructure README](../../../infra/README.md) describes, would make the key in those snapshots useless.
 
 The restore VM is isolated from the cluster and from Secret Manager:
 
@@ -335,6 +351,7 @@ On the live data VMs, `pg_hba.conf` rejects these sources and Redis requires TLS
 | 6, on demand, 13:05, with a queue for each run | 46 s | 98 s | All 8 checks passed. Every restore resource and live record was removed |
 | 7, scheduled, 15:45 | 16:12, from the schedule | 99 s | All 8 checks passed on the 16:00 scheduled snapshots. PostgreSQL logged `automatic recovery in progress` and `redo done`. Every restore resource and live record was removed |
 | 8, on demand, 16:46, with the egress deny rule | 44 s | 103 s | All 10 checks passed. New checks: `pg_dumpall` read every restored table, Redis logged the load of its append-only file, and a connection to `10.10.0.22:10250` (a GKE node) timed out. The packages still installed through Cloud NAT. Every restore resource and live record was removed |
+| 9, on demand, 18:58, after the TLS key moved to the boot disk ([#214](https://github.com/yegeb/b2b-starter/issues/214)) | 38 s | 150 s | All 12 checks passed. New checks: `pg_amcheck --heapallindexed` found no damaged table or index, and the restored PostgreSQL disk held no key file. The VM booted `debian-12` from the `vm_image` output and started its startup script 69 s after the create request. Every restore resource and live record was removed |
 
 Run 3 in detail, in seconds from the VM create request:
 

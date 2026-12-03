@@ -19,10 +19,12 @@
 #    delete each other's resources. The VM has no service account and no
 #    external address. Its tag b2b-g5-restore matches no ingress rule, and
 #    the persistent root denies its egress to every private address.
+#    The VM boots the image of the data VMs (persistent output vm_image).
 #    restore-vm-startup.sh starts both stores without a network listener.
-#    The restored PostgreSQL disk holds the server TLS key and the role
-#    password verifiers. Compare the restored IDs and values with the live
-#    ones, and check that the VM cannot connect to a GKE node.
+#    The restored PostgreSQL disk holds the role password verifiers, but no
+#    TLS key file. Compare the restored IDs and values with the live ones,
+#    check every table and index with pg_amcheck, and check that the VM
+#    cannot connect to a GKE node.
 # 5. Delete the VM, its disks, the on-demand snapshots and the synthetic live
 #    records, and confirm that no restore resource remains.
 #
@@ -152,6 +154,25 @@ trap cleanup EXIT
 say "G5 restore check ($MODE); records in $RECORD"
 record mode "$MODE"
 
+# The restore VM boots the image of the data VMs, so the restored cluster
+# finds the same PostgreSQL major version. vm_image is <project>/<name>, and
+# like Terraform the script reads the name as an image first and else as an
+# image family.
+VM_IMAGE="$(tf "$PERSISTENT_ROOT" output -raw vm_image)"
+[[ "$VM_IMAGE" =~ ^([a-z0-9-]+)/([a-z0-9-]+)$ ]] ||
+  { say "ERROR: the vm_image output '$VM_IMAGE' is not <project>/<image or family>"; exit 1; }
+IMAGE_PROJECT="${BASH_REMATCH[1]}"
+IMAGE_NAME="${BASH_REMATCH[2]}"
+if gcloud compute images describe "$IMAGE_NAME" --project="$IMAGE_PROJECT" >/dev/null 2>&1; then
+  IMAGE_FLAGS=(--image="$IMAGE_NAME" --image-project="$IMAGE_PROJECT")
+elif gcloud compute images describe-from-family "$IMAGE_NAME" --project="$IMAGE_PROJECT" >/dev/null 2>&1; then
+  IMAGE_FLAGS=(--image-family="$IMAGE_NAME" --image-project="$IMAGE_PROJECT")
+else
+  say "ERROR: $VM_IMAGE is neither an image nor an image family"
+  exit 1
+fi
+record restore_image "${IMAGE_FLAGS[*]}"
+
 say "writing the synthetic records before the snapshot"
 # write_records <company> <job> <when>: write both records and keep the values
 # that the live stores return. An empty value stops the check.
@@ -239,7 +260,7 @@ say "restoring both snapshots to $RESTORE_VM in $RESTORE_ZONE"
 restore_started=$(date +%s)
 gcloud compute instances create "$RESTORE_VM" --project="$PROJECT" --zone="$RESTORE_ZONE" \
   --machine-type=e2-small --tags=b2b-g5-restore --subnet="$(tf "$PERSISTENT_ROOT" output -raw subnetwork)" --no-address \
-  --no-service-account --no-scopes --image-family=debian-12 --image-project=debian-cloud \
+  --no-service-account --no-scopes "${IMAGE_FLAGS[@]}" \
   --boot-disk-size=10GB --boot-disk-type=pd-standard \
   --shielded-secure-boot --shielded-vtpm --shielded-integrity-monitoring \
   --create-disk="name=${RESTORE_DISKS[0]},source-snapshot=$snap_postgres,device-name=g5-postgres,type=pd-balanced,auto-delete=yes" \
@@ -268,7 +289,7 @@ for key in t_boot t_mounted t_installed t_postgres t_redis t_done; do
   value="$(g5_attr "$key")"
   [ -n "$value" ] && record "restore_${key#t_}_after_seconds" "$((value - restore_started))"
 done
-for key in error pg_version pg_recovery pg_dumpall pg_companies pg_quotes pg_orders redis_keys redis_aof_loaded tcp_listeners private_probe; do
+for key in error pg_version pg_recovery pg_key_files pg_dumpall pg_amcheck pg_companies pg_quotes pg_orders redis_keys redis_aof_loaded tcp_listeners private_probe; do
   record "restored_$key" "$(g5_attr "$key")"
 done
 
@@ -296,6 +317,8 @@ check "company row written after the snapshot is absent" "$(g5_attr pg_after)" a
 check "waiting job written before the snapshot is restored in the wait list" "$(g5_attr redis_before)" "$live_job"
 check "job written after the snapshot is absent" "$(g5_attr redis_after)" "$JOB_AFTER||wait-position="
 check "PostgreSQL dumps every restored table" "$(g5_attr pg_dumpall)" ok
+check "pg_amcheck finds no damaged table or B-tree index" "$(g5_attr pg_amcheck)" ok
+check "the restored PostgreSQL disk holds no key file" "$(g5_attr pg_key_files)" 0
 check "Redis loaded the append-only file" "$(g5_attr redis_aof_loaded)" 1
 data_ports=$(tr ' ' '\n' <<<"$(g5_attr tcp_listeners)" | grep -cE "$DATA_PORT_PATTERN" || true)
 check "no TCP listener on the PostgreSQL or Redis port" "$data_ports" 0
