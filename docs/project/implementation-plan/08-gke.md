@@ -244,9 +244,7 @@ The API and the worker therefore could not reach Cloud Storage, Pub/Sub or the I
 At rest the API used about 160m CPU and 250 MiB, and the worker about 50m and 215 MiB. Each process used up to about 0.9 CPU for its first minute.
 Memory is well under the requests, so the K2 budget stays.
 
-## K4 inputs, prepared 3 December 2026
-
-These parts exist in the code. The cluster checks run in the next shared session.
+## K4 results, observed 3 December 2026
 
 **Edge root.** `infra/terraform/edge` has its own state prefix, so a persistent or session plan from another branch cannot remove these resources.
 The teardown keeps all of them.
@@ -255,8 +253,8 @@ The teardown keeps all of them.
 | --- | --- | --- |
 | Global external address of the Gateway | `b2b-gateway`, 136.68.239.28 | Applied on 2 December. About USD 0.24 per day while no forwarding rule uses it |
 | Certificate Manager DNS authorization | `b2b-starter-48a-site` | Applied on 2 December |
-| Google-managed certificate, certificate map and map entry | `b2b-starter-48a-site`, map `b2b-gateway` | In the code, not applied |
-| Private Cloud DNS zone `googleapis.com` for `b2b-vpc` | `googleapis-private` | In the code, not applied |
+| Google-managed certificate, certificate map and map entry | `b2b-starter-48a-site`, map `b2b-gateway` | Applied on 3 December at 05:49 UTC. `ACTIVE` within a minute, issued by Google Trust Services, valid until 3 March 2027 |
+| Private Cloud DNS zone `googleapis.com` for `b2b-vpc` | `googleapis-private` | Applied on 3 December |
 
 The teardown reads the kept address from the `gateway_address_name` output of the edge root and fails when that output or an address list fails.
 
@@ -268,6 +266,8 @@ It has one HTTPS listener only: a listener on port 80 would add a second forward
 One HTTPRoute sends the prefixes above to the API Service and every other path to the storefront Service.
 A `HealthCheckPolicy` for each Service checks `/health` on the API and `/robots.txt` on the storefront.
 `deploy-release.sh` applies them after the workloads and waits until the Gateway is programmed.
+The storefront Service is part of `gateway.yaml`: in the first run it was part of the storefront manifest, and the route of the backend-only release named a missing Service, so the Gateway reported `GWCER102: services b2b/storefront not found`.
+The load balancer answered about 3 minutes after the Gateway was programmed.
 
 **Storefront.** `infra/kubernetes/storefront.yaml` runs the standalone server in namespace `b2b` with `HOSTNAME=0.0.0.0`, port 8000, a 15 s `preStop` sleep and 45 s of grace.
 At run time it calls the API through the in-cluster Service.
@@ -280,6 +280,15 @@ The other options were the `restricted.googleapis.com` range, which serves only 
 The application calls only Cloud Storage, Pub/Sub, IAM Credentials and Secret Manager, which all have `googleapis.com` names.
 The nodes and the data VMs use the same zone and reach the range through the subnet's Private Google Access.
 `verify-release.sh` checks the name resolution, a connection to `storage.googleapis.com:443` and a timed-out connection to a public address outside Google.
+
+**Release.** Backend `39d7ade4eb5e@sha256:9072e2a0…` (release 3), storefront `dfc78cdb787d@sha256:412bf505…`, built against `https://b2b-starter-48a.site` with the publishable key of the database and pushed. The build found the default region through the public API and had no static path failure.
+
+| Check | Result |
+| --- | --- |
+| `verify-public.sh` | 28 of 28 passed: certificate and chain, port 80 closed, the API and storefront paths, CORS for the public origin only, a merchant session and a buyer session through the public URL. Both session cookies are `Secure` and `HttpOnly`. The check accounts were removed |
+| `verify-release.sh` | 36 of 36 passed, with the egress checks: the API and the worker resolve `storage.googleapis.com` to 199.36.153.8/30, reach it on 443 and time out on 1.1.1.1:443 |
+| `verify-identities.sh` | 54 of 54 passed with the narrowed egress |
+| Browser | The shop home page renders over HTTPS with the catalog. The only console error is the Vercel Web Analytics script, which does not exist outside Vercel ([#188](https://github.com/yegeb/b2b-starter/issues/188)) |
 
 **Known limit of the namespace guard.** `verify-release.sh` proves that each application namespace has a default-deny egress policy, not that its pods cannot reach PostgreSQL and Redis.
 Network policies add up, so a namespace with default-deny and a second policy that allows egress to the data VMs still passes.
