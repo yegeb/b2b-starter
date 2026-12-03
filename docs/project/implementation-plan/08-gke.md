@@ -39,7 +39,7 @@ They also remove `npm`, `yarn` and `corepack`, which no process needs at run tim
 
 | Target | Contents | Start command | Health check |
 | --- | --- | --- | --- |
-| `backend` | `.medusa/server`, with the Admin assets, and the production dependencies from `pnpm deploy --prod` | API: `MEDUSA_WORKER_MODE=server`, `medusa start`. Worker: `MEDUSA_WORKER_MODE=worker`, `medusa start`. Release job: `medusa db:migrate`. | `GET /health` returns 200 on port 9000 for the API and the worker. |
+| `backend` | `.medusa/server`, with the Admin assets, and the production dependencies from `pnpm deploy --prod` without the Admin build dependencies | API: `MEDUSA_WORKER_MODE=server`, `medusa start`. Worker: `MEDUSA_WORKER_MODE=worker`, `medusa start`. Release job: `medusa db:migrate`. | `GET /health` returns 200 on port 9000 for the API and the worker. |
 | `storefront` | The Next.js standalone server with the dependencies that the build traced, `.next/static` and `public`. The `node` user owns `.next`, including an empty `.next/cache`, because Next.js writes regenerated pages and its data cache there. | `node start-standalone.js`. It runs the environment check of `next.config.js`, then the standalone `server.js` on port 8000 (`PORT=8000`, `HOSTNAME=0.0.0.0`). | `GET /gb` or `GET /robots.txt` returns 200 on port 8000. |
 
 The image build sets `NEXT_OUTPUT_STANDALONE=1`, which selects `output: "standalone"` in [`next.config.js`](../../../apps/storefront/next.config.js).
@@ -124,6 +124,50 @@ The first storefront image, with the whole production dependency tree and `next 
 
 The storefront exits at once on SIGTERM and does not drain open requests.
 K3 and K4 add a short `preStop` delay and a matching `terminationGracePeriodSeconds`, so the Gateway stops routing before the process exits.
+
+**Smaller backend image, 3 December 2026, issue [#180](https://github.com/yegeb/b2b-starter/issues/180).**
+The production dependencies hold the Admin build tools, because the Medusa packages declare them as dependencies.
+`medusa build` bundles the Admin, so `medusa start` only serves the built files with `serve()` of `@medusajs/admin-bundler`.
+That function loads `express`, `compression` and `@medusajs/admin-shared`, and not Vite.
+After `pnpm deploy --prod`, [`prune-runtime-dependencies.mjs`](../../../apps/backend/scripts/prune-runtime-dependencies.mjs) walks the pnpm store from the backend dependencies.
+It does not enter the Admin build packages (`vite`, `@vitejs/plugin-react`, `@medusajs/admin-vite-plugin`, `@medusajs/dashboard`, `tailwindcss`, `postcss`, `autoprefixer`) or the Admin extension libraries (`@medusajs/ui`, `@medusajs/icons`, `@medusajs/js-sdk`, `@medusajs/admin-sdk`, `@tanstack/react-query`, `react-hook-form`, `@hookform/resolvers`, `react-i18next`, `react-router-dom`).
+It deletes every store entry that the walk does not reach, with the links and commands that point to them.
+These include esbuild, rollup, TypeScript and the glibc and musl builds of `@swc/core`, which no runtime package depends on.
+The script stops the build when a listed package is no longer installed.
+It also stops the build when another runtime package depends on a listed package and is not in its reviewed list of exceptions.
+The build then checks that `serve()` loads from the pruned dependencies and finds the Admin files.
+
+The image no longer holds the Admin development server, so it cannot run with `NODE_ENV=development`.
+That mode already failed before this change, because the `node` user cannot create `/app/.medusa`.
+Issue [#195](https://github.com/yegeb/b2b-starter/issues/195) tracks the local container preview, which uses that mode.
+After pruning, the only platform-specific package left is `@msgpackr-extract/msgpackr-extract-linux-x64`, so `pnpm.supportedArchitectures` is not needed.
+
+| Backend image, linux/amd64 | Compressed | Unpacked | `/app/node_modules` | pnpm store entries |
+| --- | --- | --- | --- | --- |
+| Before, `c7d3a00` | 199.5 MB | 1.31 GB | 815 MiB | 1044 |
+| After, this change on `c7d3a00` | 128.4 MB | 866 MB | 456 MiB | 817 |
+
+Compressed is the content size of `docker image inspect` on the containerd image store.
+Unpacked is the disk usage of `docker image ls --tree`.
+The `node_modules` value is `du -sm`.
+The script deleted 227 store entries (276.4 MB of files), 188 links and 18 commands, such as `vite`, `tsc` and `esbuild`.
+
+Both images ran against the same local stack.
+It had PostgreSQL 16, Redis 7 with a generated password, the Pub/Sub emulator, and fake-gcs-server 1.56.1 with its public host set.
+Each image used a new database.
+The check generated every password and secret at run time.
+A preload hook recorded each package that the API, the worker, `medusa db:migrate` and `medusa exec` resolved.
+
+| Check, after image | Result |
+| --- | --- |
+| `medusa db:migrate` on an empty database | Exit 0 in 24 s. The seed created eight products. |
+| `medusa exec ./src/scripts/demo-fixtures.js` | Exit 0. The script created the demo companies, employees and merchant. |
+| API, `MEDUSA_WORKER_MODE=server` | `/health` 200 within 8 s. `/app` and an Admin asset 200. `/store/regions` with the publishable key 200, and `/store/products` lists eight products. |
+| Admin in a browser | The demo merchant logged in. The Products, Companies, Quotes, Approvals and Draft Orders pages loaded with no console error. Products listed the eight products and Companies the two demo companies. A local proxy set `X-Forwarded-Proto: https`, as the Gateway does, because the production session cookie is `Secure`. |
+| Admin API | A product edit returned 200. A stock image upload returned 200 and reached the catalog bucket of the emulator. |
+| Worker, `MEDUSA_WORKER_MODE=worker` | `/health` 200. `/app` and `/store/regions` 404. It processed the `product.updated` event of the edit. The API processed no event. |
+| Loaded packages | The four processes resolved the same 474 store entries from both images. None of them is a deleted entry. No log has a module resolution error. |
+| Process user and stop | The API and the worker run as `node`. `docker stop --time 10` ended each with exit 0 within 1 s. |
 
 **CI evidence.** The `Linux container build networking check` job builds both images with the build script on a Linux engine.
 It runs the release migration, the API and the worker with Redis, checks the role routes, builds the storefront against the loopback API and runs the catalog browser check.
