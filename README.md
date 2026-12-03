@@ -214,7 +214,7 @@ See [First deployment, step 1](infra/README.md#first-deployment).
 
    [`infra/terraform/persistent`](infra/terraform/persistent) makes the VPC, the firewall rules, the service accounts and their grants.
    It also makes the buckets, the Pub/Sub topics, the Artifact Registry repository and the Secret Manager secret containers.
-   It also makes the PostgreSQL and Redis VMs with their data disks.
+   It also makes the PostgreSQL and Redis VMs with their data disks, and a schedule that snapshots both data disks every 4 hours.
 
 2. Add the first version of each secret:
 
@@ -362,6 +362,7 @@ Run the checks in a running session:
 | [`verify-release.sh`](infra/scripts/verify-release.sh) | Migration Job, replicas, identities, data ports, network policies, worker consumption and restart (K3). Run it after `verify-data-services.sh` |
 | [`verify-public.sh`](infra/scripts/verify-public.sh) | Certificate, TLS versions, HSTS, path routing, CORS, merchant and buyer sessions, and an Admin product import through `https://b2b-starter-48a.site` (K4) |
 | [`verify-session-persistence.sh`](infra/scripts/verify-session-persistence.sh) | A synthetic row, Redis key and object survive a teardown and a recreate (G6). Run `write` before the teardown and `check` after the next recreate |
+| [`backup-restore-check.sh`](infra/scripts/backup-restore-check.sh) | A synthetic company row and waiting job restore from data disk snapshots to an isolated VM, and writes after the snapshot are absent (G5). It deletes every restore resource and synthetic record |
 
 The API answers `GET https://b2b-starter-48a.site/health` with HTTP 200.
 The checks that sign in make their own synthetic users with generated passwords and delete them at the end.
@@ -393,14 +394,14 @@ infra/scripts/session-teardown.sh
 
 [`session-teardown.sh`](infra/scripts/session-teardown.sh) deletes every Gateway and route and waits until the Gateway controller deletes its load-balancer resources too.
 It then destroys the session root and stops both data VMs.
-It exits with an error if a session resource remains.
+It exits with an error if a session resource remains or if a data disk has no snapshot from the last 5 hours.
 The persistent, edge and functions roots stay, with the state bucket, the images, the buckets, the secrets and the stopped VMs with their disks.
 Both session scripts write the inventory and the start and stop times to `~/.local/state/b2b-starter-48a/sessions` for the cost ledger ([P4](docs/project/implementation-plan/09-evaluation.md#p4-ledger-and-forecast)).
 See [Each cloud session](infra/README.md#each-cloud-session) and [Session teardown and recreate (G6)](docs/project/implementation-plan/07-foundation.md#session-teardown-and-recreate-g6).
 
 ### Known gaps
 
-- **Backup recovery (G5, [#62](https://github.com/yegeb/b2b-starter/issues/62)):** no scheduled database backup, Redis persistence check or isolated restore exists in the repository. The data VMs keep their disks between sessions, but this procedure has no recovery step.
+- **Single-zone data (G5, [#62](https://github.com/yegeb/b2b-starter/issues/62)):** the schedule `b2b-data-snapshots` snapshots both data disks every 4 hours and keeps the snapshots for 3 days, so a restore can lose up to 4 hours of writes. Recovery into the production role is manual. See [G5](docs/project/implementation-plan/07-foundation.md#g5--backup-and-isolated-restore) for the restore time, cost and limits.
 - **Image result reconciliation (I4, [#57](https://github.com/yegeb/b2b-starter/issues/57)):** the worker logic exists and passed its local tests. Its check with real object generations in the deployed system is not done.
 - **Autoscaling (K5) and the generator VM (P5):** see steps 11 and 12.
 

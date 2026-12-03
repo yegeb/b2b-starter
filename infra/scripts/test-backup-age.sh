@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Check the data disk backup age of session-teardown.sh (G5). backup_age from
+# lib.sh runs with a stub gcloud command. A failed list request or a disk
+# without a snapshot must never count as a current backup.
+set -euo pipefail
+
+SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+failures=0
+# An RFC 3339 time one hour ago, in the format of Compute Engine.
+HOUR_AGO="$(python3 -c 'import datetime; print((datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=-8))) - datetime.timedelta(hours=1)).isoformat(timespec="milliseconds"))')"
+
+# check <name> <expected status> <output pattern> <stub body>
+check() {
+  local name="$1" want_code="$2" want_out="$3" dir="$WORK/case$((++n))" out code
+  mkdir -p "$dir/bin"
+  printf '#!/bin/sh\n%s\n' "$4" > "$dir/bin/gcloud"
+  chmod +x "$dir/bin/gcloud"
+  set +e
+  # The inner shell expands $1.
+  # shellcheck disable=SC2016
+  out="$(env -i PATH="$dir/bin:/usr/bin:/bin:$(dirname "$(command -v python3)")" HOME="$WORK" \
+    B2B_SESSION_LOG_DIR="$WORK/log" bash -c 'source "$1/lib.sh" && backup_age b2b-postgres-data' _ "$SCRIPTS" 2>/dev/null)"
+  code=$?
+  set -e
+  if [ "$code" = "$want_code" ] && [[ "$out" =~ ^${want_out}$ ]]; then
+    echo "PASS $name: status $code, output '${out}'"
+  else
+    echo "FAIL $name: status $code (want $want_code), output '${out}' (want /${want_out}/)"
+    failures=$((failures + 1))
+  fi
+}
+
+n=0
+# One hour, with a few seconds for the test to run.
+check "snapshot one hour old" 0 '36[0-9][0-9]' "echo b2b-postgres-data $HOUR_AGO"
+check "no snapshot" 1 '' 'exit 0'
+check "a failed list request" 1 '' 'echo "UNAVAILABLE" >&2; exit 1'
+check "only a snapshot of another disk" 1 '' "echo b2b-postgres-data-old $HOUR_AGO"
+check "the newest READY snapshot of the disk counts" 0 '36[0-9][0-9]' \
+  "case \"\$*\" in *'--filter=status=READY'*'--sort-by=~creationTimestamp'*) printf '%s\\n' 'b2b-redis-data 2099-01-01T00:00:00+00:00' 'b2b-postgres-data $HOUR_AGO' 'b2b-postgres-data 2000-01-01T00:00:00+00:00' ;; esac"
+
+echo "failures=$failures"
+exit "$failures"

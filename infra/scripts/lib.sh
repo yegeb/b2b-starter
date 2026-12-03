@@ -10,6 +10,11 @@ EDGE_ROOT="$INFRA_DIR/terraform/edge"
 PROJECT="${B2B_PROJECT_ID:-b2b-starter-48a}"
 ZONE="${B2B_ZONE:-us-central1-a}"
 DATA_VMS=(b2b-postgres b2b-redis)
+DATA_DISKS=(b2b-postgres-data b2b-redis-data)
+# A data disk backup is current when its newest snapshot is younger than the
+# snapshot interval of the persistent root (backup_interval_hours, 4) plus one
+# hour for the snapshot to finish (G5).
+BACKUP_MAX_AGE_SECONDS=$(((4 + 1) * 3600))
 CLUSTER=b2b-gke
 
 # Session records for the P4 ledger: inventories and start and stop times.
@@ -125,6 +130,23 @@ tls_outcome() {
   else
     echo unknown
   fi
+}
+
+# date_s <RFC 3339 time>: Unix seconds, with the same result on macOS and Linux.
+date_s() { python3 -c 'import datetime, sys; print(int(datetime.datetime.fromisoformat(sys.argv[1]).timestamp()))' "$1"; }
+
+# backup_age <disk>: print the age in seconds of the newest READY snapshot of
+# the disk. Return 1 and print nothing when the list request fails or the
+# disk has no snapshot, so a failed list is never taken for a current backup.
+# The disk name is compared here: a server-side regular expression with a "/"
+# or a "$" is an invalid Compute Engine filter.
+backup_age() {
+  local list created
+  list="$(gcloud compute snapshots list --project="$PROJECT" --filter="status=READY" \
+    --sort-by=~creationTimestamp --format='value(sourceDisk.basename(),creationTimestamp)' 2>/dev/null)" || return 1
+  created="$(awk -v disk="$1" '$1 == disk { print $2; exit }' <<<"$list")"
+  [ -n "$created" ] || return 1
+  echo $(($(date +%s) - $(date_s "$created")))
 }
 
 vm_status() {
