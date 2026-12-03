@@ -374,9 +374,9 @@ Network policies add up, so a namespace with default-deny and a second policy th
 Only `b2b` and `default` hold workloads, and their policies are reviewed.
 The data port probes of `verify-release.sh` prove the block inside `b2b` only.
 
-## K5 inputs, prepared 3 December 2026
+## K5 · Autoscaling, verified 3 December 2026
 
-These parts exist in the code. The ramp runs in a shared session after K4.
+The HPA, the disruption budget and both scaling modes were deployed on the K3 cluster after K4 and checked with two ramps through `https://b2b-starter-48a.site`.
 
 **Autoscaling.** `infra/kubernetes/api-autoscaling.yaml` scales only the API, from one to four replicas on CPU use, at 70 % of the 300m request.
 The maximum of four comes from the K2 check: the two-node cap fits five API replicas, and the fifth place is for the surge pod of a rollout.
@@ -396,5 +396,28 @@ After the load it waits until the API is back at its baseline count on one node,
 It writes `samples.csv`, the HPA description before, at the peak and after, the Pending pods and events at the peak, the request results per step and `summary.txt` to `k5-ramp-<time>` in the session record.
 Run it once with the HPA and once with fixed replicas for the comparison.
 The P5 load generator is a separate tool; this ramp only checks the scaling behaviour.
+
+**Results.** Both ramps used the backend `9072e2a04cde` and the storefront `b169969eb03c` of the K4 release, with 2, 4, 8 and 16 clients for three minutes each.
+
+| Mode | Clients | Requests | Errors | p50 ms | p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| HPA, 1 to 4 | 2 | 982 | 0 | 338 | 554 |
+| HPA, 1 to 4 | 4 | 1,932 | 2 | 346 | 546 |
+| HPA, 1 to 4 | 8 | 3,739 | 1 | 357 | 593 |
+| HPA, 1 to 4 | 16 | 5,104 | 6 | 491 | 1,071 |
+| Fixed, 2 | 2 | 1,011 | 0 | 337 | 512 |
+| Fixed, 2 | 4 | 1,604 | 4 | 369 | 990 |
+| Fixed, 2 | 8 | 2,382 | 2 | 538 | 1,044 |
+| Fixed, 2 | 16 | 2,577 | 6 | 1,097 | 1,917 |
+
+- **HPA.** The metrics API was available and the HPA read the API CPU use (`ScalingActive=True`). At two clients the API used 235 % of its request, and the HPA added one pod a minute: two replicas at 08:50Z, four desired at 08:52Z and four ready at 08:54Z. The third pod was Pending from 08:50:23Z until the cluster autoscaler added a second node at 08:51:02Z. While that node started, the samples show up to eight Pending pods in all namespaces, for about two minutes. The HPA never went above four.
+- **Return to the baseline.** The load ended at 09:00:44Z. After the five-minute stabilization window the HPA removed one pod a minute and reached one replica at about 09:09Z. The cluster autoscaler removed the second node at about 09:23Z, and the cluster was back at one API replica on one node at 09:24:17Z.
+- **Fixed replicas.** `B2B_API_SCALING=fixed B2B_API_REPLICAS=2` removed the HPA and ran two API pods. They stayed at two on one node through the ramp. At 16 clients they served half the requests of the HPA run with twice its median latency.
+- **PodDisruptionBudget.** With two API pods, an eviction of the first pod was allowed and an eviction of the second was refused with HTTP 429 (`Cannot evict pod as it would violate the pod's disruption budget`). The budget allowed one disruption again when the replacement was ready.
+- **Back to the HPA.** A release without the variables applied the HPA again. It kept the two fixed pods for its five-minute scale-down window and then scaled to one. `verify-release.sh` (36 of 36) and `verify-public.sh` (50 of 50) passed afterwards.
+- **Errors.** Every failed request was an HTTP 503 with `backend_connection_closed_before_data_sent_to_client` in the load balancer log, in both modes, also without any scaling. It is the keep-alive race between the load balancer, which keeps backend connections for up to 600 s, and Node.js, which closes idle connections after 5 s. [#196](https://github.com/yegeb/b2b-starter/issues/196) tracks the fix before P2.
+- **Cost.** The second node ran from 08:51Z to about 09:23Z, about 32 minutes.
+
+The ramp records are `k5-ramp-20261203T084831Z` (HPA) and `k5-ramp-20261203T092643Z` (fixed) in the session record directory.
 
 **Recovery and evidence.** Keep previous image digests, resource requests, successful release job and migration compatibility notes. Test a failing readiness probe with an isolated release. Restore the prior application version if its schema remains compatible. Record DNS answers, certificate state, routing status, pod placement and worker isolation. [GKE Gateway](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/deploying-gateways) · [Horizontal autoscaling](https://cloud.google.com/kubernetes-engine/docs/concepts/horizontalpodautoscaler) · [Cluster autoscaler](https://cloud.google.com/kubernetes-engine/docs/concepts/cluster-autoscaler)
