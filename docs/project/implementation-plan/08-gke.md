@@ -134,8 +134,16 @@ It does not enter the Admin build packages (`vite`, `@vitejs/plugin-react`, `@me
 It deletes every store entry that the walk does not reach, with the links and commands that point to them.
 These include esbuild, rollup, TypeScript and the glibc and musl builds of `@swc/core`, which no runtime package depends on.
 The script stops the build when a listed package is no longer installed.
-It also stops the build when another runtime package depends on a listed package and is not in its reviewed list of exceptions.
-The build then checks that `serve()` loads from the pruned dependencies and finds the Admin files.
+The walk follows only the declared and peer dependencies of each store entry.
+So the script also stops the build when another kept package *declares* a listed package as a dependency and is not in its reviewed list of exceptions.
+The root `.npmrc` sets `shamefully-hoist=true`, so a package can also load an undeclared ("phantom") dependency through the hoisted links, and the walk does not see that import.
+Issue [#202](https://github.com/yegeb/b2b-starter/issues/202) added a static check for these imports.
+Before the script deletes anything, it reads the JavaScript files of the kept packages and of `.medusa/server`.
+It stops the build when a `require()`, `require.resolve()`, `import()` or `import ... from` names a package that resolves now and does not resolve after the deletion.
+Its second reviewed list holds the files that can do this, each with the packages it can import and the reason that the runtime does not load them.
+On Medusa 2.22.7 these are the built Admin files, the Admin extensions of plugins, the Tailwind CSS setup of the Admin bundler, the TypeScript build tools, the ts-node block of the `medusa` command and the Flow type generator of the Relay compiler.
+The check does not see a package name that the code builds at run time.
+The build then checks that the `serve()` copy that `@medusajs/medusa` resolves loads from the pruned dependencies and finds the Admin files.
 
 The image no longer holds the Admin development server, so it cannot run with `NODE_ENV=development`.
 That mode already failed before this change, because the `node` user cannot create `/app/.medusa`.
@@ -151,6 +159,8 @@ Compressed is the content size of `docker image inspect` on the containerd image
 Unpacked is the disk usage of `docker image ls --tree`.
 The `node_modules` value is `du -sm`.
 The script deleted 227 store entries (276.4 MB of files), 188 links and 18 commands, such as `vite`, `tsc` and `esbuild`.
+Since issue #202, it also deletes the 5 commands in the `node_modules/.bin` folders of `@medusajs/admin-bundler` and `@medusajs/types` that pointed to deleted packages, and it checks the imports in 22,586 files in about 9 seconds.
+`node_modules/.modules.yaml` still names the deleted packages, but only pnpm reads that file, and the image does not contain pnpm.
 
 Both images ran against the same local stack.
 It had PostgreSQL 16, Redis 7 with a generated password, the Pub/Sub emulator, and fake-gcs-server 1.56.1 with its public host set.
