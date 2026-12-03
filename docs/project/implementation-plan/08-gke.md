@@ -424,4 +424,9 @@ The P5 load generator is a separate tool; this ramp only checks the scaling beha
 
 The ramp records are `k5-ramp-20261203T084831Z` (HPA) and `k5-ramp-20261203T092643Z` (fixed) in the session record directory.
 
+**Short ramps after the review fixes.** Two short ramps checked the baseline gate and the scale-out from the load start, with the final `k5-ramp.sh`:
+
+- Four fixed pods, 4 clients for 60 s (`k5-ramp-20261203T102216Z`): the run started at its baseline of four pods on two nodes, kept it through the load and passed.
+- HPA, 2 clients for 120 s (`k5-ramp-20261203T104759Z`): after the switch from four fixed pods, the gate waited until the API was at one pod on one node. At the load start one pod was ready. The HPA went to two pods at 10:49Z and three at 10:50Z, and the third pod waited for a second node. After the load the HPA was back at one pod at 10:58Z, and the second node was removed at 11:13:40Z. The largest gap between samples was 21 s, and no request failed.
+
 **Recovery and evidence.** Keep previous image digests, resource requests, successful release job and migration compatibility notes. Test a failing readiness probe with an isolated release. Restore the prior application version if its schema remains compatible. Record DNS answers, certificate state, routing status, pod placement and worker isolation. [GKE Gateway](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/deploying-gateways) · [Horizontal autoscaling](https://cloud.google.com/kubernetes-engine/docs/concepts/horizontalpodautoscaler) · [Cluster autoscaler](https://cloud.google.com/kubernetes-engine/docs/concepts/cluster-autoscaler)
