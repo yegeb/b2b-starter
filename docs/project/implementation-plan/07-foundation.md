@@ -324,6 +324,7 @@ On the live data VMs, `pg_hba.conf` rejects these sources and Redis requires TLS
 | 4, scheduled, 11:40 | 12:12, from the schedule | Not run | The script did not find the scheduled snapshot: Compute Engine rejects a filter regular expression with `/` or `$`. The teardown backup check had the same fault. Both now compare the disk name in the script. The run was stopped, and its synthetic records were removed by hand |
 | 5, on demand, 12:42, after the review fixes | 32 s | 103 s | All 8 checks passed. PostgreSQL logged `automatic recovery in progress` and `redo done`. Every restore resource and live record was removed |
 | 6, on demand, 13:05, with a queue for each run | 46 s | 98 s | All 8 checks passed. Every restore resource and live record was removed |
+| 7, scheduled, 15:45 | 16:12, from the schedule | 99 s | All 8 checks passed on the 16:00 scheduled snapshots. PostgreSQL logged `automatic recovery in progress` and `redo done`. Every restore resource and live record was removed |
 
 Run 3 in detail, in seconds from the VM create request:
 
@@ -342,7 +343,7 @@ The row and the job written 50–60 seconds after the snapshot were absent.
 
 **Data-loss window.** A restore loses every write after the snapshot that it uses.
 With the 4-hour schedule, a running session can lose up to 4 hours of writes, plus the start delay of the schedule.
-The 12:00 UTC snapshots of 3 December started at 12:12:13.
+The 12:00 and 16:00 UTC snapshots of 3 December both started 12 minutes and 13 seconds after the hour.
 Between sessions the VMs are stopped, so the first snapshot after a teardown holds every write.
 The two disks are not snapshotted atomically: in run 3 the Redis snapshot started 2.1 seconds after the PostgreSQL snapshot.
 A restored Redis can therefore hold a job for a workflow that PostgreSQL does not have, or the opposite.
