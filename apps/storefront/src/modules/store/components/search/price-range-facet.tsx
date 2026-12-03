@@ -3,7 +3,7 @@
 import { indexedCurrency, priceAttribute } from "@/lib/search-client"
 import { convertToLocale } from "@/lib/util/money"
 import { Text } from "@medusajs/ui"
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import { useRange } from "react-instantsearch"
 
 import FacetSection from "./facet-section"
@@ -28,6 +28,7 @@ const PriceRangeFacet = ({ currencyCode }: { currencyCode: string }) => {
     attribute: priceAttribute("min_price", currencyCode),
   })
 
+  const inputId = useId()
   const minInputRef = useRef<HTMLInputElement>(null)
   const maxInputRef = useRef<HTMLInputElement>(null)
 
@@ -167,6 +168,8 @@ const PriceRangeFacet = ({ currencyCode }: { currencyCode: string }) => {
           <input
             {...inputProps}
             ref={minInputRef}
+            id={`${inputId}-min`}
+            name="min_price"
             aria-label="Minimum price"
             value={values[0]}
             onInput={onInput(0)}
@@ -176,6 +179,8 @@ const PriceRangeFacet = ({ currencyCode }: { currencyCode: string }) => {
           <input
             {...inputProps}
             ref={maxInputRef}
+            id={`${inputId}-max`}
+            name="max_price"
             aria-label="Maximum price"
             value={values[1]}
             onInput={onInput(1)}

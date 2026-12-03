@@ -1,8 +1,11 @@
 import CategoryList from "@/modules/store/components/refinement-list/category-list"
+import SearchInResults from "@/modules/store/components/refinement-list/search-in-results"
+import SortProducts from "@/modules/store/components/refinement-list/sort-products"
 import PriceRangeFacet from "@/modules/store/components/search/price-range-facet"
+import SortSelect from "@/modules/store/components/search/sort-select"
 import { HttpTypes } from "@medusajs/types"
 import { fireEvent, render, screen } from "@testing-library/react"
-import { useRange } from "react-instantsearch"
+import { useRange, useSortBy } from "react-instantsearch"
 import { describe, expect, it, vi } from "vitest"
 
 vi.mock("next/navigation", () => ({
@@ -14,8 +17,12 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/modules/store/components/search/facet-section", () => ({
   default: ({ children }: { children: React.ReactNode }) => children,
 }))
-vi.mock("react-instantsearch", () => ({ useRange: vi.fn() }))
+vi.mock("react-instantsearch", () => ({
+  useRange: vi.fn(),
+  useSortBy: vi.fn(),
+}))
 vi.mock("@/lib/search-client", () => ({
+  PRODUCT_INDEX_NAME: "products",
   indexedCurrency: (currencyCode: string) => currencyCode,
   priceAttribute: (field: string, currencyCode: string) =>
     `${field}_${currencyCode}`,
@@ -81,6 +88,28 @@ describe("PriceRangeFacet", () => {
     input.dispatchEvent(new Event("change"))
   }
 
+  it("gives each thumb a unique id and a form field name", () => {
+    render(
+      <>
+        {facet(1000)}
+        {facet(1000)}
+      </>
+    )
+
+    const minimums = screen.getAllByLabelText("Minimum price")
+    const maximums = screen.getAllByLabelText("Maximum price")
+    minimums.forEach((input) =>
+      expect(input.getAttribute("name")).toBe("min_price")
+    )
+    maximums.forEach((input) =>
+      expect(input.getAttribute("name")).toBe("max_price")
+    )
+
+    const ids = [...minimums, ...maximums].map((input) => input.id)
+    ids.forEach((id) => expect(id).not.toBe(""))
+    expect(new Set(ids).size).toBe(4)
+  })
+
   it("refines with the bounds of the latest render when a thumb is released", () => {
     const { rerender } = render(facet(1000))
 
@@ -90,5 +119,62 @@ describe("PriceRangeFacet", () => {
     rerender(facet(2000))
     release("Maximum price", 1000)
     expect(refine).toHaveBeenLastCalledWith([undefined, 1000])
+  })
+})
+
+describe("Sort by select", () => {
+  const expectLabelledSelects = () => {
+    const selects = screen.getAllByRole("combobox", { name: "Sort by:" })
+    expect(selects).toHaveLength(2)
+    selects.forEach((select) =>
+      expect(select.getAttribute("name")).toBe("sortBy")
+    )
+    expect(selects[0].id).not.toBe("")
+    expect(selects[0].id).not.toBe(selects[1].id)
+  }
+
+  it("labels the search sort select with its visible text", () => {
+    vi.mocked(useSortBy).mockReturnValue({
+      currentRefinement: "products",
+      options: [{ value: "products", label: "Relevance" }],
+      refine: vi.fn(),
+    } as unknown as ReturnType<typeof useSortBy>)
+
+    render(
+      <>
+        <SortSelect currencyCode="eur" />
+        <SortSelect currencyCode="eur" />
+      </>
+    )
+
+    expectLabelledSelects()
+  })
+
+  it("labels the category sort select with its visible text", () => {
+    render(
+      <>
+        <SortProducts sortBy="created_at" setQueryParams={vi.fn()} />
+        <SortProducts sortBy="created_at" setQueryParams={vi.fn()} />
+      </>
+    )
+
+    expectLabelledSelects()
+  })
+})
+
+describe("SearchInResults", () => {
+  it("names the list search field and gives it a unique id", () => {
+    render(
+      <>
+        <SearchInResults listName="Laptops" />
+        <SearchInResults listName="Laptops" />
+      </>
+    )
+
+    const inputs = screen.getAllByRole("textbox", { name: "Search in Laptops" })
+    expect(inputs).toHaveLength(2)
+    inputs.forEach((input) => expect(input.getAttribute("name")).toBe("q"))
+    expect(inputs[0].id).not.toBe("")
+    expect(inputs[0].id).not.toBe(inputs[1].id)
   })
 })

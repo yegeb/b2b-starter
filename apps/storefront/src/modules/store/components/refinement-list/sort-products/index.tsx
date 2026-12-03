@@ -1,6 +1,7 @@
 "use client"
 
 import { ChevronUpDown } from "@medusajs/icons"
+import { useId } from "react"
 
 export type SortOptions = "price_asc" | "price_desc" | "created_at"
 
@@ -30,17 +31,21 @@ const SortProducts = ({
   sortBy,
   setQueryParams,
 }: SortProductsProps) => {
+  const selectId = useId()
   const handleChange = (value: SortOptions) => {
     setQueryParams("sortBy", value)
   }
 
   return (
     <div className="flex items-center gap-2 text-sm p-2 justify-between">
-      <span className="text-neutral-500">Sort by:</span>
+      <label htmlFor={selectId} className="text-neutral-500">
+        Sort by:
+      </label>
       <div className="relative">
         <select
+          id={selectId}
+          name="sortBy"
           className="w-full pr-8 overflow-hidden focus:outline-none appearance-none"
-          title="Sort by"
           value={sortBy}
           onChange={(e) => handleChange(e.target.value as SortOptions)}
           data-testid={dataTestId}
