@@ -106,21 +106,3 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: storefront
-  namespace: b2b
-  labels:
-    app.kubernetes.io/part-of: b2b-starter
-    app.kubernetes.io/component: storefront
-spec:
-  type: ClusterIP
-  selector:
-    app.kubernetes.io/part-of: b2b-starter
-    app.kubernetes.io/component: storefront
-  ports:
-    - name: http
-      port: 8000
-      targetPort: http

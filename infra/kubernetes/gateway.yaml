@@ -64,6 +64,27 @@ spec:
         - name: storefront
           port: 8000
 ---
+# The storefront Service exists from the first release, so the route always
+# resolves its backend. Before the storefront Deployment exists, the shop
+# paths answer an error and the API paths work, which the storefront build needs.
+apiVersion: v1
+kind: Service
+metadata:
+  name: storefront
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+    app.kubernetes.io/component: storefront
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/part-of: b2b-starter
+    app.kubernetes.io/component: storefront
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
 # The load balancer does not read pod readiness, so each Service gets its
 # own health check (08-gke.md, routing decision).
 apiVersion: networking.gke.io/v1
