@@ -11,7 +11,9 @@ metadata:
     app.kubernetes.io/component: api
     b2b-starter/release: "${RELEASE_ID}"
 spec:
-  replicas: 1
+  # No replicas field: the HPA of api-autoscaling.yaml or the fixed count of
+  # deploy-release.sh sets it, and a release keeps it. A new Deployment
+  # starts with one replica.
   revisionHistoryLimit: 5
   selector:
     matchLabels:
@@ -141,3 +143,22 @@ spec:
     - name: http
       port: 9000
       targetPort: http
+---
+# PodDisruptionBudget (K5). A node drain evicts at most one API pod at a
+# time. With one replica the drain may evict it: a budget of minAvailable: 1
+# would block the drain, and with it node upgrades and the scale-down of the
+# cluster autoscaler. With two or more replicas, one pod keeps serving.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: api
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+    app.kubernetes.io/component: api
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: b2b-starter
+      app.kubernetes.io/component: api
