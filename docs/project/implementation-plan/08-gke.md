@@ -381,7 +381,7 @@ These parts exist in the code. The ramp runs in a shared session after K4.
 **Autoscaling.** `infra/kubernetes/api-autoscaling.yaml` scales only the API, from one to four replicas on CPU use, at 70 % of the 300m request.
 The maximum of four comes from the K2 check: the two-node cap fits five API replicas, and the fifth place is for the surge pod of a rollout.
 Scale-up adds at most one pod a minute, so a ramp shows each step. Scale-down waits five minutes of lower use and then removes one pod a minute.
-At rest the API used about 160m (53 %) in K3, below the target.
+With no traffic the API used 4m CPU and 191 MiB on 3 December (`kubectl top`), far below the target. The 160m of K3 was the first minutes after the start.
 The storefront and the worker keep one replica each.
 The API Deployment has no `replicas` field, so a release keeps the count that the HPA set.
 
