@@ -32,11 +32,9 @@ jobs:
         run: |
           pipx run --spec ruff==0.14.5 ruff check loadtest
           pipx run --spec ruff==0.14.5 ruff format --check loadtest
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22.23.4'
-          cache: pnpm
+      - name: Set up Node.js and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+        timeout-minutes: 5
       - name: Test the local container preview guide
         run: node --test tests/local-container-preview-doc.test.mjs
       - name: Test that a CI browser test run needs both emulator hosts
@@ -99,11 +97,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22.23.4'
-          cache: pnpm
+      - name: Set up Node.js and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+        timeout-minutes: 5
       - name: Build the storefront with the API unavailable and available
         env:
           # A service database server that exists only for this job. The check
@@ -143,11 +139,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22.23.4'
-          cache: pnpm
+      - name: Set up Node.js and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+        timeout-minutes: 5
       - name: Test the replay comparison helpers
         run: node --test tests/check-migration-replay.test.mjs
       - name: Install dependencies
@@ -173,11 +167,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22.23.4'
-          cache: pnpm
+      - name: Set up Node.js and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+        timeout-minutes: 5
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Install the Playwright browser
@@ -221,11 +213,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22.23.4'
-          cache: pnpm
+      - name: Set up Node.js and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+        timeout-minutes: 5
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Start the Pub/Sub emulator
@@ -372,11 +362,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22.23.4'
-          cache: pnpm
+      - name: Set up Node.js and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+        timeout-minutes: 5
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Start the Pub/Sub emulator
@@ -428,11 +416,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22.23.4'
-          cache: pnpm
+      - name: Set up Node.js and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+        timeout-minutes: 5
       - name: Test the multi-process check helpers
         run: node --test tests/check-multiprocess.test.mjs
       - name: Start a password-protected Redis
@@ -491,11 +477,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22.23.4'
-          cache: pnpm
+      - name: Set up Node.js and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+        timeout-minutes: 5
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Start the Pub/Sub emulator
