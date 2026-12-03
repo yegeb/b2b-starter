@@ -26,6 +26,23 @@ spec:
         namespaces:
           from: Same
 ---
+# TLS 1.2 or later: the SSL policy b2b-gateway-tls of the edge root. Without
+# it the load balancer accepts TLS 1.0 and 1.1.
+apiVersion: networking.gke.io/v1
+kind: GCPGatewayPolicy
+metadata:
+  name: b2b
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+spec:
+  default:
+    sslPolicy: b2b-gateway-tls
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: b2b
+---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -54,12 +71,26 @@ spec:
         - path: {type: PathPrefix, value: /static}
         - path: {type: PathPrefix, value: /cloud}
         - path: {type: PathPrefix, value: /rbac}
+      # HSTS: browsers use only HTTPS for the domain for a year. Port 80 has
+      # no listener, so no redirect exists to strip.
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Strict-Transport-Security
+                value: max-age=31536000
       backendRefs:
         - name: api
           port: 9000
     # The shop: /, the country paths and the storefront's own /api routes.
     - matches:
         - path: {type: PathPrefix, value: /}
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Strict-Transport-Security
+                value: max-age=31536000
       backendRefs:
         - name: storefront
           port: 8000

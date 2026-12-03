@@ -24,7 +24,16 @@ inventory "$RECORD/inventory-before.txt"
 
 # G5 adds its backup check here once database backups exist (07-foundation.md).
 
-if gcloud container clusters describe "$CLUSTER" --zone="$ZONE" --project="$PROJECT" >/dev/null 2>&1; then
+# Read what must survive and what exists before anything is destroyed. Each
+# lookup runs on its own, so a failed lookup stops the script and is never
+# read as "no cluster" or as an empty list.
+# The edge root keeps the global address of the Gateway between sessions (K4).
+tf "$EDGE_ROOT" init -input=false >/dev/null
+kept_address=$(tf "$EDGE_ROOT" output -raw gateway_address_name)
+[ -n "$kept_address" ] || { say "ERROR: the edge root names no Gateway address"; exit 1; }
+cluster_found=$(gcloud container clusters list --project="$PROJECT" --filter="name=$CLUSTER" --format='value(name)')
+
+if [ -n "$cluster_found" ]; then
   kube_credentials
   if kubectl api-resources --api-group=gateway.networking.k8s.io -o name 2>/dev/null | grep -q '^gateways'; then
     say "deleting Gateways and HTTPRoutes"
@@ -69,12 +78,8 @@ clusters=$(gcloud container clusters list --project="$PROJECT" --format='value(n
 [ -n "$clusters" ] && { say "ERROR: clusters remain: $clusters"; problems=1; }
 routers=$(gcloud compute routers list --project="$PROJECT" --format='value(name)')
 [ -n "$routers" ] && { say "ERROR: Cloud Routers remain: $routers"; problems=1; }
-# The edge root keeps the global address of the Gateway between sessions
-# (K4). Each list runs on its own, so a failed list stops the script and is
-# never read as an empty list.
-tf "$EDGE_ROOT" init -input=false >/dev/null
-kept_address=$(tf "$EDGE_ROOT" output -raw gateway_address_name)
-[ -n "$kept_address" ] || { say "ERROR: the edge root names no Gateway address"; exit 1; }
+# Each list runs on its own, so a failed list stops the script and is never
+# read as an empty list. The kept address of the edge root may remain.
 addresses=$(gcloud compute addresses list --project="$PROJECT" --filter='addressType=EXTERNAL' --format='value(name)')
 external=$(grep -v -x -F "$kept_address" <<<"$addresses" || true)
 [ -n "$external" ] && { say "ERROR: external addresses remain: $external"; problems=1; }

@@ -28,6 +28,10 @@ output "dns_records" {
   ]
 }
 
+output "ssl_policy" {
+  value = google_compute_ssl_policy.gateway.name
+}
+
 output "certificate_map" {
   value = google_certificate_manager_certificate_map.gateway.name
 }

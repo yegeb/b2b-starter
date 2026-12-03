@@ -62,6 +62,17 @@ if ! ruby -ryaml -e '
     shop["backendRefs"] == [{"name" => "storefront", "port" => 8000}]' "$WORK/gateway.yaml"; then
   fail "gateway.yaml: wrong path routing"
 fi
+# Every response carries HSTS, and the Gateway uses the TLS 1.2 policy.
+if ! ruby -ryaml -e '
+  docs = YAML.load_stream(File.read(ARGV[0])).compact
+  route = docs.find { |d| d["kind"] == "HTTPRoute" }
+  hsts = {"type" => "ResponseHeaderModifier", "responseHeaderModifier" => {"set" => [{"name" => "Strict-Transport-Security", "value" => "max-age=31536000"}]}}
+  abort "HSTS" unless route["spec"]["rules"].all? { |r| r["filters"] == [hsts] }
+  policy = docs.find { |d| d["kind"] == "GCPGatewayPolicy" }
+  abort "TLS policy" unless policy && policy["spec"]["default"] == {"sslPolicy" => "b2b-gateway-tls"} &&
+    policy["spec"]["targetRef"] == {"group" => "gateway.networking.k8s.io", "kind" => "Gateway", "name" => "b2b"}' "$WORK/gateway.yaml"; then
+  fail "gateway.yaml: missing HSTS or TLS policy"
+fi
 
 # The entrypoint script, run outside a container with a temporary directory.
 ruby -ryaml -e 'puts YAML.load_stream(File.read(ARGV[0])).find { |d| d["metadata"]["name"] == "backend-entrypoint" }["data"]["entrypoint.sh"]' \

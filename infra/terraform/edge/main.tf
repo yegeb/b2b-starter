@@ -21,8 +21,22 @@ terraform {
   }
 }
 
+# The project comes from the persistent root, as in the session root, so the
+# edge resources cannot land in another project.
+data "terraform_remote_state" "persistent" {
+  backend = "gcs"
+  config = {
+    bucket = "b2b-starter-48a-tfstate"
+    prefix = "persistent"
+  }
+}
+
+locals {
+  p = data.terraform_remote_state.persistent.outputs
+}
+
 provider "google" {
-  project = var.project_id
+  project = local.p.project_id
 }
 
 # One global external address for the gke-l7-global-external-managed Gateway.
@@ -33,6 +47,11 @@ resource "google_compute_global_address" "gateway" {
   ip_version   = "IPV4"
   description  = "Public entry point of ${var.domain} (K4)."
   labels       = var.labels
+
+  # The registrar A record names this address. Destroying it breaks the domain.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 # DNS authorization of the domain. Its CNAME record proves domain control to
@@ -42,6 +61,11 @@ resource "google_certificate_manager_dns_authorization" "domain" {
   domain      = var.domain
   description = "Google-managed certificate of ${var.domain} (K4)."
   labels      = var.labels
+
+  # The registrar CNAME record names this authorization. Destroying it breaks the domain.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 # Google-managed certificate of the domain, issued through the DNS
@@ -57,12 +81,32 @@ resource "google_certificate_manager_certificate" "domain" {
     domains            = [var.domain]
     dns_authorizations = [google_certificate_manager_dns_authorization.domain.id]
   }
+
+  # Certificate Manager needs a new issuance after a destroy.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "google_certificate_manager_certificate_map" "gateway" {
   name        = "b2b-gateway"
   description = "Certificates of the K4 Gateway."
   labels      = var.labels
+
+  # The Gateway names this map in its annotation.
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# TLS policy of the Gateway's HTTPS proxy: TLS 1.2 or later with the MODERN
+# profile. The Google default allows TLS 1.0. The GCPGatewayPolicy of
+# gateway.yaml names it.
+resource "google_compute_ssl_policy" "gateway" {
+  name            = "b2b-gateway-tls"
+  description     = "TLS 1.2 or later for ${var.domain} (K4)."
+  profile         = "MODERN"
+  min_tls_version = "TLS_1_2"
 }
 
 resource "google_certificate_manager_certificate_map_entry" "domain" {
@@ -78,14 +122,6 @@ resource "google_certificate_manager_certificate_map_entry" "domain" {
 # Google Access serves without the internet. The network policies of the API
 # and the worker then allow HTTPS to that range only, not to every public
 # address. The nodes and the data VMs use the same range.
-data "terraform_remote_state" "persistent" {
-  backend = "gcs"
-  config = {
-    bucket = "b2b-starter-48a-tfstate"
-    prefix = "persistent"
-  }
-}
-
 locals {
   private_google_access_ips = ["199.36.153.8", "199.36.153.9", "199.36.153.10", "199.36.153.11"]
 }
@@ -99,7 +135,7 @@ resource "google_dns_managed_zone" "googleapis" {
 
   private_visibility_config {
     networks {
-      network_url = data.terraform_remote_state.persistent.outputs.network_id
+      network_url = local.p.network_id
     }
   }
 }

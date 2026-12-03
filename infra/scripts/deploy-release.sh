@@ -169,7 +169,14 @@ if [ "${B2B_SKIP_GATEWAY:-}" != 1 ]; then
     say "ERROR: the Gateway is not programmed. Read $RECORD/gateway-describe.txt."
     exit 1
   fi
-  kubectl -n "$NS" get gateway,httproute -o wide | tee "$RECORD/gateway.txt"
+  for condition in Accepted ResolvedRefs; do
+    if ! kubectl -n "$NS" wait --for=jsonpath="{.status.parents[0].conditions[?(@.type==\"$condition\")].status}"=True httproute/b2b --timeout=5m; then
+      kubectl -n "$NS" describe httproute b2b > "$RECORD/httproute-describe.txt" 2>&1 || true
+      say "ERROR: the route is not $condition. Read $RECORD/httproute-describe.txt."
+      exit 1
+    fi
+  done
+  kubectl -n "$NS" get gateway,httproute,gcpgatewaypolicy -o wide | tee "$RECORD/gateway.txt"
 fi
 
 kubectl -n "$NS" get deployments,pods -o wide | tee "$RECORD/workloads.txt"
