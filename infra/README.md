@@ -122,6 +122,7 @@ infra/scripts/session-recreate.sh
 infra/scripts/session-teardown.sh
 ```
 
+The session cluster uses the GKE autoscaling profile `OPTIMIZE_UTILIZATION`, so it returns to one node within minutes after a scale-out (#211).
 The recreate applies the session root, starts both data VMs, waits until both report ready, writes the `kubectl` credentials and checks that a repeat plan of both roots shows no changes.
 It then deploys the release that `kubernetes/release.env` records, as the next section describes. Set `B2B_SKIP_RELEASE=1` to start a session without the workloads.
 The teardown deletes every Gateway and route, waits until the Gateway controller deletes its load-balancer resources, destroys the session root and stops both data VMs.
