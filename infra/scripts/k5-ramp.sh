@@ -178,7 +178,7 @@ SETTLED_AT="$(now)"
 kill "$SAMPLER_PID" 2>/dev/null || true
 wait "$SAMPLER_PID" 2>/dev/null || true
 SAMPLER_PID=""
-sample >> "$RECORD/samples.csv"
+line="$(sample 2>/dev/null)" && echo "$line" >> "$RECORD/samples.csv" || true
 k describe horizontalpodautoscaler api > "$RECORD/hpa-after.txt" 2>&1 || true
 expect "the API is back at $BASELINE replicas on $BASELINE_NODES node(s)" test "$settled" = 1
 
