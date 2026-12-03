@@ -10,6 +10,7 @@ The tasks, the decisions and the recorded results are in [07 · Foundation](../d
 | `terraform/bootstrap/` | Project budget with five alerts, required APIs and the Terraform state bucket (G2) | Persistent |
 | `terraform/persistent/` | VPC, subnet, firewall rules, service accounts and grants, buckets, topics, registry, secret containers, PostgreSQL and Redis VMs with their data disks (G2, G3, G4) | Persistent |
 | `terraform/persistent/templates/` | Startup scripts of the data VMs | Persistent |
+| [`terraform/functions/`](terraform/functions/README.md) | Three Cloud Run functions and their Eventarc triggers (I2, N4, Q5) | Persistent |
 | `terraform/session/` | Cloud Router, Cloud NAT, the GKE cluster and its node pool (K2) | Session |
 | `scripts/bootstrap.sh` | Applies the bootstrap root, moves its state into the state bucket on the first run and removes the default network | |
 | `scripts/seed-secrets.sh` | Adds the first version of each secret: generated passwords, the team CA certificate, the PostgreSQL and Redis TLS material and the connection strings | |

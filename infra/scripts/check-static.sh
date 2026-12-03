@@ -7,6 +7,7 @@
 # - the project guard test of bootstrap.sh
 # - the Gateway inventory test of session-teardown.sh
 # - the render and entrypoint test of the Kubernetes manifests
+# - the plan scope test of function-triggers.sh and the function archive test
 set -euo pipefail
 
 INFRA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -15,7 +16,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 terraform -chdir="$INFRA_DIR/terraform" fmt -check -recursive -diff
 
-for root in bootstrap persistent session; do
+for root in bootstrap persistent session functions; do
   # Validate a copy, so a local .terraform directory with a remote backend
   # stays as it is.
   mkdir -p "$WORK/$root"
@@ -48,4 +49,6 @@ done
 "$INFRA_DIR/scripts/test-bootstrap-project-guard.sh"
 "$INFRA_DIR/scripts/test-gateway-leftovers.sh"
 "$INFRA_DIR/scripts/test-manifests.sh"
+"$INFRA_DIR/scripts/test-function-triggers.sh"
+python3 "$INFRA_DIR/scripts/test-package-functions.py"
 echo "infrastructure static checks passed"

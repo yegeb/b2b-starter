@@ -430,9 +430,9 @@ def fake_monitoring(url, headers):
 
     query = parse_qs(urlparse(url).query)
     flt = query["filter"][0]
-    if 'service_name="image"' in flt:
+    if 'service_name="b2b-image"' in flt:
         return b"{}"
-    if 'service_name="notification"' in flt:
+    if 'service_name="b2b-notification"' in flt:
         return json.dumps(page([("2026-12-02T13:00:00Z", {"int64Value": "1"})])).encode()
     if "agent.googleapis.com" in flt and "b2b-redis" in flt:
         return json.dumps(page([("2026-12-02T14:41:00Z", {"doubleValue": 31.5})])).encode()
