@@ -6,6 +6,7 @@
 # - the fail-closed tests of the VM startup scripts and of seed-secrets.sh
 # - the project guard test of bootstrap.sh
 # - the Gateway inventory test of session-teardown.sh
+# - the TLS outcome test of verify-public.sh
 # - the render and entrypoint test of the Kubernetes manifests
 # - the plan scope test of function-triggers.sh and the function archive test
 set -euo pipefail
@@ -48,6 +49,7 @@ done
 "$INFRA_DIR/scripts/test-seed-secrets-fail-closed.sh"
 "$INFRA_DIR/scripts/test-bootstrap-project-guard.sh"
 "$INFRA_DIR/scripts/test-gateway-leftovers.sh"
+"$INFRA_DIR/scripts/test-tls-outcome.sh"
 "$INFRA_DIR/scripts/test-manifests.sh"
 "$INFRA_DIR/scripts/test-function-triggers.sh"
 python3 "$INFRA_DIR/scripts/test-package-functions.py"

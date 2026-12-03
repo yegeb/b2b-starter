@@ -109,6 +109,24 @@ gateway_leftovers() {
   echo "$count"
 }
 
+# tls_outcome: read the output of `openssl s_client -brief` on stdin. Print
+# the protocol version that the server negotiated, "refused" when the server
+# sent the protocol_version alert, or "unknown" for any other output. A local
+# openssl that cannot offer the version fails without that alert, so its
+# output is "unknown" and not "refused".
+tls_outcome() {
+  local out version
+  out="$(cat)"
+  version="$(sed -n 's/^Protocol version: *//p' <<<"$out" | head -1)"
+  if [ -n "$version" ]; then
+    echo "$version"
+  elif grep -q 'alert protocol version' <<<"$out"; then
+    echo refused
+  else
+    echo unknown
+  fi
+}
+
 vm_status() {
   gcloud compute instances describe "$1" --zone="$ZONE" --project="$PROJECT" --format='value(status)'
 }

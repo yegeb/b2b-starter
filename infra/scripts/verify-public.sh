@@ -3,7 +3,9 @@
 # storefront image, in a running session.
 #
 # - The certificate of the domain is the Google-managed one and valid; port
-#   80 does not answer. TLS 1.2 and 1.3 connect, TLS 1.0 and 1.1 are refused.
+#   80 does not answer. TLS 1.2 and 1.3 connect. The server refuses TLS 1.0
+#   and 1.1 with the protocol_version alert, and the HTTPS proxy of the
+#   Gateway uses the SSL policy b2b-gateway-tls with TLS 1.2 or later.
 # - Every response carries HSTS. The storefront does not name its framework
 #   and allows framing by its own origin only.
 # - Path routing: the Medusa prefixes reach the API and every other path the
@@ -108,20 +110,29 @@ expect "Certificate Manager reports the certificate ACTIVE (got $state)" is "$st
 # shellcheck disable=SC2329
 port_80_closed() { ! curl -s -o /dev/null -m 8 "http://$HOST/"; }
 expect "port 80 does not answer" port_80_closed
-# tls <version>: the TLS version that the server negotiates when the client
-# offers only <version> and every cipher, or nothing when it refuses.
+# tls <version>: the outcome when the client offers only <version> and every
+# cipher (see tls_outcome in lib.sh).
 tls() {
-  openssl s_client -brief -connect "$HOST:443" -servername "$HOST" "-$1" -cipher 'DEFAULT:@SECLEVEL=0' </dev/null 2>&1 |
-    sed -n 's/^Protocol version: *//p' | head -1 || true
+  { openssl s_client -brief -connect "$HOST:443" -servername "$HOST" "-$1" -cipher 'DEFAULT:@SECLEVEL=0' </dev/null 2>&1 || true; } |
+    tls_outcome
 }
-for version in tls1_2 tls1_3; do
-  got="$(tls "$version")"
-  expect "$version connects (${got:-refused})" test -n "$got"
+for version in tls1_2:TLSv1.2 tls1_3:TLSv1.3; do
+  got="$(tls "${version%%:*}")"
+  expect "${version%%:*} connects ($got)" is "$got" "${version#*:}"
 done
+# "unknown" means that the local openssl failed without a server alert, for
+# example because it cannot offer the version. That is not a refusal.
 for version in tls1 tls1_1; do
   got="$(tls "$version")"
-  expect "$version is refused (${got:-refused})" test -z "$got"
+  expect "the server refuses $version with the protocol_version alert ($got)" is "$got" refused
 done
+# The SSL policy of the HTTPS proxy of the Gateway sets the minimum version.
+# This check does not depend on the TLS versions of the local openssl.
+proxy_policies="$(gcloud compute target-https-proxies list --project="$PROJECT" --filter='name~^gkegw' --format='value(sslPolicy.basename())' || true)"
+expect "the HTTPS proxy of the Gateway uses the SSL policy b2b-gateway-tls (${proxy_policies:-none})" \
+  is "$(sort -u <<<"$proxy_policies")" b2b-gateway-tls
+min_tls="$(gcloud compute ssl-policies describe b2b-gateway-tls --project="$PROJECT" --format='value(minTlsVersion)' || true)"
+expect "the SSL policy b2b-gateway-tls requires TLS 1.2 or later (${min_tls:-none})" is "$min_tls" TLS_1_2
 
 echo "== Path routing"
 # The API answers /health with OK; the storefront answers HTML.
