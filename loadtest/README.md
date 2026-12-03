@@ -201,7 +201,7 @@ It then reads the nodes, the HPA and the Deployments of the namespace with one r
 In both modes no API pod may be terminating, and the Deployment status must be from its current generation.
 When the cluster differs, the script prints each difference, starts no load and creates no run directory, so the run ID stays free.
 Wait or release again, then repeat the command.
-A switch from four fixed pods to the HPA takes about 18 to 20 minutes to reach the one-node baseline ([K5 ramp](../docs/project/implementation-plan/08-gke.md)).
+A switch from four fixed pods to the HPA took about 18 to 20 minutes to reach the one-node baseline under the earlier `BALANCED` autoscaling profile ([K5 ramp](../docs/project/implementation-plan/08-gke.md)). With `OPTIMIZE_UTILIZATION` the cluster left its second node about 3 to 4 minutes after the HPA reached one pod ([#211](https://github.com/yegeb/b2b-starter/issues/211)).
 `--skip-credentials` uses the current kubectl context instead of gcloud.
 `manifest.json` records the check as `cluster_preflight`: the expected and the observed HPA, API replica counts and node count, the kubectl context and the check time.
 The `calibration` and `smoke` modes do not read the cluster.
