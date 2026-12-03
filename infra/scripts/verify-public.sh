@@ -15,6 +15,9 @@
 # - Merchant session: a new Admin user signs in through the public URL, gets
 #   a Secure, HttpOnly session cookie and reads its user with that cookie only.
 #   The Admin dashboard and one of its assets load.
+# - Product import: the check Admin user gets the signed upload URL that the
+#   Admin import dialog uses, sends a small CSV to the files bucket with the
+#   public origin, as the browser does, and imports one draft check product.
 # - Buyer session: a new customer registers and signs in through the public
 #   URL, gets a Secure, HttpOnly session cookie and reads its account with that
 #   cookie only. The shop serves the home, catalog and product pages.
@@ -26,6 +29,8 @@
 # The check accounts are k4-check-<time>@b2b-starter.invalid with random
 # passwords. At the end, also after a failure, the script removes the check
 # data:
+# - The check Admin user deletes each k4-check-import product and the import
+#   CSV through the Admin API. The script prints each one that is left.
 # - The check Admin user deletes each draft order of a check customer through
 #   the Admin API. If it cannot, the script prints the ID of each draft order
 #   that is left. Delete it with DELETE /admin/draft-orders/<ID> and an Admin
@@ -129,9 +134,29 @@ remove_check_draft_orders() {
     fi
   done
 }
+# Delete the k4-check-import products and the uploaded import CSV through
+# the Admin API with the session of the check Admin user. Print each one
+# that is left.
+IMPORT_FILE=""
+remove_check_import() {
+  local ids id deleted
+  [ -s "$WORK/admin.jar" ] || { echo "no Admin session: delete the k4-check-import products in the Admin"; return 0; }
+  ids="$(curl -fsS -m 20 -b "$WORK/admin.jar" "$ORIGIN/admin/products?q=k4-check-import&limit=100&fields=id,handle" |
+    jq -r '.products[] | select(.handle | startswith("k4-check-import-")) | .id' || echo unknown)"
+  for id in $ids; do
+    deleted="$(curl -fsS -m 30 -X DELETE -b "$WORK/admin.jar" "$ORIGIN/admin/products/$id" | jq -r .deleted || true)"
+    if [ "$deleted" = true ]; then echo "deleted the check product $id"; else echo "check product $id left: delete it in the Admin"; fi
+  done
+  if [ -n "$IMPORT_FILE" ]; then
+    deleted="$(curl -fsS -m 30 -X DELETE -b "$WORK/admin.jar" "$ORIGIN/admin/uploads/$(jq -rn --arg k "$IMPORT_FILE" '$k | @uri')" | jq -r .deleted || true)"
+    if [ "$deleted" = true ]; then echo "deleted the import file $IMPORT_FILE"; else echo "import file $IMPORT_FILE left in the files bucket"; fi
+    IMPORT_FILE=""
+  fi
+}
 # shellcheck disable=SC2329 # called by the EXIT trap
 cleanup() {
   if [ -n "$ACCOUNTS" ]; then
+    remove_check_import
     remove_check_draft_orders
     echo "removed check accounts and carts: $(k exec deployment/api -- /opt/b2b/entrypoint.sh node -e "$REMOVE_CHECK_ACCOUNTS" 2>&1 || true)"
   fi
@@ -254,6 +279,46 @@ expect "the Admin session cookie alone reads the user" is \
   "$(curl -fsS -m 20 -b "$WORK/admin.jar" "$ORIGIN/admin/users/me" | jq -r .user.email)" "$EMAIL"
 asset="$(grep -oE '/app/assets/[^"]+\.js' <<<"$app_html" | head -1 || true)"
 expect "the Admin asset ${asset:-none} loads" is "$(get "${asset:-/app/assets/none.js}")" 200
+
+echo "== Product import"
+# The steps of the Admin import dialog (JS SDK createImport): a signed upload
+# URL, a browser PUT of the CSV to the files bucket, the import and its
+# confirmation. curl sends the Origin and Content-Type that the browser sends.
+IMPORT_HANDLE="k4-check-import-$(date +%s)"
+printf 'Product Handle,Product Title,Product Status,Product Discountable,Variant Title,Variant Allow Backorder,Variant Manage Inventory,Variant Price EUR,Variant Option 1 Name,Variant Option 1 Value\n%s,%s,draft,TRUE,One Size,FALSE,FALSE,10,Size,One Size\n' \
+  "$IMPORT_HANDLE" "$IMPORT_HANDLE" > "$WORK/import.csv"
+size="$(wc -c < "$WORK/import.csv" | tr -d ' ')"
+upload="$(post /admin/uploads/presigned-urls "$(jq -n --argjson s "$size" '{originalname: "k4-check-import.csv", mime_type: "text/csv", size: $s}')" -b "$WORK/admin.jar" || true)"
+IMPORT_FILE="$(jq -r '.filename // empty' <<<"$upload")"
+upload_url="$(jq -r '.url // empty' <<<"$upload")"
+expect "the Admin gets a signed upload URL of the files bucket" grep -q "^https://storage.googleapis.com/$PROJECT-files/" <<<"$upload_url"
+# cors_origin <method> [curl options]: the allowed origin of a request with
+# the public Origin to the signed URL.
+cors_origin() {
+  curl -s -o /dev/null -D - -m 30 -X "$1" -H "Origin: $ORIGIN" "${@:2}" "$upload_url" | tr -d '\r' | sed -n 's/^access-control-allow-origin: //Ip'
+}
+expect "the files bucket allows the preflight of the signed PUT" is \
+  "$(cors_origin OPTIONS -H 'Access-Control-Request-Method: PUT' -H 'Access-Control-Request-Headers: content-type')" "$ORIGIN"
+put_code="$(curl -s -o /dev/null -D "$WORK/put.headers" -w '%{http_code}' -m 30 -X PUT -H "Origin: $ORIGIN" -H 'Content-Type: text/csv' \
+  --data-binary @"$WORK/import.csv" "$upload_url" || true)"
+expect "the signed PUT of the CSV succeeds ($put_code)" is "$put_code" 200
+expect "the PUT response allows the public origin" is \
+  "$(tr -d '\r' < "$WORK/put.headers" | sed -n 's/^access-control-allow-origin: //Ip')" "$ORIGIN"
+import="$(post /admin/products/imports "$(jq -n --arg k "$IMPORT_FILE" --argjson s "$size" \
+  '{file_key: $k, originalname: "k4-check-import.csv", extension: "csv", size: $s, mime_type: "text/csv"}')" -b "$WORK/admin.jar" || true)"
+transaction="$(jq -r '.transaction_id // empty' <<<"$import")"
+expect "the import reads one new product from the CSV" is "$(jq -r '.summary.toCreate' <<<"$import")" 1
+expect "the import is confirmed" post "/admin/products/imports/$transaction/confirm" '{}' -o /dev/null -b "$WORK/admin.jar"
+imported=""
+for _ in $(seq 1 30); do
+  imported="$(curl -fsS -m 20 -b "$WORK/admin.jar" "$ORIGIN/admin/products?handle=$IMPORT_HANDLE&fields=id,status" | jq -r '.products[0].status // empty' || true)"
+  [ -n "$imported" ] && break
+  sleep 2
+done
+expect "the import creates the draft product $IMPORT_HANDLE ($imported)" is "$imported" draft
+remove_check_import
+expect "the check product is deleted" is \
+  "$(curl -fsS -m 20 -b "$WORK/admin.jar" "$ORIGIN/admin/products?handle=$IMPORT_HANDLE&fields=id" | jq -r '.products | length')" 0
 
 echo "== Buyer session"
 # The publishable key of the sales channel, a browser value. The storefront

@@ -360,7 +360,7 @@ Run the checks in a running session:
 | [`verify-control-plane.sh`](infra/scripts/verify-control-plane.sh) | The GKE control plane has no public IP access (G2) |
 | [`verify-data-services.sh`](infra/scripts/verify-data-services.sh) | PostgreSQL and Redis TLS, roles and network access from the cluster (G4) |
 | [`verify-release.sh`](infra/scripts/verify-release.sh) | Migration Job, replicas, identities, data ports, network policies, worker consumption and restart (K3). Run it after `verify-data-services.sh` |
-| [`verify-public.sh`](infra/scripts/verify-public.sh) | Certificate, TLS versions, HSTS, path routing, CORS, and merchant and buyer sessions through `https://b2b-starter-48a.site` (K4) |
+| [`verify-public.sh`](infra/scripts/verify-public.sh) | Certificate, TLS versions, HSTS, path routing, CORS, merchant and buyer sessions, and an Admin product import through `https://b2b-starter-48a.site` (K4) |
 | [`verify-session-persistence.sh`](infra/scripts/verify-session-persistence.sh) | A synthetic row, Redis key and object survive a teardown and a recreate (G6). Run `write` before the teardown and `check` after the next recreate |
 
 The API answers `GET https://b2b-starter-48a.site/health` with HTTP 200.

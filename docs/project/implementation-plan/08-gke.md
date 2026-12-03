@@ -315,7 +315,7 @@ The new cleanup also removed two check carts that earlier runs left.
 The persistent root now sets `https://b2b-starter-48a.site` as the default, with `PUT`, `Content-Type` and a maximum age of 3600 s.
 On 3 December the saved plan changed only the CORS block of `b2b-starter-48a-files`, the apply changed 1 resource and the repeat plan showed no changes.
 A preflight from the public origin now gets that origin, `PUT` and `Content-Type`. A preflight from another origin gets no CORS header.
-`verify-public.sh` checks both answers.
+`verify-public.sh` checks both answers. It also imports one draft check product as the Admin import dialog does: a signed upload URL, a `PUT` of the CSV with the public origin, the import and its confirmation. It then deletes the product and the CSV.
 
 Known limits, accepted:
 
