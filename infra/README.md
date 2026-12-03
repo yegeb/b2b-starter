@@ -10,6 +10,7 @@ The tasks, the decisions and the recorded results are in [07 · Foundation](../d
 | `terraform/bootstrap/` | Project budget with five alerts, required APIs and the Terraform state bucket (G2) | Persistent |
 | `terraform/persistent/` | VPC, subnet, firewall rules, service accounts and grants, buckets, topics, registry, secret containers, PostgreSQL and Redis VMs with their data disks (G2, G3, G4) | Persistent |
 | `terraform/persistent/templates/` | Startup scripts of the data VMs | Persistent |
+| [`terraform/functions/`](terraform/functions/README.md) | Three Cloud Run functions and their Eventarc triggers (I2, N4, Q5) | Persistent |
 | `terraform/session/` | Cloud Router, Cloud NAT, the GKE cluster and its node pool (K2) | Session |
 | `terraform/edge/` | Global address of the Gateway, Certificate Manager DNS authorization, managed certificate and certificate map, and the private `googleapis.com` zone (K4) | Persistent |
 | `scripts/bootstrap.sh` | Applies the bootstrap root, moves its state into the state bucket on the first run and removes the default network | |
@@ -28,7 +29,7 @@ The tasks, the decisions and the recorded results are in [07 · Foundation](../d
 | `scripts/verify-release.sh` | Release checks: Job, replicas, identities, data ports, worker consumption and restart (K3) | |
 | `scripts/test-manifests.sh` | Render and entrypoint test of the manifests, without cloud access. CI runs it | |
 
-All roots keep their state in `gs://b2b-starter-48a-tfstate`, under the prefixes `bootstrap`, `persistent`, `session` and `edge`.
+All roots keep their state in `gs://b2b-starter-48a-tfstate`, under the prefixes `bootstrap`, `persistent`, `session`, `functions` and `edge`.
 The session root reads the persistent outputs from that bucket and changes no persistent resource.
 No Terraform output or state holds a secret value.
 
