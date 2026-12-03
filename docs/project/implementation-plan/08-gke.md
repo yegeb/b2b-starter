@@ -217,12 +217,27 @@ It also restores the earlier replica count of the worker when a failure stops it
 **Independent security review.** It found no high-severity issue. Fixed: the check password left the Kubernetes API request, the check users are removed, the worker is restored after a failure, cluster values are no longer shell code in the checks, and `DATABASE_URL` with `ssl`, `sslcert`, `sslkey` or `sslrootcert` is refused like `sslmode`, because `pg` lets each of them replace the verified TLS options.
 The HTTPS egress rule of the API and the worker allows every public address, not only Google APIs. K4 narrows it before the Gateway is public ([#185](https://github.com/yegeb/b2b-starter/issues/185)).
 
-**Second review, of head `44e78a0`.** It approved with fixes. Done in the code, to verify in the next session:
+**Second review, of head `44e78a0`.** It approved with fixes, verified in the session of 3 December (below):
 
 - `verify-identities.sh` failed once the K3 namespace existed, because Pod Security `restricted` refused its probe pods and the default-deny policy blocked them. Its pods now have a restricted security context and the label `b2b-starter/check=g3`, and a temporary network policy lets only them reach DNS, HTTPS and the metadata server. The script removes both at exit.
 - The firewall lets the whole pods range reach the data VMs, so the network policies of `b2b` protect only that namespace. Every application workload, the K4 storefront included, runs in `b2b`. The release also applies a default-deny egress policy to namespace `default`, and `verify-release.sh` fails when a namespace other than the GKE system namespaces has no default-deny egress policy. `verify-data-services.sh` and `k2-capacity-check.sh` make namespaces without one, so run `verify-release.sh` after them, when they have deleted their namespace.
 - `verify-release.sh` fails when it cannot read the logs, keeps its full output in `output.txt` of the session record, and the scripts print the `gcloud` error when the cluster credentials fail.
 - With one replica, a node drain stops the API. K5 adds a PodDisruptionBudget with `minAvailable: 1` when the API has at least two replicas; with one replica it would block the drain.
+
+**Session of 3 December 2026.** The recreate deployed release 3 again and created the `default-deny-egress` policy in `default`.
+The first `verify-identities.sh` run failed every allow check: no pod in `b2b` could resolve a name.
+GKE runs NodeLocal DNSCache, and Dataplane V2 sends the DNS queries of a pod to the `node-local-dns` pod of its node, which `allow-dns` did not allow.
+The API and the worker therefore could not reach Cloud Storage, Pub/Sub or the IAM API. The K3 checks connected by IP address only, so they did not show it.
+`allow-dns` and the probe policy now also allow `node-local-dns`, and `verify-release.sh` checks that the API and the worker resolve `storage.googleapis.com`.
+
+| Check, after the fix | Result |
+| --- | --- |
+| `verify-identities.sh` in the restricted namespace | 54 of 54 passed, no PodSecurity warning. Afterwards no `g3-*` pod or `g3-probe-egress` policy remained, and the three service accounts kept their annotations |
+| `verify-release.sh` | 30 of 30 passed, with the namespace check and the two name resolution checks |
+| A pod in a new namespace `guard-probe` without a policy | Reached PostgreSQL 10.10.0.10:5432 (`open`), the risk that the guard reports |
+| A pod in `default` | Timed out on 10.10.0.10:5432 |
+| `verify-release.sh` with `guard-probe` present | `FAIL every application namespace denies egress by default (missing: guard-probe )` |
+| `verify-release.sh` after deleting `guard-probe` | Passed |
 
 **Measured use, one node.** Requests on the node were 1345m CPU (69 %) and 2.8 GiB memory (47 %) with the API, the worker and the two check pods.
 At rest the API used about 160m CPU and 250 MiB, and the worker about 50m and 215 MiB. Each process used up to about 0.9 CPU for its first minute.

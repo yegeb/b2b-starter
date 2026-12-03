@@ -142,6 +142,10 @@ tcp_probe() {
   printf 's.on("error",e=>{console.log(e.code);process.exit(1)});'
 }
 for workload in api worker; do
+  # The Google API clients connect by name, so name resolution is part of
+  # every Cloud Storage, Pub/Sub and IAM call.
+  expect "$workload resolves storage.googleapis.com" k exec "deployment/$workload" -- node -e \
+    'require("dns").lookup("storage.googleapis.com",e=>process.exit(e?1:0))'
   expect "$workload reaches PostgreSQL $PG_HOST:5432" k exec "deployment/$workload" -- node -e "$(tcp_probe "$PG_HOST" 5432)"
   expect "$workload reaches Redis $REDIS_HOST:6379" k exec "deployment/$workload" -- node -e "$(tcp_probe "$REDIS_HOST" 6379)"
 done

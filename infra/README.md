@@ -178,7 +178,7 @@ The network policies of namespace `b2b` refuse every connection that they do not
 
 | Pods | Allowed |
 | --- | --- |
-| All | DNS to kube-dns |
+| All | DNS to kube-dns and to the NodeLocal DNSCache pods (`node-local-dns`) |
 | API, worker, migration Job | PostgreSQL, TCP 5432 |
 | API, worker | Redis, TCP 6379. HTTPS to public addresses (Google APIs). The GKE metadata server (Workload Identity) |
 | API, incoming | TCP 9000 from storefront pods and from the Google load balancer ranges `130.211.0.0/22` and `35.191.0.0/16` |

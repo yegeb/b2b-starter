@@ -19,7 +19,9 @@ spec:
     - Ingress
     - Egress
 ---
-# Name resolution through kube-dns.
+# Name resolution. GKE runs NodeLocal DNSCache: Dataplane V2 sends the DNS
+# queries of a pod to the node-local-dns pod of its node, which asks kube-dns.
+# Both must be allowed, or no name resolves.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -37,6 +39,12 @@ spec:
           podSelector:
             matchLabels:
               k8s-app: kube-dns
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: node-local-dns
       ports:
         - protocol: UDP
           port: 53
