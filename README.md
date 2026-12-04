@@ -351,7 +351,12 @@ The functions stay between sessions.
 To pause and resume the Pub/Sub consumers for a measurement run, use [`function-triggers.sh`](infra/scripts/function-triggers.sh).
 See [Cloud functions](infra/terraform/functions/README.md) for the instance caps, the trigger pause and the cloud checks.
 
-The deployed P3 run verified image result reconciliation (I4). Each published image had one result object and two derivatives. The older upload in the replacement test was superseded. [P3 reconciliation evidence](loadtest/results/README.md#reconciliation-of-the-full-run)
+The deployed P3 run checked the image result reconciliation (I4) with real object generations.
+Each published image had one result object and two derivatives, and the two rejected images had no derivative.
+In the replacement pair, the older upload became `superseded` and the worker did not publish its result, and the newer upload published.
+The older result arrived before the newer one, so this run did not deliver a late older result.
+The late older result, the worker restart and the storefront thumbnail were checked locally only ([I4 evidence](docs/project/implementation-plan/06-images.md)).
+See [P3 reconciliation evidence](loadtest/results/README.md#reconciliation-of-the-full-run).
 
 ### 10. Health checks
 
