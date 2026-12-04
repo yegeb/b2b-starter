@@ -11,22 +11,32 @@ fail() { echo "$*" >&2; exit 1; }
 cat >"$work/gcloud" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
+# Exit 98 marks a call without the pinned project, region or generation.
+args=" $* "
+[[ $args == *' --project=b2b-starter-48a '* ]] || exit 98
 case "$*" in
   'eventarc triggers describe '*)
+    [[ $args == *' --location=us-central1 '* ]] || exit 98
     project=b2b-starter-48a
     [[ ${TEST_CASE:-} != foreign ]] || project=other-project
     printf 'projects/%s/subscriptions/eventarc-us-central1-%s-sub-123\n' "$project" "$4"
     ;;
   'functions describe '*)
-    printf '%s\n' "${TIMEOUT:-60}"
+    [[ $args == *' --gen2 '* && $args == *' --region=us-central1 '* ]] || exit 98
+    printf '%s\n' "${TIMEOUT-60}"
     ;;
   'pubsub subscriptions describe '*)
-    cat "$STATE"
+    cat "$STATE/${4##*/}" 2>/dev/null || cat "$STATE/default"
     ;;
   'pubsub subscriptions update '*)
     printf '%s\n' "$*" >>"$UPDATES"
+    deadline=
+    for arg in "$@"; do
+      [[ $arg != --ack-deadline=* ]] || deadline="${arg#--ack-deadline=}"
+    done
+    [[ -n $deadline ]] || exit 98
     if [[ ${TEST_CASE:-} != no-change ]]; then
-      printf '%s\n' "${6#--ack-deadline=}" >"$STATE"
+      printf '%s\n' "$deadline" >"$STATE/${4##*/}"
     fi
     ;;
   *) exit 99 ;;
@@ -34,21 +44,28 @@ esac
 STUB
 chmod +x "$work/gcloud"
 export PATH="$work:$PATH" STATE="$work/state" UPDATES="$work/updates"
+mkdir "$STATE"
 
-printf '%s\n' 10 >"$STATE"
+# Each subscription starts with the given deadline.
+reset() { rm -f "$STATE"/*; printf '%s\n' "$1" >"$STATE/default"; }
+deadline() {
+  cat "$STATE/eventarc-us-central1-b2b-$1-sub-123" 2>/dev/null || cat "$STATE/default"
+}
+
+reset 10
 "$root/function-ack-deadlines.sh" notification
-[[ $(cat "$STATE") == 70 ]] || fail "Deadline is not timeout plus 10 seconds"
+[[ $(deadline notification) == 70 ]] || fail "Deadline is not timeout plus 10 seconds"
 [[ $(wc -l <"$UPDATES") -eq 1 ]] || fail "Expected 1 update"
 [[ $(cat "$UPDATES") == *b2b-notification-sub-123* ]] || fail "Wrong subscription was updated"
 
-printf '%s\n' 90 >"$STATE"
+reset 90
 "$root/function-ack-deadlines.sh" quote-document
-[[ $(cat "$STATE") == 90 ]] || fail "Longer deadline was not kept"
+[[ $(deadline quote-document) == 90 ]] || fail "Longer deadline was not kept"
 [[ $(wc -l <"$UPDATES") -eq 1 ]] || fail "Expected 1 update"
 
-printf '%s\n' 10 >"$STATE"
+reset 10
 TIMEOUT=600 "$root/function-ack-deadlines.sh" image
-[[ $(cat "$STATE") == 600 ]] || fail "Deadline is not capped at 600 seconds"
+[[ $(deadline image) == 600 ]] || fail "Deadline is not capped at 600 seconds"
 
 if TEST_CASE=foreign "$root/function-ack-deadlines.sh" image; then
   echo "Foreign subscription was accepted" >&2
@@ -56,7 +73,16 @@ if TEST_CASE=foreign "$root/function-ack-deadlines.sh" image; then
 fi
 [[ $(wc -l <"$UPDATES") -eq 2 ]] || fail "Expected 2 updates"
 
-printf '%s\n' 10 >"$STATE"
+for timeout in '' 0; do
+  reset 10
+  if TIMEOUT="$timeout" "$root/function-ack-deadlines.sh" image; then
+    echo "Function timeout '$timeout' was accepted" >&2
+    exit 1
+  fi
+  [[ $(wc -l <"$UPDATES") -eq 2 ]] || fail "Function timeout '$timeout' gave an update"
+done
+
+reset 10
 if TEST_CASE=no-change "$root/function-ack-deadlines.sh" image; then
   echo "Failed update passed verification" >&2
   exit 1
@@ -66,4 +92,13 @@ if "$root/function-ack-deadlines.sh" notification unexpected; then
   echo "Unknown function was accepted" >&2
   exit 1
 fi
+
+# Without arguments the script updates the three functions.
+: >"$UPDATES"
+reset 10
+"$root/function-ack-deadlines.sh"
+[[ $(wc -l <"$UPDATES") -eq 3 ]] || fail "Expected 3 updates"
+for target in image notification quote-document; do
+  [[ $(deadline "$target") == 70 ]] || fail "Function b2b-$target was not updated"
+done
 echo "Function acknowledgement deadline tests passed"
