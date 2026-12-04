@@ -7,6 +7,9 @@ set -euo pipefail
 PODS_CIDR='${pods_cidr}'
 DATA_DEV=/dev/disk/by-id/google-b2b-data
 MNT=/mnt/b2b-data
+# The server TLS files stay on the boot disk, so no data disk snapshot holds
+# the private key. This script writes them again on every boot.
+TLS_DIR=/etc/ssl/b2b
 DB_NAME=medusa
 MD=http://metadata.google.internal/computeMetadata/v1
 
@@ -62,7 +65,8 @@ OWNER_PW=$(secret b2b-postgres-owner-password)
 APP_PW=$(secret b2b-postgres-app-password)
 
 # Data disk: format once, mount by UUID, keep the PostgreSQL configuration and
-# data on it, so they survive a boot disk replacement.
+# data on it, so they survive a boot disk replacement. The TLS files are the
+# exception: see TLS_DIR.
 if ! blkid "$DATA_DEV" >/dev/null 2>&1; then
   log "formatting the data disk"
   mkfs.ext4 -q -m 0 -E lazy_itable_init=0,lazy_journal_init=0,discard "$DATA_DEV"
@@ -99,24 +103,24 @@ CONF=/etc/postgresql/$PGV/main
 chown -R postgres:postgres /var/lib/postgresql /etc/postgresql
 
 # TLS: the server key and certificate come from Secret Manager. Clients get
-# only the team CA certificate.
-install -d -m 0700 -o postgres -g postgres "$CONF/tls"
+# only the team CA certificate. The files go to the boot disk (TLS_DIR).
+install -d -m 0700 -o postgres -g postgres "$TLS_DIR"
 umask 077
-printf '%s\n' "$SERVER_CERT" > "$CONF/tls/server.crt.new"
-printf '%s\n' "$SERVER_KEY" > "$CONF/tls/server.key.new"
+printf '%s\n' "$SERVER_CERT" > "$TLS_DIR/server.crt.new"
+printf '%s\n' "$SERVER_KEY" > "$TLS_DIR/server.key.new"
 umask 022
-mv "$CONF/tls/server.crt.new" "$CONF/tls/server.crt"
-mv "$CONF/tls/server.key.new" "$CONF/tls/server.key"
-chown postgres:postgres "$CONF/tls/server.crt" "$CONF/tls/server.key"
-chmod 0600 "$CONF/tls/server.key"
+mv "$TLS_DIR/server.crt.new" "$TLS_DIR/server.crt"
+mv "$TLS_DIR/server.key.new" "$TLS_DIR/server.key"
+chown postgres:postgres "$TLS_DIR/server.crt" "$TLS_DIR/server.key"
+chmod 0600 "$TLS_DIR/server.key"
 
 install -d -m 0755 -o postgres -g postgres "$CONF/conf.d"
 cat > "$CONF/conf.d/b2b.conf" <<EOF
 # Managed by the b2b startup script (infra/terraform/persistent).
 listen_addresses = '*'
 ssl = on
-ssl_cert_file = '$CONF/tls/server.crt'
-ssl_key_file = '$CONF/tls/server.key'
+ssl_cert_file = '$TLS_DIR/server.crt'
+ssl_key_file = '$TLS_DIR/server.key'
 ssl_min_protocol_version = 'TLSv1.2'
 password_encryption = 'scram-sha-256'
 max_connections = 150
@@ -138,6 +142,15 @@ host    all       all        ::/0             reject
 EOF
 chown postgres:postgres "$CONF/pg_hba.conf"
 chmod 0640 "$CONF/pg_hba.conf"
+
+# Earlier versions of this script wrote the TLS files to the data disk.
+# b2b.conf no longer names them, so remove them. shred overwrites the key
+# before the unlink, and the discard mount option frees its blocks.
+if [ -e "$CONF/tls" ]; then
+  log "removing the TLS files from the data disk"
+  [ ! -f "$CONF/tls/server.key" ] || shred -u "$CONF/tls/server.key"
+  rm -rf "$CONF/tls"
+fi
 
 systemctl enable postgresql >/dev/null
 systemctl restart "postgresql@$PGV-main"

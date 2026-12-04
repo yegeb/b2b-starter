@@ -8,6 +8,7 @@
 # - the project guard test of bootstrap.sh
 # - the Gateway inventory and backup age tests of session-teardown.sh
 # - the Locust VM plan guard and hours test of the session scripts
+# - the interrupted teardown test of session-teardown.sh and session-recreate.sh
 # - the TLS outcome test of verify-public.sh
 # - the render and entrypoint test of the Kubernetes manifests
 # - the plan scope test of function-triggers.sh and the function archive test
@@ -51,6 +52,7 @@ done
 "$INFRA_DIR/scripts/test-seed-secrets-fail-closed.sh"
 "$INFRA_DIR/scripts/test-bootstrap-project-guard.sh"
 "$INFRA_DIR/scripts/test-gateway-leftovers.sh"
+"$INFRA_DIR/scripts/test-session-resume.sh"
 "$INFRA_DIR/scripts/test-backup-age.sh"
 "$INFRA_DIR/scripts/test-locust-plan.sh"
 "$INFRA_DIR/scripts/test-tls-outcome.sh"

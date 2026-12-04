@@ -65,7 +65,9 @@ x() {
 kube_credentials
 kubectl delete namespace "$NS" --ignore-not-found --wait=true >/dev/null
 kubectl create namespace "$NS" >/dev/null
-trap 'kubectl delete namespace "$NS" --wait=false >/dev/null 2>&1 || true' EXIT
+# Wait for the delete: verify-release.sh fails on a namespace without a
+# default-deny egress policy, and a namespace that is still terminating is one.
+trap 'kubectl delete namespace "$NS" --wait=true --timeout=180s >/dev/null 2>&1 || true' EXIT
 
 kubectl -n "$NS" create secret generic data \
   --from-file=app=<(latest b2b-postgres-app-password) \

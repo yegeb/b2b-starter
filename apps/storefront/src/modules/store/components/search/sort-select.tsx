@@ -2,6 +2,7 @@
 
 import { PRODUCT_INDEX_NAME, priceAttribute } from "@/lib/search-client"
 import { ChevronUpDown } from "@medusajs/icons"
+import { useId } from "react"
 import { useSortBy } from "react-instantsearch"
 
 export const getSortItems = (currencyCode: string) => {
@@ -28,14 +29,18 @@ const SortSelect = ({ currencyCode }: { currencyCode: string }) => {
   const { currentRefinement, options, refine } = useSortBy({
     items: getSortItems(currencyCode),
   })
+  const selectId = useId()
 
   return (
     <div className="flex items-center gap-2 text-sm p-2 justify-between">
-      <span className="text-neutral-500">Sort by:</span>
+      <label htmlFor={selectId} className="text-neutral-500">
+        Sort by:
+      </label>
       <div className="relative">
         <select
+          id={selectId}
+          name="sortBy"
           className="w-full pr-8 overflow-hidden focus:outline-none appearance-none"
-          title="Sort by"
           value={currentRefinement}
           onChange={(event) => refine(event.target.value)}
           data-testid="sort-by-container"

@@ -10,7 +10,11 @@ import {
 import { QueryEmployee } from "../../../../types";
 import { useParams } from "react-router-dom";
 import { useAdminCustomerGroups, useCompany } from "../../../hooks/api";
-import { formatAmount } from "../../../utils";
+import {
+  formatAmount,
+  formatDisplayValue,
+  formatFullName,
+} from "../../../utils";
 import { CompanyActionsMenu } from "../components";
 import {
   EmployeeCreateDrawer,
@@ -58,31 +62,31 @@ const CompanyDetails = () => {
                   <Table.Cell className="font-medium font-sans txt-compact-small max-w-fit">
                     Phone
                   </Table.Cell>
-                  <Table.Cell>{company?.phone}</Table.Cell>
+                  <Table.Cell>{formatDisplayValue(company?.phone)}</Table.Cell>
                 </Table.Row>
                 <Table.Row>
                   <Table.Cell className="font-medium font-sans txt-compact-small">
                     Email
                   </Table.Cell>
-                  <Table.Cell>{company?.email}</Table.Cell>
+                  <Table.Cell>{formatDisplayValue(company?.email)}</Table.Cell>
                 </Table.Row>
                 <Table.Row>
                   <Table.Cell className="font-medium font-sans txt-compact-small">
                     Address
                   </Table.Cell>
-                  <Table.Cell>{company?.address}</Table.Cell>
+                  <Table.Cell>{formatDisplayValue(company?.address)}</Table.Cell>
                 </Table.Row>
                 <Table.Row>
                   <Table.Cell className="font-medium font-sans txt-compact-small">
                     City
                   </Table.Cell>
-                  <Table.Cell>{company?.city}</Table.Cell>
+                  <Table.Cell>{formatDisplayValue(company?.city)}</Table.Cell>
                 </Table.Row>
                 <Table.Row>
                   <Table.Cell className="font-medium font-sans txt-compact-small">
                     State
                   </Table.Cell>
-                  <Table.Cell>{company?.state}</Table.Cell>
+                  <Table.Cell>{formatDisplayValue(company?.state)}</Table.Cell>
                 </Table.Row>
                 <Table.Row>
                   <Table.Cell className="font-medium font-sans txt-compact-small">
@@ -179,8 +183,7 @@ const CompanyDetails = () => {
                         />
                       </Table.Cell>
                       <Table.Cell className="flex w-fit gap-2 items-center">
-                        {employee.customer?.first_name}{" "}
-                        {employee.customer?.last_name}
+                        {formatFullName(employee.customer ?? {})}
                         {employee.is_admin && (
                           <Badge
                             size="2xsmall"
