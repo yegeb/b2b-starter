@@ -18,8 +18,12 @@ done
 
 for target in "$@"; do
   function="b2b-$target"
-  subscription="$(gcloud eventarc triggers describe "$function" --project="$project" \
-    --location="$region" --format='value(transport.pubsub.subscription)')"
+  if ! subscription="$(gcloud eventarc triggers describe "$function" --project="$project" \
+    --location="$region" --format='value(transport.pubsub.subscription)')"; then
+    echo "Trigger $function is absent or unreadable. While the Pub/Sub triggers" \
+      "are paused for P2, pass only image." >&2
+    exit 1
+  fi
   prefix="projects/$project/subscriptions/eventarc-$region-$function-sub-"
   if [[ $subscription != "$prefix"* || ! ${subscription#"$prefix"} =~ ^[a-zA-Z0-9_-]+$ ]]; then
     echo "Unexpected subscription for $function: $subscription" >&2

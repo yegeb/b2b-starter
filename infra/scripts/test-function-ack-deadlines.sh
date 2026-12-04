@@ -17,6 +17,10 @@ args=" $* "
 case "$*" in
   'eventarc triggers describe '*)
     [[ $args == *' --location=us-central1 '* ]] || exit 98
+    if [[ ${TEST_CASE:-} == paused && $4 != b2b-image ]]; then
+      echo "ERROR: (gcloud.eventarc.triggers.describe) NOT_FOUND: $4" >&2
+      exit 1
+    fi
     project=b2b-starter-48a
     [[ ${TEST_CASE:-} != foreign ]] || project=other-project
     printf 'projects/%s/subscriptions/eventarc-us-central1-%s-sub-123\n' "$project" "$4"
@@ -101,4 +105,13 @@ reset 10
 for target in image notification quote-document; do
   [[ $(deadline "$target") == 70 ]] || fail "Function b2b-$target was not updated"
 done
+# While the Pub/Sub triggers are paused, the error names the cause.
+reset 10
+if TEST_CASE=paused "$root/function-ack-deadlines.sh" 2>"$work/stderr"; then
+  echo "Absent trigger was accepted" >&2
+  exit 1
+fi
+grep -q 'Trigger b2b-notification is absent' "$work/stderr" ||
+  fail "Absent trigger error does not name the trigger"
+TEST_CASE=paused "$root/function-ack-deadlines.sh" image
 echo "Function acknowledgement deadline tests passed"
