@@ -429,7 +429,7 @@ python3 loadtest/async_check.py reconcile --run-dir ~/load/runs/<run id>
 
 The defaults are 20 images, 20 quotes, 20 orders, 10 approval requests, a burst of 150 notifications and 5 duplicates of each topic.
 They plan 25 image, 35 PDF and 195 notification deliveries.
-`--workers` (default 8) sets the number of jobs that the check starts at once.
+The counts cannot be negative. `--workers` (default 8) sets the number of jobs that the check starts at once.
 Do not run the check during a P2 run: P2 pauses the notification and quote document triggers, and only one load test may use the shared deployment at a time.
 
 The run directory holds these files:
@@ -446,6 +446,10 @@ It also requires these conditions:
 - A real quote's PDF downloaded for the buyer, with the digest of the status.
 - The `invalid` and `pilot_over_cap` uploads failed with `INVALID_IMAGE` and `DECODED_TOO_LARGE`, and a failed result object names that code. A `RESULT_MISSING` failure does not count.
 - The function logs show all 3 deliveries of each synthetic duplicate. Until the late one is logged, the duplicate check is incomplete. Run `reconcile` again later.
+- No PDF or captured message was created after its job completed.
+  The application buckets keep no noncurrent generations, so a rewrite would replace the object with a newer one.
+  The functions create these objects with `ifGenerationMatch: 0`, so a later write must fail.
+- The run completed, and it recorded the jobs that its counts plan for each kind. A run that stopped early does not pass.
 - The older upload of the replacement pair is `superseded`. If the worker published it before the server stored the newer upload, `published` is correct. The job then records `published_before_replacement`.
 The deployed results are in [results/README.md](results/README.md#async-check-p3).
 

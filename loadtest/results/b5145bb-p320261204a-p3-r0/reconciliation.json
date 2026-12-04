@@ -100,6 +100,7 @@
       "status_generations": 1
     }
   },
+  "coverage_problems": [],
   "function_logs": {
     "codes": {
       "b2b-image": {
@@ -192,7 +193,7 @@
     "original_generations": 28,
     "pdf_generations": 43,
     "since": "2026-12-04T06:42:18.113Z",
-    "until": "2026-12-04T10:35:06.376Z"
+    "until": "2026-12-04T10:45:38.216Z"
   },
   "push_responses": {
     "image": {

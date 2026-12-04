@@ -122,7 +122,12 @@ class Gcp:
     # Cloud Storage -----------------------------------------------------
 
     def list_objects(self, bucket: str, prefix: str, *, versions: bool = True) -> list[dict]:
-        """Every object generation under ``prefix``, also noncurrent ones."""
+        """Every object generation under ``prefix``, also noncurrent ones.
+
+        A bucket without versioning keeps only the live generation, so the
+        listing alone cannot show an overwrite. ``async_jobs`` therefore
+        also compares the creation time with the job's completion.
+        """
         items: list[dict] = []
         token = None
         while True:

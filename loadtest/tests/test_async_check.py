@@ -307,6 +307,44 @@ class ReconcileTest(unittest.TestCase):
             ],
         )
 
+    def test_an_effect_written_again_after_completion_is_a_problem(self):
+        status = {"state": "ready", "generation": "7", "pdf_sha256": "abc"}
+        job = aj.Job(
+            kind="pdf",
+            case="duplicate",
+            key="q",
+            state=aj.SUCCEEDED,
+            completed_at=aj.parse_time("2026-12-05T10:00:02Z"),
+            ids={"synthetic": True},
+        )
+        first = aj.Effects(
+            primary=[{"generation": "7", "time_created": "2026-12-05T10:00:01Z"}], status=status
+        )
+        self.assertEqual(aj.reconcile_pdf(job, first)["problems"], [])
+        # Without noncurrent generations, a late rewrite leaves one newer object.
+        late = aj.Effects(
+            primary=[{"generation": "7", "time_created": "2026-12-05T10:01:00Z"}], status=status
+        )
+        self.assertEqual(
+            aj.reconcile_pdf(job, late)["problems"],
+            ["the PDF was written again after the job completed"],
+        )
+        receipt = {"state": "accepted", "attempts": 1, "transport_message_id": "m#42"}
+        notification = aj.Job(
+            kind="notification",
+            case="duplicate",
+            key="n",
+            state=aj.SUCCEEDED,
+            completed_at=aj.parse_time("2026-12-05T10:00:02Z"),
+        )
+        rewritten = aj.Effects(
+            primary=[{"generation": "42", "time_created": "2026-12-05T10:01:00Z"}], status=receipt
+        )
+        self.assertEqual(
+            aj.reconcile_notification(notification, rewritten)["problems"],
+            ["the message was written again after the job completed"],
+        )
+
     def test_a_real_quote_needs_a_buyer_download(self):
         status = {"state": "ready", "generation": "7", "pdf_sha256": "abc"}
         effects = aj.Effects(primary=[{"generation": "7"}], status=status)
@@ -503,6 +541,11 @@ def plan_args(**counts):
 
 
 class PlanTest(unittest.TestCase):
+    def test_negative_counts_are_refused(self):
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            async_check.build_parser().parse_args(["plan", "--quotes", "-1000"])
+        self.assertEqual(plan_args().duplicates, 5)
+
     def test_planned_counts_include_the_special_cases_and_duplicates(self):
         planned = async_check.planned_counts(plan_args())
         self.assertEqual(planned, {"image": 25, "pdf": 35, "notification": 195})
@@ -559,19 +602,35 @@ class PlanTest(unittest.TestCase):
         self.assertIn(("aggregation.groupByFields", "a.b.c"), params)
 
 
+COUNTS_OF_ONE_QUOTE_AND_ONE_ORDER = {
+    "images": 0,
+    "replacement": True,
+    "invalid": True,
+    "pilot": True,
+    "quotes": 1,
+    "orders": 1,
+    "approvals": 0,
+    "burst": 0,
+    "duplicates": 0,
+}
+
+
 class ReconcileCommandTest(unittest.TestCase):
-    def run_dir(self, tmp, jobs):
+    def run_dir(self, tmp, jobs, **manifest_fields):
         functions, triggers = deployed()
         manifest = {
             "run_id": "abc1234-p3a-p3-r1",
             "started_at": "2026-12-05T10:00:00Z",
             "ended_at": "2026-12-05T10:10:00Z",
+            "completed": True,
+            "counts": COUNTS_OF_ONE_QUOTE_AND_ONE_ORDER,
             "preflight": {
                 "config": async_check.read_config(
                     FakeGcp(functions=functions, triggers=triggers), TARGETS
                 )
             },
         }
+        manifest.update(manifest_fields)
         path = Path(tmp)
         (path / "manifest.json").write_text(json.dumps(manifest))
         async_check.write_jobs(path / "jobs.jsonl", jobs)
@@ -640,6 +699,43 @@ class ReconcileCommandTest(unittest.TestCase):
             report["checks"]["pdf:quote-quo_1-sent-r1"]["log_outcomes"], {"processed": 1}
         )
         self.assertEqual(report["function_logs"]["http_errors"], {"b2b-notification": {"429": 1}})
+        self.assertEqual(report["coverage_problems"], [])
+
+    def test_an_aborted_run_does_not_pass(self):
+        # The product creation failed, so the run recorded no job.
+        functions, triggers = deployed()
+        with tempfile.TemporaryDirectory() as tmp:
+            self.run_dir(tmp, [], completed=False, counts={**COUNTS_OF_ONE_QUOTE_AND_ONE_ORDER})
+            gcp = FakeGcp(functions=functions, triggers=triggers)
+            with redirect_stdout(io.StringIO()):
+                code = async_check.main(["reconcile", "--run-dir", tmp], gcp=gcp)
+            report = json.loads((Path(tmp) / "reconciliation.json").read_text())
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            report["coverage_problems"],
+            [
+                "the run did not complete, so its jobs are not the planned experiment",
+                "0 pdf jobs recorded, 1 planned",
+                "0 notification jobs recorded, 1 planned",
+            ],
+        )
+
+    def test_expected_jobs_follow_the_stages_that_run(self):
+        counts = {
+            "images": 20,
+            "replacement": True,
+            "invalid": True,
+            "pilot": True,
+            "quotes": 20,
+            "orders": 20,
+            "approvals": 10,
+            "burst": 150,
+            "duplicates": 5,
+        }
+        self.assertEqual(
+            async_check.expected_jobs(counts), {"image": 25, "pdf": 25, "notification": 185}
+        )
+        self.assertEqual(async_check.expected_jobs({**counts, "images": 0})["image"], 0)
 
 
 class PlainClientTest(unittest.TestCase):

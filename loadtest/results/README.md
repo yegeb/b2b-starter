@@ -126,6 +126,7 @@ Each published image has one result object and the two derivatives, and each fai
 Each quote revision has one PDF generation, and its downloaded SHA-256 matches the status.
 Each send key has one accepted receipt and one captured message.
 The function logs show all 3 deliveries of each synthetic duplicate.
+No PDF or captured message was created after its job completed, so no duplicate delivery rewrote an effect, and all 185 receipts show one send attempt.
 The invalid and over-cap uploads failed with `INVALID_IMAGE` and `DECODED_TOO_LARGE`, and their result objects name these codes.
 The buyer downloaded each of the 20 real PDFs, and its SHA-256 matched the status.
 
@@ -169,7 +170,7 @@ The smoke run's reconciliation window ends 300 s after the run and so also cover
 
 ### Caps and billing
 
-At 10:41 UTC the project had used 28 image jobs, 56 PDF jobs and 278 notification deliveries since the functions were created.
+At 10:51 UTC the project had used 28 image jobs, 56 PDF jobs and 278 notification deliveries since the functions were created.
 The caps are 1,000, 1,000 and 10,000.
 These counts include the earlier function checks and load tests.
 

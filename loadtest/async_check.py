@@ -73,6 +73,38 @@ def planned_counts(args) -> dict[str, int]:
     return {"image": images, "pdf": pdfs, "notification": notifications}
 
 
+def expected_jobs(counts: dict) -> dict[str, int]:
+    """The jobs that a complete run records for each kind.
+
+    A synthetic duplicate is one job, however many times it is published.
+    """
+    images = counts["images"] + (2 if counts["replacement"] else 0)
+    images += (1 if counts["invalid"] else 0) + (2 if counts["pilot"] else 0)
+    if not counts["images"]:
+        # Without uploads the run skips the image stage and its special cases.
+        images = 0
+    pdfs = counts["quotes"] + counts["duplicates"]
+    notifications = counts["orders"] + counts["approvals"] + counts["burst"]
+    notifications += counts["duplicates"]
+    return {"image": images, "pdf": pdfs, "notification": notifications}
+
+
+def coverage_problems(manifest: dict, jobs: list[aj.Job]) -> list[str]:
+    """Problems of a run that stopped early or skipped a stage."""
+    problems = []
+    # A run writes completed false before its first job and true after its
+    # last observation. Runs before this flag have only the job counts.
+    if manifest.get("completed") is False:
+        problems.append("the run did not complete, so its jobs are not the planned experiment")
+    recorded: dict[str, int] = {}
+    for job in jobs:
+        recorded[job.kind] = recorded.get(job.kind, 0) + 1
+    for kind, expected in expected_jobs(manifest["counts"]).items():
+        if recorded.get(kind, 0) != expected:
+            problems.append(f"{recorded.get(kind, 0)} {kind} jobs recorded, {expected} planned")
+    return problems
+
+
 def metric_sum(
     gcp: Gcp, metric_filter: str, start: float, end: float, group_by: tuple[str, ...]
 ) -> dict[tuple, float]:
@@ -877,6 +909,7 @@ def cmd_run(args, targets: dict, gcp: Gcp) -> int:
         "preflight": plan,
         "clock_offset_s": clock_offset(runner.api_url),
         "started_at": aj.iso(now()),
+        "completed": False,
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     try:
@@ -893,6 +926,7 @@ def cmd_run(args, targets: dict, gcp: Gcp) -> int:
             runner.republish(batches)
         runner.observe(now() + args.observe)
         settle_replacements(runner.jobs)
+        manifest["completed"] = True
     finally:
         manifest["ended_at"] = aj.iso(now())
         manifest["events"] = runner.events
@@ -1045,6 +1079,7 @@ def cmd_reconcile(args, targets: dict, gcp: Gcp) -> int:
         "window": {"start": aj.iso(start), "end": aj.iso(end)},
         "totals": aj.totals(jobs, checks),
         "summary": aj.summarize(jobs),
+        "coverage_problems": coverage_problems(manifest, jobs),
         "problems": {k: v["problems"] for k, v in checks.items() if v.get("problems")},
         "unexpected_states": [
             {
@@ -1069,9 +1104,10 @@ def cmd_reconcile(args, targets: dict, gcp: Gcp) -> int:
     (run_dir / "reconciliation.json").write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n"
     )
-    print(json.dumps({k: report[k] for k in ("totals", "problems", "unexpected_states")}, indent=2))
+    shown = ("coverage_problems", "totals", "problems", "unexpected_states")
+    print(json.dumps({k: report[k] for k in shown}, indent=2))
     print(f"Wrote {run_dir / 'reconciliation.json'}")
-    bad = report["problems"] or report["unexpected_states"]
+    bad = report["coverage_problems"] or report["problems"] or report["unexpected_states"]
     return 1 if bad else 0
 
 
@@ -1081,14 +1117,27 @@ def cmd_plan(args, targets: dict, gcp: Gcp) -> int:
     return 1 if plan["problems"] else 0
 
 
+def job_count(value: str) -> int:
+    """A job count. A negative count would lower the planned deliveries
+    below the work that the other counts create."""
+    number = int(value)
+    if number < 0:
+        raise argparse.ArgumentTypeError(f"{value} is negative")
+    return number
+
+
 def add_counts(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--images", type=int, default=20, help="concurrent catalog image uploads")
-    parser.add_argument("--quotes", type=int, default=20, help="quote sends through the API")
-    parser.add_argument("--orders", type=int, default=20, help="orders through the API")
-    parser.add_argument("--approvals", type=int, default=10, help="approval requests")
-    parser.add_argument("--burst", type=int, default=150, help="synthetic notifications at once")
     parser.add_argument(
-        "--duplicates", type=int, default=5, help="synthetic duplicates for each topic"
+        "--images", type=job_count, default=20, help="concurrent catalog image uploads"
+    )
+    parser.add_argument("--quotes", type=job_count, default=20, help="quote sends through the API")
+    parser.add_argument("--orders", type=job_count, default=20, help="orders through the API")
+    parser.add_argument("--approvals", type=job_count, default=10, help="approval requests")
+    parser.add_argument(
+        "--burst", type=job_count, default=150, help="synthetic notifications at once"
+    )
+    parser.add_argument(
+        "--duplicates", type=job_count, default=5, help="synthetic duplicates for each topic"
     )
     parser.add_argument("--no-replacement", dest="replacement", action="store_false")
     parser.add_argument("--no-invalid", dest="invalid", action="store_false")

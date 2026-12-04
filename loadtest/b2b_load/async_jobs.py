@@ -59,6 +59,20 @@ EXPECTED_IMAGE_CODES = {"invalid": "INVALID_IMAGE", "pilot_over_cap": "DECODED_T
 # Each synthetic duplicate is published twice at once and once more later.
 DUPLICATE_PUBLISHES = 3
 
+# The application buckets keep no noncurrent generations, so a rewrite
+# replaces the object. The live object of a completed job must therefore
+# have been created before the job completed. The tolerance covers the
+# clock difference between Cloud Storage and the function.
+REWRITE_TOLERANCE_S = 2.0
+
+
+def rewritten_after_completion(job: Job, objects: list[dict]) -> bool:
+    """Whether the live object was created after the job completed."""
+    if job.completed_at is None:
+        return False
+    created = [parse_time(o.get("time_created")) for o in objects]
+    return any(t is not None and t > job.completed_at + REWRITE_TOLERANCE_S for t in created)
+
 
 def iso(seconds: float | None) -> str | None:
     if seconds is None:
@@ -528,6 +542,8 @@ def reconcile_pdf(job: Job, effects: Effects) -> dict:
             problems.append(f"{len(pdfs)} PDF objects, expected 1")
         elif str(pdfs[0].get("generation")) != str(status.get("generation")):
             problems.append("the status names another PDF generation")
+        if rewritten_after_completion(job, pdfs):
+            problems.append("the PDF was written again after the job completed")
         downloaded = job.ids.get("download_sha256")
         if not job.ids.get("synthetic") and not downloaded:
             # The buyer of a real quote must be able to download the PDF.
@@ -565,6 +581,8 @@ def reconcile_notification(job: Job, effects: Effects) -> dict:
             named = str(receipt.get("transport_message_id") or "")
             if not named.endswith(f"#{messages[0].get('generation')}"):
                 problems.append("the receipt names another message generation")
+        if rewritten_after_completion(job, messages):
+            problems.append("the message was written again after the job completed")
     elif job.state == FAILED and messages:
         problems.append("a failed send has a captured message")
     return {
