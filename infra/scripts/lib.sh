@@ -91,13 +91,21 @@ inventory() {
 }
 
 # Load-balancer resources that the GKE Gateway controller creates carry the
-# gkegw prefix, and their network endpoint groups the k8s1 prefix. Print how
-# many remain. Return 1 and print nothing when any list request fails, so a
-# failed inventory is never taken for an empty one.
+# gkegw prefix, and their network endpoint groups the k8s1 prefix.
+# gateway_leftovers [lb|negs|all]: print how many of the load-balancer
+# resources (lb), of the network endpoint groups (negs) or of both (all, the
+# default) remain. Return 1 and print nothing when any list request fails, so
+# a failed inventory is never taken for an empty one.
 gateway_leftovers() {
-  local kind names count=0
-  for kind in forwarding-rules target-https-proxies target-http-proxies url-maps \
-    backend-services health-checks network-endpoint-groups; do
+  local kind names count=0 kinds=()
+  case "${1:-all}" in
+    lb) kinds=(forwarding-rules target-https-proxies target-http-proxies url-maps backend-services health-checks) ;;
+    negs) kinds=(network-endpoint-groups) ;;
+    all) kinds=(forwarding-rules target-https-proxies target-http-proxies url-maps backend-services health-checks
+      network-endpoint-groups) ;;
+    *) echo "gateway_leftovers: unknown scope $1" >&2; return 1 ;;
+  esac
+  for kind in "${kinds[@]}"; do
     local filter='name~^gkegw'
     # Gateway network endpoint groups are named k8s1-<hash>-<namespace>-<service>-...
     [ "$kind" = network-endpoint-groups ] && filter='name~^k8s1-'
@@ -108,6 +116,60 @@ gateway_leftovers() {
     count=$((count + $(printf '%s' "$names" | grep -c . || true)))
   done
   echo "$count"
+}
+
+# Attempts and seconds between them of each wait of gateway_cleanup: 15
+# minutes by default.
+GATEWAY_WAIT_ATTEMPTS="${B2B_GATEWAY_WAIT_ATTEMPTS:-60}"
+GATEWAY_WAIT_INTERVAL="${B2B_GATEWAY_WAIT_INTERVAL:-15}"
+
+# wait_gateway_leftovers <scope> <label> [command]: run the command, if any,
+# then count the leftovers of the scope (gateway_leftovers), until none remain.
+# A failed list request counts as "not clean" and is retried. Return 1 when
+# leftovers remain or the list still fails after the last attempt.
+wait_gateway_leftovers() {
+  local scope="$1" label="$2" left=unknown
+  for _ in $(seq 1 "$GATEWAY_WAIT_ATTEMPTS"); do
+    [ -z "${3:-}" ] || "$3"
+    if left=$(gateway_leftovers "$scope"); then
+      [ "$left" -eq 0 ] && return 0
+      say "$left $label remain"
+    else
+      left=unknown
+      say "cannot list the $label; retrying"
+    fi
+    sleep "$GATEWAY_WAIT_INTERVAL"
+  done
+  say "ERROR: the $label are not deleted after $GATEWAY_WAIT_ATTEMPTS attempts ($left remain). Inspect them before you destroy the cluster."
+  return 1
+}
+
+# The Gateway controller adds the annotation cloud.google.com/neg to each
+# Service that a route names, and does not remove it when the Gateway is
+# deleted. The network endpoint groups stay as long as the annotation does.
+# Without the annotation, the NEG controller deletes them.
+remove_neg_annotations() {
+  kubectl annotate services --all --all-namespaces cloud.google.com/neg- >/dev/null ||
+    say "cannot remove the cloud.google.com/neg annotations; retrying"
+}
+
+# gateway_cleanup: delete every Gateway and HTTPRoute of the cluster in the
+# current kubectl context, wait until the Gateway controller deletes its
+# load-balancer resources, then remove the NEG annotations and wait until the
+# network endpoint groups are deleted. The annotations stay until the
+# load-balancer resources are gone, because a backend service that uses a
+# network endpoint group keeps it. Each step can run again after an
+# interruption. Return 1 when a wait does not confirm the cleanup.
+gateway_cleanup() {
+  if kubectl api-resources --api-group=gateway.networking.k8s.io -o name 2>/dev/null | grep -q '^gateways'; then
+    say "deleting Gateways and HTTPRoutes"
+    kubectl delete httproutes.gateway.networking.k8s.io --all --all-namespaces --wait=true --timeout=5m || true
+    kubectl delete gateways.gateway.networking.k8s.io --all --all-namespaces --wait=true --timeout=10m || true
+  fi
+  say "waiting for the Gateway controller cleanup"
+  wait_gateway_leftovers lb "load-balancer resources" || return 1
+  say "removing the network endpoint group annotations of the Services"
+  wait_gateway_leftovers negs "network endpoint groups" remove_neg_annotations
 }
 
 # tls_outcome: read the output of `openssl s_client -brief` on stdin. Print
@@ -168,4 +230,20 @@ vm_status() {
 vm_ready() {
   gcloud compute instances get-guest-attributes "$1" --zone="$ZONE" --project="$PROJECT" \
     --query-path=b2b/ready --format='value(value)' 2>/dev/null || true
+}
+
+# vm_ready_since_boot <vm>: succeed when the b2b/ready time of the VM is from
+# its current boot, with one minute for clock differences. The attribute
+# survives a stop and start, so a value from before the last start is stale.
+# A VM that was already running, as after an interrupted teardown, is ready
+# without a restart.
+vm_ready_since_boot() {
+  local value started
+  value="$(vm_ready "$1")"
+  [[ "$value" =~ ^[0-9]+$ ]] && [ "$value" -gt 0 ] || return 1
+  started="$(gcloud compute instances describe "$1" --zone="$ZONE" --project="$PROJECT" \
+    --format='value(lastStartTimestamp)' 2>/dev/null)" || return 1
+  [ -n "$started" ] || return 1
+  started="$(date_s "$started")" || return 1
+  [ "$value" -ge $((started - 60)) ]
 }

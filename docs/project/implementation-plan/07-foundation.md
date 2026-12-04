@@ -234,6 +234,11 @@ After the review fixes it passed 26 of 26:
 The persistent root and the session root share the state bucket and keep separate state, so the teardown cannot change a persistent resource.
 The teardown has no Gateway to delete before K4. It already deletes every Gateway and route and waits for the `gkegw` load-balancer resources to disappear before it destroys the cluster.
 It destroys the cluster only after an inventory with no failed list request finds none: a failed request counts as not clean, and `infra/scripts/test-gateway-leftovers.sh` checks this in CI.
+The Gateway controller adds the annotation `cloud.google.com/neg` to the Services of the route and keeps it after the Gateway is deleted, so the `k8s1` network endpoint groups stay.
+After the `gkegw` resources are gone, the teardown removes that annotation from every Service and waits until the NEG controller deletes the groups ([#218](https://github.com/yegeb/b2b-starter/issues/218)).
+A run after an interruption continues from the state that the earlier run left.
+The recreate accepts a data VM whose `b2b/ready` time is from its current boot, so it also continues a session whose VMs still run.
+`infra/scripts/test-session-resume.sh` checks both paths in CI.
 The teardown checks for a current data disk backup before it deletes anything ([G5](#g5--backup-and-isolated-restore)).
 K3 added the release step to the recreate. K4 adds the DNS and smoke steps.
 
@@ -248,6 +253,11 @@ K3 added the release step to the recreate. K4 adds the DNS and smoke steps.
 | Teardown 4, 15:54–16:06 | 679 s | Only the persistent inventory remained |
 | Recreate 4, 16:18–16:29, after the security review fixes | 580 s | First boot of Redis with TLS and first cluster without a public endpoint. VMs ready 90 s after the start. Repeat plans of both roots: no changes. The G3, G4, control plane and persistence checks ran in this session |
 | Teardown 5, 16:39–16:51, the end of the day | 708 s | Only the persistent inventory remained |
+
+**Interrupted teardown, 3 December 2026.** The first teardown with a Gateway started at 21:00 UTC.
+The `gkegw` resources were gone by 21:04, but the API and storefront network endpoint groups stayed, and a host restart stopped the script at 21:10, before the destroy.
+On 4 December the session continued on the running cluster: `deploy-release.sh` applied the Gateway again, and `verify-public.sh` (63 of 63) and `verify-release.sh` (36 of 36) passed.
+A test Service showed that the NEG controller deletes a group about 20 seconds after its annotation is removed.
 
 `infra/scripts/verify-session-persistence.sh` wrote a token to a PostgreSQL row, a Redis key and a private bucket object before teardown 1.
 After recreates 1, 2 and 4, on a new cluster and restarted VMs, all three still held the token. Recreate 4 also switched Redis to TLS, and the key survived it.

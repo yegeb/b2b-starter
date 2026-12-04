@@ -126,7 +126,8 @@ infra/scripts/session-teardown.sh
 The session cluster uses the GKE autoscaling profile `OPTIMIZE_UTILIZATION`, so it returns to one node within minutes after a scale-out (#211).
 The recreate applies the session root, starts both data VMs, waits until both report ready, writes the `kubectl` credentials and checks that a repeat plan of both roots shows no changes.
 It then deploys the release that `kubernetes/release.env` records, as the next section describes. Set `B2B_SKIP_RELEASE=1` to start a session without the workloads.
-The teardown deletes every Gateway and route, waits until the Gateway controller deletes its load-balancer resources, destroys the session root and stops both data VMs.
+The teardown deletes every Gateway and route, waits until the Gateway controller deletes its load-balancer resources and the network endpoint groups, destroys the session root and stops both data VMs.
+After an interruption, run the same script again. The recreate also continues a session whose data VMs still run.
 It then checks that only the persistent inventory remains and exits with an error if it finds a session resource.
 Before it deletes anything, it checks that each data disk has a snapshot from the last 5 hours (G5). A stale backup does not stop the teardown, but the script exits with an error.
 The edge root (`terraform/edge`) stays too: the Gateway address, the DNS authorization and the certificate. The teardown reads the kept address from that root.

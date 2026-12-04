@@ -3,7 +3,9 @@
 #
 # 1. Record the inventory and the stop time for the P4 ledger.
 # 2. Delete every Gateway and HTTPRoute and wait until the GKE Gateway
-#    controller deletes the load-balancer resources that it created.
+#    controller deletes the load-balancer resources that it created. Then
+#    remove the network endpoint group annotations of the Services and wait
+#    until the network endpoint groups are deleted (gateway_cleanup in lib.sh).
 # 3. Destroy the session root: the GKE cluster, its node pool and disks,
 #    Cloud NAT and the Cloud Router, and any other session resource.
 # 4. Stop both data VMs. Their disks, the buckets and the other persistent
@@ -13,6 +15,9 @@
 # Before step 2 it checks that each data disk has a current snapshot (G5). A
 # stale backup does not stop the teardown, because the session resources cost
 # more than the risk, but the summary reports it and the script exits 1.
+#
+# Run it again after an interruption: each step continues from the state that
+# the earlier run left.
 #
 # The script changes no resource of the persistent root.
 set -euo pipefail
@@ -55,29 +60,7 @@ cluster_found=$(gcloud container clusters list --project="$PROJECT" --filter="na
 
 if [ -n "$cluster_found" ]; then
   kube_credentials
-  if kubectl api-resources --api-group=gateway.networking.k8s.io -o name 2>/dev/null | grep -q '^gateways'; then
-    say "deleting Gateways and HTTPRoutes"
-    kubectl delete httproutes.gateway.networking.k8s.io --all --all-namespaces --wait=true --timeout=5m || true
-    kubectl delete gateways.gateway.networking.k8s.io --all --all-namespaces --wait=true --timeout=10m || true
-  fi
-  say "waiting for the Gateway controller cleanup"
-  # A failed list request counts as "not clean": the loop retries it, and the
-  # script stops before the destroy when it still fails.
-  left=unknown
-  for _ in $(seq 1 60); do
-    if left=$(gateway_leftovers); then
-      [ "$left" -eq 0 ] && break
-      say "$left load-balancer resources remain"
-    else
-      left=unknown
-      say "cannot list the load-balancer resources; retrying"
-    fi
-    sleep 15
-  done
-  if [ "$left" != 0 ]; then
-    say "ERROR: Gateway load-balancer cleanup is not confirmed after 15 minutes ($left remain). Inspect them before you destroy the cluster."
-    exit 1
-  fi
+  gateway_cleanup || exit 1
 fi
 
 say "destroying the session root"
