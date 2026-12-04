@@ -351,6 +351,8 @@ The functions stay between sessions.
 To pause and resume the Pub/Sub consumers for a measurement run, use [`function-triggers.sh`](infra/scripts/function-triggers.sh).
 See [Cloud functions](infra/terraform/functions/README.md) for the instance caps, the trigger pause and the cloud checks.
 
+The deployed P3 run verified image result reconciliation (I4). Each published image had one result object and two derivatives. The older upload in the replacement test was superseded. [P3 reconciliation evidence](loadtest/results/README.md#reconciliation-of-the-full-run)
+
 ### 10. Health checks
 
 Run the checks in a running session:
@@ -435,8 +437,6 @@ The persistent, edge and functions roots stay, with the state bucket, the images
 [P4](docs/project/implementation-plan/09-evaluation.md#p4-ledger-and-forecast) gives the rates of the retained resources.
 Both session scripts write the inventory and the start and stop times to `~/.local/state/b2b-starter-48a/sessions` for the cost ledger ([P4](docs/project/implementation-plan/09-evaluation.md#p4-ledger-and-forecast)).
 See [Each cloud session](infra/README.md#each-cloud-session) and [Session teardown and recreate (G6)](docs/project/implementation-plan/07-foundation.md#session-teardown-and-recreate-g6).
-
-The deployed P3 run verified image result reconciliation (I4). Each published image had one result object and two derivatives. The older upload in the replacement test was superseded. [P3 reconciliation evidence](loadtest/results/README.md#reconciliation-of-the-full-run)
 
 ### Known gaps
 
