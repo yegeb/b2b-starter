@@ -176,8 +176,9 @@ resource "google_cloud_run_v2_service_iam_member" "invoke" {
   member   = "serviceAccount:${local.accounts["trg-${each.key}"]}"
 }
 
-# Eventarc takes the short Cloud Run service name. The IAM resource can
-# return a fully qualified service path after applying a grant.
+# Both triggers take the short Cloud Run service name, which is the function
+# name. The IAM resource can return a fully qualified service path after
+# applying a grant, so the triggers do not read it.
 resource "google_eventarc_trigger" "image" {
   name     = "b2b-image"
   location = local.region
@@ -194,7 +195,7 @@ resource "google_eventarc_trigger" "image" {
 
   destination {
     cloud_run_service {
-      service = "b2b-image"
+      service = google_cloudfunctions2_function.function["image"].name
       region  = local.region
     }
   }
@@ -222,7 +223,7 @@ resource "google_eventarc_trigger" "pubsub" {
 
   destination {
     cloud_run_service {
-      service = "b2b-${each.key}"
+      service = google_cloudfunctions2_function.function[each.key].name
       region  = local.region
     }
   }
