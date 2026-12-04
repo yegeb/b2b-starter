@@ -450,6 +450,15 @@ In Node.js 22 the `headersTimeout` timer starts at the first byte of a request, 
 - The ramp failed its return to the baseline: the API was back at one pod, but the cluster stayed on two nodes for more than 25 minutes, because the worker sat on the second node ([#211](https://github.com/yegeb/b2b-starter/issues/211), fixed below).
 - Afterwards `verify-release.sh` passed 36 of 36 and `verify-public.sh` 63 of 63, with the first live run of its Admin product import check.
 
+**Connection limit, 4 December 2026 ([#69](https://github.com/yegeb/b2b-starter/issues/69)).** The first P2 run of the HPA (25 users) showed that the long keep-alive time pins the storefront to the first API pod.
+The storefront calls the API through the ClusterIP Service, which picks a pod per connection, and it keeps its connections open.
+With all four API pods ready, the first pod served 2,288 of 2,291 storefront calls and ran at one full CPU core with a 95th percentile of 9 to 19 s, while the three added pods served only load balancer traffic at 200 to 500 millicores.
+Four requests on that pod passed the 30 s load balancer timeout and got HTTP 504.
+The preload module now also sends `Connection: close` on the 50th response of a connection, and Node.js closes the connection after that response.
+The client then opens a new connection, which can go to a new pod.
+The client knows of the close before it sends another request, so the #196 race does not come back.
+Node.js `server.maxRequestsPerSocket` is not used: Node.js 22 sends the header but keeps the connection open and answers a further request with HTTP 503.
+
 **Consolidation after a scale-out, 3 December 2026 ([#211](https://github.com/yegeb/b2b-starter/issues/211)).** With the default `BALANCED` autoscaling profile the cluster twice kept a second node long after the API was back at one pod: node `-xgsw` for 32 minutes, and node `-6tck` from about 12:35Z to 13:41:15Z, 66 minutes.
 The cluster autoscaler visibility log shows several blockers, each in its own interval:
 

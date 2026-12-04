@@ -65,6 +65,8 @@ spec:
             # 600 s, so it never sends a request on a connection that the API
             # is closing (#196). Medusa has no setting for this, so a preload
             # module sets the server timeouts before `medusa start` listens.
+            # It also closes a connection after 50 requests, so clients
+            # spread over the pods that the HPA adds (#69).
             - name: NODE_OPTIONS
               value: --require=/app/src/preload/http-keep-alive.js
             - name: B2B_SECRETS
