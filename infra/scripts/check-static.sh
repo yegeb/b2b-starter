@@ -12,6 +12,7 @@
 # - the TLS outcome test of verify-public.sh
 # - the render and entrypoint test of the Kubernetes manifests
 # - the plan scope test of function-triggers.sh and the function archive test
+# - the acknowledgement deadline test of function-ack-deadlines.sh
 set -euo pipefail
 
 INFRA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
