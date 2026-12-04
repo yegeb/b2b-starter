@@ -15,6 +15,7 @@ They send the same HTTPS requests that the storefront server and the browser sen
 | `check_outcomes.py` | Compares the journeys of a run with the records in the backend |
 | `sample_cluster.py` | Samples the HPA, Deployment, pod and node status during a run (P6) |
 | `export_telemetry.py` | Writes the VM and cluster telemetry of a run as CSV series (P6) |
+| `async_check.py` | Runs the bounded async and retry check of the three functions and reconciles their side effects (P3) |
 | `telemetry_targets.json` | The project, cluster, Deployment, VM and function names that the telemetry reads |
 | `local/path-routing.nginx.conf` | A local stand-in for the one-hostname HTTPS entry point |
 | `results/` | The calibrated smoke results |
@@ -357,6 +358,84 @@ So during P2 the notification and quote document function triggers are paused on
 Pausing the triggers, and keeping the paused backlog from reaching the functions afterwards, belongs to the deployment tasks, not to this directory.
 Each P2 run records the choice in `manifest.json` as `async_triggers`, and `run_load.py` refuses `fixed` and `hpa` runs with `active` triggers.
 `summary.json` and `outcomes.json` report the orders and quote sends of each run, so P4 can track them against the caps.
+
+## Async check (P3)
+
+Task P3 ([issue 70](https://github.com/yegeb/b2b-starter/issues/70)) measures the three functions separately from P2.
+`async_check.py` creates a bounded number of jobs, records three times for each job and compares the stored side effects with the accepted jobs.
+It uses only the Python standard library.
+
+### Jobs and times
+
+| Kind | Job | Stable ID | Start and acceptance | Completion |
+| --- | --- | --- | --- | --- |
+| Image | A merchant uploads a PNG to a new draft product: `POST /admin/products/{id}/image-uploads` | Upload ID, original generation | The upload request and its 201 response. The row's `stored_at` is the server time. | The worker publishes the upload: `status` `published` and `processed_at`. The function's result object time is also recorded. |
+| PDF | A buyer requests a quote and a merchant sends it: `POST /admin/quotes/{id}/send` | Event ID `quote-<id>-sent-r<n>` | The send request and its 200 response. The revision's `sent_at` is the server time. | `GET /store/quotes/{id}/document` returns `ready`. Its `updated_at` is the time that the function wrote the status. The check then downloads the PDF and compares its SHA-256 with the status. |
+| Notification | A buyer completes an order, or requests an approval | Send key `ntf1-...` of the business event and recipient | The cart completion or approval request and its 200 response | The receipt `notifications/receipts/<send key>.json` is `accepted`. Its `accepted_at` is the time. |
+
+The acceptance latency runs from the start to the acceptance on the generator clock.
+The completion latency runs from the acceptance to the server time of the effect.
+`manifest.json` records the offset between the generator clock and the API's `Date` header, at 1 s resolution.
+The image completion includes the worker's reconciliation job, which runs once a minute.
+
+### Retry and duplicate cases
+
+| Case | What the check does | Expected outcome |
+| --- | --- | --- |
+| `synthetic_burst` | Publishes `--burst` synthetic order notifications to the notifications topic at once. Each function instance takes one request at a time and the function has at most two instances, so Cloud Run refuses part of the burst. Pub/Sub then delivers those messages again with backoff. | One accepted receipt and one captured message for each message. The refused pushes appear as non-`ack` codes in `push_responses`. |
+| `duplicate` | Publishes each of `--duplicates` synthetic notifications and quote document requests twice in one request, so two instances can take the copies at once. After the first effect exists, it publishes each message once more. | One captured message for each send key and one PDF generation for each revision. |
+| `replacement_old`, `replacement_new` | Uploads two images to one product, one right after the other | The older upload is `superseded`, and the newer one is `published`, also when its result comes first |
+| `invalid` | Uploads bytes that start with the PNG signature but hold no image | The upload is `failed` with no derivative |
+| `pilot_at_cap`, `pilot_over_cap` | Uploads a 4000 x 4000 PNG (16,000,000 pixels, the decoded cap) and a 4001 x 4000 PNG | The first is `published`. The second is `failed` with `DECODED_TOO_LARGE`. The billable instance time gives the memory and time pilot of the image brief. |
+
+The synthetic messages carry the batch in their IDs, for example `order_p3<batch>b0001`, so they never refer to a real order or quote.
+Their recipient is `p3-<batch>@example.test`.
+The notification function runs in capture mode, so no message leaves the project.
+
+### Caps and billing
+
+The project caps of the evaluation brief apply to the whole project: 1,000 image jobs, 1,000 PDF jobs and 10,000 notifications.
+`plan` and `run` read the usage since the functions were created:
+
+- image jobs: the larger of the original generations in the originals bucket and the successful image deliveries;
+- PDF and notification jobs: the successful deliveries of each function, so a duplicate delivery also counts.
+
+`run` refuses to start when the usage plus the planned deliveries passes a cap, when a function is not `ACTIVE`, or when a trigger is absent.
+The billable instance time of each function comes from Cloud Monitoring (`run.googleapis.com/container/billable_instance_time`).
+The check multiplies it by the configured vCPU and memory of each function and compares the sums with the 120,000 vCPU-second and 60,000 GiB-second envelope.
+
+### Commands
+
+The check needs a fixture batch from `seed_fixtures.py`, the application default credentials of gcloud and permission to read the buckets, the logs and the metrics.
+`run` also needs permission to publish to the two topics.
+
+```sh
+# Read the usage and check the planned counts. This only reads.
+python3 loadtest/async_check.py plan --images 20 --quotes 20 --orders 20 --approvals 10
+
+# Run the jobs and observe them for up to 15 minutes.
+python3 loadtest/async_check.py run --host https://<host> --fixtures ~/load/fixtures-p3a.json \
+  --revision <deployed commit> --out-dir ~/load/runs
+
+# Compare the side effects with the jobs. Run it again after about 10 minutes, because
+# Cloud Monitoring and Cloud Logging show the last points late.
+python3 loadtest/async_check.py reconcile --run-dir ~/load/runs/<run id>
+```
+
+The defaults are 20 images, 20 quotes, 20 orders, 10 approval requests, a burst of 150 notifications and 5 duplicates of each topic.
+They plan 25 image, 35 PDF and 195 notification deliveries.
+`--workers` (default 8) sets the number of jobs that the check starts at once.
+Do not run the check during a P2 run: P2 pauses the notification and quote document triggers, and only one load test may use the shared deployment at a time.
+
+The run directory holds these files:
+
+| File | Content |
+| --- | --- |
+| `manifest.json` | Run ID, revision, batch, counts, the preflight (function configuration, triggers, usage and billing before the run), the clock offset, the events and the summary of each kind and case |
+| `jobs.jsonl` | One line for each job: kind, case, stable ID, expected and final state, failure code, the three times in seconds and in UTC, and the record IDs. It holds no token. |
+| `reconciliation.json` | For each kind: jobs, accepted jobs, unique successes, terminal failures, superseded and outstanding jobs, duplicates and problems. It also holds the check of each job, the function log outcomes, the HTTP status of each function request, the push responses of each trigger subscription, and the billing of the window and of the project. |
+
+`reconcile` exits with 1 when a job ended in another state than expected or when a side effect does not match its job.
 
 ## Local calibration
 
