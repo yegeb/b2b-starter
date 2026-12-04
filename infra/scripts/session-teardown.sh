@@ -12,6 +12,9 @@
 #    resources stay.
 # 5. Check that only the persistent inventory remains.
 #
+# It records the hours of the Locust VM (P5), when the session had one, for
+# the 40-hour allowance.
+#
 # Before step 2 it checks that each data disk has a current snapshot (G5). A
 # stale backup does not stop the teardown, because the session resources cost
 # more than the risk, but the summary reports it and the script exits 1.
@@ -56,6 +59,8 @@ fi
 tf "$EDGE_ROOT" init -input=false >/dev/null
 kept_address=$(tf "$EDGE_ROOT" output -raw gateway_address_name)
 [ -n "$kept_address" ] || { say "ERROR: the edge root names no Gateway address"; exit 1; }
+# The Locust VM (P5) of an evaluation session: its creation time, or nothing.
+locust_created=$(gcloud compute instances list --project="$PROJECT" --filter="name=b2b-locust" --format='value(creationTimestamp)')
 cluster_found=$(gcloud container clusters list --project="$PROJECT" --filter="name=$CLUSTER" --format='value(name)')
 
 if [ -n "$cluster_found" ]; then
@@ -66,6 +71,8 @@ fi
 say "destroying the session root"
 tf "$SESSION_ROOT" init -input=false >/dev/null
 tf "$SESSION_ROOT" destroy -input=false -auto-approve -no-color | tee "$RECORD/session-destroy.txt" | tail -3
+
+locust_deleted_at=$(date +%s)
 
 say "stopping the data VMs"
 gcloud compute instances stop "${DATA_VMS[@]}" --zone="$ZONE" --project="$PROJECT" --quiet
@@ -98,6 +105,11 @@ disks=$(grep -v -x -E 'b2b-postgres|b2b-redis|b2b-postgres-data|b2b-redis-data' 
   echo "teardown_seconds=$((END - START))"
   echo "only_persistent_inventory_remains=$([ "$problems" -eq 0 ] && echo yes || echo no)"
   echo "data_disk_backup_current=$backup_current"
+  if [ -n "$locust_created" ]; then
+    echo "locust_created=$locust_created"
+    echo "locust_deleted=$(date -u -r "$locust_deleted_at" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$locust_deleted_at" +%Y-%m-%dT%H:%M:%SZ)"
+    echo "locust_hours=$(locust_hours "$locust_created" "$locust_deleted_at")"
+  fi
 } | tee "$RECORD/summary.txt"
 [ "$backup_current" = yes ] || problems=1
 

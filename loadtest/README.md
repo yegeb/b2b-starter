@@ -25,7 +25,7 @@ They send the same HTTPS requests that the storefront server and the browser sen
 
 Use Python 3.11 or later.
 Locust is pinned to 2.47.0.
-The P5 generator VM installs the same file.
+The [P5 generator VM](../infra/terraform/session/locust.md) installs the same file.
 
 ```sh
 python3 -m venv ~/locust-venv
@@ -233,7 +233,8 @@ It does not enable log exports, VPC Flow Logs or Managed Service for Prometheus 
 The cluster name and zone come from the cluster credentials of the foundation work, and the VM names from the PostgreSQL and Redis VMs.
 The namespace `b2b` and the Deployment names `api` and `worker` match the namespace and the workload service accounts of the foundation Terraform.
 The function service names `b2b-notification`, `b2b-quote-document` and `b2b-image` match the [functions Terraform root](../infra/terraform/functions/README.md).
-The storefront Deployment `storefront`, the HPA `api` and the generator VM `b2b-locust` are proposals.
+The generator VM is `b2b-locust` ([P5](../infra/terraform/session/locust.md)).
+The storefront Deployment `storefront` and the HPA `api` are proposals.
 Change them in the file when the K3, K5, P5 and function deployments name them differently.
 A wrong name gives a series of gaps, and for a function also a warning in the report.
 The export selects the pods of a Deployment by their names, `<deployment>-<template hash>-<suffix>`.
@@ -261,7 +262,8 @@ The sampler uses the current kubectl context.
 In `fixed` and `hpa` runs, the preflight sets it before the sampler starts.
 Otherwise get it with `gcloud container clusters get-credentials b2b-gke --zone us-central1-a --project b2b-starter-48a --dns-endpoint`.
 Each sample sends three read-only requests: the nodes, the HPA and the Deployments of the namespace, the pending pods of all namespaces, and the pod metrics of the namespace.
-If the generator VM cannot reach the cluster API, run the sampler on a workstation beside the run instead:
+The P5 generator VM reads the cluster with its own service account.
+If a generator cannot reach the cluster API, run the sampler on a workstation beside the run instead:
 
 ```sh
 python3 loadtest/sample_cluster.py --out ~/load/runs/<run id>/cluster_samples.jsonl

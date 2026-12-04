@@ -37,7 +37,8 @@ provider "google" {
   zone    = local.p.zone
 }
 
-# Cloud Router and Cloud NAT: egress for the private nodes and the data VMs.
+# Cloud Router and Cloud NAT: egress for the private nodes, the data VMs and
+# the Locust VM (P5).
 resource "google_compute_router" "nat" {
   name    = "b2b-router"
   region  = local.p.region
@@ -51,6 +52,14 @@ resource "google_compute_router_nat" "nat" {
 
   # One automatically allocated address (PDF section 3.2).
   nat_ip_allocate_option = "AUTO_ONLY"
+
+  # Ports for each VM to one destination address and port. The default, 64,
+  # is too few for the Locust VM (P5): each user keeps a connection to the
+  # storefront host and one to the API host, and both resolve to the one
+  # Gateway address, so 100 users need about 200. A closed connection holds
+  # its port for the 120 s TIME_WAIT. One address has 64,512 ports: enough
+  # for 1024 on each of the two nodes, the two data VMs and the generator.
+  min_ports_per_vm = 1024
 
   source_subnetwork_ip_ranges_to_nat = "LIST_OF_SUBNETWORKS"
   subnetwork {
