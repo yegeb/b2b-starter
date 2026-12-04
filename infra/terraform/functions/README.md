@@ -26,7 +26,8 @@ gives the same digest.
 while the Pub/Sub consumers are paused for P2.
 
 Review the plan and coordinate the apply with the cloud session owner.
-Apply the saved plan after the owner approves. Retain the source commit
+Apply the saved plan after the owner approves. Set the subscription
+deadlines with the [post-apply script](#retries). Retain the source commit
 and archive digest so later trigger changes use the same source. Keep
 the functions root and its source bucket between sessions.
 
@@ -77,11 +78,37 @@ disabled. It creates fresh subscriptions that receive future publishes.
 infra/scripts/function-triggers.sh resume /tmp/b2b-functions.zip /tmp/b2b-resume.plan
 ```
 
-After approval, apply the saved plan. Confirm both new subscriptions are
-active and send one new synthetic event to verify delivery. Check that
+After approval, apply the saved plan. Set both new subscription
+deadlines with the [post-apply script](#retries). Confirm both new
+subscriptions are active and send one new synthetic event to verify delivery. Check that
 the P2 correlation IDs have no function effects after resumption.
 
 ## Retries
+
+Run the acknowledgement deadline script after the first functions apply
+and after any trigger recreation. Eventarc owns these subscriptions, and
+a new subscription starts with Pub/Sub's 10-second default.
+
+```sh
+# First apply, or recreation of all three triggers.
+infra/scripts/function-ack-deadlines.sh
+
+# After resuming the Pub/Sub consumers for P2.
+infra/scripts/function-ack-deadlines.sh notification quote-document
+```
+
+The script reads each function's deployed timeout and sets its
+subscription deadline 10 seconds higher, up to Pub/Sub's 600-second
+limit. A function with a 60-second timeout gets a 70-second deadline.
+The script keeps any existing deadline above that minimum and verifies
+each update. Use an operator account with permission to read the
+functions and triggers and update their Pub/Sub subscriptions.
+
+For the live regression check, run a bounded P3 burst after updating
+the subscriptions. Compare `pubsub.googleapis.com/subscription/push_request_count`
+by response code over the run window. Expect no deadline-exceeded push
+responses for deliveries that finish within the function timeout. Check
+the reconciliation report for one side effect per accepted event.
 
 The Eventarc subscriptions retry a failed delivery with backoff for 24
 hours and then drop the message. There is no dead-letter topic: each
