@@ -2,7 +2,8 @@
 
 Run it with python3. The archive holds only the lockfile entries that the
 functions importer reaches, so a dependency change of another workspace
-package keeps the archive, and the deployed functions, unchanged.
+package keeps the archive, and the deployed functions, unchanged. The
+archive holds LF line endings, also from a checkout with CRLF line endings.
 """
 
 import json
@@ -128,7 +129,9 @@ def package(repo, output):
         for path in [package / "tsconfig.json", package / "tsconfig.build.json",
                      *sorted((package / "src").rglob("*.ts"))]:
             if not path.name.endswith(".test.ts"):
-                add(archive, path.relative_to(package).as_posix(), path.read_bytes())
+                # A checkout with CRLF line endings must give the same archive.
+                content = path.read_bytes().replace(b"\r\n", b"\n")
+                add(archive, path.relative_to(package).as_posix(), content)
 
 
 def main():

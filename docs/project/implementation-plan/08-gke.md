@@ -467,4 +467,14 @@ The session root now sets the GKE autoscaling profile `OPTIMIZE_UTILIZATION` (`c
 - Expect the one-node baseline about 5 minutes after the HPA reaches its minimum. `k5-ramp.sh` and the preflight still check it before every run.
 - `verify-release.sh` started its port-forward through the `k` shell function, so its cleanup stopped a subshell and left `kubectl` forwarding the port. A run at 13:16Z left one, and the next run failed its `/health` check on the taken port. The script now starts `kubectl` itself in the background, and a run leaves no port-forward.
 
+**Release of 4 December 2026.** Backend and storefront `6e8cea8168e2`, built from commit `6e8cea8` (backend `sha256:2d349e76…`, release `2d349e769e92`; storefront `sha256:6d66f4ae…`).
+It ships the Admin address display fix ([#197](https://github.com/yegeb/b2b-starter/issues/197)) and the store form field fix ([#210](https://github.com/yegeb/b2b-starter/issues/210)).
+The previous release `2d56f5497b2e` stays in Artifact Registry and in the git history of `release.env`.
+
+- Before the release, the session continued on the cluster of 3 December after the interrupted teardown ([#218](https://github.com/yegeb/b2b-starter/issues/218)). `deploy-release.sh` applied the Gateway again, and the load balancer answered about 4 minutes later.
+- `deploy-release.sh` ran the migration Job `migrate-2d349e769e92` to completion, then rolled out the API, the worker and the storefront.
+- `verify-release.sh` passed 36 of 36 and `verify-public.sh` 63 of 63.
+- In the browser, the store page and a category page have an id, a name and a label on every form field, and the console has no messages. The "Sort by:" label now wraps onto two lines in the sidebar ([#223](https://github.com/yegeb/b2b-starter/issues/223)).
+- The deployed Admin bundle contains the address helper of #197 and no longer joins the address parts with a template string. No Admin user was created in production for a visual check; the screenshots of #215 show the fix in a local Admin.
+
 **Recovery and evidence.** Keep previous image digests, resource requests, successful release job and migration compatibility notes. Test a failing readiness probe with an isolated release. Restore the prior application version if its schema remains compatible. Record DNS answers, certificate state, routing status, pod placement and worker isolation. [GKE Gateway](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/deploying-gateways) · [Horizontal autoscaling](https://cloud.google.com/kubernetes-engine/docs/concepts/horizontalpodautoscaler) · [Cluster autoscaler](https://cloud.google.com/kubernetes-engine/docs/concepts/cluster-autoscaler)

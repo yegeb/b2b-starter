@@ -121,8 +121,12 @@ resource "google_storage_bucket_object" "source" {
   bucket = google_storage_bucket.source.name
   source = var.source_archive
 
+  # The name carries the archive digest, so a content change still replaces
+  # the object. Ignore the local path of the archive and the hash that the
+  # provider reads from that path: the same archive can be at another path.
   lifecycle {
     create_before_destroy = true
+    ignore_changes        = [source, detect_md5hash]
   }
 }
 
@@ -172,6 +176,9 @@ resource "google_cloud_run_v2_service_iam_member" "invoke" {
   member   = "serviceAccount:${local.accounts["trg-${each.key}"]}"
 }
 
+# Both triggers take the short Cloud Run service name, which is the function
+# name. The IAM resource can return a fully qualified service path after
+# applying a grant, so the triggers do not read it.
 resource "google_eventarc_trigger" "image" {
   name     = "b2b-image"
   location = local.region
@@ -188,12 +195,14 @@ resource "google_eventarc_trigger" "image" {
 
   destination {
     cloud_run_service {
-      service = google_cloud_run_v2_service_iam_member.invoke["image"].name
+      service = google_cloudfunctions2_function.function["image"].name
       region  = local.region
     }
   }
 
   service_account = local.accounts["trg-image"]
+
+  depends_on = [google_cloud_run_v2_service_iam_member.invoke]
 }
 
 resource "google_eventarc_trigger" "pubsub" {
@@ -214,12 +223,14 @@ resource "google_eventarc_trigger" "pubsub" {
 
   destination {
     cloud_run_service {
-      service = google_cloud_run_v2_service_iam_member.invoke[each.key].name
+      service = google_cloudfunctions2_function.function[each.key].name
       region  = local.region
     }
   }
 
   service_account = local.accounts["trg-${each.key}"]
+
+  depends_on = [google_cloud_run_v2_service_iam_member.invoke]
 }
 
 output "pubsub_trigger_subscriptions" {
