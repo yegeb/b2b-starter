@@ -4,6 +4,7 @@ import {
   HEADERS_TIMEOUT_MS,
   KEEP_ALIVE_TIMEOUT_MS,
   LOAD_BALANCER_KEEP_ALIVE_MS,
+  MAX_REQUESTS_PER_SOCKET,
   installKeepAliveTimeouts,
 } from "../http-keep-alive"
 
@@ -51,6 +52,15 @@ describe("HTTP keep-alive timeouts", () => {
     expect(server.headersTimeout).toBe(HEADERS_TIMEOUT_MS)
   })
 
+  it("adds the request limit once per server", async () => {
+    const server = new TestServer((_request, response) => response.end("ok"))
+    await listen(server)
+    const listeners = server.listenerCount("request")
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+    await listen(server)
+    expect(server.listenerCount("request")).toBe(listeners)
+  })
+
   it("installs once", async () => {
     const listenBefore = TestServer.prototype.listen
     installKeepAliveTimeouts(TestServer)
@@ -79,4 +89,28 @@ describe("HTTP keep-alive timeouts", () => {
     socket.destroy()
     expect(received.match(/HTTP\/1\.1 200/g)).toHaveLength(2)
   }, 10_000)
+
+  it("announces the close on the last response of a connection and then closes it", async () => {
+    const port = await listen(new TestServer((_request, response) => response.end("ok")))
+    const socket = net.connect(port, "127.0.0.1")
+    let received = ""
+    socket.on("data", (data) => (received += data))
+    const closed = new Promise<void>((resolve) => socket.on("close", () => resolve()))
+    // One request at a time, as the load balancer and the storefront send them.
+    for (let sent = 1; sent <= MAX_REQUESTS_PER_SOCKET; sent++) {
+      socket.write("GET / HTTP/1.1\r\nHost: test\r\n\r\n")
+      await new Promise<void>((resolve) => {
+        const check = () =>
+          (received.match(/HTTP\/1\.1 200/g) ?? []).length >= sent ? resolve() : setTimeout(check, 1)
+        check()
+      })
+    }
+    await closed
+    const responses = received.split("HTTP/1.1 ").slice(1)
+    expect(responses).toHaveLength(MAX_REQUESTS_PER_SOCKET)
+    for (const response of responses.slice(0, -1)) {
+      expect(response).toMatch(/\r\nConnection: keep-alive\r\n/i)
+    }
+    expect(responses[responses.length - 1]).toMatch(/\r\nConnection: close\r\n/i)
+  })
 })
