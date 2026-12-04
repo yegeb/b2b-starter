@@ -33,14 +33,17 @@ const SortSelect = ({ currencyCode }: { currencyCode: string }) => {
 
   return (
     <div className="flex items-center gap-2 text-sm p-2 justify-between">
-      <label htmlFor={selectId} className="text-neutral-500">
+      <label
+        htmlFor={selectId}
+        className="shrink-0 whitespace-nowrap text-neutral-500"
+      >
         Sort by:
       </label>
-      <div className="relative">
+      <div className="relative min-w-0">
         <select
           id={selectId}
           name="sortBy"
-          className="w-full pr-8 overflow-hidden focus:outline-none appearance-none"
+          className="w-full pr-8 overflow-hidden text-ellipsis focus:outline-none appearance-none"
           value={currentRefinement}
           onChange={(event) => refine(event.target.value)}
           data-testid="sort-by-container"

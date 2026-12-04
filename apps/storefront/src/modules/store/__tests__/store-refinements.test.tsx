@@ -131,6 +131,20 @@ describe("Sort by select", () => {
     )
     expect(selects[0].id).not.toBe("")
     expect(selects[0].id).not.toBe(selects[1].id)
+    selects.forEach(expectOneLineLabel)
+  }
+
+  // jsdom does no layout, so check the classes that keep "Sort by:" on one
+  // line in the narrow sidebar: the label does not wrap or shrink, and the
+  // select box shrinks instead and ends its text with an ellipsis.
+  const expectOneLineLabel = (select: HTMLElement) => {
+    const label = screen
+      .getAllByText("Sort by:")
+      .find((element) => element.getAttribute("for") === select.id)
+    expect(label?.classList).toContain("whitespace-nowrap")
+    expect(label?.classList).toContain("shrink-0")
+    expect(select.parentElement?.classList).toContain("min-w-0")
+    expect(select.classList).toContain("text-ellipsis")
   }
 
   it("labels the search sort select with its visible text", () => {

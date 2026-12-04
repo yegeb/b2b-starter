@@ -38,14 +38,17 @@ const SortProducts = ({
 
   return (
     <div className="flex items-center gap-2 text-sm p-2 justify-between">
-      <label htmlFor={selectId} className="text-neutral-500">
+      <label
+        htmlFor={selectId}
+        className="shrink-0 whitespace-nowrap text-neutral-500"
+      >
         Sort by:
       </label>
-      <div className="relative">
+      <div className="relative min-w-0">
         <select
           id={selectId}
           name="sortBy"
-          className="w-full pr-8 overflow-hidden focus:outline-none appearance-none"
+          className="w-full pr-8 overflow-hidden text-ellipsis focus:outline-none appearance-none"
           value={sortBy}
           onChange={(e) => handleChange(e.target.value as SortOptions)}
           data-testid={dataTestId}
