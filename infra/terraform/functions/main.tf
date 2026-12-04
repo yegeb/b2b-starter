@@ -121,8 +121,12 @@ resource "google_storage_bucket_object" "source" {
   bucket = google_storage_bucket.source.name
   source = var.source_archive
 
+  # The name carries the archive digest, so a content change still replaces
+  # the object. Ignore the local path of the archive and the hash that the
+  # provider reads from that path: the same archive can be at another path.
   lifecycle {
     create_before_destroy = true
+    ignore_changes        = [source, detect_md5hash]
   }
 }
 
