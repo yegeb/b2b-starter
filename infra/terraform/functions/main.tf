@@ -172,6 +172,8 @@ resource "google_cloud_run_v2_service_iam_member" "invoke" {
   member   = "serviceAccount:${local.accounts["trg-${each.key}"]}"
 }
 
+# Eventarc takes the short Cloud Run service name. The IAM resource can
+# return a fully qualified service path after applying a grant.
 resource "google_eventarc_trigger" "image" {
   name     = "b2b-image"
   location = local.region
@@ -188,12 +190,14 @@ resource "google_eventarc_trigger" "image" {
 
   destination {
     cloud_run_service {
-      service = google_cloud_run_v2_service_iam_member.invoke["image"].name
+      service = "b2b-image"
       region  = local.region
     }
   }
 
   service_account = local.accounts["trg-image"]
+
+  depends_on = [google_cloud_run_v2_service_iam_member.invoke]
 }
 
 resource "google_eventarc_trigger" "pubsub" {
@@ -214,12 +218,14 @@ resource "google_eventarc_trigger" "pubsub" {
 
   destination {
     cloud_run_service {
-      service = google_cloud_run_v2_service_iam_member.invoke[each.key].name
+      service = "b2b-${each.key}"
       region  = local.region
     }
   }
 
   service_account = local.accounts["trg-${each.key}"]
+
+  depends_on = [google_cloud_run_v2_service_iam_member.invoke]
 }
 
 output "pubsub_trigger_subscriptions" {
