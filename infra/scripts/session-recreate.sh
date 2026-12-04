@@ -4,7 +4,9 @@
 # 1. Record the start time for the P4 ledger.
 # 2. Apply the session root: Cloud Router, Cloud NAT, the GKE cluster and its
 #    node pool. Cloud NAT gives the data VMs their package egress.
-# 3. Start both data VMs and wait until their startup scripts report ready.
+# 3. Start both data VMs and wait until their startup scripts report ready
+#    from the current boot. A VM that still runs, as after an interrupted
+#    teardown, keeps its readiness.
 # 4. Write the kubectl credentials of the cluster.
 # 5. Check that a repeat plan of both roots shows no changes.
 # 6. Deploy the recorded backend release (infra/kubernetes/release.env) with
@@ -29,21 +31,13 @@ grep -E '^Plan:|^No changes' "$RECORD/session-plan.txt" || true
 tf "$SESSION_ROOT" apply -input=false -no-color "$RECORD/session.tfplan" | tee "$RECORD/session-apply.txt" | tail -3
 
 say "starting the data VMs"
-# The startup script sets b2b/ready to the Unix time of its readiness. Accept
-# only a value from this start, with one minute for clock differences.
-VM_START=$(( $(date +%s) - 60 ))
-ready_since_start() {
-  local value
-  value="$(vm_ready "$1")"
-  [[ "$value" =~ ^[0-9]+$ ]] && [ "$value" -ge "$VM_START" ]
-}
 gcloud compute instances start "${DATA_VMS[@]}" --zone="$ZONE" --project="$PROJECT" --quiet
 for vm in "${DATA_VMS[@]}"; do
   for _ in $(seq 1 60); do
-    ready_since_start "$vm" && break
+    vm_ready_since_boot "$vm" && break
     sleep 10
   done
-  if ! ready_since_start "$vm"; then
+  if ! vm_ready_since_boot "$vm"; then
     say "ERROR: $vm did not report ready in 10 minutes. Read its serial console: gcloud compute instances get-serial-port-output $vm --zone=$ZONE"
     exit 1
   fi

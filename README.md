@@ -415,6 +415,8 @@ infra/scripts/session-teardown.sh
 ```
 
 [`session-teardown.sh`](infra/scripts/session-teardown.sh) deletes every Gateway and route and waits until the Gateway controller deletes its load-balancer resources too.
+It then removes the network endpoint group annotations of the Services and waits until those groups are deleted.
+Run it again after an interruption: it continues from the state that the earlier run left.
 It then destroys the session root and stops both data VMs.
 It exits with an error if a session resource remains or if a data disk has no snapshot from the last 5 hours.
 The persistent, edge and functions roots stay, with the state bucket, the images, the buckets, the secrets and the stopped VMs with their disks.
