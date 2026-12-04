@@ -26,5 +26,25 @@
     "image": "b2b-image"
   },
   "alignment_period_s": 60,
-  "cluster_sample_interval_s": 5
+  "cluster_sample_interval_s": 5,
+  "async": {
+    "region": "us-central1",
+    "buckets": {
+      "originals": "b2b-starter-48a-originals",
+      "catalog": "b2b-starter-48a-catalog",
+      "image_results": "b2b-starter-48a-image-results",
+      "notifications": "b2b-starter-48a-notifications",
+      "quote_documents": "b2b-starter-48a-quote-documents"
+    },
+    "topics": {
+      "notifications": "notifications",
+      "quote_documents": "quote-documents"
+    },
+    "triggers": {
+      "image": "b2b-image",
+      "notification": "b2b-notification",
+      "quote_document": "b2b-quote-document"
+    },
+    "notification_prefix": "notifications"
+  }
 }

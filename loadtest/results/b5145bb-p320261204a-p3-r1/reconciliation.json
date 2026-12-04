@@ -1,0 +1,2838 @@
+{
+  "billing_window": {
+    "functions": {
+      "image": {
+        "billable_instance_seconds": 16.3,
+        "cpu": 1.0,
+        "gib_seconds": 16.3,
+        "memory_gib": 1.0,
+        "vcpu_seconds": 16.3
+      },
+      "notification": {
+        "billable_instance_seconds": 62.2,
+        "cpu": 1.0,
+        "gib_seconds": 31.1,
+        "memory_gib": 0.5,
+        "vcpu_seconds": 62.2
+      },
+      "quote_document": {
+        "billable_instance_seconds": 21.1,
+        "cpu": 1.0,
+        "gib_seconds": 10.55,
+        "memory_gib": 0.5,
+        "vcpu_seconds": 21.1
+      }
+    },
+    "gib_seconds": 57.95,
+    "gib_seconds_cap": 60000.0,
+    "gib_share_of_cap": 0.000966,
+    "vcpu_seconds": 99.6,
+    "vcpu_seconds_cap": 120000.0,
+    "vcpu_share_of_cap": 0.00083
+  },
+  "checks": {
+    "image:imgup_01M907XGP4NT3A22MTM9TRP2VV": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:44.029Z",
+      "results": 1
+    },
+    "image:imgup_01M907XGP53A3DJEJJJPK1DM0P": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:46.114Z",
+      "results": 1
+    },
+    "image:imgup_01M907XGQH6X8VBDSX981BF0A5": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:40.585Z",
+      "results": 1
+    },
+    "image:imgup_01M907XGQK5QD0PJPKR6M4C1KW": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:44.592Z",
+      "results": 1
+    },
+    "image:imgup_01M907XGQPQMMQ3CDXMMV1XNV3": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:41.077Z",
+      "results": 1
+    },
+    "image:imgup_01M907XGT6WCMF6CG8QV6KA902": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:42.476Z",
+      "results": 1
+    },
+    "image:imgup_01M907XGT8WSPY10VE315ME930": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:41.581Z",
+      "results": 1
+    },
+    "image:imgup_01M907XGTZ245BBHG7WJNMG9PS": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:46.673Z",
+      "results": 1
+    },
+    "image:imgup_01M907XHADWSKNRH2CKXQEHH9R": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:45.620Z",
+      "results": 1
+    },
+    "image:imgup_01M907XHBCRNPFCZ6T1345ZTDF": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:43.341Z",
+      "results": 1
+    },
+    "image:imgup_01M907XHBGDFEKSK3MDR7CD18V": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:47.714Z",
+      "results": 1
+    },
+    "image:imgup_01M907XHBYCB40SEBH40E048ZM": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:42.031Z",
+      "results": 1
+    },
+    "image:imgup_01M907XHDVY8W0X804ZHENT06R": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:47.201Z",
+      "results": 1
+    },
+    "image:imgup_01M907XHEFRBA8GE36M50V98GB": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:45.103Z",
+      "results": 1
+    },
+    "image:imgup_01M907XHNCN6NJWBVTMQBNV6VH": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:48.210Z",
+      "results": 1
+    },
+    "image:imgup_01M907XHP2JNYVS8Q550E3KD0K": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:42.898Z",
+      "results": 1
+    },
+    "image:imgup_01M907XHV18PNM7VBHR7E8VDRW": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:48.749Z",
+      "results": 1
+    },
+    "image:imgup_01M907XHW2VRWPF27DDJ3SGNW3": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:44.648Z",
+      "results": 1
+    },
+    "image:imgup_01M907XHYN2YT77M1EF58MN2SZ": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:45.072Z",
+      "results": 1
+    },
+    "image:imgup_01M907XHZZA1S1HPRQD1W8KHWN": {
+      "derivatives": 0,
+      "duplicates": 0,
+      "log_outcomes": {
+        "failed": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:43.513Z",
+      "results": 1
+    },
+    "image:imgup_01M907XJ00G3TCCC9HYG23EZK3": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:49.265Z",
+      "results": 1
+    },
+    "image:imgup_01M907XJ5V7HB1N0N1G5ZEF8FE": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:44.213Z",
+      "results": 1
+    },
+    "image:imgup_01M907XJ9F37ZFM6EWHJJ5K9BC": {
+      "derivatives": 0,
+      "duplicates": 0,
+      "log_outcomes": {
+        "failed": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:45.273Z",
+      "results": 1
+    },
+    "image:imgup_01M907XKTBN63WWEPEP9D6V5TV": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:45.747Z",
+      "results": 1
+    },
+    "image:imgup_01M907XMAJ6094FV3DA06DNCWT": {
+      "derivatives": 2,
+      "duplicates": 0,
+      "log_outcomes": {
+        "succeeded": 1
+      },
+      "problems": [],
+      "result_created_at": "2026-12-04T09:59:49.846Z",
+      "results": 1
+    },
+    "notification:ntf1-00b315dceebde71441de493cb5b88f2227a7d98786e6f20aac2ff2bc1c72746c": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-031cba627539520eb37c0dde3699d64475bfe390b7bec84f021b8f79449e74e7": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 2
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-03f066fb495858dac37ccb43566005675846db980bbee7063fed82c8e505c63f": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-040cdc034f6c9e9f6e78af79aa9cd36db2ba15d6e1c0ae5768f751eefac2163a": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-0494df1fb78ed27273f90ec55d96d9bbc36ac926a7d3d37deb1c2913241612f1": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-09f01dfbcacd4fbf43ae3b3b14956c187f872b038d5c0e7966f33f56a78d4c7e": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-0a8b4171452fd0c163cfd187fb636738a47c1a12693f610a20800352744323c5": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-0b0164f1129afc41223ca45dcf6fbb1ac73dfe64b58ed9dd0bbfb3cb2c7e1e76": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-0bd63df57499967d338a68f8b081526b214da56139de7a158008437bc1881999": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-0bf384d198587cb42c5ed969885348af694e8df72575cf822dad646c758677de": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-0d9f0dab8f912649c1e7ad5b21d0489747ae88bb5a4c4b86e176cbccda730a35": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-0de8b6f059367108ce376559c461387fda296fec2633856f22c24880800a760f": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-0f1864464c4581a7d127c2b6dc5584ef5a3d579949fa7797dec5372b2bd21ca7": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-11e53145a2269a5c737bd5895f35404b20efadbbf5d81c1d91bdbd2244a4bcfb": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-13029da07e9cdd8a54c291da49a04dad3c1fae4385665c98ac60cee6eb3c6028": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-14bb39dea708d4fb1358b8c9ce2fb23792c91754d1f06fa09e638bfb5137704b": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-156842c33fb6980f2e122950a1965c338e0c86e95a0e4bacee89d846362edb06": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-162ef5f27fc10f3cbc6b1cf10640c623cfa2d3c1a7d7c8481554fe62944a2607": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-16f87f0d68532532de29ddeb3c09811eeb1b218e455899edc6d01d233e7806d6": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-173772c1b8cff0b4b3a5ed2a58c71c690f29c1d5e924f5b620ee6422c2a04cb1": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-17911ae3203ef5bf873165ac84d0dff19ba07dc9390ca790b9aab0d937b02512": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-180c6232d1e5f264c564ae7092ea4a0846dfff9d3bac777fd9fcae7876bf6066": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-19ef4d5a0df322187f39ee47145d8d90d8f5ab9df1abf1e4b7c6191f620957b4": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-1a0aaf1857c4242ec24e8ad4ed4d5c799179291abef14c33e76bff5eed68ce41": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-1ae4bd98ed7972784451485a91ec7f6bbdb01190f2bdba415052229e1ba3f232": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-1e5ced17588a52c6ca16f0d5b8b4bf4cbd96ec93b554c09d47f844384fd48c7c": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-1e85d8d1d07bd90858252405119cc25d15f91fdd203c4bf0b31b255cf7563f88": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-1ee6822ff7a4e12f06a5770bdc0562804a5a5a8076bb42de2105ea936e3c979d": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-219b4c72eb90a6b82f3a854ff86bfff6b36e74acd7b55367dd918d35c55d9e55": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-228e81a471164df0e127fb741fcf10ba7836fa5362f4bf87b10072f10d25f904": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-2428abf4cec502d8014b6c7241be8c7dc81575dfd8c22d1b655ffca183487109": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-2561cf3751f4579b97a028c25789cdf4f92521e135720d980e91775d2b931fff": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-2766611955e82360c8c23fa78f933dea1f2f98d8e7838252626b3c2e66075e88": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-286ae5cf9a187f566d6a072ce4118f068b7931d76307aa80c83d847badb00d6f": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-2b4a6df5436cf6f9ccbfc9df6d8a83c3807db09fc2c480769770f2f269b1b2bb": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 2
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-2bc84cddbf7ccd3e6e57d1adceecd4e307e39ff5d27898c545af4a5812db2b81": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-2bf30a3228bfe3861ff4165b0ad67849d2ce26c922a62081f4216e1c9aef94d9": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-301bf4ffaabbb9a925ada1871178764d3859345eccc5c74c547af091366f265c": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-30c17fbd34c347bc10f86abb420506c64682f9c58f9362da791207c3f841eac4": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-326f647a929415cf2d0ac9785b67895fda7d6212b20062e7f2246d361da6b74f": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-3318d58ef88588e7d5652fc3354a28386c11d0e947953be05dd13133f5870f79": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-33baffa50168cad7e98aa8c79dd2644fa17a0a7b173b92f6ac282bbc3693172f": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-3468d7271c19d3b74b12c06da9135a9acd437fea29df472b10ac6d41f9362650": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 2
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-3645549d20f109f14d7f44a65e6ef5dd932214e8be002301c37a08bbaef1f1ae": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-365c39710ced5f19b56dd433f46460473763b47fd68e239fc884cc439698de9c": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-3787204c8a82108db73b4a2abc9882a91dbde6a98300fb9fc69855400f36c4d3": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-386dbdd8c21fe6e8b53ba9a92cbb7ae8138e829df0ad4724ac7307e57c883906": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-38b3d6e8a80d57812e0b89a33bd1f13bbe54e0a88d8a3a9b93a58a4083ee1d11": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-39127c9d3b6a494eb0775cd0c0424240743eb0b67c23cc0c487dab991e23b677": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-3957ecc84f0c7946b0705b15169031759d53b705c383e40091295c3349569d03": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-3a11cfb4fa15f3a2e3c61e74d2f7be7dcd5394071f09b1571326e94e2d482419": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-3ce2abc84dd8cfa421ad72645ce54dc615f71bb12c611ca3acdbe08fa633e0af": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 2
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-3ef0fa0d44ba63397ecc4d6af0058c3c5612a63a485e7e1332815306dadb1b89": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-421f40ffe239184e006ff57cd1caca8e833436b850e6b58814f7667fdb2eb5ee": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-42e15fcded8c476dbdc1a294c9a376a9c4af7538cd5dd8967c4d3df7595829e6": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-42e77903976383dc925d7f0d3f2df09b75070bcf34af643b9848d8bfe721297d": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-43b2ed210652c097fe87fda31b38a6809da0e1597b87ac9c32478aa4bb1c3e5d": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-456712f0ecc334a584499a49d2881a609e2bca9977597540bb267118b9a99486": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-46d264f4cd0644f0ece02f8e5c601d2e3d71a45885bbcedfd0dde836b154419e": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-49aedb3b983689b62202f492e4b3d4a181c0ce8408075b11172aba0cd848d1a2": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-4e85b55a6991f99164ebe210b4e30eee6cd49998da7a7859a439f3f70a5debb0": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-4fb766451df5676aaf5116ddbe337c1c7fdb75bba137bbbaa994e7a09b1145f3": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 2
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-4fd7581245b96b8bc19831fb4d3a051d1c2ba43cfcc02a3dfd913186675c017f": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-502823ad73d714f3c9becbe91b08801a00f157f93f044088c88bb8ef059c3a3f": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 2
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-521b7466dd4abb8e6a500badfacc9c0b27600eabbcace9d3390f9d1295bd5fc3": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-532941f52bec851e75fa7bbfbf2bcdfe2af7e9e8ba14c9b21d67304d6d42c636": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-53cddeca50de2e2c877c60a2e5e44e74fd8c20fe4ccb6a22831f90c76362eb4a": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 2
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-54c1f9c73cbcb6fd72f27adec335945fcf15c3f13dcdd100d48c71fb1382d899": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-58b0f432c4027481100ebead8ce2a99ed8cf93f07d370d11e6a08e0cc15b8972": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-5ba55667d7362efa9dc7c8aa793bb3d5b205029c9459000bfd8aa71e3ffe0633": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-5e1d0a1f06faabec68c4c46aee13047250db6b34863db7b22e1128d0fe8ff829": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-616f4fa110cc7913f0a9650a424d977ec0af4bcd5d093ccb54971ded8101f416": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-6270158a7f30cd9dca18424ad0208f8c671b62e60cf837440deeb77d4b7a4f11": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-631eaf38d83dc3ad45d77f9cb0c94e90f0161bff4f13b7c8757e16f7bedc8928": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-6636214a01c6fb52d02d4e86adcb299a6dd03229d01be582705d636898370e75": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-695c0ac2dd4834c02d5eca9cd285316c43a4f6299da4aac166a93ae881d608dc": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-6a45334bc7a918f2b5e2aee86c918978c3704ce693d89ad126e21f78535d8859": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-6a566e20bfb97ca8f2b4a23ea1afa3a1682c12c2ed5bdbb9902249cb2c1efbee": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-6d1a7d1de1e0c273e0812a59dec786cd1e8d269ea1899281fe90576928b48018": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-6d9bdae805c1f0d5272db128164b386472c47c45a7521c051f88ac9b35d91318": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-6f76136bad7e52724718dd5204f85c1f18f89cf48ed0d463fcdcd4dd523e6b5c": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-706c4536cfa3f070ce53b06cc4261298df363d1a30cf3cdeaf8858449f11ede3": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-719be5111acf10b6f184366f87cb5cebec8b31cdc4c3688cacf2f04bc7b28051": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-7406593b2fa3ca4565fe626c0a2516340bcf42d0106dba8c712107176dcedb62": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-7488fa5ac4e6e99feb75b5f0e33172a9f16d3fbee2a4129424152b55e1c281af": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-75bf833edd4a1a75324e5784001974e0b93bf7c4a981c55a6c86040ff180f1b4": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-79657ad608abe960118c6866c56038836b1b9db096db0cd9f05919c9cbf1a6ee": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-7ae88459e816df90226236e5fe6645dd963cb1e249e58453a21e547bcf38de77": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-7f2e7dfe14a9d0be5106dc4853548ed752c1aa52043f1adec68404ba8488bf5b": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-81facb8b0991951dc7f23383f71e1c6b252105068ea7abf834666d9001f76a4c": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-85f5ba7d1977ec1be9dbe2709465a0347fe172a61a949f417c410ecc33615bee": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-88c2325d2e334d97650809bb6131e8688f2f02c4cd64406f25f57d7806b4c6d4": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-8962f5f59eec6c32573d31238fe68e83a35f0c4e82d6103f3e0762d9c281469c": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-89d6135892b8ba26cee50cf0e3ca67cb2ecb04be346e3e51873f1aaa93d65fa6": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 2
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-8abfd23d302e318340fa54e7a66adbfd1df9b9135841334dfdfc748362b5d090": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 2
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-8b336092612ed1ac71a12ec9d085f9633a7defd77219bead0c3e77ca7fe61e10": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 2
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-8be938e5f9736c300c1eef68877af515dd3f24369aa29363da1becaac1d9d4ae": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-8c06174878896dae8f6137bb17f6bed5595a0fd79ee144d08dd463e1f8a2b178": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-8cbb23d0c2492e9441d85bfefb080a33e084797bd145d6a9b5d7e2da23121a16": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 2
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-914b21dc18a91bc594016ca71005060dc5c797df6cf648e424b5b6f5e09ea47e": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 3
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-927478ef312874c9d76cfc7fa9627d2b47c2f097f6f5bedc6d2e1ec8bdcbe5f6": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-935548b207410faf4245988c95d406574f97eacbab8cc367323a1a5e22264407": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 2
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-96cefb8caa3d905a768137052e197d504187486c835fbdd342c19a71fb0dd39f": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-989e91cd326db843d74ff3f2b60b8f245be8f49689d61a0f5623184e160fec1e": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-996144ed667604f17fbe4f8d76169c5b5d338f9a9ee8fa1e2a1a2d3033a21657": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-9a257b6e073081aed5c347ea730db1284605cd814eedce881b86a9a57b691d31": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-a043dc9c3fce2cd36d33b64c31f5867f8dc7b747388adf78e3c9d9386fc99b5b": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-a0e97e2accbea4688465e4d28344cd02ab99f86433faf5ac9ef47d36aa9436db": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-a171a7c40a605c17a6dd53c17b3a35278b3869ca46080384e50511a1d4b22f9d": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-a1b73c3ca9a576b966c249f85ebf02fb6cd2bb2c1c342c57c0b9d3e4e7a8059a": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-a257bd1eb0153b12303ce07f48e5584ea9ed004d772f4510bcafaa991dff0cfa": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-a39b17a9c48750b10d5ef5db3aff188e58c2c6ae8c3bfd595c20952bfd99f046": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-a475e55e42ca3702a13971823ca9e5b5f5953b1706f81d1ff228b8839d427150": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-a5410429b76cc61ed3f4d09254030b5c80f0f4655ce7e5e5d4a34e10ecc4111c": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-a58e7a1b700f026e39ddde40f3f5fdcea69d4176f05b25aa62d30c24a4e1d729": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-a5ebe047393a4bf233ec224dad6f94bcd156702020c178e393da25045cc4a687": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-a8fb96a9c73b7c66fc5ef660be09eac838cf2dc7dedfbed4bd011f59f8a6d20d": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 2
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-a904e410144d0ee4b713c3a5f7cd4865a61401a275fa90c3c172531773c2a5ac": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-aaae67c3d2876a0dc449cba51fa1ea3c481168512c253e539754e6f49ca94288": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-abf8c7c506372ff4d10e913fd86fd2e06c668567fc397e1f31a32325d325c347": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-acbc9262d209c8fbc6f8df1ea7989082222aa43df933f11c0814dcadd732b2ea": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-acda4433d3666ce798549ddaae0760845f298f101c2cd9ceaa138e20fe2a7819": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-b0819619138fbe524a413f01b6c76aa44171d10d975a44d5394b076d1bbf7249": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 2
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-b3e7abfab4df942d744c39d47c069f23e6f63c947ca9cf05fe7650bd5be5a6c1": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-b42ba7d8fed154d0ae7682f8a0a21d7755f9c4822f0ac3e5255df1eebc0b840c": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-b480dafea9942fa4d7350c288845d490bd5b45ea5e8bb2ba93a724bdd595652d": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-b5cc2e641656ca775ecef9b0993e079f179c33a6c97d031fa562a2622704a27d": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 3
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-b62d3a31ad72b49d063a192d9f14c90a67c730fc4f6b77569b79a54b862aa2a4": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-b6512cb86c230e588d4a3619ce46d4c1304d8aa86e97970a7cf30fa5483629d9": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-b83fd8b8d4ea152084ccde7184624c0bb614b1d41f3ddb934115ebc863c6f9a5": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 2
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-b919b628b358aa9291de1ec6611c0b30053be2dd3a44f64946113148be37fd9c": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 3
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-b9d6a60e417aeca918c63dd740fff3aae34354c68e337fc2a60b0fb9be13fce6": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-ba43438d32d4b735b9c9533b5f2c3803d361d7a647b9b755044c2af5ef937c04": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-bac771120b76bbf9b03606b6e4694a810224fd73ed4c2ff68cdcfec06b93d86d": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 2
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-bb0bca27af3cd61819056dcc186b0bfff0bd014dd08ce71f259cea1ae02531c7": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-bbfcc3693b55c7df2a52fd58165b25291b60d89cea82b1d33aec2e01ce0e6892": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-be9e4a399324021cc8e7b7ab74c80fc5001327e3d4f1bb420d32241a948ade5e": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-bf707b9990203a4c2c4fad24ac63d5e4b7fdab8e693060429a80fb89bb5eabf9": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-c097cf20094264bc2571597105125c4fa7d0a18fccbd1e2180f1edc9505dd149": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-c48886fb0ebfea14b2bf3f39a165cb87e917a13d8ad8f986515bf9f69aaf91b7": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-c51bb57babe1b21f1beebc2a7987c6c46e268c8e412f94d3753babacdd603b69": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 2
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-c611e7df0ef119d76f587602b1c4fd5f2ce49f2839df3db0d50b2364b9ae825e": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-c6bd1b4f7e05e95ab0003101afeee74de61fbeb58b805bc25f358788e3652ce3": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-c7026463e2654b425f25f7f24f53405bfe0f625ad0161805e945fcffdbc8346f": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-c7614e83a4804520b2177f47e1045d0c98e8b2edb58ac3b365f31e0233c0e771": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-c77ffe27e4d406fe6f340ed49f5d3bab815afa8dd97c7b302c4d6e45ae9d92f0": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-c9d66863e0c901d7a96bccbb17cd189da3fca1dceb3ea3836704b4a8e4923429": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-cc226b515440b4b77d54e69e2fce66ca586ad2412daceb261ccda582dd230596": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-cd18d797a6d09a9e487f1323672087e855d24f4addfbdc1c1f6cecbff2150fb1": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-cd4fede6d6599481531c27e079224c24c258976aeb1fdfec986b7e5bf08fd0bf": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-cfe3e83f7780616f9e0c0c94fc2d2fc32797279df9baa04a1f62ae3ee87c8529": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-d2a02ffea97b5fdabab2b642e3c22fb74a10a2216079b3659b99456c82619145": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 3
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-d340d2fa27be74e29bc6bed507d81a21d016536d9ca0ac3099f890297ffe7b9c": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-d3c39fbbaaedd8f0202459b48eda36e1e1ca7c2946937ce8d749c17e37b6c7a8": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-d4415523ce275b4cba5a0c6f84f7c19f6076c4526c50dc3ced026a391f5f4284": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-d5f9ee5ce76482f44ad33a5696e2e4e35088f435ba61ab0986df074efda729c3": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-d6084f5c1619051b59204103880b83de200227ba3d735c9815d7364840218c79": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-d6c2543caa161086ab44199cc45a453ffd0c1ee8fbcbfa460ad42b633176ea9b": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-d759924f89cf90260e0eacb40186ff2f04e0fc0278b5995e1b92f47af42f5642": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-d8e10913f2fb936d6509a4129ee06ad33d1f1fb573ae4ed75e8eae18bea7e051": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-db25ddbe94b6170c1ce6bc019b66fa494fd1e493e14e3a737fb4d35e0ebddf3e": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-db2c052a54c6ee103e032741bf34348ed0a41a4353dea48482adc07ac7959f79": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-de21535dfbb1d6ce00a607aeae861741a907c1d7cf0c5b11e33c757d4f79742f": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-e09f7462f23badef1be20518e43e388345478b98c6e5b34c60aa9121680adb43": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-e17e8d0da7b09bbca697689f6876dd54274baef9b4b957976bb410a6472c76e4": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-e19799a8a7e5663e83dd49b87177f597ad5ce36500738324d7ceebede1e493cb": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-e2541406eae541ad89c3c5ec5ca2b0d2615e833a9a82b3c4b704150245154d23": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-e349340907e8ec01c77614f0e143c00aec5378b1f8792213e8896ba3de7e2d33": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-e7c1703bf6a8222050995f0a45bd4760f923bbd8d99d8b42914607d9a20acf42": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-e7f87630d6311563703c7059f79422430059e68e74a3e4716e9de60b41c39fe4": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-ec601713d7a9990006f7e65b8574695e9484a1d8ec46f5281cb755e0d93155bc": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-ecf3ecf525fee13f7973a08797f3ebecc34628219cf6c444a3ae4f384cbd1326": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-ecf65fb5338d8001a48c41a3ce17343940d825f7deb3f363a0781ba697201004": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-ef0546db33980c66e7a5eac0ea0d974cb4bca03119cfa0ee1914759022430194": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-ef455f31fa2eb281ec1a6bb215eeddfd76cee4e73f0fc0136f12facf37fafc99": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-f209f5220051275ea352396ad8fffe38727cfbb119d50bab7b00280e2e6cbed8": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-f2cc26f4c058a5dbb8075ec7193e3133a8dbabd7a4903a2ad0417939124fcbcd": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-f3afae4f39c8fb7e83b9f4cdf18fba85cddcd1b1789fd7ff743c1d0be8694c27": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 3
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-f43acb9afc97517c2a80bc49062888e0909d9312e7b2db44a60233741894a2e8": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-f4ef373a2a071c007c9b57b0793e59aece365be4725792d6bbdac61d7d230884": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-f526911154c833a0e82f6fd61a0dd656a8b235b02ebd3d9957eedabd17b4b76a": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-f9a496535fd85da4bc50b21348d05bd0781d91a5f3098eaa27b0e75fc1930645": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 2
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-fa33d2296a91e70897435291a94d64f25f955ae1a496d4c028024eb7553738c9": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-fb3e1fc4131dd910e76b3f0e1620013d6f9a4764e8b5936b08576d85baea3b0f": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "notification:ntf1-fe91cbd27e1e91ea7f345c8136d9e46aad0278a893367932efe2821a5c46e1a4": {
+      "attempts": 1,
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "messages": 1,
+      "problems": [],
+      "receipt_generations": 1
+    },
+    "pdf:quote-quo_01M907XSX8THQNW7GSEQAVX0R3-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_01M907XT32RX73MB029WFN344Q-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_01M907XTB4QVVDNPNKZ0ZJXKK2-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_01M907XTP896JM5MWG8X16B72P-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_01M907XVC7BESFTFNMQHQZ4JKX-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_01M907XVCQB65V696NJJ9F3V7E-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_01M907XVR7N2R55R4S02N67J7W-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_01M907XX5WED0K02M0EDERYJCG-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_01M907Y049T3552RV8332P4CSN-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_01M907Y0YGD6TJG4HPZ35Y4N8C-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_01M907Y1F0GTXXSMAB3VJZ88GQ-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_01M907Y2GSZNE90FF4CS7AQQ57-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_01M907Y2THYVVXVFQTWWGR1Y89-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_01M907Y2Z27F3NMNKZ5RBN1P8B-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_01M907Y34GNCKBF35RC7YA7DRS-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_01M907Y3J1QKRR2GQ766YT1KS3-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_01M907Y555R5W4J8MFYMVXJJG7-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_01M907Y6205FJH4PCX7M0E25RN-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_01M907Y6PX7XAREP5H8QMQBD52-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_01M907Y70W66Q3TTYH6KGVZZ8D-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 1
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_p3p320261204ar1d000-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 3
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_p3p320261204ar1d001-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 3
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_p3p320261204ar1d002-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 3
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_p3p320261204ar1d003-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 3
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    },
+    "pdf:quote-quo_p3p320261204ar1d004-sent-r1": {
+      "duplicates": 0,
+      "log_outcomes": {
+        "processed": 3
+      },
+      "pdfs": 1,
+      "problems": [],
+      "status_generations": 1
+    }
+  },
+  "coverage_problems": [],
+  "function_logs": {
+    "codes": {
+      "b2b-image": {
+        "DECODED_TOO_LARGE": 1,
+        "INVALID_IMAGE": 1
+      }
+    },
+    "entries": 346,
+    "http_errors": {
+      "b2b-notification": {
+        "429": 73
+      }
+    },
+    "outcomes": {
+      "b2b-image": {
+        "failed": 2,
+        "succeeded": 23
+      },
+      "b2b-notification": {
+        "processed": 213
+      },
+      "b2b-quote-document": {
+        "processed": 35
+      }
+    }
+  },
+  "function_requests": {
+    "image": {
+      "204": 27
+    },
+    "notification": {
+      "204": 218,
+      "429": 73
+    },
+    "quote_document": {
+      "204": 39
+    }
+  },
+  "problems": {},
+  "project_usage": {
+    "billing": {
+      "functions": {
+        "image": {
+          "billable_instance_seconds": 22.716,
+          "cpu": 1.0,
+          "gib_seconds": 22.716,
+          "memory_gib": 1.0,
+          "vcpu_seconds": 22.716
+        },
+        "notification": {
+          "billable_instance_seconds": 91.771,
+          "cpu": 1.0,
+          "gib_seconds": 45.885,
+          "memory_gib": 0.5,
+          "vcpu_seconds": 91.771
+        },
+        "quote_document": {
+          "billable_instance_seconds": 43.645,
+          "cpu": 1.0,
+          "gib_seconds": 21.823,
+          "memory_gib": 0.5,
+          "vcpu_seconds": 43.645
+        }
+      },
+      "gib_seconds": 90.424,
+      "gib_seconds_cap": 60000.0,
+      "gib_share_of_cap": 0.001507,
+      "vcpu_seconds": 158.132,
+      "vcpu_seconds_cap": 120000.0,
+      "vcpu_share_of_cap": 0.001318
+    },
+    "function_requests": {
+      "image": {
+        "204": 28
+      },
+      "notification": {
+        "204": 278,
+        "429": 73
+      },
+      "quote_document": {
+        "204": 56
+      }
+    },
+    "jobs": {
+      "image": 28,
+      "notification": 278,
+      "pdf": 56
+    },
+    "notification_receipts": 249,
+    "original_generations": 28,
+    "pdf_generations": 43,
+    "since": "2026-12-04T06:42:18.113Z",
+    "until": "2026-12-04T10:51:41.007Z"
+  },
+  "push_responses": {
+    "image": {
+      "ack_204": 27
+    },
+    "notification": {
+      "ack_204": 200,
+      "unreachable_5xx_error_429": 3,
+      "webhook_timeout": 88
+    },
+    "quote_document": {
+      "ack_204": 39
+    }
+  },
+  "run_id": "b5145bb-p320261204a-p3-r1",
+  "summary": {
+    "image/burst": {
+      "as_expected": 20,
+      "jobs": 20,
+      "latency": {
+        "acceptance_s": {
+          "count": 20,
+          "max": 0.895,
+          "median": 0.742,
+          "p95": 0.889
+        },
+        "completion_s": {
+          "count": 20,
+          "max": 26.849,
+          "median": 24.205,
+          "p95": 26.406
+        },
+        "end_to_end_s": {
+          "count": 20,
+          "max": 27.338,
+          "median": 24.788,
+          "p95": 27.035
+        }
+      },
+      "states": {
+        "succeeded": 20
+      }
+    },
+    "image/invalid": {
+      "as_expected": 1,
+      "jobs": 1,
+      "latency": {
+        "acceptance_s": {
+          "count": 1,
+          "max": 0.46,
+          "median": 0.46,
+          "p95": 0.46
+        },
+        "completion_s": {
+          "count": 1,
+          "max": 26.632,
+          "median": 26.632,
+          "p95": 26.632
+        },
+        "end_to_end_s": {
+          "count": 1,
+          "max": 27.092,
+          "median": 27.092,
+          "p95": 27.092
+        }
+      },
+      "states": {
+        "failed": 1
+      }
+    },
+    "image/pilot_at_cap": {
+      "as_expected": 1,
+      "jobs": 1,
+      "latency": {
+        "acceptance_s": {
+          "count": 1,
+          "max": 0.707,
+          "median": 0.707,
+          "p95": 0.707
+        },
+        "completion_s": {
+          "count": 1,
+          "max": 26.758,
+          "median": 26.758,
+          "p95": 26.758
+        },
+        "end_to_end_s": {
+          "count": 1,
+          "max": 27.465,
+          "median": 27.465,
+          "p95": 27.465
+        }
+      },
+      "states": {
+        "succeeded": 1
+      }
+    },
+    "image/pilot_over_cap": {
+      "as_expected": 1,
+      "jobs": 1,
+      "latency": {
+        "acceptance_s": {
+          "count": 1,
+          "max": 1.047,
+          "median": 1.047,
+          "p95": 1.047
+        },
+        "completion_s": {
+          "count": 1,
+          "max": 26.379,
+          "median": 26.379,
+          "p95": 26.379
+        },
+        "end_to_end_s": {
+          "count": 1,
+          "max": 27.425,
+          "median": 27.425,
+          "p95": 27.425
+        }
+      },
+      "states": {
+        "failed": 1
+      }
+    },
+    "image/replacement_new": {
+      "as_expected": 1,
+      "jobs": 1,
+      "latency": {
+        "acceptance_s": {
+          "count": 1,
+          "max": 0.509,
+          "median": 0.509,
+          "p95": 0.509
+        },
+        "completion_s": {
+          "count": 1,
+          "max": 25.064,
+          "median": 25.064,
+          "p95": 25.064
+        },
+        "end_to_end_s": {
+          "count": 1,
+          "max": 25.573,
+          "median": 25.573,
+          "p95": 25.573
+        }
+      },
+      "states": {
+        "succeeded": 1
+      }
+    },
+    "image/replacement_old": {
+      "as_expected": 1,
+      "jobs": 1,
+      "latency": {
+        "acceptance_s": {
+          "count": 1,
+          "max": 0.508,
+          "median": 0.508,
+          "p95": 0.508
+        },
+        "completion_s": {
+          "count": 1,
+          "max": 25.345,
+          "median": 25.345,
+          "p95": 25.345
+        },
+        "end_to_end_s": {
+          "count": 1,
+          "max": 25.853,
+          "median": 25.853,
+          "p95": 25.853
+        }
+      },
+      "states": {
+        "superseded": 1
+      }
+    },
+    "notification/approval": {
+      "as_expected": 10,
+      "jobs": 10,
+      "latency": {
+        "acceptance_s": {
+          "count": 10,
+          "max": 0.858,
+          "median": 0.585,
+          "p95": 0.856
+        },
+        "completion_s": {
+          "count": 10,
+          "max": 3.21,
+          "median": 2.441,
+          "p95": 2.958
+        },
+        "end_to_end_s": {
+          "count": 10,
+          "max": 3.837,
+          "median": 3.137,
+          "p95": 3.688
+        }
+      },
+      "states": {
+        "succeeded": 10
+      }
+    },
+    "notification/duplicate": {
+      "as_expected": 5,
+      "jobs": 5,
+      "latency": {
+        "acceptance_s": {
+          "count": 5,
+          "max": 0.322,
+          "median": 0.322,
+          "p95": 0.322
+        },
+        "completion_s": {
+          "count": 5,
+          "max": 31.135,
+          "median": 28.839,
+          "p95": 30.689
+        },
+        "end_to_end_s": {
+          "count": 5,
+          "max": 31.456,
+          "median": 29.16,
+          "p95": 31.01
+        }
+      },
+      "states": {
+        "succeeded": 5
+      }
+    },
+    "notification/order": {
+      "as_expected": 20,
+      "jobs": 20,
+      "latency": {
+        "acceptance_s": {
+          "count": 20,
+          "max": 2.825,
+          "median": 1.661,
+          "p95": 2.759
+        },
+        "completion_s": {
+          "count": 20,
+          "max": 3.275,
+          "median": 2.027,
+          "p95": 2.801
+        },
+        "end_to_end_s": {
+          "count": 20,
+          "max": 6.031,
+          "median": 3.728,
+          "p95": 5.071
+        }
+      },
+      "states": {
+        "succeeded": 20
+      }
+    },
+    "notification/synthetic_burst": {
+      "as_expected": 150,
+      "jobs": 150,
+      "latency": {
+        "acceptance_s": {
+          "count": 150,
+          "max": 0.924,
+          "median": 0.924,
+          "p95": 0.924
+        },
+        "completion_s": {
+          "count": 150,
+          "max": 40.956,
+          "median": 11.419,
+          "p95": 31.273
+        },
+        "end_to_end_s": {
+          "count": 150,
+          "max": 41.584,
+          "median": 12.236,
+          "p95": 32.002
+        }
+      },
+      "states": {
+        "succeeded": 150
+      }
+    },
+    "pdf/api": {
+      "as_expected": 20,
+      "jobs": 20,
+      "latency": {
+        "acceptance_s": {
+          "count": 20,
+          "max": 1.053,
+          "median": 0.565,
+          "p95": 1.047
+        },
+        "completion_s": {
+          "count": 20,
+          "max": 3.562,
+          "median": 1.716,
+          "p95": 3.334
+        },
+        "end_to_end_s": {
+          "count": 20,
+          "max": 4.446,
+          "median": 2.186,
+          "p95": 3.877
+        }
+      },
+      "states": {
+        "succeeded": 20
+      }
+    },
+    "pdf/duplicate": {
+      "as_expected": 5,
+      "jobs": 5,
+      "latency": {
+        "acceptance_s": {
+          "count": 5,
+          "max": 0.461,
+          "median": 0.461,
+          "p95": 0.461
+        },
+        "completion_s": {
+          "count": 5,
+          "max": 2.367,
+          "median": 1.575,
+          "p95": 2.27
+        },
+        "end_to_end_s": {
+          "count": 5,
+          "max": 2.829,
+          "median": 2.037,
+          "p95": 2.732
+        }
+      },
+      "states": {
+        "succeeded": 5
+      }
+    }
+  },
+  "totals": {
+    "image": {
+      "accepted": 25,
+      "duplicates": 0,
+      "jobs": 25,
+      "not_accepted": 0,
+      "outstanding": 0,
+      "problems": 0,
+      "superseded": 1,
+      "terminal_failures": 2,
+      "unexpected": 0,
+      "unique_successes": 22
+    },
+    "notification": {
+      "accepted": 185,
+      "duplicates": 0,
+      "jobs": 185,
+      "not_accepted": 0,
+      "outstanding": 0,
+      "problems": 0,
+      "superseded": 0,
+      "terminal_failures": 0,
+      "unexpected": 0,
+      "unique_successes": 185
+    },
+    "pdf": {
+      "accepted": 25,
+      "duplicates": 0,
+      "jobs": 25,
+      "not_accepted": 0,
+      "outstanding": 0,
+      "problems": 0,
+      "superseded": 0,
+      "terminal_failures": 0,
+      "unexpected": 0,
+      "unique_successes": 25
+    }
+  },
+  "unexpected_states": [],
+  "window": {
+    "end": "2026-12-04T10:06:26.606Z",
+    "start": "2026-12-04T09:58:25.353Z"
+  }
+}

@@ -118,12 +118,7 @@ class Journeys:
         """A buyer asks for approval, the company admin approves, the buyer pays."""
         api = self.api
         token = self.s.gated_buyer_token
-        cart_id, quantity = self._fill_cart(
-            token, self.s.gated_buyer_email, self.s.gated_company_id, out
-        )
-        api.call(
-            "POST", "/store/carts/{cart}/approvals", path={"cart": cart_id}, body={}, token=token
-        )
+        cart_id, quantity = self.request_approval(out)
 
         # The approver finds the request of this cart in the pending list of
         # the company. Other slots use other companies, so the list holds
@@ -155,11 +150,70 @@ class Journeys:
         )
         self._checkout(token, cart_id, quantity, out)
 
+    def request_approval(self, out: Outcome) -> tuple[str, int]:
+        """The buyer of the gated company fills a cart and requests approval.
+
+        The request stages one approval notification for each company admin.
+        Returns the cart ID and the line quantity.
+        """
+        token = self.s.gated_buyer_token
+        cart_id, quantity = self._fill_cart(
+            token, self.s.gated_buyer_email, self.s.gated_company_id, out
+        )
+        self.api.call(
+            "POST", "/store/carts/{cart}/approvals", path={"cart": cart_id}, body={}, token=token
+        )
+        return cart_id, quantity
+
     # Quote -------------------------------------------------------------
 
     def quote(self, out: Outcome) -> None:
         """A buyer requests a quote, a merchant lowers the price and sends it,
         and the buyer accepts it."""
+        api = self.api
+        token = self.s.open_buyer_token
+        quote_id, draft_order_id, offered = self.send_quote(out)
+        api.call(
+            "GET",
+            "/store/quotes/{quote}",
+            path={"quote": quote_id},
+            token=token,
+            check=lambda body: status_is(body["quote"], "pending_customer"),
+        )
+
+        def shows_offer(body: dict) -> str | None:
+            prices = _preview_unit_prices(body)
+            return (
+                None if prices == [offered] else f"unit prices are {prices}, expected [{offered}]"
+            )
+
+        api.call(
+            "GET",
+            "/store/quotes/{quote}/preview",
+            path={"quote": quote_id},
+            token=token,
+            check=shows_offer,
+        )
+        # Acceptance turns the draft order into an order. Record its ID first,
+        # so the outcome check can attribute the order when the response is
+        # lost.
+        out.ids["accepting_draft_order"] = draft_order_id
+        api.call(
+            "POST",
+            "/store/quotes/{quote}/accept",
+            path={"quote": quote_id},
+            body={},
+            token=token,
+            check=lambda body: status_is(body["quote"], "accepted"),
+        )
+        out.ids["order"] = draft_order_id
+
+    def send_quote(self, out: Outcome) -> tuple[str, str, float]:
+        """A buyer requests a quote, and a merchant lowers the price and sends it.
+
+        The send stages one quote document request for the new revision.
+        Returns the quote ID, the draft order ID and the offered unit price.
+        """
         api = self.api
         token = self.s.open_buyer_token
         cart_id, quantity = self._fill_cart(
@@ -219,40 +273,7 @@ class Journeys:
             record=keep_revision,
             check=lambda body: status_is(body["quote"], "pending_customer"),
         )
-        api.call(
-            "GET",
-            "/store/quotes/{quote}",
-            path={"quote": quote_id},
-            token=token,
-            check=lambda body: status_is(body["quote"], "pending_customer"),
-        )
-
-        def shows_offer(body: dict) -> str | None:
-            prices = _preview_unit_prices(body)
-            return (
-                None if prices == [offered] else f"unit prices are {prices}, expected [{offered}]"
-            )
-
-        api.call(
-            "GET",
-            "/store/quotes/{quote}/preview",
-            path={"quote": quote_id},
-            token=token,
-            check=shows_offer,
-        )
-        # Acceptance turns the draft order into an order. Record its ID first,
-        # so the outcome check can attribute the order when the response is
-        # lost.
-        out.ids["accepting_draft_order"] = draft_order_id
-        api.call(
-            "POST",
-            "/store/quotes/{quote}/accept",
-            path={"quote": quote_id},
-            body={},
-            token=token,
-            check=lambda body: status_is(body["quote"], "accepted"),
-        )
-        out.ids["order"] = draft_order_id
+        return quote_id, draft_order_id, offered
 
     # Shared steps ------------------------------------------------------
 
