@@ -41,6 +41,8 @@ jobs:
         run: node --test tests/e2e-document-emulators.test.mjs
       - name: Test the backend runtime dependency pruning
         run: node --test tests/prune-runtime-dependencies.test.mjs
+      - name: Test the links, paths and variables of the deployment procedure
+        run: node --test tests/deployment-docs.test.mjs
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Type-check the backend

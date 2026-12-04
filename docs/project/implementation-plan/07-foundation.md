@@ -63,12 +63,12 @@ Keep persistent and session resources in separate Terraform roots that share the
 
 | Scope | Resources | Charges between sessions |
 | --- | --- | --- |
-| Persistent | Terraform state bucket and Artifact Registry images. Every Cloud Storage bucket and its objects. Both data VMs, stopped, with their disks and backups. The two Pub/Sub topics, the three functions and their triggers. Secret Manager secrets, service accounts and IAM bindings. VPC, subnet and firewall rules. The billing budget, the certificate and its DNS authorization, and the DNS zone if the team uses Cloud DNS. | Storage, disk, snapshot, secret version and DNS zone charges continue. A stopped VM bills no compute. Record each charge in P4. |
-| Session | GKE cluster and node pool with their node disks. The Gateway, routes and health-check policies, with the load-balancer resources that the controller generates. The reserved global address. Cloud Router and Cloud NAT with its address. The P5 Locust VM. | None after teardown. |
+| Persistent | Terraform state bucket and Artifact Registry images. Every Cloud Storage bucket and its objects. Both data VMs, stopped, with their disks and backups. The two Pub/Sub topics, the three functions and their triggers. Secret Manager secrets, service accounts and IAM bindings. VPC, subnet and firewall rules. The billing budget. The edge root: the reserved global address of the Gateway, the certificate, its map and DNS authorization, the SSL policy and the private `googleapis.com` zone. | Storage, disk, snapshot, secret version, DNS zone and unattached address charges continue. The unattached address bills about USD 0.01 per hour. A stopped VM bills no compute. Record each charge in P4. |
+| Session | GKE cluster and node pool with their node disks. The Gateway, routes and health-check policies, with the load-balancer resources that the controller generates. Cloud Router and Cloud NAT with its address. The P5 Locust VM. | None after teardown. |
 
-The global address changes at each recreate, so the recreate step updates the DNS records for both hostnames.
+The edge root keeps the global address between sessions (K4), so the DNS records do not change at a recreate.
 A DNS-authorized certificate does not depend on the address.
-With a domain that the team controls, the hostnames and the seeded publishable key stay the same.
+With a domain that the team controls, the hostname and the seeded publishable key stay the same.
 A recreate can then deploy the recorded storefront digest without a new build.
 Delete the Gateway and its routes before the cluster.
 Then wait until the controller deletes the forwarding rule, proxy, URL map, backend services, health checks and network endpoint groups.

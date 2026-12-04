@@ -22,7 +22,7 @@ The tasks, the decisions and the recorded results are in [07 · Foundation](../d
 | `scripts/verify-data-services.sh` | PostgreSQL and Redis TLS, role and network checks from the cluster (G4) | |
 | `scripts/verify-session-persistence.sh` | Writes and checks a synthetic row, key and object across a session cycle (G6) | |
 | `scripts/backup-restore-check.sh`, `scripts/restore-vm-startup.sh` | Restores data disk snapshots to a temporary isolated VM and compares a synthetic company row and waiting job (G5) | |
-| `scripts/check-static.sh`, `scripts/test-startup-fail-closed.sh` | Formatting, validation, script lint and the fail-closed test of the startup scripts, without cloud access. CI runs them | |
+| `scripts/check-static.sh`, `scripts/test-startup-fail-closed.sh` | Formatting, validation, script lint and the fail-closed test of the startup scripts, without cloud access. They also need `shellcheck`, Ruby and Python 3. CI runs them | |
 | `scripts/k2-capacity-check.sh` | Request budget and two-node peak scheduling check (K2) | |
 | `kubernetes/` | Manifests of namespace `b2b`: service accounts, Secret Manager mounts, network policies, configuration, the migration Job, the API and the worker (K3), the storefront and the Gateway with its route and health checks (K4), and the API autoscaler and disruption budget (K5). `release.env` records the image digests of the current release | Session |
 | `scripts/deploy-release.sh` | Renders the manifests, runs the migration Job, rolls out the API, the worker and the storefront, applies the API autoscaler or a fixed API replica count, and applies the Gateway (K3, K4, K5) | |

@@ -170,7 +170,7 @@ The [architecture PDF](docs/project/tentative-cloud-architecture.pdf) is the tar
 | Docker with `buildx` | An engine that builds `linux/amd64` images | [`scripts/build-release-images.mjs`](scripts/build-release-images.mjs) |
 | Node.js | 22.23.4 or later (`engines` in [`package.json`](package.json)) | Image build script |
 | pnpm | 9.15.0 (`packageManager` in [`package.json`](package.json)) | Local builds and tests |
-| Python | 3.11 or later | [`infra/scripts/package-functions.py`](infra/scripts/package-functions.py) and [`loadtest/`](loadtest/README.md#install), which pins Locust 2.47.0 |
+| Python | 3.11 or later | [`infra/scripts/package-functions.py`](infra/scripts/package-functions.py), the time helpers of the teardown and the backup check, `verify-identities.sh`, `verify-control-plane.sh` and [`loadtest/`](loadtest/README.md#install), which pins Locust 2.47.0 |
 | `bash`, `curl`, `jq`, `openssl`, `envsubst` (GNU gettext) | Any current release | [`infra/scripts/`](infra/scripts) |
 
 ### 2. Project and DNS prerequisites
@@ -278,7 +278,8 @@ Then it deploys the release that [`infra/kubernetes/release.env`](infra/kubernet
    RELEASE_PUSH=1 node scripts/build-release-images.mjs backend
    ```
 
-   The script builds a `linux/amd64` image with the [`Dockerfile`](Dockerfile), checks it, pushes it to `us-central1-docker.pkg.dev/b2b-starter-48a/b2b-starter` and writes the digest to `release-images.json`.
+   The script builds a `linux/amd64` image with the [`Dockerfile`](Dockerfile), checks it, pushes it to `us-central1-docker.pkg.dev/b2b-starter-48a/b2b-starter` and prints the image with its registry digest.
+   It also writes them to `release-images.json` in a new temporary directory, which its last line names. Set `RELEASE_OUTPUT_DIR` to choose the directory.
    See [K1 release images](docs/project/implementation-plan/08-gke.md#k1-release-images).
 
 2. Write the image with its digest to [`infra/kubernetes/release.env`](infra/kubernetes/release.env) as `BACKEND_IMAGE=<registry>/backend:<tag>@sha256:<digest>`, and commit it.
@@ -403,8 +404,12 @@ The [Locust tests](loadtest/README.md) send the storefront and API requests of b
 4. Sample the cluster with `run_load.py --sample-cluster` and export the VM, cluster and function series of each run with [`export_telemetry.py`](loadtest/export_telemetry.py) ([Telemetry](loadtest/README.md#telemetry)).
 5. Compare the fixed and autoscaling runs with [`loadtest/analysis/`](loadtest/analysis/README.md).
 
-The P5 generator VM is not in the repository at this commit (P5, [#126](https://github.com/yegeb/b2b-starter/issues/126)).
-Until it is, run the generator from one operator machine and keep that location the same in all compared runs.
+Run the generator on the P5 VM `b2b-locust`, an optional VM of the session root.
+[`locust.md`](infra/terraform/session/locust.md) gives the saved plan with `-var enable_locust=true`, the access roles, the install on the VM and the copy of the run directories to the workstation.
+While the VM exists, start each session with `B2B_ENABLE_LOCUST=1 infra/scripts/session-recreate.sh`. Without that variable, the recreate stops before the apply when its plan deletes the VM.
+Copy the run directories off the VM before the teardown, which deletes the VM and its disk.
+Run `export_telemetry.py` on the workstation, because the VM cannot read Cloud Monitoring.
+Keep the generator location the same in all compared runs.
 
 ### 13. Session shutdown
 
@@ -420,6 +425,14 @@ Run it again after an interruption: it continues from the state that the earlier
 It then destroys the session root and stops both data VMs.
 It exits with an error if a session resource remains or if a data disk has no snapshot from the last 5 hours.
 The persistent, edge and functions roots stay, with the state bucket, the images, the buckets, the secrets and the stopped VMs with their disks.
+
+| After the teardown | Resources |
+| --- | --- |
+| Billing stops | The GKE cluster, its nodes and their disks, Cloud NAT and the Cloud Router, the load balancer that the Gateway made, the Locust VM with its disk, and the compute of both data VMs |
+| Billing continues | The boot and data disks of both data VMs and their snapshots, the Secret Manager secret versions, the objects of every bucket, the Artifact Registry images, and the unattached global address of the Gateway, about USD 0.01 per hour |
+| Free or nearly free at rest | The private DNS zone, the certificate and its map, the Pub/Sub topics without traffic, the functions at zero instances, the service accounts, the VPC and the firewall rules |
+
+[P4](docs/project/implementation-plan/09-evaluation.md#p4-ledger-and-forecast) gives the rates of the retained resources.
 Both session scripts write the inventory and the start and stop times to `~/.local/state/b2b-starter-48a/sessions` for the cost ledger ([P4](docs/project/implementation-plan/09-evaluation.md#p4-ledger-and-forecast)).
 See [Each cloud session](infra/README.md#each-cloud-session) and [Session teardown and recreate (G6)](docs/project/implementation-plan/07-foundation.md#session-teardown-and-recreate-g6).
 
@@ -427,7 +440,6 @@ See [Each cloud session](infra/README.md#each-cloud-session) and [Session teardo
 
 - **Single-zone data (G5, [#62](https://github.com/yegeb/b2b-starter/issues/62)):** the schedule `b2b-data-snapshots` snapshots both data disks every 4 hours and keeps the snapshots for 3 days, so a restore can lose about 4 hours of writes: 4 hours plus the start delay of the schedule, at most 5 hours, which the teardown checks. The snapshots hold the PostgreSQL role password verifiers, so keep snapshot access with the project owners. The PostgreSQL TLS key stays on the boot disk ([#214](https://github.com/yegeb/b2b-starter/issues/214)). Recovery into the production role is manual. See [G5](docs/project/implementation-plan/07-foundation.md#g5--backup-and-isolated-restore) for the restore time, cost and limits.
 - **Image result reconciliation (I4, [#57](https://github.com/yegeb/b2b-starter/issues/57)):** the worker logic exists and passed its local tests. Its check with real object generations in the deployed system is not done.
-- **The generator VM (P5):** see step 12.
 
 ## Project Structure
 
