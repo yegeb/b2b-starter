@@ -19,7 +19,9 @@ terraform -chdir=infra/terraform/functions plan \
 ```
 
 The archive holds only the lockfile entries of the functions package, so a
-dependency change of the backend or the storefront keeps its digest.
+dependency change of the backend or the storefront keeps its digest. The
+packager writes LF line endings, so a checkout with CRLF line endings
+gives the same digest.
 `pubsub_triggers_enabled` has no default. Set it to `false` for any plan
 while the Pub/Sub consumers are paused for P2.
 
