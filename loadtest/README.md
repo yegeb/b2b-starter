@@ -388,8 +388,9 @@ The image completion includes the worker's reconciliation job, which runs once a
 | `invalid` | Uploads bytes that start with the PNG signature but hold no image | The upload is `failed` with no derivative |
 | `pilot_at_cap`, `pilot_over_cap` | Uploads a 4000 x 4000 PNG (16,000,000 pixels, the decoded cap) and a 4001 x 4000 PNG | The first is `published`. The second is `failed` with `DECODED_TOO_LARGE`. The billable instance time gives the memory and time pilot of the image brief. |
 
-The synthetic messages carry the batch in their IDs, for example `order_p3<batch>b0001`, so they never refer to a real order or quote.
-Their recipient is `p3-<batch>@example.test`.
+The synthetic messages carry the batch and the repeat in their IDs, for example `order_p3<batch>r1b0001`, so they never refer to a real order or quote.
+A second run of the batch uses new IDs: a reused send key or quote revision with new content is a terminal conflict, not a duplicate.
+Their recipient is `p3-<batch>r<repeat>@example.test`.
 The notification function runs in capture mode, so no message leaves the project.
 
 ### Caps and billing

@@ -603,3 +603,45 @@ class JourneyStepTest(unittest.TestCase):
 if __name__ == "__main__":
     with redirect_stderr(io.StringIO()):
         unittest.main()
+
+
+def runner_for(repeat):
+    args = async_check.build_parser().parse_args(
+        ["run", "--host", "https://shop.example", "--fixtures", "f.json"]
+        + ["--revision", "abc1234", "--batch", "p3a", "--out-dir", "out"]
+        + ["--repeat", str(repeat)]
+    )
+    return async_check.Runner(args, TARGETS, {"slots": []}, FakeGcp(), Path("out"))
+
+
+class RunnerNameTest(unittest.TestCase):
+    def test_the_draft_product_has_the_option_that_medusa_requires(self):
+        # Medusa answers HTTP 400 "Product options are not provided" without one.
+        sent = []
+
+        def answer(url, method, data, headers, timeout=120):
+            sent.append((url, method, json.loads(data)))
+            return 200, {"product": {"id": "prod_1"}}, 0.0, 0.1
+
+        runner = runner_for(1)
+        original = async_check.raw_request
+        async_check.raw_request = answer
+        try:
+            product_id = runner.create_product("token", "img-0")
+        finally:
+            async_check.raw_request = original
+        self.assertEqual(product_id, "prod_1")
+        url, method, body = sent[0]
+        self.assertEqual((url, method), ("https://shop.example/admin/products", "POST"))
+        self.assertEqual(body["status"], "draft")
+        self.assertEqual(body["handle"], "p3-p3ar1-img-0")
+        self.assertEqual(body["options"], [{"title": "Default", "values": ["Default"]}])
+
+    def test_a_second_run_of_the_batch_uses_new_synthetic_ids(self):
+        # A reused send key with new content is a terminal RECEIPT_CONFLICT,
+        # and a reused quote revision with a new snapshot is DOCUMENT_MISMATCH.
+        first, first_job = runner_for(0).synthetic_order("d000")
+        second, second_job = runner_for(1).synthetic_order("d000")
+        self.assertNotEqual(first["order_id"], second["order_id"])
+        self.assertNotEqual(first["event_id"], second["event_id"])
+        self.assertNotEqual(first_job.key, second_job.key)

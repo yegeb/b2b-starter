@@ -330,6 +330,9 @@ class Runner:
         self._lock = threading.Lock()
         self.events: list[dict] = []
         self.batch = args.batch
+        # Every name and synthetic ID of the run carries the repeat, so a second
+        # run of the batch never reuses a handle, an event or a quote ID.
+        self.scope = f"{args.batch}r{args.repeat}"
 
     # Records ------------------------------------------------------------
 
@@ -356,9 +359,11 @@ class Runner:
             "POST",
             json.dumps(
                 {
-                    "title": f"P3 {self.batch} {label}",
-                    "handle": f"p3-{self.batch}-{label}".lower(),
+                    "title": f"P3 {self.scope} {label}",
+                    "handle": f"p3-{self.scope}-{label}".lower(),
                     "status": "draft",
+                    # Medusa requires at least one product option.
+                    "options": [{"title": "Default", "values": ["Default"]}],
                 }
             ).encode(),
             {
@@ -472,7 +477,7 @@ class Runner:
         client = PlainClient()
         session = self.actors.session(index)
         api = Api(client, self.args.host, self.api_url, self.fx["publishable_key"])
-        journeys = Journeys(api, self.fx, session, random.Random(f"p3-{self.batch}-{index}"))
+        journeys = Journeys(api, self.fx, session, random.Random(f"p3-{self.scope}-{index}"))
         out = Outcome()
         journey_start = now()
         try:
@@ -552,7 +557,7 @@ class Runner:
         session = self.actors.session(index)
         slot = self.actors.slot(index)
         api = Api(client, self.args.host, self.api_url, self.fx["publishable_key"])
-        journeys = Journeys(api, self.fx, session, random.Random(f"p3-o-{self.batch}-{index}"))
+        journeys = Journeys(api, self.fx, session, random.Random(f"p3-o-{self.scope}-{index}"))
         out = Outcome()
         try:
             cart_id, quantity = journeys._fill_cart(
@@ -583,7 +588,7 @@ class Runner:
         session = self.actors.session(index)
         slot = self.actors.slot(index)
         api = Api(client, self.args.host, self.api_url, self.fx["publishable_key"])
-        journeys = Journeys(api, self.fx, session, random.Random(f"p3-a-{self.batch}-{index}"))
+        journeys = Journeys(api, self.fx, session, random.Random(f"p3-a-{self.scope}-{index}"))
         out = Outcome()
         try:
             journeys.request_approval(out)
@@ -670,13 +675,13 @@ class Runner:
                 job.ids.setdefault("message_ids", []).append(message_id)
 
     def synthetic_order(self, label: str) -> tuple[dict, aj.Job]:
-        recipient = f"cus_p3{self.batch}"
-        order_id = f"order_p3{self.batch}{label}"
+        recipient = f"cus_p3{self.scope}"
+        order_id = f"order_p3{self.scope}{label}"
         envelope = aj.synthetic_order_envelope(
             order_id,
-            f"cart_p3{self.batch}{label}",
+            f"cart_p3{self.scope}{label}",
             recipient,
-            f"p3-{self.batch}@example.test",
+            f"p3-{self.scope}@example.test",
             aj.iso(now()),
         )
         job = aj.Job(
@@ -717,7 +722,7 @@ class Runner:
         quotes = []
         for i in range(self.args.duplicates):
             envelope = aj.synthetic_quote_envelope(
-                f"quo_p3{self.batch}d{i:03d}", aj.iso(now()), template
+                f"quo_p3{self.scope}d{i:03d}", aj.iso(now()), template
             )
             quotes.append(
                 (
