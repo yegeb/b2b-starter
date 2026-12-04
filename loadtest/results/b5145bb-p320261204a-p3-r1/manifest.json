@@ -1,0 +1,516 @@
+{
+  "run_id": "b5145bb-p320261204a-p3-r1",
+  "task": "P3",
+  "revision": "b5145bb",
+  "batch": "p320261204a",
+  "host": "https://b2b-starter-48a.site",
+  "api_url": "https://b2b-starter-48a.site",
+  "counts": {
+    "images": 20,
+    "replacement": true,
+    "invalid": true,
+    "pilot": true,
+    "quotes": 20,
+    "orders": 20,
+    "approvals": 10,
+    "burst": 150,
+    "duplicates": 5
+  },
+  "workers": 8,
+  "observe_s": 900,
+  "preflight": {
+    "config": {
+      "functions": {
+        "image": {
+          "name": "b2b-image",
+          "state": "ACTIVE",
+          "update_time": "2026-12-04T06:46:25.161364656Z",
+          "create_time": "2026-12-04T06:45:05.986245774Z",
+          "revision": "b2b-image-00001-zur",
+          "cpu": "1",
+          "memory": "1Gi",
+          "max_instances": 2,
+          "concurrency": 1,
+          "timeout_s": 60
+        },
+        "quote_document": {
+          "name": "b2b-quote-document",
+          "state": "ACTIVE",
+          "update_time": "2026-12-04T06:43:36.509646629Z",
+          "create_time": "2026-12-04T06:42:18.312864033Z",
+          "revision": "b2b-quote-document-00001-qok",
+          "cpu": "1",
+          "memory": "512Mi",
+          "max_instances": 2,
+          "concurrency": 1,
+          "timeout_s": 60
+        },
+        "notification": {
+          "name": "b2b-notification",
+          "state": "ACTIVE",
+          "update_time": "2026-12-04T06:43:50.760435562Z",
+          "create_time": "2026-12-04T06:42:18.113855683Z",
+          "revision": "b2b-notification-00001-det",
+          "cpu": "1",
+          "memory": "512Mi",
+          "max_instances": 2,
+          "concurrency": 1,
+          "timeout_s": 60
+        }
+      },
+      "triggers": {
+        "image": {
+          "name": "b2b-image",
+          "subscription": "projects/b2b-starter-48a/subscriptions/eventarc-us-central1-b2b-image-sub-151",
+          "create_time": "2026-12-04T06:48:55.007818199Z"
+        },
+        "notification": {
+          "name": "b2b-notification",
+          "subscription": "projects/b2b-starter-48a/subscriptions/eventarc-us-central1-b2b-notification-sub-443",
+          "create_time": "2026-12-04T09:24:35.587544762Z"
+        },
+        "quote_document": {
+          "name": "b2b-quote-document",
+          "subscription": "projects/b2b-starter-48a/subscriptions/eventarc-us-central1-b2b-quote-document-sub-991",
+          "create_time": "2026-12-04T09:24:35.544009508Z"
+        }
+      }
+    },
+    "usage": {
+      "since": "2026-12-04T06:42:18.113Z",
+      "until": "2026-12-04T09:59:23.295Z",
+      "jobs": {
+        "image": 3,
+        "pdf": 21,
+        "notification": 65
+      },
+      "original_generations": 3,
+      "function_requests": {
+        "image": {
+          "204": 3
+        },
+        "quote_document": {
+          "204": 21
+        },
+        "notification": {
+          "204": 65
+        }
+      },
+      "billing": {
+        "functions": {
+          "image": {
+            "billable_instance_seconds": 5.216,
+            "cpu": 1.0,
+            "memory_gib": 1.0,
+            "vcpu_seconds": 5.216,
+            "gib_seconds": 5.216
+          },
+          "notification": {
+            "billable_instance_seconds": 33.4,
+            "cpu": 1.0,
+            "memory_gib": 0.5,
+            "vcpu_seconds": 33.4,
+            "gib_seconds": 16.7
+          },
+          "quote_document": {
+            "billable_instance_seconds": 26.665,
+            "cpu": 1.0,
+            "memory_gib": 0.5,
+            "vcpu_seconds": 26.665,
+            "gib_seconds": 13.333
+          }
+        },
+        "vcpu_seconds": 65.282,
+        "gib_seconds": 35.249,
+        "vcpu_seconds_cap": 120000.0,
+        "gib_seconds_cap": 60000.0,
+        "vcpu_share_of_cap": 0.000544,
+        "gib_share_of_cap": 0.000587
+      }
+    },
+    "planned": {
+      "image": 25,
+      "pdf": 35,
+      "notification": 195
+    },
+    "problems": []
+  },
+  "clock_offset_s": -0.154,
+  "started_at": "2026-12-04T09:59:25.353Z",
+  "ended_at": "2026-12-04T10:01:26.606Z",
+  "events": [
+    {
+      "at": "2026-12-04T09:59:38.328Z",
+      "event": "image products created",
+      "count": 23
+    },
+    {
+      "at": "2026-12-04T09:59:38.329Z",
+      "event": "image burst start",
+      "jobs": 23
+    },
+    {
+      "at": "2026-12-04T09:59:42.655Z",
+      "event": "image uploads accepted",
+      "accepted": 25
+    },
+    {
+      "at": "2026-12-04T09:59:42.655Z",
+      "event": "quote burst start",
+      "jobs": 20
+    },
+    {
+      "at": "2026-12-04T10:00:03.477Z",
+      "event": "quotes sent",
+      "accepted": 20
+    },
+    {
+      "at": "2026-12-04T10:00:03.477Z",
+      "event": "order and approval burst start",
+      "orders": 20,
+      "approvals": 10
+    },
+    {
+      "at": "2026-12-04T10:00:31.537Z",
+      "event": "synthetic notification burst publish",
+      "messages": 150
+    },
+    {
+      "at": "2026-12-04T10:00:33.874Z",
+      "event": "duplicate messages published",
+      "notifications": 5,
+      "quotes": 5
+    },
+    {
+      "at": "2026-12-04T10:01:20.262Z",
+      "event": "late duplicates published",
+      "messages": 10
+    }
+  ],
+  "summary": {
+    "image/burst": {
+      "jobs": 20,
+      "states": {
+        "succeeded": 20
+      },
+      "as_expected": 20,
+      "latency": {
+        "acceptance_s": {
+          "count": 20,
+          "median": 0.742,
+          "p95": 0.889,
+          "max": 0.895
+        },
+        "completion_s": {
+          "count": 20,
+          "median": 24.205,
+          "p95": 26.406,
+          "max": 26.849
+        },
+        "end_to_end_s": {
+          "count": 20,
+          "median": 24.788,
+          "p95": 27.035,
+          "max": 27.338
+        }
+      }
+    },
+    "image/invalid": {
+      "jobs": 1,
+      "states": {
+        "failed": 1
+      },
+      "as_expected": 1,
+      "latency": {
+        "acceptance_s": {
+          "count": 1,
+          "median": 0.46,
+          "p95": 0.46,
+          "max": 0.46
+        },
+        "completion_s": {
+          "count": 1,
+          "median": 26.632,
+          "p95": 26.632,
+          "max": 26.632
+        },
+        "end_to_end_s": {
+          "count": 1,
+          "median": 27.092,
+          "p95": 27.092,
+          "max": 27.092
+        }
+      }
+    },
+    "image/pilot_at_cap": {
+      "jobs": 1,
+      "states": {
+        "succeeded": 1
+      },
+      "as_expected": 1,
+      "latency": {
+        "acceptance_s": {
+          "count": 1,
+          "median": 0.707,
+          "p95": 0.707,
+          "max": 0.707
+        },
+        "completion_s": {
+          "count": 1,
+          "median": 26.758,
+          "p95": 26.758,
+          "max": 26.758
+        },
+        "end_to_end_s": {
+          "count": 1,
+          "median": 27.465,
+          "p95": 27.465,
+          "max": 27.465
+        }
+      }
+    },
+    "image/pilot_over_cap": {
+      "jobs": 1,
+      "states": {
+        "failed": 1
+      },
+      "as_expected": 1,
+      "latency": {
+        "acceptance_s": {
+          "count": 1,
+          "median": 1.047,
+          "p95": 1.047,
+          "max": 1.047
+        },
+        "completion_s": {
+          "count": 1,
+          "median": 26.379,
+          "p95": 26.379,
+          "max": 26.379
+        },
+        "end_to_end_s": {
+          "count": 1,
+          "median": 27.425,
+          "p95": 27.425,
+          "max": 27.425
+        }
+      }
+    },
+    "image/replacement_new": {
+      "jobs": 1,
+      "states": {
+        "succeeded": 1
+      },
+      "as_expected": 1,
+      "latency": {
+        "acceptance_s": {
+          "count": 1,
+          "median": 0.509,
+          "p95": 0.509,
+          "max": 0.509
+        },
+        "completion_s": {
+          "count": 1,
+          "median": 25.064,
+          "p95": 25.064,
+          "max": 25.064
+        },
+        "end_to_end_s": {
+          "count": 1,
+          "median": 25.573,
+          "p95": 25.573,
+          "max": 25.573
+        }
+      }
+    },
+    "image/replacement_old": {
+      "jobs": 1,
+      "states": {
+        "superseded": 1
+      },
+      "as_expected": 1,
+      "latency": {
+        "acceptance_s": {
+          "count": 1,
+          "median": 0.508,
+          "p95": 0.508,
+          "max": 0.508
+        },
+        "completion_s": {
+          "count": 1,
+          "median": 25.345,
+          "p95": 25.345,
+          "max": 25.345
+        },
+        "end_to_end_s": {
+          "count": 1,
+          "median": 25.853,
+          "p95": 25.853,
+          "max": 25.853
+        }
+      }
+    },
+    "notification/approval": {
+      "jobs": 10,
+      "states": {
+        "succeeded": 10
+      },
+      "as_expected": 10,
+      "latency": {
+        "acceptance_s": {
+          "count": 10,
+          "median": 0.585,
+          "p95": 0.856,
+          "max": 0.858
+        },
+        "completion_s": {
+          "count": 10,
+          "median": 2.441,
+          "p95": 2.958,
+          "max": 3.21
+        },
+        "end_to_end_s": {
+          "count": 10,
+          "median": 3.137,
+          "p95": 3.688,
+          "max": 3.837
+        }
+      }
+    },
+    "notification/duplicate": {
+      "jobs": 5,
+      "states": {
+        "succeeded": 5
+      },
+      "as_expected": 5,
+      "latency": {
+        "acceptance_s": {
+          "count": 5,
+          "median": 0.322,
+          "p95": 0.322,
+          "max": 0.322
+        },
+        "completion_s": {
+          "count": 5,
+          "median": 28.839,
+          "p95": 30.689,
+          "max": 31.135
+        },
+        "end_to_end_s": {
+          "count": 5,
+          "median": 29.16,
+          "p95": 31.01,
+          "max": 31.456
+        }
+      }
+    },
+    "notification/order": {
+      "jobs": 20,
+      "states": {
+        "succeeded": 20
+      },
+      "as_expected": 20,
+      "latency": {
+        "acceptance_s": {
+          "count": 20,
+          "median": 1.661,
+          "p95": 2.759,
+          "max": 2.825
+        },
+        "completion_s": {
+          "count": 20,
+          "median": 2.027,
+          "p95": 2.801,
+          "max": 3.275
+        },
+        "end_to_end_s": {
+          "count": 20,
+          "median": 3.728,
+          "p95": 5.071,
+          "max": 6.031
+        }
+      }
+    },
+    "notification/synthetic_burst": {
+      "jobs": 150,
+      "states": {
+        "succeeded": 150
+      },
+      "as_expected": 150,
+      "latency": {
+        "acceptance_s": {
+          "count": 150,
+          "median": 0.924,
+          "p95": 0.924,
+          "max": 0.924
+        },
+        "completion_s": {
+          "count": 150,
+          "median": 11.419,
+          "p95": 31.273,
+          "max": 40.956
+        },
+        "end_to_end_s": {
+          "count": 150,
+          "median": 12.236,
+          "p95": 32.002,
+          "max": 41.584
+        }
+      }
+    },
+    "pdf/api": {
+      "jobs": 20,
+      "states": {
+        "succeeded": 20
+      },
+      "as_expected": 20,
+      "latency": {
+        "acceptance_s": {
+          "count": 20,
+          "median": 0.565,
+          "p95": 1.047,
+          "max": 1.053
+        },
+        "completion_s": {
+          "count": 20,
+          "median": 1.716,
+          "p95": 3.334,
+          "max": 3.562
+        },
+        "end_to_end_s": {
+          "count": 20,
+          "median": 2.186,
+          "p95": 3.877,
+          "max": 4.446
+        }
+      }
+    },
+    "pdf/duplicate": {
+      "jobs": 5,
+      "states": {
+        "succeeded": 5
+      },
+      "as_expected": 5,
+      "latency": {
+        "acceptance_s": {
+          "count": 5,
+          "median": 0.461,
+          "p95": 0.461,
+          "max": 0.461
+        },
+        "completion_s": {
+          "count": 5,
+          "median": 1.575,
+          "p95": 2.27,
+          "max": 2.367
+        },
+        "end_to_end_s": {
+          "count": 5,
+          "median": 2.037,
+          "p95": 2.732,
+          "max": 2.829
+        }
+      }
+    }
+  }
+}

@@ -287,10 +287,11 @@ class CompareRunsTest(unittest.TestCase):
             self.assertNotIn("| hpa |", markdown)
 
     def test_committed_results_need_the_mismatch_flag(self):
-        paths = [str(path) for path in sorted((LOADTEST / "results").glob("*/manifest.json"))]
+        # The async check runs of P3 are not Locust runs and have no Locust statistics.
+        stats = sorted((LOADTEST / "results").glob("*/locust_stats.csv"))
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "report"
-            runs = [str(Path(path).parent) for path in paths]
+            runs = [str(path.parent) for path in stats]
             with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit):
                 report.main([*runs, "--output", str(output)])
             self.assertIn("has mode smoke", errors.getvalue())

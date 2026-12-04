@@ -1,0 +1,376 @@
+{
+  "run_id": "b5145bb-p320261204a-p3-r0",
+  "task": "P3",
+  "revision": "b5145bb",
+  "batch": "p320261204a",
+  "host": "https://b2b-starter-48a.site",
+  "api_url": "https://b2b-starter-48a.site",
+  "counts": {
+    "images": 1,
+    "replacement": false,
+    "invalid": true,
+    "pilot": false,
+    "quotes": 1,
+    "orders": 1,
+    "approvals": 1,
+    "burst": 0,
+    "duplicates": 1
+  },
+  "workers": 8,
+  "observe_s": 300,
+  "preflight": {
+    "config": {
+      "functions": {
+        "image": {
+          "name": "b2b-image",
+          "state": "ACTIVE",
+          "update_time": "2026-12-04T06:46:25.161364656Z",
+          "create_time": "2026-12-04T06:45:05.986245774Z",
+          "revision": "b2b-image-00001-zur",
+          "cpu": "1",
+          "memory": "1Gi",
+          "max_instances": 2,
+          "concurrency": 1,
+          "timeout_s": 60
+        },
+        "quote_document": {
+          "name": "b2b-quote-document",
+          "state": "ACTIVE",
+          "update_time": "2026-12-04T06:43:36.509646629Z",
+          "create_time": "2026-12-04T06:42:18.312864033Z",
+          "revision": "b2b-quote-document-00001-qok",
+          "cpu": "1",
+          "memory": "512Mi",
+          "max_instances": 2,
+          "concurrency": 1,
+          "timeout_s": 60
+        },
+        "notification": {
+          "name": "b2b-notification",
+          "state": "ACTIVE",
+          "update_time": "2026-12-04T06:43:50.760435562Z",
+          "create_time": "2026-12-04T06:42:18.113855683Z",
+          "revision": "b2b-notification-00001-det",
+          "cpu": "1",
+          "memory": "512Mi",
+          "max_instances": 2,
+          "concurrency": 1,
+          "timeout_s": 60
+        }
+      },
+      "triggers": {
+        "image": {
+          "name": "b2b-image",
+          "subscription": "projects/b2b-starter-48a/subscriptions/eventarc-us-central1-b2b-image-sub-151",
+          "create_time": "2026-12-04T06:48:55.007818199Z"
+        },
+        "notification": {
+          "name": "b2b-notification",
+          "subscription": "projects/b2b-starter-48a/subscriptions/eventarc-us-central1-b2b-notification-sub-443",
+          "create_time": "2026-12-04T09:24:35.587544762Z"
+        },
+        "quote_document": {
+          "name": "b2b-quote-document",
+          "subscription": "projects/b2b-starter-48a/subscriptions/eventarc-us-central1-b2b-quote-document-sub-991",
+          "create_time": "2026-12-04T09:24:35.544009508Z"
+        }
+      }
+    },
+    "usage": {
+      "since": "2026-12-04T06:42:18.113Z",
+      "until": "2026-12-04T09:56:48.402Z",
+      "jobs": {
+        "image": 1,
+        "pdf": 17,
+        "notification": 60
+      },
+      "original_generations": 1,
+      "function_requests": {
+        "image": {
+          "204": 1
+        },
+        "quote_document": {
+          "204": 17
+        },
+        "notification": {
+          "204": 60
+        }
+      },
+      "billing": {
+        "functions": {
+          "image": {
+            "billable_instance_seconds": 5.216,
+            "cpu": 1.0,
+            "memory_gib": 1.0,
+            "vcpu_seconds": 5.216,
+            "gib_seconds": 5.216
+          },
+          "notification": {
+            "billable_instance_seconds": 28.371,
+            "cpu": 1.0,
+            "memory_gib": 0.5,
+            "vcpu_seconds": 28.371,
+            "gib_seconds": 14.185
+          },
+          "quote_document": {
+            "billable_instance_seconds": 21.445,
+            "cpu": 1.0,
+            "memory_gib": 0.5,
+            "vcpu_seconds": 21.445,
+            "gib_seconds": 10.723
+          }
+        },
+        "vcpu_seconds": 55.032,
+        "gib_seconds": 30.124,
+        "vcpu_seconds_cap": 120000.0,
+        "gib_seconds_cap": 60000.0,
+        "vcpu_share_of_cap": 0.000459,
+        "gib_share_of_cap": 0.000502
+      }
+    },
+    "planned": {
+      "image": 2,
+      "pdf": 4,
+      "notification": 5
+    },
+    "problems": []
+  },
+  "clock_offset_s": -0.379,
+  "started_at": "2026-12-04T09:56:50.572Z",
+  "ended_at": "2026-12-04T09:57:24.525Z",
+  "events": [
+    {
+      "at": "2026-12-04T09:56:52.263Z",
+      "event": "image products created",
+      "count": 2
+    },
+    {
+      "at": "2026-12-04T09:56:52.263Z",
+      "event": "image burst start",
+      "jobs": 2
+    },
+    {
+      "at": "2026-12-04T09:56:53.316Z",
+      "event": "image uploads accepted",
+      "accepted": 2
+    },
+    {
+      "at": "2026-12-04T09:56:53.316Z",
+      "event": "quote burst start",
+      "jobs": 1
+    },
+    {
+      "at": "2026-12-04T09:56:59.603Z",
+      "event": "quotes sent",
+      "accepted": 1
+    },
+    {
+      "at": "2026-12-04T09:56:59.603Z",
+      "event": "order and approval burst start",
+      "orders": 1,
+      "approvals": 1
+    },
+    {
+      "at": "2026-12-04T09:57:06.680Z",
+      "event": "duplicate messages published",
+      "notifications": 1,
+      "quotes": 1
+    },
+    {
+      "at": "2026-12-04T09:57:19.133Z",
+      "event": "late duplicates published",
+      "messages": 2
+    }
+  ],
+  "summary": {
+    "image/burst": {
+      "jobs": 1,
+      "states": {
+        "succeeded": 1
+      },
+      "as_expected": 1,
+      "latency": {
+        "acceptance_s": {
+          "count": 1,
+          "median": 1.051,
+          "p95": 1.051,
+          "max": 1.051
+        },
+        "completion_s": {
+          "count": 1,
+          "median": 7.913,
+          "p95": 7.913,
+          "max": 7.913
+        },
+        "end_to_end_s": {
+          "count": 1,
+          "median": 8.964,
+          "p95": 8.964,
+          "max": 8.964
+        }
+      }
+    },
+    "image/invalid": {
+      "jobs": 1,
+      "states": {
+        "failed": 1
+      },
+      "as_expected": 1,
+      "latency": {
+        "acceptance_s": {
+          "count": 1,
+          "median": 1.052,
+          "p95": 1.052,
+          "max": 1.052
+        },
+        "completion_s": {
+          "count": 1,
+          "median": 7.331,
+          "p95": 7.331,
+          "max": 7.331
+        },
+        "end_to_end_s": {
+          "count": 1,
+          "median": 8.383,
+          "p95": 8.383,
+          "max": 8.383
+        }
+      }
+    },
+    "notification/approval": {
+      "jobs": 1,
+      "states": {
+        "succeeded": 1
+      },
+      "as_expected": 1,
+      "latency": {
+        "acceptance_s": {
+          "count": 1,
+          "median": 0.503,
+          "p95": 0.503,
+          "max": 0.503
+        },
+        "completion_s": {
+          "count": 1,
+          "median": 3.936,
+          "p95": 3.936,
+          "max": 3.936
+        },
+        "end_to_end_s": {
+          "count": 1,
+          "median": 4.439,
+          "p95": 4.439,
+          "max": 4.439
+        }
+      }
+    },
+    "notification/duplicate": {
+      "jobs": 1,
+      "states": {
+        "succeeded": 1
+      },
+      "as_expected": 1,
+      "latency": {
+        "acceptance_s": {
+          "count": 1,
+          "median": 0.36,
+          "p95": 0.36,
+          "max": 0.36
+        },
+        "completion_s": {
+          "count": 1,
+          "median": 1.09,
+          "p95": 1.09,
+          "max": 1.09
+        },
+        "end_to_end_s": {
+          "count": 1,
+          "median": 1.45,
+          "p95": 1.45,
+          "max": 1.45
+        }
+      }
+    },
+    "notification/order": {
+      "jobs": 1,
+      "states": {
+        "succeeded": 1
+      },
+      "as_expected": 1,
+      "latency": {
+        "acceptance_s": {
+          "count": 1,
+          "median": 1.162,
+          "p95": 1.162,
+          "max": 1.162
+        },
+        "completion_s": {
+          "count": 1,
+          "median": 3.463,
+          "p95": 3.463,
+          "max": 3.463
+        },
+        "end_to_end_s": {
+          "count": 1,
+          "median": 4.625,
+          "p95": 4.625,
+          "max": 4.625
+        }
+      }
+    },
+    "pdf/api": {
+      "jobs": 1,
+      "states": {
+        "succeeded": 1
+      },
+      "as_expected": 1,
+      "latency": {
+        "acceptance_s": {
+          "count": 1,
+          "median": 0.524,
+          "p95": 0.524,
+          "max": 0.524
+        },
+        "completion_s": {
+          "count": 1,
+          "median": 5.452,
+          "p95": 5.452,
+          "max": 5.452
+        },
+        "end_to_end_s": {
+          "count": 1,
+          "median": 5.976,
+          "p95": 5.976,
+          "max": 5.976
+        }
+      }
+    },
+    "pdf/duplicate": {
+      "jobs": 1,
+      "states": {
+        "succeeded": 1
+      },
+      "as_expected": 1,
+      "latency": {
+        "acceptance_s": {
+          "count": 1,
+          "median": 0.422,
+          "p95": 0.422,
+          "max": 0.422
+        },
+        "completion_s": {
+          "count": 1,
+          "median": 1.235,
+          "p95": 1.235,
+          "max": 1.235
+        },
+        "end_to_end_s": {
+          "count": 1,
+          "median": 1.657,
+          "p95": 1.657,
+          "max": 1.657
+        }
+      }
+    }
+  }
+}

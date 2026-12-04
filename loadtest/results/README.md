@@ -1,11 +1,15 @@
-# Calibrated smoke results
+# Load test results
+
+This directory holds the calibrated smoke results of P1 and the [async check of P3](#async-check-p3).
+
+## Calibrated smoke results
 
 These runs calibrate the Locust tasks before the deployed runs of P2.
 They ran on 2 December 2026 on a local stack, not on Google Cloud.
 They show that the journeys, the fixtures, the run records and the outcome check work together.
 Their latencies describe a shared laptop and are not evidence about the deployed system.
 
-## Setup
+### Setup
 
 - Application revision `3a14382` and load test revision `4d8c4a4`.
 - Release images built from the repository `Dockerfile`, with the backend and the storefront in separate containers and a PostgreSQL 16 container.
@@ -17,7 +21,7 @@ Their latencies describe a shared laptop and are not evidence about the deployed
 - A new fixture batch for each run, seeded before the run started.
 - The smoke runs ramp at 2 users per second, warm up for 30 s, measure for 120 s and cool down for 30 s.
 
-## Runs
+### Runs
 
 Each run directory holds `manifest.json`, `summary.json`, `outcomes.json`, `locust_stats.csv`, `locust_failures.csv` and `generator_cpu.csv`.
 The full CSV history, `requests.csv`, the journey journal and the HTML report stay with the run evidence outside the repository.
@@ -30,7 +34,7 @@ The full CSV history, `requests.csv`, the journey journal and the HTML report st
 
 In every run all planned users started, Locust exited with 0 and no request failed.
 
-### Measurement phase
+#### Measurement phase
 
 These figures come from `measure_stats` in `summary.json`, so they cover only the 120 s measurement phase.
 
@@ -49,7 +53,7 @@ These figures come from `measure_stats` in `summary.json`, so they cover only th
 Throughput hardly grew from 10 to 50 users, while the cart journeys became about ten times slower.
 The quote figures of the 50-user phase rest on 29 journeys.
 
-### Whole run
+#### Whole run
 
 These figures cover the whole run, from the ramp to the end of the cooldown.
 
@@ -61,7 +65,7 @@ These figures cover the whole run, from the ramp to the end of the cooldown.
 
 In the calibration run, the journey medians were 0.24 s for browse, 1.2 s for cart, 0.74 s for approval and 0.88 s for quote.
 
-## Findings
+### Findings
 
 - **The local backend process was the bottleneck at 50 users.** During an earlier 50-user run at revision `9e43e64`, `docker stats` every 4 seconds showed the API container at 107% to 160% CPU, the database at 21% to 38% and the storefront below 55%. Medusa handles requests on one Node.js thread, so the process saturated while the database had spare capacity. More API replicas should therefore change the cart writes in P2. The local runs give no evidence about the size of that change.
 - **The slow cart writes were queueing, not a slow step.** One user alone ran the cart journey 20 times in sequence. In the morning the medians were 117 ms for line items, 215 ms for shipping methods (p95 356 ms) and 181 ms for completion. At 50 users all cart writes slowed by a similar factor of about 30 to 50.
@@ -70,10 +74,120 @@ In the calibration run, the journey medians were 0.24 s for browse, 1.2 s for ca
 - **The outcome check finds lost records.** At revision `9e43e64`, a 50-user run left 4 orders without a journal line, because Locust stopped users in the middle of a journey when the cooldown started. Now a stopping user gets the stop timeout to finish, and a user that Locust still stops writes its journal line as `interrupted` with the IDs it has. A forced test with a stop timeout of 0 s gave 12 interrupted journeys, and the check attributed their 4 orders to them and passed.
 - **The runs create many async side effects.** The [Side effects](../README.md#side-effects) section of the load test README projects them for the P2 matrix. They exceed the project caps unless the triggers of the notification and quote document functions are paused during P2.
 
-## Deployed calibration
+### Deployed calibration
 
 The deployed calibration waits for the K4 deployment and the P5 generator.
 P5 uses one HTTPS hostname with path routing, as here.
 Repeat the calibration and a smoke run against that hostname from the generator VM.
 Use a new fixture batch, the release commit as `--revision` and the actual trigger state as `--async-triggers`.
 Check the P6 telemetry export on the deployed calibration run.
+
+## Async check (P3)
+
+These runs check the image, quote document and notification functions on Google Cloud with [`async_check.py`](../README.md#async-check-p3).
+They ran on 4 December 2026 from a workstation against `https://b2b-starter-48a.site`.
+
+### Setup
+
+- The deployed backend, worker and storefront images were built from `6e8cea8`.
+  The run IDs carry `b5145bb`, the main commit at run time, which changes only infrastructure scripts and documents after `6e8cea8`.
+- Function revisions `b2b-image-00001-zur` (1 vCPU, 1 GiB), `b2b-quote-document-00001-qok` and `b2b-notification-00001-det` (1 vCPU, 512 MiB each).
+  Each function had at most 2 instances, a concurrency of 1 and a 60 s timeout.
+- The three Eventarc push subscriptions had a 10 s acknowledgement deadline and a retry backoff from 10 s to 600 s.
+- Fixture batch `p320261204a` with 10 slots and 1 merchant.
+  The notification function ran in capture mode, so no message left the project.
+- No trigger was paused or resumed, and no other load test ran.
+
+### Runs
+
+Each run directory holds `manifest.json`, `jobs.jsonl` and `reconciliation.json`.
+They hold no token, password or email address of an account.
+
+| Run ID | Jobs | Outcome |
+| --- | --- | --- |
+| [`b5145bb-p320261204a-p3-r0`](b5145bb-p320261204a-p3-r0) | Smoke: 2 images, 2 PDFs, 3 notifications | Pass. Every job ended in its expected state with one side effect. |
+| [`b5145bb-p320261204a-p3-r1`](b5145bb-p320261204a-p3-r1) | 25 images, 25 PDFs, 185 notifications | Pass. Every job ended in its expected state with one side effect. |
+
+In the full run, the 25 images were 20 uploads, a replacement pair, one invalid file and two pilot images at and above the decoded cap.
+The 25 PDFs were 20 quote sends and 5 synthetic requests.
+The 185 notifications were 20 orders, 10 approval requests, 150 synthetic burst messages and 5 synthetic duplicates.
+Each synthetic duplicate was published twice at once and once more after its first effect existed.
+So the run planned 25 image, 35 PDF and 195 notification deliveries.
+
+### Reconciliation of the full run
+
+| Kind | Accepted | Unique successes | Expected terminal failures | Superseded | Duplicates | Outstanding |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Image | 25 | 22 | 2 (`INVALID_IMAGE`, `DECODED_TOO_LARGE`) | 1 | 0 | 0 |
+| PDF | 25 | 25 | 0 | 0 | 0 | 0 |
+| Notification | 185 | 185 | 0 | 0 | 0 | 0 |
+
+Each published image has one result object and the two derivatives, and each failed image has no derivative.
+Each quote revision has one PDF generation, and its downloaded SHA-256 matches the status.
+Each send key has one accepted receipt and one captured message.
+
+### Times
+
+Acceptance runs from the start of the request to its response.
+Completion runs from the acceptance to the server time of the effect.
+
+| Case | Jobs | Acceptance median (p95) | Completion median (p95, max) |
+| --- | ---: | ---: | ---: |
+| Image upload | 20 | 0.74 s (0.89 s) | 24.2 s (26.4 s, 26.9 s) |
+| Quote send to PDF | 20 | 0.56 s (1.05 s) | 1.72 s (3.33 s, 3.56 s) |
+| Order to receipt | 20 | 1.66 s (2.76 s) | 2.03 s (2.80 s, 3.27 s) |
+| Approval request to receipt | 10 | 0.58 s (0.86 s) | 2.44 s (2.96 s, 3.21 s) |
+| Synthetic burst to receipt | 150 | 0.92 s (publish of the whole burst) | 11.4 s (31.3 s, 41.0 s) |
+| Synthetic quote duplicate to PDF | 5 | 0.46 s | 1.57 s (2.27 s, 2.37 s) |
+| Synthetic notification duplicate to receipt | 5 | 0.32 s | 28.8 s (30.7 s, 31.1 s) |
+
+The image function wrote its result objects within about 2 to 7 s.
+The image completion is about 25 s, because it also includes the worker's reconciliation job, which runs once a minute.
+The notification duplicates were published right after the burst, so they waited behind it.
+
+### Retries
+
+The burst of 150 notifications forced the transient failure.
+Two instances that take one request at a time cannot take 150 pushes at once.
+Cloud Run refused 73 requests with HTTP 429.
+Pub/Sub recorded 88 pushes as `webhook_timeout` and 3 as `unreachable_5xx_error_429`, and delivered those messages again with backoff.
+All 150 burst messages ended with one accepted receipt, the last after 41 s.
+
+The function answered 218 notification requests with 204, while the subscription recorded 200 acknowledged pushes.
+So some pushes timed out at the 10 s deadline while the function still processed them, and Pub/Sub delivered them again.
+The send key absorbed these extra deliveries: the bucket holds one receipt and one message for each of the 185 notification jobs.
+The quote document and image subscriptions acknowledged every push on the first attempt.
+
+The Cloud Monitoring counts cover whole minutes, so the full-run window also counts the smoke run.
+The 27 image deliveries are the 25 of the full run and the 2 of the smoke run at 09:56 UTC.
+The 39 quote document and 200 acknowledged notification deliveries are the 35 and 195 of the full run plus the 4 and 5 of the smoke run.
+The function logs of the window hold 25 image outcomes, 23 successes and 2 expected failures.
+
+### Caps and billing
+
+At 10:16 UTC the project had used 28 image jobs, 56 PDF jobs and 278 notification deliveries since the functions were created.
+The caps are 1,000, 1,000 and 10,000.
+These counts include the earlier function checks and load tests.
+
+| Function | Billable instance time in the full-run window | vCPU-seconds | GiB-seconds |
+| --- | ---: | ---: | ---: |
+| Image | 16.3 s | 16.3 | 16.3 |
+| Notification | 62.2 s | 62.2 | 31.1 |
+| Quote document | 21.1 s | 21.1 | 10.55 |
+| Total | 99.6 s | 99.6 | 57.95 |
+
+The project total since the functions were created was 156.2 vCPU-seconds and 89.1 GiB-seconds.
+The ceilings are 120,000 vCPU-seconds and 60,000 GiB-seconds, so the project used about 0.13% and 0.15% of them.
+The 16,000,000-pixel pilot image succeeded within the 1 GiB memory of the image function.
+
+### Defects found
+
+The first full-run attempt stopped before it created a job, and both defects were in the check itself:
+
+- Medusa refused a draft product without an option (HTTP 400).
+  The check now creates one default option.
+- The product handles and the synthetic IDs carried only the batch, so the full run reused the names of the smoke run.
+  A reused send key with new content is a terminal `RECEIPT_CONFLICT`, and a reused quote revision with a new snapshot is a `DOCUMENT_MISMATCH`.
+  The names now carry the repeat, and unit tests cover both changes.
+
+The runs found no defect in the application or the functions.

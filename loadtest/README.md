@@ -18,7 +18,7 @@ They send the same HTTPS requests that the storefront server and the browser sen
 | `async_check.py` | Runs the bounded async and retry check of the three functions and reconciles their side effects (P3) |
 | `telemetry_targets.json` | The project, cluster, Deployment, VM and function names that the telemetry reads |
 | `local/path-routing.nginx.conf` | A local stand-in for the one-hostname HTTPS entry point |
-| `results/` | The calibrated smoke results |
+| `results/` | The calibrated smoke results of P1 and the async check results of P3 |
 | `tests/` | Unit tests of the run parameters, the request helpers, the journey assertions and the telemetry export |
 
 ## Install
@@ -437,6 +437,7 @@ The run directory holds these files:
 | `reconciliation.json` | For each kind: jobs, accepted jobs, unique successes, terminal failures, superseded and outstanding jobs, duplicates and problems. It also holds the check of each job, the function log outcomes, the HTTP status of each function request, the push responses of each trigger subscription, and the billing of the window and of the project. |
 
 `reconcile` exits with 1 when a job ended in another state than expected or when a side effect does not match its job.
+The deployed results are in [results/README.md](results/README.md#async-check-p3).
 
 ## Local calibration
 
