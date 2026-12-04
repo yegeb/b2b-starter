@@ -36,6 +36,14 @@ def copy_repo(target):
         shutil.copy(REPO / "apps/functions" / name, target / "apps/functions" / name)
 
 
+def line_endings(repo, ending):
+    """Write every file that the packager reads with the given line ending."""
+    for path in repo.rglob("*"):
+        if path.is_file():
+            text = path.read_bytes().replace(b"\r\n", b"\n")
+            path.write_bytes(text.replace(b"\n", ending))
+
+
 def digest(repo, work, label):
     output = work / f"{label}.zip"
     packager.package(repo, output)
@@ -80,6 +88,19 @@ with tempfile.TemporaryDirectory() as temp:
         check("a missing snapshot fails", broken == workspace)
     except ValueError:
         check("a missing snapshot fails", True)
+
+# A checkout with CRLF line endings, for example with core.autocrlf, gives
+# the archive of an LF checkout.
+with tempfile.TemporaryDirectory() as temp:
+    work = Path(temp)
+    lf, crlf = work / "lf", work / "crlf"
+    copy_repo(lf)
+    copy_repo(crlf)
+    line_endings(lf, b"\n")
+    line_endings(crlf, b"\r\n")
+    check("the test writes CRLF line endings",
+          b"\r\n" in (crlf / "apps/functions/src/index.ts").read_bytes())
+    check("CRLF line endings keep the archive", digest(crlf, work, "crlf") == digest(lf, work, "lf"))
 
 print(f"failures={failures}")
 sys.exit(failures)

@@ -19,7 +19,9 @@ terraform -chdir=infra/terraform/functions plan \
 ```
 
 The archive holds only the lockfile entries of the functions package, so a
-dependency change of the backend or the storefront keeps its digest.
+dependency change of the backend or the storefront keeps its digest. The
+packager writes LF line endings, so a checkout with CRLF line endings
+gives the same digest.
 `pubsub_triggers_enabled` has no default. Set it to `false` for any plan
 while the Pub/Sub consumers are paused for P2.
 
@@ -27,6 +29,11 @@ Review the plan and coordinate the apply with the cloud session owner.
 Apply the saved plan after the owner approves. Retain the source commit
 and archive digest so later trigger changes use the same source. Keep
 the functions root and its source bucket between sessions.
+
+The source object name holds the SHA-256 digest of the archive. A new
+digest replaces the object and redeploys the three functions. Terraform
+ignores the local path of the archive, so the same archive at another
+path, for example from a later checkout, gives no source change.
 
 Each function runs with 1 vCPU, a 60-second timeout, zero minimum
 instances and two maximum instances. The image function uses 1 GiB.
@@ -43,7 +50,8 @@ enforce the aggregate project caps.
 
 Before P2, record the current subscription identifiers from
 `terraform -chdir=infra/terraform/functions output -json pubsub_trigger_subscriptions`.
-Prepare the pause plan using the exact deployed source archive.
+Prepare the pause plan using the exact deployed source archive. It can
+be at any local path.
 
 ```sh
 infra/scripts/function-triggers.sh pause /tmp/b2b-functions.zip /tmp/b2b-pause.plan
