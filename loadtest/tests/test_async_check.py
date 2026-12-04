@@ -152,13 +152,16 @@ class CapsAndBillingTest(unittest.TestCase):
         self.assertEqual(result["functions"]["notification"]["gib_seconds"], 20.0)
         self.assertEqual(result["gib_share_of_cap"], 0.002)
 
-    def test_cap_problems_name_each_kind_above_its_cap(self):
-        self.assertEqual(aj.cap_problems({"pdf": 990}, {"pdf": 10, "image": 5}), [])
+    def test_cap_problems_keep_headroom_below_each_cap(self):
+        self.assertEqual(aj.cap_problems({"pdf": 940}, {"pdf": 10, "image": 5}), [])
         problems = aj.cap_problems(
-            {"pdf": 990, "notification": 9_990}, {"pdf": 11, "notification": 5}
+            {"pdf": 940, "notification": 9_490}, {"pdf": 11, "notification": 5}
         )
         self.assertEqual(len(problems), 1)
-        self.assertIn("pdf: 990 used + 11 planned = 1001", problems[0])
+        self.assertIn("pdf: 940 used + 11 planned = 951 is above 950", problems[0])
+        # Without headroom only the cap itself limits the run.
+        self.assertEqual(aj.cap_problems({"pdf": 990}, {"pdf": 10}, headroom=0), [])
+        self.assertEqual(len(aj.cap_problems({"pdf": 990}, {"pdf": 11}, headroom=0)), 1)
 
 
 class SummaryTest(unittest.TestCase):
@@ -228,11 +231,61 @@ class ReconcileTest(unittest.TestCase):
         self.assertIn("2 result generations", check["problems"])
 
     def test_failed_image_must_have_no_derivative(self):
-        job = aj.Job(kind="image", case="invalid", key="imgup_2", state=aj.FAILED, code="X")
+        job = aj.Job(kind="image", case="burst", key="imgup_2", state=aj.FAILED, code="X")
         check = aj.reconcile_image(
             job, aj.Effects(primary=[{"generation": "5"}], secondary=[{"generation": "9"}])
         )
         self.assertEqual(check["problems"], ["1 derivatives of a failed job"])
+
+    def test_negative_image_cases_need_their_own_failure_code_and_result(self):
+        failed = {"status": "failed", "failure": {"code": "DECODED_TOO_LARGE"}}
+        effects = aj.Effects(primary=[{"generation": "5"}], status=failed)
+        job = aj.Job(
+            kind="image", case="pilot_over_cap", key="i", state=aj.FAILED, code="DECODED_TOO_LARGE"
+        )
+        self.assertEqual(aj.reconcile_image(job, effects)["problems"], [])
+        # A lost result is also a failure, but it does not show the decoded cap.
+        lost = aj.Job(
+            kind="image", case="pilot_over_cap", key="i", state=aj.FAILED, code="RESULT_MISSING"
+        )
+        self.assertEqual(
+            aj.reconcile_image(lost, aj.Effects())["problems"],
+            ["failure code 'RESULT_MISSING', expected 'DECODED_TOO_LARGE'", "no failed result"],
+        )
+        other = aj.Job(kind="image", case="invalid", key="i", state=aj.FAILED, code="INVALID_IMAGE")
+        self.assertEqual(
+            aj.reconcile_image(other, effects)["problems"],
+            ["the failed result names another code"],
+        )
+
+    def test_an_older_upload_published_before_the_replacement_is_expected(self):
+        def pair(old_completed):
+            old = aj.Job(
+                kind="image",
+                case="replacement_old",
+                key="a",
+                expect=aj.SUPERSEDED,
+                state=aj.SUCCEEDED,
+                completed_at=old_completed,
+            )
+            new = aj.Job(kind="image", case="replacement_new", key="b", server_accepted_at=100.0)
+            aj.settle_replacement(old, new)
+            return old
+
+        early = pair(99.0)
+        self.assertEqual(early.expect, aj.SUCCEEDED)
+        self.assertTrue(early.ids["published_before_replacement"])
+        # Published after the newer upload was stored: a stale overwrite.
+        self.assertEqual(pair(101.0).expect, aj.SUPERSEDED)
+
+    def test_a_duplicate_needs_every_delivery_in_the_logs(self):
+        job = aj.Job(kind="pdf", case="duplicate", key="q")
+        self.assertEqual(aj.duplicate_problems(job, {"processed": 3}), [])
+        self.assertEqual(
+            aj.duplicate_problems(job, {"processed": 2}),
+            ["the logs show 2 of 3 deliveries, so the duplicate check is incomplete"],
+        )
+        self.assertEqual(aj.duplicate_problems(aj.Job(kind="pdf", case="api", key="q"), {}), [])
 
     def test_pdf_status_must_name_the_one_pdf_generation_and_the_download(self):
         job = aj.Job(
@@ -253,6 +306,21 @@ class ReconcileTest(unittest.TestCase):
                 "the downloaded PDF differs from the status digest",
             ],
         )
+
+    def test_a_real_quote_needs_a_buyer_download(self):
+        status = {"state": "ready", "generation": "7", "pdf_sha256": "abc"}
+        effects = aj.Effects(primary=[{"generation": "7"}], status=status)
+        failed = aj.Job(
+            kind="pdf", case="api", key="q", state=aj.SUCCEEDED, ids={"download_error": "HTTP 500"}
+        )
+        self.assertEqual(
+            aj.reconcile_pdf(failed, effects)["problems"], ["the buyer download failed: HTTP 500"]
+        )
+        # A synthetic request has no buyer, so it has no download.
+        synthetic = aj.Job(
+            kind="pdf", case="duplicate", key="q", state=aj.SUCCEEDED, ids={"synthetic": True}
+        )
+        self.assertEqual(aj.reconcile_pdf(synthetic, effects)["problems"], [])
 
     def test_notification_receipt_must_name_the_one_message(self):
         job = aj.Job(kind="notification", case="order", key="ntf1-x", state=aj.SUCCEEDED)
@@ -464,6 +532,24 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(any("pdf: 990 used + 35 planned" in p for p in plan["problems"]))
         self.assertTrue(any("quote_document trigger is absent" in p for p in plan["problems"]))
 
+    def test_usage_counts_the_stored_records_when_monitoring_is_behind(self):
+        functions, triggers = deployed()
+        buckets = TARGETS["async"]["buckets"]
+        objects = {
+            (buckets["quote_documents"], "quotes/quo_1/r1.pdf"): {"generations": ["7"]},
+            (buckets["quote_documents"], "quotes/quo_1/r1.status.json"): {"generations": ["8"]},
+            (buckets["quote_documents"], "quotes/quo_2/r1.pdf"): {"generations": ["9"]},
+            (buckets["notifications"], "notifications/receipts/ntf1-a.json"): {
+                "generations": ["1"]
+            },
+            (buckets["notifications"], "notifications/messages/ntf1-a.json"): {
+                "generations": ["2"]
+            },
+        }
+        gcp = FakeGcp(objects=objects, functions=functions, triggers=triggers)
+        plan = async_check.check_plan(gcp, TARGETS, plan_args())
+        self.assertEqual(plan["usage"]["jobs"], {"image": 0, "pdf": 2, "notification": 1})
+
     def test_one_alignment_period_covers_the_window(self):
         gcp = FakeGcp()
         async_check.metric_sum(gcp, 'metric.type="m"', 1000.0, 1000.0 + 125, ("a.b.c",))
@@ -500,7 +586,7 @@ class ReconcileCommandTest(unittest.TestCase):
                 case="api",
                 key="quote-quo_1-sent-r1",
                 state=aj.SUCCEEDED,
-                ids={"quote_id": "quo_1", "revision": 1},
+                ids={"quote_id": "quo_1", "revision": 1, "download_sha256": "abc"},
             ),
             aj.Job(
                 kind="notification",
@@ -514,7 +600,7 @@ class ReconcileCommandTest(unittest.TestCase):
             (buckets["quote_documents"], "quotes/quo_1/r1.pdf"): {"generations": ["7"]},
             (buckets["quote_documents"], "quotes/quo_1/r1.status.json"): {
                 "generations": ["8"],
-                "content": {"state": "ready", "generation": "7"},
+                "content": {"state": "ready", "generation": "7", "pdf_sha256": "abc"},
             },
             (buckets["notifications"], f"notifications/messages/{key}.json"): {
                 "generations": ["42", "43"]

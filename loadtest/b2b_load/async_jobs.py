@@ -46,6 +46,19 @@ SEND_KEY_PREFIX = "ntf1-"
 # The image function's decoded cap (apps/functions/src/image/convert.ts).
 IMAGE_MAX_PIXELS = 16_000_000
 
+# Keep this share of each job cap free. Monitoring shows the last deliveries
+# late, and a message can wait in a subscription, so the measured usage can
+# be lower than the accepted work.
+CAP_HEADROOM = 0.05
+
+# The failure code that each negative image case must end with. A failure
+# for another reason, such as RESULT_MISSING after a lost result, does not
+# show that the function enforces the limit.
+EXPECTED_IMAGE_CODES = {"invalid": "INVALID_IMAGE", "pilot_over_cap": "DECODED_TOO_LARGE"}
+
+# Each synthetic duplicate is published twice at once and once more later.
+DUPLICATE_PUBLISHES = 3
+
 
 def iso(seconds: float | None) -> str | None:
     if seconds is None:
@@ -380,17 +393,59 @@ def billing(instance_seconds: dict[str, float], resources: dict[str, dict]) -> d
     }
 
 
-def cap_problems(used: dict[str, int], planned: dict[str, int]) -> list[str]:
-    """The kinds whose used plus planned jobs would pass the project cap."""
+def cap_problems(
+    used: dict[str, int], planned: dict[str, int], headroom: float = CAP_HEADROOM
+) -> list[str]:
+    """The kinds whose used plus planned jobs would pass the project cap.
+
+    The limit is the cap less ``headroom``, for accepted work that the
+    usage does not show yet.
+    """
     problems = []
     for kind, cap in JOB_CAPS.items():
+        limit = int(cap * (1 - headroom))
         total = used.get(kind, 0) + planned.get(kind, 0)
-        if total > cap:
+        if total > limit:
             problems.append(
                 f"{kind}: {used.get(kind, 0)} used + {planned.get(kind, 0)} planned"
-                f" = {total} is above the cap of {cap}"
+                f" = {total} is above {limit}, the cap of {cap} less {headroom:.0%} headroom"
             )
     return problems
+
+
+def settle_replacement(old: Job, new: Job) -> None:
+    """Set the expected state of the older upload of a replacement pair.
+
+    The worker publishes only pending uploads. When it published the older
+    upload before the server stored the newer one, the older upload stays
+    ``published``, and that is correct. Only an older upload that the worker
+    publishes after the newer one exists is a stale overwrite.
+    """
+    if (
+        old.state == SUCCEEDED
+        and old.completed_at is not None
+        and new.server_accepted_at is not None
+        and old.completed_at < new.server_accepted_at
+    ):
+        old.expect = SUCCEEDED
+        old.ids["published_before_replacement"] = True
+
+
+def duplicate_problems(job: Job, log_outcomes: dict[str, int]) -> list[str]:
+    """Problems of a synthetic duplicate whose deliveries the logs do not show.
+
+    The function must log every publish of the message, also the late one,
+    before the single effect proves that the duplicates left no second one.
+    """
+    if job.case != "duplicate":
+        return []
+    delivered = sum(log_outcomes.values())
+    if delivered < DUPLICATE_PUBLISHES:
+        return [
+            f"the logs show {delivered} of {DUPLICATE_PUBLISHES} deliveries,"
+            " so the duplicate check is incomplete"
+        ]
+    return []
 
 
 # Reconciliation ---------------------------------------------------------
@@ -437,7 +492,15 @@ def reconcile_image(job: Job, effects: Effects) -> dict:
     elif job.state == FAILED:
         if derivatives:
             problems.append(f"{len(derivatives)} derivatives of a failed job")
-        if job.code not in (None, "RESULT_MISSING") and not results:
+        expected_code = EXPECTED_IMAGE_CODES.get(job.case)
+        if expected_code:
+            if job.code != expected_code:
+                problems.append(f"failure code {job.code!r}, expected {expected_code!r}")
+            if result.get("status") != "failed":
+                problems.append("no failed result")
+            elif (result.get("failure") or {}).get("code") != expected_code:
+                problems.append("the failed result names another code")
+        elif job.code not in (None, "RESULT_MISSING") and not results:
             problems.append("no failed result")
     return {
         "results": len(results),
@@ -466,7 +529,12 @@ def reconcile_pdf(job: Job, effects: Effects) -> dict:
         elif str(pdfs[0].get("generation")) != str(status.get("generation")):
             problems.append("the status names another PDF generation")
         downloaded = job.ids.get("download_sha256")
-        if downloaded and downloaded != status.get("pdf_sha256"):
+        if not job.ids.get("synthetic") and not downloaded:
+            # The buyer of a real quote must be able to download the PDF.
+            problems.append(
+                f"the buyer download failed: {job.ids.get('download_error') or 'not attempted'}"
+            )
+        elif downloaded and downloaded != status.get("pdf_sha256"):
             problems.append("the downloaded PDF differs from the status digest")
     elif job.state == FAILED and pdfs:
         problems.append("a failed revision has a PDF")

@@ -67,9 +67,9 @@ def planned_counts(args) -> dict[str, int]:
     """Function deliveries that the run plans, before platform retries."""
     images = args.images + (2 if args.replacement else 0) + (1 if args.invalid else 0)
     images += 2 if args.pilot else 0
-    # Each synthetic duplicate is published twice at once and once more later.
-    pdfs = args.quotes + 3 * args.duplicates
-    notifications = args.orders + args.approvals + args.burst + 3 * args.duplicates
+    pdfs = args.quotes + aj.DUPLICATE_PUBLISHES * args.duplicates
+    notifications = args.orders + args.approvals + args.burst
+    notifications += aj.DUPLICATE_PUBLISHES * args.duplicates
     return {"image": images, "pdf": pdfs, "notification": notifications}
 
 
@@ -198,10 +198,11 @@ def read_config(gcp: Gcp, targets: dict) -> dict:
 def project_usage(gcp: Gcp, targets: dict, config: dict, end: float) -> dict:
     """Jobs and billable time of the three functions since they exist.
 
-    Image jobs count the original generations in the originals bucket and
-    the successful image deliveries, and use the larger number. PDF and
-    notification jobs count the successful deliveries, so a duplicate
-    delivery also counts against the cap.
+    Each kind takes the larger of two counts. The stored records are
+    durable: the original generations, the PDF generations and the
+    notification receipts. The successful deliveries from Cloud Monitoring
+    also count duplicate deliveries, but show the last minutes late.
+    ``cap_problems`` keeps headroom for work that neither count shows yet.
     """
     names = {key: f["name"] for key, f in config["functions"].items()}
     since = min(aj.parse_time(f["create_time"]) for f in config["functions"].values())
@@ -211,6 +212,14 @@ def project_usage(gcp: Gcp, targets: dict, config: dict, end: float) -> dict:
         for item in gcp.list_objects(targets["async"]["buckets"]["originals"], "products/")
         if not item["name"].endswith("/")
     ]
+    buckets = targets["async"]["buckets"]
+    pdfs = [
+        item
+        for item in gcp.list_objects(buckets["quote_documents"], "quotes/")
+        if item["name"].endswith(".pdf")
+    ]
+    prefix = targets["async"]["notification_prefix"]
+    receipts = gcp.list_objects(buckets["notifications"], f"{prefix}/receipts/", versions=False)
     seconds = billable_seconds(gcp, names, since, end)
     resources = {
         key: {"cpu": f["cpu"] or "1", "memory": f["memory"] or "256Mi"}
@@ -221,10 +230,12 @@ def project_usage(gcp: Gcp, targets: dict, config: dict, end: float) -> dict:
         "until": aj.iso(end),
         "jobs": {
             "image": max(len(originals), successes(requests["image"])),
-            "pdf": successes(requests["quote_document"]),
-            "notification": successes(requests["notification"]),
+            "pdf": max(len(pdfs), successes(requests["quote_document"])),
+            "notification": max(len(receipts), successes(requests["notification"])),
         },
         "original_generations": len(originals),
+        "pdf_generations": len(pdfs),
+        "notification_receipts": len(receipts),
         "function_requests": requests,
         "billing": aj.billing(seconds, resources),
     }
@@ -881,6 +892,7 @@ def cmd_run(args, targets: dict, gcp: Gcp) -> int:
             runner.observe(now() + min(args.observe, 300), {"pdf", "notification"})
             runner.republish(batches)
         runner.observe(now() + args.observe)
+        settle_replacements(runner.jobs)
     finally:
         manifest["ended_at"] = aj.iso(now())
         manifest["events"] = runner.events
@@ -890,6 +902,12 @@ def cmd_run(args, targets: dict, gcp: Gcp) -> int:
     print(json.dumps(manifest["summary"], indent=2))
     print(f"Run directory: {out_dir}")
     return 0
+
+
+def settle_replacements(jobs: list[aj.Job]) -> None:
+    by_case = {job.case: job for job in jobs if job.case.startswith("replacement_")}
+    if "replacement_old" in by_case and "replacement_new" in by_case:
+        aj.settle_replacement(by_case["replacement_old"], by_case["replacement_new"])
 
 
 # Reconcile --------------------------------------------------------------
@@ -987,6 +1005,7 @@ def cmd_reconcile(args, targets: dict, gcp: Gcp) -> int:
     run_dir = Path(args.run_dir).expanduser()
     manifest = json.loads((run_dir / "manifest.json").read_text())
     jobs = read_jobs(run_dir / "jobs.jsonl")
+    settle_replacements(jobs)
     start = aj.parse_time(manifest["started_at"]) - 60
     end = aj.parse_time(manifest["ended_at"]) + 300
     config = manifest["preflight"]["config"]
@@ -1012,8 +1031,10 @@ def cmd_reconcile(args, targets: dict, gcp: Gcp) -> int:
         event = job.ids.get("event_id") or (job.key if job.kind == "pdf" else None)
         if job.kind == "image" and job.ids.get("object_key"):
             event = f"{job.ids['object_key']}#{job.ids.get('object_generation')}"
-        if event and f"{job.kind}:{job.key}" in checks:
-            checks[f"{job.kind}:{job.key}"]["log_outcomes"] = logs["per_event"].get(event, {})
+        check = checks.get(f"{job.kind}:{job.key}")
+        if event and check is not None:
+            check["log_outcomes"] = logs["per_event"].get(event, {})
+            check["problems"] += aj.duplicate_problems(job, check["log_outcomes"])
     resources = {
         key: {"cpu": f["cpu"] or "1", "memory": f["memory"] or "256Mi"}
         for key, f in config["functions"].items()

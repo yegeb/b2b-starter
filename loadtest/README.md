@@ -399,9 +399,13 @@ The project caps of the evaluation brief apply to the whole project: 1,000 image
 `plan` and `run` read the usage since the functions were created:
 
 - image jobs: the larger of the original generations in the originals bucket and the successful image deliveries;
-- PDF and notification jobs: the successful deliveries of each function, so a duplicate delivery also counts.
+- PDF jobs: the larger of the PDF generations in the quote document bucket and the successful deliveries;
+- notification jobs: the larger of the receipts in the notifications bucket and the successful deliveries.
 
-`run` refuses to start when the usage plus the planned deliveries passes a cap, when a function is not `ACTIVE`, or when a trigger is absent.
+The stored records are durable, and the deliveries also count duplicates.
+Cloud Monitoring shows the last minutes late, and a message can still wait in a subscription, so both counts can miss accepted work.
+`run` therefore keeps 5% of each cap free.
+It refuses to start when the usage plus the planned deliveries passes 95% of a cap, when a function is not `ACTIVE`, or when a trigger is absent.
 The billable instance time of each function comes from Cloud Monitoring (`run.googleapis.com/container/billable_instance_time`).
 The check multiplies it by the configured vCPU and memory of each function and compares the sums with the 120,000 vCPU-second and 60,000 GiB-second envelope.
 
@@ -437,6 +441,12 @@ The run directory holds these files:
 | `reconciliation.json` | For each kind: jobs, accepted jobs, unique successes, terminal failures, superseded and outstanding jobs, duplicates and problems. It also holds the check of each job, the function log outcomes, the HTTP status of each function request, the push responses of each trigger subscription, and the billing of the window and of the project. |
 
 `reconcile` exits with 1 when a job ended in another state than expected or when a side effect does not match its job.
+It also requires these conditions:
+
+- A real quote's PDF downloaded for the buyer, with the digest of the status.
+- The `invalid` and `pilot_over_cap` uploads failed with `INVALID_IMAGE` and `DECODED_TOO_LARGE`, and a failed result object names that code. A `RESULT_MISSING` failure does not count.
+- The function logs show all 3 deliveries of each synthetic duplicate. Until the late one is logged, the duplicate check is incomplete. Run `reconcile` again later.
+- The older upload of the replacement pair is `superseded`. If the worker published it before the server stored the newer upload, `published` is correct. The job then records `published_before_replacement`.
 The deployed results are in [results/README.md](results/README.md#async-check-p3).
 
 ## Local calibration

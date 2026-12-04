@@ -125,6 +125,9 @@ So the run planned 25 image, 35 PDF and 195 notification deliveries.
 Each published image has one result object and the two derivatives, and each failed image has no derivative.
 Each quote revision has one PDF generation, and its downloaded SHA-256 matches the status.
 Each send key has one accepted receipt and one captured message.
+The function logs show all 3 deliveries of each synthetic duplicate.
+The invalid and over-cap uploads failed with `INVALID_IMAGE` and `DECODED_TOO_LARGE`, and their result objects name these codes.
+The buyer downloaded each of the 20 real PDFs, and its SHA-256 matched the status.
 
 ### Times
 
@@ -162,10 +165,11 @@ The Cloud Monitoring counts cover whole minutes, so the full-run window also cou
 The 27 image deliveries are the 25 of the full run and the 2 of the smoke run at 09:56 UTC.
 The 39 quote document and 200 acknowledged notification deliveries are the 35 and 195 of the full run plus the 4 and 5 of the smoke run.
 The function logs of the window hold 25 image outcomes, 23 successes and 2 expected failures.
+The smoke run's reconciliation window ends 300 s after the run and so also covers the full run: its delivery counts are those of both runs.
 
 ### Caps and billing
 
-At 10:16 UTC the project had used 28 image jobs, 56 PDF jobs and 278 notification deliveries since the functions were created.
+At 10:41 UTC the project had used 28 image jobs, 56 PDF jobs and 278 notification deliveries since the functions were created.
 The caps are 1,000, 1,000 and 10,000.
 These counts include the earlier function checks and load tests.
 
@@ -176,7 +180,7 @@ These counts include the earlier function checks and load tests.
 | Quote document | 21.1 s | 21.1 | 10.55 |
 | Total | 99.6 s | 99.6 | 57.95 |
 
-The project total since the functions were created was 156.2 vCPU-seconds and 89.1 GiB-seconds.
+The project total since the functions were created was 158.1 vCPU-seconds and 90.4 GiB-seconds.
 The ceilings are 120,000 vCPU-seconds and 60,000 GiB-seconds, so the project used about 0.13% and 0.15% of them.
 The 16,000,000-pixel pilot image succeeded within the 1 GiB memory of the image function.
 

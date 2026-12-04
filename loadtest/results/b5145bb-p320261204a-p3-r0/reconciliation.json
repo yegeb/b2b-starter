@@ -2,33 +2,33 @@
   "billing_window": {
     "functions": {
       "image": {
-        "billable_instance_seconds": 0.0,
+        "billable_instance_seconds": 15.6,
         "cpu": 1.0,
-        "gib_seconds": 0.0,
+        "gib_seconds": 15.6,
         "memory_gib": 1.0,
-        "vcpu_seconds": 0.0
+        "vcpu_seconds": 15.6
       },
       "notification": {
-        "billable_instance_seconds": 5.2,
+        "billable_instance_seconds": 60.0,
         "cpu": 1.0,
-        "gib_seconds": 2.6,
+        "gib_seconds": 30.0,
         "memory_gib": 0.5,
-        "vcpu_seconds": 5.2
+        "vcpu_seconds": 60.0
       },
       "quote_document": {
-        "billable_instance_seconds": 7.1,
+        "billable_instance_seconds": 20.395,
         "cpu": 1.0,
-        "gib_seconds": 3.55,
+        "gib_seconds": 10.198,
         "memory_gib": 0.5,
-        "vcpu_seconds": 7.1
+        "vcpu_seconds": 20.395
       }
     },
-    "gib_seconds": 6.15,
+    "gib_seconds": 55.798,
     "gib_seconds_cap": 60000.0,
-    "gib_share_of_cap": 0.000103,
-    "vcpu_seconds": 12.3,
+    "gib_share_of_cap": 0.00093,
+    "vcpu_seconds": 95.995,
     "vcpu_seconds_cap": 120000.0,
-    "vcpu_share_of_cap": 0.000103
+    "vcpu_share_of_cap": 0.0008
   },
   "checks": {
     "image:imgup_01M907RED77ZSNWEPVFGF4SQQS": {
@@ -103,33 +103,39 @@
   "function_logs": {
     "codes": {
       "b2b-image": {
-        "INVALID_IMAGE": 1
+        "DECODED_TOO_LARGE": 1,
+        "INVALID_IMAGE": 2
       }
     },
-    "entries": 16,
-    "http_errors": {},
+    "entries": 357,
+    "http_errors": {
+      "b2b-notification": {
+        "429": 73
+      }
+    },
     "outcomes": {
       "b2b-image": {
-        "failed": 1,
-        "succeeded": 6
+        "failed": 3,
+        "succeeded": 24
       },
       "b2b-notification": {
-        "processed": 5
+        "processed": 218
       },
       "b2b-quote-document": {
-        "processed": 4
+        "processed": 39
       }
     }
   },
   "function_requests": {
     "image": {
-      "204": 2
+      "204": 27
     },
     "notification": {
-      "204": 5
+      "204": 218,
+      "429": 73
     },
     "quote_document": {
-      "204": 4
+      "204": 39
     }
   },
   "problems": {},
@@ -137,63 +143,68 @@
     "billing": {
       "functions": {
         "image": {
-          "billable_instance_seconds": 5.216,
+          "billable_instance_seconds": 22.716,
           "cpu": 1.0,
-          "gib_seconds": 5.216,
+          "gib_seconds": 22.716,
           "memory_gib": 1.0,
-          "vcpu_seconds": 5.216
+          "vcpu_seconds": 22.716
         },
         "notification": {
-          "billable_instance_seconds": 33.571,
+          "billable_instance_seconds": 91.771,
           "cpu": 1.0,
-          "gib_seconds": 16.785,
+          "gib_seconds": 45.885,
           "memory_gib": 0.5,
-          "vcpu_seconds": 33.571
+          "vcpu_seconds": 91.771
         },
         "quote_document": {
-          "billable_instance_seconds": 28.545,
+          "billable_instance_seconds": 43.645,
           "cpu": 1.0,
-          "gib_seconds": 14.273,
+          "gib_seconds": 21.823,
           "memory_gib": 0.5,
-          "vcpu_seconds": 28.545
+          "vcpu_seconds": 43.645
         }
       },
-      "gib_seconds": 36.274,
+      "gib_seconds": 90.424,
       "gib_seconds_cap": 60000.0,
-      "gib_share_of_cap": 0.000605,
-      "vcpu_seconds": 67.332,
+      "gib_share_of_cap": 0.001507,
+      "vcpu_seconds": 158.132,
       "vcpu_seconds_cap": 120000.0,
-      "vcpu_share_of_cap": 0.000561
+      "vcpu_share_of_cap": 0.001318
     },
     "function_requests": {
       "image": {
-        "204": 3
+        "204": 28
       },
       "notification": {
-        "204": 65
+        "204": 278,
+        "429": 73
       },
       "quote_document": {
-        "204": 21
+        "204": 56
       }
     },
     "jobs": {
       "image": 28,
-      "notification": 65,
-      "pdf": 21
+      "notification": 278,
+      "pdf": 56
     },
+    "notification_receipts": 249,
     "original_generations": 28,
+    "pdf_generations": 43,
     "since": "2026-12-04T06:42:18.113Z",
-    "until": "2026-12-04T09:59:51.048Z"
+    "until": "2026-12-04T10:35:06.376Z"
   },
   "push_responses": {
     "image": {
-      "ack_204": 2
+      "ack_204": 27
     },
     "notification": {
-      "ack_204": 5
+      "ack_204": 200,
+      "unreachable_5xx_error_429": 3,
+      "webhook_timeout": 88
     },
     "quote_document": {
-      "ack_204": 4
+      "ack_204": 37
     }
   },
   "run_id": "b5145bb-p320261204a-p3-r0",

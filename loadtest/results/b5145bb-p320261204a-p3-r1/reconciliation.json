@@ -2400,33 +2400,33 @@
     "billing": {
       "functions": {
         "image": {
-          "billable_instance_seconds": 22.016,
+          "billable_instance_seconds": 22.716,
           "cpu": 1.0,
-          "gib_seconds": 22.016,
+          "gib_seconds": 22.716,
           "memory_gib": 1.0,
-          "vcpu_seconds": 22.016
+          "vcpu_seconds": 22.716
         },
         "notification": {
-          "billable_instance_seconds": 91.271,
+          "billable_instance_seconds": 91.771,
           "cpu": 1.0,
-          "gib_seconds": 45.635,
+          "gib_seconds": 45.885,
           "memory_gib": 0.5,
-          "vcpu_seconds": 91.271
+          "vcpu_seconds": 91.771
         },
         "quote_document": {
-          "billable_instance_seconds": 42.945,
+          "billable_instance_seconds": 43.645,
           "cpu": 1.0,
-          "gib_seconds": 21.473,
+          "gib_seconds": 21.823,
           "memory_gib": 0.5,
-          "vcpu_seconds": 42.945
+          "vcpu_seconds": 43.645
         }
       },
-      "gib_seconds": 89.124,
+      "gib_seconds": 90.424,
       "gib_seconds_cap": 60000.0,
-      "gib_share_of_cap": 0.001485,
-      "vcpu_seconds": 156.232,
+      "gib_share_of_cap": 0.001507,
+      "vcpu_seconds": 158.132,
       "vcpu_seconds_cap": 120000.0,
-      "vcpu_share_of_cap": 0.001302
+      "vcpu_share_of_cap": 0.001318
     },
     "function_requests": {
       "image": {
@@ -2445,9 +2445,11 @@
       "notification": 278,
       "pdf": 56
     },
+    "notification_receipts": 249,
     "original_generations": 28,
+    "pdf_generations": 43,
     "since": "2026-12-04T06:42:18.113Z",
-    "until": "2026-12-04T10:16:17.612Z"
+    "until": "2026-12-04T10:41:35.924Z"
   },
   "push_responses": {
     "image": {
