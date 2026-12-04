@@ -26,10 +26,11 @@ gives the same digest.
 while the Pub/Sub consumers are paused for P2.
 
 Review the plan and coordinate the apply with the cloud session owner.
-Apply the saved plan after the owner approves. Set the subscription
-deadlines with the [post-apply script](#retries). Retain the source commit
-and archive digest so later trigger changes use the same source. Keep
-the functions root and its source bucket between sessions.
+Apply the saved plan after the owner approves. Then run the
+[post-apply script](#retries), as after every apply of this root.
+Retain the source commit and archive digest so later trigger changes use
+the same source. Keep the functions root and its source bucket between
+sessions.
 
 The source object name holds the SHA-256 digest of the archive. A new
 digest replaces the object and redeploys the three functions. Terraform
@@ -85,24 +86,32 @@ the P2 correlation IDs have no function effects after resumption.
 
 ## Retries
 
-Run the acknowledgement deadline script after the first functions apply
-and after any trigger recreation. Eventarc owns these subscriptions, and
-a new subscription starts with Pub/Sub's 10-second default.
+Run the acknowledgement deadline script after every apply of the
+functions root. Eventarc owns these subscriptions, and a new
+subscription starts with Pub/Sub's 10-second default. A plan does not
+show whether Eventarc replaced a subscription, and the script changes
+nothing when the deadlines are already set.
 
 ```sh
-# First apply, or recreation of all three triggers.
+# After every apply of the functions root.
 infra/scripts/function-ack-deadlines.sh
+
+# While the Pub/Sub consumers are paused for P2.
+infra/scripts/function-ack-deadlines.sh image
 
 # After resuming the Pub/Sub consumers for P2.
 infra/scripts/function-ack-deadlines.sh notification quote-document
 ```
 
+While the consumers are paused, only the image trigger exists, and the
+script stops at the first absent trigger.
+
 The script reads each function's deployed timeout and sets its
 subscription deadline 10 seconds higher, up to Pub/Sub's 600-second
 limit. A function with a 60-second timeout gets a 70-second deadline.
 The script keeps any existing deadline above that minimum and verifies
-each update. Use an operator account with permission to read the
-functions and triggers and update their Pub/Sub subscriptions.
+each update. Use an operator account with permission to read
+the functions and triggers and update their Pub/Sub subscriptions.
 
 For the live regression check, run a bounded P3 burst after updating
 the subscriptions. Compare `pubsub.googleapis.com/subscription/push_request_count`
