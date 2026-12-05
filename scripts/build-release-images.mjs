@@ -22,7 +22,11 @@
 //                       local name such as `b2b-local`
 // The images are <repository>/backend:<tag> and <repository>/storefront:<tag>.
 //   RELEASE_TAG         default the first 12 characters of the commit, with
-//                       `-dirty` when the checkout has uncommitted changes
+//                       `-dirty` when the checkout has uncommitted changes.
+//                       A change to the release record
+//                       infra/kubernetes/release.env does not count: no image
+//                       holds that file, and the operator writes the backend
+//                       image to it before the storefront build.
 //   RELEASE_PLATFORM    default linux/amd64
 //   RELEASE_OUTPUT_DIR  default a new temporary directory
 //   RELEASE_PUSH=1      also push each image after it is loaded and checked.
@@ -76,7 +80,10 @@ if (new Set(targets).size !== targets.length) usage("Name each target once.")
 
 const git = (...args) => execFileSync("git", ["-C", checkout, ...args], { encoding: "utf8" }).trim()
 const revision = git("rev-parse", "HEAD")
-const dirty = git("status", "--porcelain").length > 0
+// The release record names the images of a release. No image holds it, so a
+// change to it does not change what the build produces.
+const releaseRecord = "infra/kubernetes/release.env"
+const dirty = git("status", "--porcelain", "--", ".", `:(exclude)${releaseRecord}`).length > 0
 
 const registry =
   env.RELEASE_REGISTRY ||
