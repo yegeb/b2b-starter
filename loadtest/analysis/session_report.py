@@ -28,6 +28,7 @@ import projection as projection_model  # noqa: E402
 from runs import (  # noqa: E402
     REALISTIC_THINK_S,
     Event,
+    node_usage,
     read_run,
     recovery,
     run_metrics,
@@ -323,8 +324,16 @@ def report(args) -> int:
         figures.scaling(run, output, run.events)
     for run, events, table in charted:
         figures.disruptions(run, output, events, table)
+    runs_by_id = {run.run_id: run for run in runs}
     for defect in defects:
         figures.before_after(defect, output)
+        if defect.get("figure") == "placement":
+            sides = {}
+            for side in ("before", "after"):
+                run = runs_by_id.get(defect[side].get("run"))
+                if run is not None:
+                    sides[side] = node_usage(run, *run.measure_window)
+            figures.placement(defect, sides, output)
     if projection_rows:
         figures.projection(projection_rows, output)
 
@@ -479,6 +488,10 @@ def write_markdown(
             )
         )
         blocks.append(f"![{defect['title']}](defect_{defect['id']}.png)")
+        if defect.get("figure") == "placement":
+            blocks.append(
+                f"![{defect['title']}: CPU per node](defect_{defect['id']}_placement.png)"
+            )
     if projection_rows:
         inputs = projection_inputs
         unit = inputs["per_journey"]

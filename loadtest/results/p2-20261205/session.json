@@ -66,6 +66,8 @@
     },
     {
       "id": "pod_packing",
+      "figure": "placement",
+      "node_allocatable_cores": 1.93,
       "title": "API pod packing on one node (#235)",
       "description": "The scheduler put 3 of the 4 fixed API pods on one e2-standard-2 node, which ran out of CPU. A topology spread constraint now places at most one pod more on a node than on another.",
       "metrics": [

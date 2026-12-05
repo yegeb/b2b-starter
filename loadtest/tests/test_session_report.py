@@ -216,6 +216,24 @@ class RunMetricsTest(unittest.TestCase):
         self.assertEqual(row["timeouts_whole_run"], 3)
         self.assertEqual(row["api_pods_per_node_max"], 3)
 
+    def test_node_usage_by_workload(self):
+        pods = "utc,pod,phase,ready,restarts,last_termination_reason,node,cpu_m,mem_mi\n" + "".join(
+            f"{utc(at)[:19]}Z,{pod},Running,true,0,,gke-pool-{node},{cpu},100\n"
+            for at, pod, node, cpu in (
+                (20, "api-a", "n1", 800),
+                (20, "api-b", "n1", 600),
+                (20, "worker-a", "n2", 100),
+                (50, "api-a", "n1", 400),
+                (50, "storefront-a", "n2", ""),
+                (200, "api-a", "n1", 9000),
+            )
+        )
+        run = runs.read_run(write_run(self.root, pods=pods))
+        usage = runs.node_usage(run, *run.measure_window)
+        # Two samples in the window: api on n1 is (1.4 + 0.4) / 2, the worker
+        # ran in one of them, and a sample without CPU counts nothing.
+        self.assertEqual(usage, {"n1": {"api": 0.9}, "n2": {"worker": 0.05}})
+
     def test_pace_follows_the_think_time(self):
         self.assertEqual(self.metrics()["pace"], "stress")
         realistic = runs.read_run(write_run(self.root, "slow", think=(10, 30)))
@@ -456,6 +474,7 @@ class SessionReportTest(unittest.TestCase):
             "defects": [
                 {
                     "id": "example",
+                    "figure": "placement",
                     "title": "Example defect",
                     "metrics": [{"key": "p95_ms", "label": "p95"}],
                     "before": {"run": "abc-b1-fixed-u10-r1", "label": "before run"},
@@ -495,6 +514,7 @@ class SessionReportTest(unittest.TestCase):
             "scaling_abc-b2-hpa-u20-r1",
             "disruptions_abc-b2-hpa-u20-r1",
             "defect_example",
+            "defect_example_placement",
             "projection",
         ):
             self.assertTrue((output / f"{name}.png").exists(), name)

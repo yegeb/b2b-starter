@@ -82,7 +82,7 @@ The command writes these files to the output directory:
 - `events.csv`: the failures around each disruption and the recovery time.
 - `defects.csv`: the before and after values of each defect.
 - `projection.csv` and `projection_inputs.json`: the estimate for many concurrent shoppers.
-- PNG and SVG figures at slide size (13.33 by 7.5 inches): `capacity_vs_users`, `scaling_overview`, `scaling_<run>`, `disruptions_<run>`, `defect_<id>` and `projection`.
+- PNG and SVG figures at slide size (13.33 by 7.5 inches): `capacity_vs_users`, `scaling_overview`, `scaling_<run>`, `disruptions_<run>`, `defect_<id>`, `defect_<id>_placement` and `projection`.
 
 A rerun on the same input writes the same bytes.
 A rerun into the same directory first deletes the files of the earlier report.
@@ -103,7 +103,7 @@ Without a session file, pass the run directories on the command line.
 | `realistic_think_time_s` | The realistic think time range, default `[10, 30]`. The capacity table converts the journey rate to realistic shoppers with its mean. |
 | `evaluator` | The pass criteria as `module:function`, relative to `loadtest/`. Empty for the built-in criteria. |
 | `runs` | One object for each run: `dir`, `scenario`, `series` and `events`. Runs of one `series` form one line in the capacity figure. Each event has `at_utc`, `label` and an optional `kind` (default `disruption`). |
-| `defects` | One object for each defect: `id`, `title`, `description`, `metrics` (`key` and `label`), `before` and `after`. A side names a `run` of the session, gives `values`, or both. `values` take priority over the run metrics. A side without a value shows `pending`. |
+| `defects` | One object for each defect: `id`, `title`, `description`, `metrics` (`key` and `label`), `before` and `after`. A side names a `run` of the session, gives `values`, or both. `values` take priority over the run metrics. A side without a value shows `pending`. With `figure` set to `placement`, the report also draws the mean CPU of each workload on each node from the workstation `pods.csv`, with an optional `node_allocatable_cores` line. |
 | `component_limits` | Optional limits in percent for the first-limit table, by metric name. |
 | `projection` | The projection parameters. `reference_runs` names the runs that give the CPU per journey. Without it, the passing runs are the references. The other keys override the defaults in `projection.py`, for example `shoppers` or `node`. `required_changes` lists the changes that the report prints. |
 

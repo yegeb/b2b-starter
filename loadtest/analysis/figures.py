@@ -386,3 +386,50 @@ def projection(rows: list[dict], output: Path) -> list[Path]:
     figure.suptitle("ESTIMATE: projection from the measured CPU per journey")
     figure.tight_layout()
     return save(figure, output, "projection")
+
+
+@styled
+def placement(defect: dict, sides: dict, output: Path) -> list[Path]:
+    """Mean CPU of each workload on each node, before and after a fix.
+
+    ``sides`` maps "before" and "after" to the per-node usage of
+    ``runs.node_usage``. A side without workstation samples shows "no samples".
+    """
+    figure, axes = plt.subplots(1, 2, figsize=SLIDE, sharey=True)
+    kinds = sorted({kind for usage in sides.values() for node in usage.values() for kind in node})
+    colors = {kind: COLORS[index % len(COLORS)] for index, kind in enumerate(kinds)}
+    allocatable = defect.get("node_allocatable_cores")
+    for axis, side in zip(axes, ("before", "after"), strict=True):
+        usage = sides.get(side) or {}
+        nodes = list(usage)
+        bottom = [0.0] * len(nodes)
+        for kind in kinds:
+            values = [usage[node].get(kind, 0.0) for node in nodes]
+            axis.bar(nodes, values, bottom=bottom, color=colors[kind], label=kind, width=0.55)
+            bottom = [b + v for b, v in zip(bottom, values, strict=True)]
+        for index, total in enumerate(bottom):
+            axis.text(index, total, f"{total:.2f}", ha="center", va="bottom")
+        if allocatable:
+            axis.axhline(allocatable, color="#777777", linestyle="-.", linewidth=1.5)
+            axis.text(
+                max(len(nodes) - 1, 0) + 0.45,
+                allocatable * 1.02,
+                f"allocatable {allocatable:g} cores",
+                fontsize=12,
+                color="#555555",
+                ha="right",
+            )
+        if not nodes:
+            axis.text(0.5, 0.5, "no samples", transform=axis.transAxes, ha="center")
+        axis.set_title("\n".join(_wrap(f"{side}: {defect[side]['label']}", 48)), fontsize=14)
+        axis.set_xlabel("node")
+        axis.grid(axis="y", alpha=0.3)
+        axis.margins(y=0.15)
+    axes[0].set_ylabel("CPU cores (mean of the measurement window)")
+    handles, labels = axes[0].get_legend_handles_labels()
+    if not handles:
+        handles, labels = axes[1].get_legend_handles_labels()
+    figure.legend(handles, labels, loc="lower center", ncol=len(labels) or 1, frameon=False)
+    figure.suptitle(f"{defect['title']}: CPU of the application pods per node")
+    figure.tight_layout(rect=(0, 0.07, 1, 1))
+    return save(figure, output, f"defect_{defect['id']}_placement")

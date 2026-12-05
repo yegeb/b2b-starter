@@ -254,6 +254,31 @@ def api_pods_per_node(run: Run, start: float, end: float) -> int | None:
     return max(counts) if counts else None
 
 
+def node_usage(run: Run, start: float, end: float) -> dict[str, dict[str, float]]:
+    """Mean CPU cores of each workload on each node in a window, from the workstation sampler.
+
+    The workload is the pod name up to its first hyphen, for example ``api``.
+    A node is named by the last part of its name. The mean counts every
+    sample of the window, so a pod that ran in only some samples counts
+    with zero in the others.
+    """
+    samples = set()
+    totals = defaultdict(lambda: defaultdict(float))
+    for row in run.pods:
+        at = timestamp(row["utc"])
+        if not start <= at < end:
+            continue
+        samples.add(row["utc"])
+        cpu = number(row.get("cpu_m"))
+        if row.get("node") and not math.isnan(cpu):
+            node = row["node"].rsplit("-", 1)[-1]
+            totals[node][row["pod"].split("-", 1)[0]] += cpu / 1000
+    return {
+        node: {kind: round(value / len(samples), 3) for kind, value in sorted(kinds.items())}
+        for node, kinds in sorted(totals.items())
+    }
+
+
 def readiness_drops(run: Run) -> int:
     """Count the drops of ready API pods while the Deployment kept its pod count.
 
