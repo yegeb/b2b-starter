@@ -183,7 +183,7 @@ Settings of the workloads:
 
 | Workload | Service account | Requests | Memory limit | Probes and shutdown |
 | --- | --- | --- | --- | --- |
-| API | `api` → `b2b-api` | 300m, 768Mi | 1536Mi | Startup, readiness and liveness on `/health`. A 15 s `preStop` delay and a 45 s grace period. One to eight replicas (HPA) |
+| API | `api` → `b2b-api` | 450m, 768Mi | 1536Mi | Startup, readiness and liveness on `/health`. A 15 s `preStop` delay and a 45 s grace period. One to eight replicas (HPA) |
 | Worker | `worker` → `b2b-worker` | 200m, 512Mi | 1Gi | The same probes on `/health`. A 30 s grace period. No Service |
 | Migration Job | `migration` → `b2b-migration` | 200m, 512Mi | 1Gi | No retry. Deadline 900 s |
 

@@ -92,21 +92,44 @@ if ! ruby -ryaml -e '
   fail "api.yaml or api-autoscaling.yaml: wrong API scaling"
 fi
 
-# Node cap (#69): the session node pool holds the HPA maximum with two API
-# pods on each e2-standard-2 node, and the variable default stays within its
-# own validation.
+# Node cap and CPU request (#69), from the requests measured on an
+# e2-standard-2 node on 5 December 2026: 1930m allocatable, 613m of per-node
+# system pods, 206m of the cluster's single system pods. The API request must
+# keep a third API pod off any node, the baseline (one API pod with the
+# storefront, the worker and the single system pods) and the migration Job
+# must fit on one node, four nodes must hold all but the last HPA pod (the
+# node with the storefront takes one API pod), and the HPA trigger stays at
+# about 210m, as with 70 % of the earlier 300m.
 if ! ruby -ryaml -e '
-  hpa = YAML.load_stream(File.read(ARGV[0])).compact.find { |d| d["kind"] == "HorizontalPodAutoscaler" }
-  tf = File.read(ARGV[1])
+  load = lambda { |f, kind| YAML.load_stream(File.read(f)).compact.select { |d| d["kind"] == kind } }
+  milli = lambda { |v| v.to_s.end_with?("m") ? v.to_i : (v.to_f * 1000).round }
+  request = lambda { |d| milli.call(d["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]["cpu"]) }
+  api = request.call(load.call(ARGV[0], "Deployment")[0])
+  store = request.call(load.call(ARGV[1], "Deployment")[0])
+  worker = request.call(load.call(ARGV[2], "Deployment")[0])
+  job = milli.call(load.call(ARGV[3], "Job")[0]["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]["cpu"])
+  hpa = load.call(ARGV[4], "HorizontalPodAutoscaler")[0]
+  tf = File.read(ARGV[5])
   block = lambda { |name| tf[/variable "#{name}" \{.*?\n\}/m] or abort "no variable #{name}" }
   nodes = block.call("max_node_count")[/default\s*=\s*(\d+)/, 1].to_i
   limit = block.call("max_node_count")[/max_node_count <= (\d+)/, 1].to_i
   type = block.call("node_machine_type")[/default\s*=\s*"([^"]+)"/, 1]
-  per_node = {"e2-standard-2" => 2, "e2-standard-4" => 4}.fetch(type) { abort "unknown machine type #{type}" }
+  alloc = {"e2-standard-2" => 1930}.fetch(type) { abort "measure the allocatable CPU of #{type} first" }
+  system, single = 613, 206
+  free = alloc - system
   abort "default #{nodes} above the validation #{limit}" if nodes > limit
-  abort "#{nodes} x #{type} hold #{nodes * per_node} API pods, the HPA wants #{hpa["spec"]["maxReplicas"]}" if nodes * per_node < hpa["spec"]["maxReplicas"]' \
-  "$WORK/api-autoscaling.yaml" "$INFRA_DIR/terraform/session/variables.tf"; then
-  fail "session/variables.tf: the node pool cannot hold the HPA maximum"
+  abort "three #{api}m API pods fit in #{free}m" if 3 * api <= free
+  base = system + single + api + store + worker
+  abort "baseline #{base}m and the Job do not fit #{alloc}m" if base + job > alloc
+  first = (free - single - store - worker) / api
+  total = first + (nodes - 1) * (free / api)
+  max = hpa["spec"]["maxReplicas"]
+  abort "#{nodes} nodes hold #{total} API pods, the HPA wants #{max}" if total < max - 1
+  trigger = api * hpa["spec"]["metrics"][0]["resource"]["target"]["averageUtilization"] / 100.0
+  abort "HPA trigger #{trigger}m" unless (200..220).cover?(trigger)' \
+  "$WORK/api.yaml" "$WORK/storefront.yaml" "$WORK/worker.yaml" "$WORK/migration-job.yaml" "$WORK/api-autoscaling.yaml" \
+  "$INFRA_DIR/terraform/session/variables.tf"; then
+  fail "api.yaml, api-autoscaling.yaml or session/variables.tf: API request, HPA trigger or node cap"
 fi
 
 # Node spread (#69): the scheduler never puts two API pods more on one node

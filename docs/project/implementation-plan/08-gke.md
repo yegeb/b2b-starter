@@ -505,9 +505,16 @@ Throughput stayed at 9 to 12 requests per second from 25 to 100 users. The added
 The data VMs were not the limit: PostgreSQL (e2-medium) used 27 to 43 % CPU and Redis (e2-small) 10 to 15 %.
 The generator used less than 15 % CPU.
 The HPA now scales the API from one to eight pods, and the node pool from one to four nodes.
-The spread rule puts two API pods on each node.
-The CPU target (70 % of the 300m request) does not change.
+The API CPU request is now 450m instead of 300m, closer to the 500 to 700m that a pod used under load.
+An e2-standard-2 node has 1930m allocatable, and the system pods on every node request 613m, so 1317m remain: room for two API pods but not three.
+Before, three 300m API pods fitted on one node, so eight pods could run 3/3/2 on three nodes without any Pending pod, and the cluster autoscaler would not add the fourth node.
+The node that also runs the storefront (250m), the worker (200m) and the cluster's single system pods (206m) takes one API pod, so four nodes hold seven API pods.
+The eighth runs only when the storefront and the worker are on another node, and otherwise stays Pending at the node cap.
+The baseline node keeps room for the migration Job: 1719m with one API pod, plus 200m.
+The HPA target is 47 % of 450m (about 212m), the same trigger as the earlier 70 % of 300m.
+`test-manifests.sh` checks these numbers.
 A rollout keeps every pod below four replicas (`maxUnavailable: 25%` rounds down) and may stop one old pod from four replicas on.
+At the one-pod baseline the surge pod does not fit next to the old one, so a release adds a second node for some minutes, and the cluster autoscaler removes it afterwards.
 With `maxUnavailable: 0` and the spread rule, a rollout of four pods on two full nodes waited forever for room for its surge pod: the cluster autoscaler could not add a node at the two-node cap.
 PDF section 3.1 plans at most two nodes. Four nodes cost more per hour only while the load needs them: the baseline stays one node.
 
