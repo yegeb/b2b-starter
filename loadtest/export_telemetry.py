@@ -2,8 +2,9 @@
 """Export the VM and cluster telemetry of one Locust run as CSV series.
 
 The export reads the run directory that ``run_load.py`` writes, the
-cluster samples that ``sample_cluster.py`` wrote beside the run, and Cloud
-Monitoring. It samples every series on one grid at the Locust sampling
+cluster samples that ``sample_cluster.py`` wrote beside the run, the
+PostgreSQL and Redis samples of ``sample_data.py`` when the run has them,
+and Cloud Monitoring. It samples every series on one grid at the Locust sampling
 interval, marks gaps and checks the grid against the Locust history.
 
 Examples:
@@ -31,6 +32,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from b2b_load import monitoring  # noqa: E402
+from b2b_load.data_probe import data_series  # noqa: E402
 from b2b_load.telemetry import (  # noqa: E402
     Series,
     TelemetryError,
@@ -76,17 +78,22 @@ def run_window(
     """The UTC window of a run.
 
     An explicit bound comes first. Then the Locust test start and stop in
-    ``summary.json``, then the start and finish times in ``manifest.json``.
+    ``summary.json``, then the start and finish times in ``manifest.json``
+    of ``run_load.py`` or of ``async_check.py`` (``started_at``, ``ended_at``).
     """
     bounds = []
     for given, keys in (
-        (start, ("test_start_utc", "started_utc")),
-        (end, ("test_stop_utc", "finished_utc")),
+        (start, ("test_start_utc", "started_utc", "started_at")),
+        (end, ("test_stop_utc", "finished_utc", "ended_at")),
     ):
         if given:
             bounds.append(parse_utc(given))
             continue
-        recorded = (summary or {}).get(keys[0]) or (manifest or {}).get(keys[1])
+        recorded = (
+            (summary or {}).get(keys[0])
+            or (manifest or {}).get(keys[1])
+            or (manifest or {}).get(keys[2])
+        )
         if not recorded:
             flag = "--start" if keys[0] == "test_start_utc" else "--end"
             raise TelemetryError(f"The run directory gives no window {flag[2:]}. Pass {flag}.")
@@ -173,6 +180,34 @@ def collect_series(args, targets: dict, start: float, end: float, interval: int,
                 "The sampler file has no stop record. The sampler did not stop normally."
             )
 
+    data_path = args.data_samples or run_dir / "data_samples.jsonl"
+    if data_path.exists():
+        records = [json.loads(line) for line in data_path.read_text().splitlines() if line.strip()]
+        start_record = next((r for r in records if r.get("kind") == "start"), {})
+        data_interval = float(start_record.get("interval_s") or 5)
+        samples = [r for r in records if r.get("kind") == "sample"]
+        series += data_series(samples, 2 * data_interval)
+        failed: dict[str, int] = {}
+        for record in records:
+            if record.get("error"):
+                key = f"{record.get('source')} {record.get('kind')}"
+                failed[key] = failed.get(key, 0) + 1
+        sources["data_samples"] = {
+            "file": str(data_path),
+            "samples": len(samples),
+            "interval_s": data_interval,
+            "valid_for_s": 2 * data_interval,
+            "errors": failed,
+            "stop_record": any(r.get("kind") == "stop" for r in records),
+        }
+        if failed:
+            report["warnings"].append(
+                f"The data samples have errors ({failed}). The PostgreSQL and Redis series have "
+                "gaps there. See data_samples.jsonl."
+            )
+    else:
+        sources["data_samples"] = "missing"
+
     if args.no_monitoring:
         sources["cloud_monitoring"] = "skipped"
         return series
@@ -187,7 +222,7 @@ def collect_series(args, targets: dict, start: float, end: float, interval: int,
         if query.absent_is_zero and result.absent_value is None:
             report["warnings"].append(
                 f"{query.series}: no point in the window or the {query.lookback_s // 3600} h "
-                "before it. The function was idle or the name in the targets file is wrong, "
+                "before it. The source was idle or the name in the targets file is wrong, "
                 "so the series stays a gap."
             )
         series.append(result)
@@ -260,7 +295,15 @@ def export(args) -> dict:
 
     history_path = args.run_dir / "locust_stats_history.csv"
     history = read_locust_history(history_path) if history_path.exists() else []
-    report["alignment"] = check_alignment([r["ts"] for r in history], ticks, interval)
+    if history or summary is not None:
+        report["alignment"] = check_alignment([r["ts"] for r in history], ticks, interval)
+    else:
+        # An async_check.py run (the function burst of P8) has no Locust
+        # history to align with. The lag check of each series still runs.
+        report["alignment"] = {
+            "passed": True,
+            "skipped": "the run has no Locust history, as an async_check.py run",
+        }
     report["series"] = [coverage(s, rows, interval) for s, rows in sampled]
     # Each value must sit on grid timestamps no farther from its source time
     # than the time that one source value covers.
@@ -302,6 +345,7 @@ def parse_args(argv: list[str] | None):
     parser.add_argument("--end", help="window end in UTC (default: the Locust test stop)")
     parser.add_argument("--interval", type=int, help="grid seconds (default: the Locust interval)")
     parser.add_argument("--cluster-samples", type=Path, help="sampler file outside the run dir")
+    parser.add_argument("--data-samples", type=Path, help="sample_data.py file outside the run dir")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--replay", type=Path, help="read recorded Monitoring responses")
     source.add_argument(

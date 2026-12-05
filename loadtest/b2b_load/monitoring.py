@@ -56,6 +56,10 @@ class MetricQuery:
     absent_is_zero: bool = False
     # An alignment period for this query instead of the export's period.
     period_s: int | None = None
+    # The source writes no point for a period without events, such as a
+    # period without a 5xx response, and another series of the same source
+    # shows that the name is right. A period without a point is zero.
+    absent_means_none: bool = False
 
 
 # Ingested bytes are reported in hourly batches.
@@ -210,6 +214,143 @@ def build_queries(targets: dict) -> list[MetricQuery]:
                 absent_is_zero=True,
             )
         )
+    return queries + stress_queries(targets)
+
+
+def _regex(value: str) -> str:
+    _quote(value)
+    return f'monitoring.regex.full_match("{value}")'
+
+
+def stress_queries(targets: dict) -> list[MetricQuery]:
+    """The load balancer, Pub/Sub, function error and Cloud NAT series of P8.
+
+    Each event count (5xx responses, refused pushes, failed function
+    requests, dropped packets) has no point in a period without events, so
+    such a period counts as zero. The request rate, the backlog and the
+    port use always have points and show that the names are right.
+    """
+    queries = []
+    for key, pattern in targets.get("load_balancer", {}).get("backends", {}).items():
+        rule = (
+            f'resource.type="https_lb_rule" resource.labels.backend_target_name={_regex(pattern)}'
+        )
+        count = f'metric.type="loadbalancing.googleapis.com/https/request_count" {rule}'
+        queries += [
+            # No point while the backend has no request. A point in the
+            # lookback shows that the name is right, so a period without one is zero.
+            MetricQuery(
+                f"lb_{key}_requests_per_s",
+                "1/s",
+                count,
+                "ALIGN_RATE",
+                "REDUCE_SUM",
+                lookback_s=FUNCTION_LOOKBACK_S,
+                absent_is_zero=True,
+            ),
+            MetricQuery(
+                f"lb_{key}_5xx_per_s",
+                "1/s",
+                f"{count} metric.labels.response_code_class=500",
+                "ALIGN_RATE",
+                "REDUCE_SUM",
+                absent_means_none=True,
+            ),
+            # The load balancer answers 504 when the backend passes its timeout.
+            MetricQuery(
+                f"lb_{key}_504_per_s",
+                "1/s",
+                f'{count} metric.labels.response_code="504"',
+                "ALIGN_RATE",
+                "REDUCE_SUM",
+                absent_means_none=True,
+            ),
+            MetricQuery(
+                f"lb_{key}_latency_p95_ms",
+                "ms",
+                f'metric.type="loadbalancing.googleapis.com/https/total_latencies" {rule}',
+                "ALIGN_DELTA",
+                "REDUCE_PERCENTILE_95",
+            ),
+        ]
+    async_targets = targets.get("async", {})
+    region = async_targets.get("region")
+    for key, trigger in async_targets.get("triggers", {}).items():
+        subscription = (
+            'resource.type="pubsub_subscription" resource.labels.subscription_id='
+            + _regex(f"eventarc-{region}-{trigger}-sub-.*")
+        )
+        queries += [
+            MetricQuery(
+                f"{key}_backlog_messages",
+                "count",
+                'metric.type="pubsub.googleapis.com/subscription/num_undelivered_messages" '
+                + subscription,
+                "ALIGN_MAX",
+                "REDUCE_SUM",
+            ),
+            MetricQuery(
+                f"{key}_oldest_unacked_s",
+                "s",
+                'metric.type="pubsub.googleapis.com/subscription/oldest_unacked_message_age" '
+                + subscription,
+                "ALIGN_MAX",
+                "REDUCE_MAX",
+            ),
+            MetricQuery(
+                f"{key}_push_errors_per_s",
+                "1/s",
+                'metric.type="pubsub.googleapis.com/subscription/push_request_count" '
+                f'{subscription} metric.labels.response_class!="ack"',
+                "ALIGN_RATE",
+                "REDUCE_SUM",
+                absent_means_none=True,
+            ),
+        ]
+    for key, name in targets["functions"].items():
+        queries.append(
+            MetricQuery(
+                f"{key}_function_errors_per_s",
+                "1/s",
+                'metric.type="run.googleapis.com/request_count" resource.type="cloud_run_revision" '
+                f"resource.labels.service_name={_quote(name)} "
+                'metric.labels.response_code_class!="2xx"',
+                "ALIGN_RATE",
+                "REDUCE_SUM",
+                absent_means_none=True,
+            )
+        )
+    nat = targets.get("nat")
+    if nat:
+        gateway = (
+            f'resource.type="nat_gateway" resource.labels.gateway_name={_quote(nat["gateway"])}'
+        )
+        queries += [
+            # The most connections of one VM to one destination, and the ports of the VM.
+            MetricQuery(
+                "nat_port_usage_max",
+                "count",
+                f'metric.type="router.googleapis.com/nat/port_usage" {gateway}',
+                "ALIGN_MAX",
+                "REDUCE_MAX",
+            ),
+            MetricQuery(
+                "nat_allocated_ports_max",
+                "count",
+                f'metric.type="router.googleapis.com/nat/allocated_ports" {gateway}',
+                "ALIGN_MAX",
+                "REDUCE_MAX",
+            ),
+            MetricQuery(
+                "nat_dropped_out_of_resources_per_s",
+                "1/s",
+                f'metric.type="router.googleapis.com/nat/dropped_sent_packets_count" {gateway} '
+                'metric.labels.reason="OUT_OF_RESOURCES"',
+                "ALIGN_RATE",
+                "REDUCE_SUM",
+                absent_means_none=True,
+            ),
+        ]
     return queries
 
 
@@ -295,7 +436,7 @@ def response_series(query: MetricQuery, pages: list[dict], period_s: int) -> Ser
                 continue
             end = parse_utc(point["interval"]["endTime"])
             series.observations.append(window_observation(end, period_s, value * query.scale))
-    if query.absent_is_zero and series.observations:
+    if (query.absent_is_zero and series.observations) or query.absent_means_none:
         series.absent_value = 0.0
     return series
 

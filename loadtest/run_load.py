@@ -171,6 +171,11 @@ def parse_args(argv: list[str] | None):
         help="run sample_cluster.py beside Locust for the P6 telemetry export",
     )
     parser.add_argument(
+        "--sample-data",
+        action="store_true",
+        help="run sample_data.py beside Locust: PostgreSQL and Redis through IAP SSH (P8)",
+    )
+    parser.add_argument(
         "--telemetry-targets",
         type=Path,
         default=HERE / "telemetry_targets.json",
@@ -430,6 +435,68 @@ def start_sampler(args, run_dir: Path) -> tuple[subprocess.Popen | None, str | N
     return None, "the sampler wrote no sample (see cluster_sampler.log)"
 
 
+DATA_SAMPLER_START_TIMEOUT_S = 120
+
+
+def start_data_sampler(args, run_dir: Path) -> tuple[subprocess.Popen | None, str | None]:
+    """Start the PostgreSQL and Redis sampler and wait for a sample of each VM.
+
+    An IAP SSH session takes several seconds to open, so the wait is
+    longer than for the cluster sampler.
+    """
+    samples = run_dir / "data_samples.jsonl"
+    with (run_dir / "data_sampler.log").open("w") as log:
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                str(HERE / "sample_data.py"),
+                "--out",
+                str(samples),
+                "--targets",
+                str(args.telemetry_targets),
+            ],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+    deadline = time.monotonic() + DATA_SAMPLER_START_TIMEOUT_S
+    while time.monotonic() < deadline and process.poll() is None:
+        records = [r for r in read_records(samples) if r.get("kind") == "sample"]
+        errors = [r for r in records if r.get("error")]
+        if errors:
+            stop_sampler(process)
+            first = errors[0]
+            return None, f"the first data sample failed: {first['source']}: {first['error']}"
+        if {r["source"] for r in records} >= {"postgres", "redis"}:
+            return process, None
+        time.sleep(0.5)
+    stop_sampler(process)
+    return None, "the data sampler wrote no sample of each VM (see data_sampler.log)"
+
+
+def data_sampler_outcome(process: subprocess.Popen, run_dir: Path) -> dict:
+    """Stop the data sampler and summarize its run for the manifest."""
+    stopped_early = process.poll() is not None
+    exit_code = stop_sampler(process)
+    records = read_records(run_dir / "data_samples.jsonl")
+    samples = [r for r in records if r.get("kind") == "sample"]
+    sessions = [r for r in records if r.get("kind") == "session"]
+    outcome = {
+        "exit_code": exit_code,
+        "stopped_before_locust_ended": stopped_early,
+        "samples": len(samples),
+        "samples_with_errors": sum(1 for r in samples if r.get("error")),
+        "dropped_sessions": len(sessions),
+        "warning": None,
+    }
+    if stopped_early or exit_code != 0 or outcome["samples_with_errors"] or sessions:
+        outcome["warning"] = (
+            f"the data sampler had {outcome['samples_with_errors']} failed samples and "
+            f"{len(sessions)} dropped sessions (exit code {exit_code}). The PostgreSQL and "
+            "Redis series have gaps there. See data_samples.jsonl and data_sampler.log."
+        )
+    return outcome
+
+
 def read_records(path: Path) -> list[dict]:
     """The complete JSON lines of a file that another process appends to."""
     if not path.exists():
@@ -602,6 +669,7 @@ def main(argv: list[str] | None = None) -> int:
         "cluster_sampler": (
             {"targets": str(args.telemetry_targets)} if args.sample_cluster else None
         ),
+        "data_sampler": {"targets": str(args.telemetry_targets)} if args.sample_data else None,
         "started_utc": datetime.now(UTC).isoformat(timespec="seconds"),
     }
     manifest_path = run_dir / "manifest.json"
@@ -616,9 +684,23 @@ def main(argv: list[str] | None = None) -> int:
             manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
             print(f"Run {rid}: no load started, because {error}.", file=sys.stderr)
             return 2
+    data_sampler = None
+    if args.sample_data:
+        data_sampler, error = start_data_sampler(args, run_dir)
+        if data_sampler is None:
+            if sampler is not None:
+                stop_sampler(sampler)
+            manifest["data_sampler"]["error"] = error
+            manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+            print(f"Run {rid}: no load started, because {error}.", file=sys.stderr)
+            return 2
     try:
         status = subprocess.run(command, env=env).returncode
     finally:
+        if data_sampler is not None:
+            manifest["data_sampler"].update(data_sampler_outcome(data_sampler, run_dir))
+            if manifest["data_sampler"]["warning"]:
+                print(f"Run {rid}: {manifest['data_sampler']['warning']}", file=sys.stderr)
         if sampler is not None:
             manifest["cluster_sampler"].update(sampler_outcome(sampler, run_dir))
             if manifest["cluster_sampler"]["warning"]:

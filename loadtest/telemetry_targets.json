@@ -25,6 +25,15 @@
     "quote_document": "b2b-quote-document",
     "image": "b2b-image"
   },
+  "load_balancer": {
+    "backends": {
+      "api": "gkegw1-.*-b2b-api-9000-.*",
+      "storefront": "gkegw1-.*-b2b-storefront-8000-.*"
+    }
+  },
+  "nat": {
+    "gateway": "b2b-nat"
+  },
   "alignment_period_s": 60,
   "cluster_sample_interval_s": 5,
   "async": {

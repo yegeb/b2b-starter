@@ -7,7 +7,7 @@ its own until it gets SIGINT or SIGTERM:
 
     python3 loadtest/sample_cluster.py --out ~/load/runs/<run id>/cluster_samples.jsonl
 
-Each sample sends three read-only kubectl requests in parallel and writes
+Each sample sends four read-only kubectl requests in parallel and writes
 one JSON line with a summary of the answers. kubectl uses the current
 context, which ``gcloud container clusters get-credentials`` sets. The
 sampler writes no credentials and no object other than the summary.
@@ -54,6 +54,7 @@ def requests_for(namespace: str) -> dict[str, list[str]]:
         "objects": ["get", "nodes,hpa,deployments", "-n", namespace, "-o", "json"],
         "pending": ["get", "pods", "-A", "--field-selector=status.phase=Pending", "-o", "json"],
         "usage": ["get", "--raw", f"/apis/metrics.k8s.io/v1beta1/namespaces/{namespace}/pods"],
+        "pods": ["get", "pods", "-n", namespace, "-o", "json"],
     }
 
 
@@ -73,6 +74,7 @@ def take_sample(targets: dict, pool: ThreadPoolExecutor, timeout: float) -> dict
         targets["hpa"],
         targets["cluster"]["namespace"],
         errors,
+        pods=answers["pods"][0],
     )
     record = {
         "kind": "sample",
@@ -104,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
 
     started = time.time()
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    with args.out.open("a") as out, ThreadPoolExecutor(max_workers=3) as pool:
+    with args.out.open("a") as out, ThreadPoolExecutor(max_workers=4) as pool:
         header = {
             "kind": "start",
             "ts": round(started, 3),
