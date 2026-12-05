@@ -39,6 +39,7 @@ from b2b_load.stress import (  # noqa: E402
     disruption_recovery,
     disruption_windows,
     first_component,
+    grid_interval,
     onsets,
     read_telemetry,
 )
@@ -49,6 +50,7 @@ DEFAULT_TARGETS = HERE / "telemetry_targets.json"
 # The criteria of slo.py that show the recovery and the data, not the load.
 # A stress run fails the error and latency limits on purpose.
 RECOVERY_CRITERIA = (
+    "measurement_complete",
     "overload_recovery",
     "orders_reconciled",
     "orders_not_duplicated",
@@ -149,13 +151,23 @@ def analyze(args) -> tuple[dict, list[str]]:
     telemetry_path = run_dir / "telemetry" / "telemetry.csv"
     if not telemetry_path.exists():
         return {}, ["telemetry/telemetry.csv (run export_telemetry.py first)"]
+    summary = read_json(run_dir / "summary.json")
+    reconciliation = read_json(run_dir / "reconciliation.json")
+    if summary is None and reconciliation is None:
+        # Not a Locust run, so a function burst: its verdict is the reconciliation.
+        return {}, ["reconciliation.json (run async_check.py reconcile first)"]
     targets = json.loads(args.targets.read_text())
     telemetry = read_telemetry(telemetry_path)
-    found, unobserved = onsets(build_rules(targets["deployments"], targets["functions"]), telemetry)
+    export = read_json(run_dir / "telemetry" / "telemetry_report.json") or {}
+    interval = grid_interval(telemetry, export.get("interval_s"))
+    found, unobserved = onsets(
+        build_rules(targets["deployments"], targets["functions"]), telemetry, interval
+    )
     first = first_component(found)
     criteria: dict[str, dict] = {}
     report: dict = {
         "run_dir": str(run_dir),
+        "grid_interval_s": interval,
         "first": with_utc(first["first"]),
         "first_saturation": with_utc(first["first_saturation"]),
         "first_failure": with_utc(first["first_failure"]),
@@ -165,7 +177,6 @@ def analyze(args) -> tuple[dict, list[str]]:
         "criteria": criteria,
     }
 
-    summary = read_json(run_dir / "summary.json")
     if summary is not None:
         # A Locust run: reuse the pass criteria of #239.
         evaluation = slo.evaluate(run_dir)
@@ -204,7 +215,6 @@ def analyze(args) -> tuple[dict, list[str]]:
                 suffix = f"_{seen[item['action']]}" if seen[item["action"]] > 1 else ""
                 criteria[f"disruption_recovery_{item['action']}{suffix}"] = item
 
-    reconciliation = read_json(run_dir / "reconciliation.json")
     if reconciliation is not None:
         criteria["messages_reconciled"] = async_check_reconciliation(reconciliation)
 

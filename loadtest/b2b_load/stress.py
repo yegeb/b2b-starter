@@ -213,6 +213,23 @@ def read_telemetry(path: Path) -> dict[str, list[tuple[int, float | None]]]:
     return series
 
 
+def grid_interval(telemetry: dict, reported: float | None = None) -> float:
+    """The step of the telemetry grid in seconds.
+
+    The export records it in ``telemetry_report.json``. Without the report,
+    the smallest step between two rows of a series gives it.
+    """
+    if reported:
+        return float(reported)
+    steps = [
+        b - a
+        for rows in telemetry.values()
+        for (a, _), (b, _) in zip(rows, rows[1:], strict=False)
+        if b > a
+    ]
+    return float(min(steps)) if steps else 1.0
+
+
 def _increases(rows):
     """Turn a counter into its increase since the first value.
 

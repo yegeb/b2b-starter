@@ -416,6 +416,8 @@ For a Locust run, the analysis reuses the pass criteria of `b2b_load/slo.py` (se
 It reports the steps and the last passing step, and the client failures by kind.
 A stress run fails its error and latency limits on purpose, so the analysis judges only the recovery and the data:
 
+- `measurement_complete`: every measured phase, the recovery included, ran to its planned end;
+
 - `overload_recovery`: the request errors stop within 2 minutes of the end of the overload;
 - `orders_reconciled`, `orders_not_duplicated`, `stock_no_oversell`, `async_effects` and `run_records`: no order or message is lost or duplicated;
 - `no_crash_loop`: no pod is in a crash loop in the last cluster sample;
@@ -424,7 +426,8 @@ A stress run fails its error and latency limits on purpose, so the analysis judg
 - `disruption_schedule` and `disruption_recovery_<action>`: for a `failures-under-load` run or a run with `disruptions.jsonl`, see [Failures under load](#failures-under-load-p8).
 
 The analysis writes `stress_analysis.json` to the run directory.
-It exits with 0 when every criterion passes, 1 when one fails and 2 when `telemetry/telemetry.csv` is missing.
+It exits with 0 when every criterion passes, 1 when one fails and 2 when an input is missing: `telemetry/telemetry.csv`, or for a run without `summary.json` (a function burst) `reconciliation.json`.
+The onsets use the grid step of the export, from `telemetry/telemetry_report.json`.
 
 ## Failures under load (P8)
 

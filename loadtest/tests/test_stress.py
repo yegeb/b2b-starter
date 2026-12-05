@@ -91,6 +91,16 @@ class RuleTest(unittest.TestCase):
             if rule.denominator:
                 self.assertIn(rule.denominator, written, rule)
 
+    def test_a_coarse_grid_holds_each_value_for_its_step(self):
+        rule = stress.Rule("nodes", "cpu", "ge", 90, 60, "saturation", "node CPU")
+        telemetry = {"cpu": [(T0, 95.0), (T0 + 60, 10.0)]}
+        self.assertIsNone(stress.onset(rule, telemetry))
+        found = stress.onset(rule, telemetry, interval=60)
+        self.assertEqual((found["onset_ts"], found["held_s"]), (T0, 60))
+        self.assertEqual(stress.grid_interval(telemetry), 60.0)
+        self.assertEqual(stress.grid_interval(telemetry, 10), 10.0)
+        self.assertEqual(stress.grid_interval({}), 1.0)
+
     def test_the_first_component_and_the_generator_warning(self):
         found, unobserved = stress.onsets(
             stress.build_rules(TARGETS["deployments"], TARGETS["functions"]),
@@ -592,6 +602,20 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(len(report["disruptions"]), 1)
         self.assertEqual(code, 0, printed)
 
+    def test_a_run_stopped_before_its_planned_end_fails(self):
+        summary = json.loads((self.run / "summary.json").read_text())
+        summary["test_stop_utc"] = format_utc(T0 + 340)
+        (self.run / "summary.json").write_text(json.dumps(summary))
+        code, _, report = self.analyze()
+        self.assertEqual(code, 1)
+        self.assertEqual(report["criteria"]["measurement_complete"]["status"], "FAIL")
+
+    def test_the_analysis_uses_the_grid_step_of_the_export(self):
+        (self.run / "telemetry" / "telemetry_report.json").write_text(json.dumps({"interval_s": 5}))
+        _, _, report = self.analyze()
+        self.assertEqual(report["grid_interval_s"], 5.0)
+        self.assertEqual(report["first"]["held_s"], 5 * 140)
+
     def test_without_the_telemetry_export_it_stops(self):
         shutil.rmtree(self.run / "telemetry")
         err = StringIO()
@@ -615,6 +639,13 @@ class AnalysisTest(unittest.TestCase):
         code, _, report = self.analyze()
         self.assertEqual(code, 0)
         self.assertEqual(set(report["criteria"]), {"messages_reconciled", "backlog_drained"})
+        self.assertEqual(report["grid_interval_s"], 1.0)
+        # Without the reconciliation, lost or duplicated messages are unchecked.
+        (self.run / "reconciliation.json").unlink()
+        err = StringIO()
+        with mock.patch.object(sys, "stderr", err):
+            self.assertEqual(analyze_stress.main(["--run-dir", str(self.run)]), 2)
+        self.assertIn("reconciliation.json", err.getvalue())
         (self.run / "reconciliation.json").write_text(
             json.dumps({"problems": {"pdf": ["lost"]}, "totals": {}})
         )
