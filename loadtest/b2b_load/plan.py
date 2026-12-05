@@ -248,6 +248,10 @@ class SegmentProfile:
         """The peak user count, which the run ID and the fixture slots use."""
         return max(segment.users for segment in self.segments)
 
+    def peak_users(self, stopped_at: str | None = None) -> int:
+        """The most users of the segments that run when the steps stop at ``stopped_at``."""
+        return max(part["users"] for part in self.timeline(stopped_at))
+
     def timeline(self, stopped_at: str | None = None) -> list[dict]:
         """The segments with their start, end and measured start in seconds.
 

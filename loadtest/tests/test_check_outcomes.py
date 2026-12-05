@@ -145,6 +145,16 @@ class OutcomeCheckTest(unittest.TestCase):
         report = self.run_check(GOOD, GOOD_ORDERS, users=users)
         self.assertEqual(report["problems"], ["1 of 2 planned users started, 1 failed to start."])
 
+    def test_a_stepped_run_that_stopped_early_compares_the_users_it_planned(self):
+        # The manifest has the peak of all steps (2), but the run stopped at a
+        # failed step and planned only 1 user.
+        users = {"planned": 1, "started": 1, "failed_to_start": 0}
+        report = self.run_check(GOOD, GOOD_ORDERS, users=users)
+        self.assertEqual(report["problems"], [])
+        users = {"planned": 1, "started": 0, "failed_to_start": 1}
+        report = self.run_check(GOOD, GOOD_ORDERS, users=users)
+        self.assertEqual(report["problems"], ["0 of 1 planned users started, 1 failed to start."])
+
     def test_journal_counts_that_differ_from_the_summary_fail(self):
         summary_counts = counts(GOOD)
         summary_counts["cart"] = {"ok": 2, "failed": 0, "interrupted": 0}

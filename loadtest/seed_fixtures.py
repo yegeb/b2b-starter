@@ -261,11 +261,22 @@ def create_stock_product(
     )["stock_locations"]
     if not locations:
         raise SeedError(f"No stock location serves the sales channel {channel}.")
-    profiles = client.call(
-        "GET", "/admin/shipping-profiles?type=default&limit=1&fields=id", token=token
-    )["shipping_profiles"]
-    if not profiles:
-        raise SeedError("The backend has no default shipping profile.")
+    # The shipping options of the stock location decide which shipping
+    # profile a cart can complete with. A backend can have more than one
+    # profile of type default, so take the profile of those options.
+    location = locations[0]["id"]
+    options = client.call(
+        "GET",
+        f"/admin/shipping-options?stock_location_id={location}&limit=50"
+        "&fields=id,shipping_profile_id",
+        token=token,
+    )["shipping_options"]
+    profiles = sorted({o["shipping_profile_id"] for o in options})
+    if len(profiles) != 1:
+        raise SeedError(
+            f"The shipping options of the stock location {location} use "
+            f"{len(profiles)} shipping profiles, not one: {profiles}."
+        )
     sku = f"LOAD-STOCK-{batch.upper()}"
     product = client.call(
         "POST",
@@ -274,7 +285,7 @@ def create_stock_product(
             "title": f"Load stock {batch}",
             "handle": f"load-stock-{batch}",
             "status": "published",
-            "shipping_profile_id": profiles[0]["id"],
+            "shipping_profile_id": profiles[0],
             "sales_channels": [{"id": channel}],
             "options": [{"title": "Default", "values": ["Default"]}],
             "variants": [
@@ -299,7 +310,7 @@ def create_stock_product(
     client.call(
         "POST",
         f"/admin/inventory-items/{items[0]['id']}/location-levels",
-        {"location_id": locations[0]["id"], "stocked_quantity": units},
+        {"location_id": location, "stocked_quantity": units},
         token,
     )
     return {
@@ -308,7 +319,7 @@ def create_stock_product(
         "variant_id": variant["id"],
         "sku": sku,
         "inventory_item_id": items[0]["id"],
-        "location_id": locations[0]["id"],
+        "location_id": location,
         "initial_stock": units,
     }
 

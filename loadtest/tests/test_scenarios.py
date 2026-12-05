@@ -69,6 +69,11 @@ class SegmentProfileTest(unittest.TestCase):
         self.assertIsNone(profile().tick(290, "step-20"))
         self.assertEqual(profile().tick(250), (30, 5.0))
 
+    def test_the_planned_users_end_at_the_failed_step(self):
+        self.assertEqual(profile().peak_users(), 30)
+        self.assertEqual(profile().peak_users("step-20"), 20)
+        self.assertEqual(profile().peak_users("step-10"), 10)
+
     def test_rejects_invalid_profiles(self):
         with self.assertRaisesRegex(PlanError, "consecutive"):
             SegmentProfile(

@@ -381,4 +381,6 @@ def _on_quitting(environment, **_kwargs):
         ]
         summary["steps"] = _judge.results if _judge else []
         summary["stopped_at_step"] = stopped_at
+        # The steps after a failed step never run, so their users are not planned.
+        summary["users"] = {**_users, "planned": SEGMENTS.peak_users(stopped_at)}
     (OUT_DIR / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")

@@ -309,15 +309,24 @@ def run_errors(summary: dict, samples: list[Sample], failures: dict[str, int], l
     return [request, journey]
 
 
+# The problem that check_outcomes.py reports for Locust exit code 1.
+LOCUST_FAILURES = "Locust exited with 1."
+
+
 def outcomes_criteria(outcomes: dict | None, require_stock: bool) -> list[Criterion]:
     if outcomes is None:
         return [Criterion("orders_reconciled", FAIL, None, None, "run check_outcomes.py first")]
-    problems = outcomes.get("problems") or []
+    # Locust exits with 1 when any request failed. The error criteria judge
+    # those failures against their limit, so that exit code alone does not
+    # fail the reconciliation. Any other exit code still does.
+    reported = outcomes.get("problems") or []
+    problems = [p for p in reported if p != LOCUST_FAILURES]
+    reconciled = outcomes.get("result") == "pass" or (bool(reported) and not problems)
     duplicates = [p for p in problems if "more than once" in p]
     criteria = [
         Criterion(
             "orders_reconciled",
-            PASS if outcomes.get("result") == "pass" else FAIL,
+            PASS if reconciled else FAIL,
             f"{outcomes.get('journal_orders')} journal / {outcomes.get('backend_orders')} backend",
             None,
             "; ".join(problems[:3]),

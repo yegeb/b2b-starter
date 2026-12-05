@@ -91,9 +91,12 @@ def check_run_records(manifest, summary, entries) -> list[str]:
     if summary is None:
         return [*problems, "summary.json is missing."]
     users = summary.get("users") or {}
-    if users.get("started") != manifest.get("users") or users.get("failed_to_start"):
+    # A stepped run that stops at a failed step plans fewer users than its
+    # peak, and summary.json records that count.
+    planned = users.get("planned", manifest.get("users"))
+    if users.get("started") != planned or users.get("failed_to_start"):
         problems.append(
-            f"{users.get('started')} of {manifest.get('users')} planned users started, "
+            f"{users.get('started')} of {planned} planned users started, "
             f"{users.get('failed_to_start')} failed to start."
         )
     if not entries:

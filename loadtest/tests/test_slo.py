@@ -239,6 +239,23 @@ class CoreCriteriaTest(unittest.TestCase):
         self.assertEqual(report["orders_reconciled"].status, FAIL)
         self.assertEqual(report["orders_not_duplicated"].status, FAIL)
 
+    def test_failed_requests_alone_do_not_fail_the_reconciliation(self):
+        # Locust exits with 1 after any failed request. The error criteria
+        # judge those, so a run inside the error limit can still pass.
+        run = RunDir(self)
+        locust_failed = {**OK_OUTCOMES, "result": "fail", "problems": ["Locust exited with 1."]}
+        run.write("outcomes.json", locust_failed)
+        self.assertEqual(by_name(evaluate(run.path))["orders_reconciled"].status, PASS)
+        for problems in (
+            ["Locust exited with 2."],
+            ["Locust exited with 1.", "Order o9 has no journal line."],
+        ):
+            with self.subTest(problems=problems):
+                run.write("outcomes.json", {**OK_OUTCOMES, "result": "fail", "problems": problems})
+                criterion = by_name(evaluate(run.path))["orders_reconciled"]
+                self.assertEqual(criterion.status, FAIL)
+                self.assertNotIn("Locust exited with 1.", criterion.detail)
+
     def test_a_run_without_request_samples_fails(self):
         run = RunDir(self, samples=[])
         report = evaluate(run.path)
