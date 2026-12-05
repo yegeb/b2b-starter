@@ -531,6 +531,10 @@ Compute list prices in `us-central1`, with a 50 GiB balanced disk per node:
 Two e2-standard-4 nodes cost about the same at the peak, but double the cost of the baseline.
 The quota holds the new peak: four nodes, the two data VMs and the Locust VM need 14 vCPU, against `CPUS_ALL_REGIONS` 32 and `us-central1` `CPUS` 200 and `E2_CPUS` 24 (6, 6 and 0 in use before the runs), and 4 of the 24 `us-central1` `INSTANCES` and 90 of the 500 GB `SSD_TOTAL_GB` were in use.
 
+**Trial-maximum sizing profile ([#238](https://github.com/yegeb/b2b-starter/issues/238)).** The defaults above stay.
+For one measurement session, the `trial-max` profile uses the 32 vCPU of the trial quota: one to six e2-standard-4 nodes, one to twenty API pods at a 700m request, a PostgreSQL VM of 4 vCPU, and five PostgreSQL connections for each API and worker process, so the 150 connections of the VM hold the peak.
+Its files, capacity arithmetic, quota table, hourly cost and the runbook to switch to it and back are in [Sizing profiles](../../../infra/README.md#sizing-profiles).
+
 **Consolidation after a scale-out, 3 December 2026 ([#211](https://github.com/yegeb/b2b-starter/issues/211)).** With the default `BALANCED` autoscaling profile the cluster twice kept a second node long after the API was back at one pod: node `-xgsw` for 32 minutes, and node `-6tck` from about 12:35Z to 13:41:15Z, 66 minutes.
 The cluster autoscaler visibility log shows several blockers, each in its own interval:
 

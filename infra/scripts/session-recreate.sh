@@ -19,22 +19,31 @@
 # an evaluation session never deletes the VM and its unexported runs
 # (infra/terraform/session/locust.md).
 #
+# B2B_SIZING selects the sizing profile (infra/README.md, "Sizing
+# profiles"): the plans of both roots add its variable file, and the release
+# uses its manifest values. Apply the persistent file of a profile before
+# this script; the repeat plan of step 5 reports a persistent root that does
+# not match the profile.
+#
 # K4 adds the storefront, the DNS update and the public smoke checks.
 set -euo pipefail
 # shellcheck source=lib.sh source-path=SCRIPTDIR
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
+check_sizing || exit 2
+
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RECORD="$LOG_DIR/recreate-$STAMP"
 mkdir -p "$RECORD"
 START=$(date +%s)
-say "recreate started; records in $RECORD"
+say "recreate started, sizing $SIZING; records in $RECORD"
 LOCUST=false
 [ "${B2B_ENABLE_LOCUST:-}" = 1 ] && LOCUST=true
 
 say "applying the session root"
 tf "$SESSION_ROOT" init -input=false >/dev/null
-tf "$SESSION_ROOT" plan -input=false -no-color -var enable_locust="$LOCUST" -out="$RECORD/session.tfplan" > "$RECORD/session-plan.txt"
+sizing="$(sizing_var_file "$SESSION_ROOT")"
+tf "$SESSION_ROOT" plan -input=false -no-color -var enable_locust="$LOCUST" ${sizing:+"$sizing"} -out="$RECORD/session.tfplan" > "$RECORD/session-plan.txt"
 grep -E '^Plan:|^No changes' "$RECORD/session-plan.txt" || true
 # A failed show or read stops the script: it is never taken for a plan that
 # keeps the VM.
@@ -69,9 +78,11 @@ say "checking that a repeat plan of both roots shows no changes"
 problems=0
 for root in "$PERSISTENT_ROOT" "$SESSION_ROOT"; do
   tf "$root" init -input=false >/dev/null
-  set +e
   vars=()
   [ "$root" = "$SESSION_ROOT" ] && vars=(-var enable_locust="$LOCUST")
+  sizing="$(sizing_var_file "$root")"
+  [ -z "$sizing" ] || vars+=("$sizing")
+  set +e
   tf "$root" plan -input=false -no-color -detailed-exitcode ${vars[@]+"${vars[@]}"} > "$RECORD/replan-$(basename "$root").txt"
   code=$?
   set -e
@@ -102,6 +113,7 @@ inventory "$RECORD/inventory.txt"
   echo "recreate_started=$(date -u -r "$START" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$START" +%Y-%m-%dT%H:%M:%SZ)"
   echo "recreate_finished=$(now)"
   echo "recreate_seconds=$((END - START))"
+  echo "sizing=$SIZING"
   echo "repeat_plans_clean=$plans_clean"
   echo "release_deployed=$released"
 } | tee "$RECORD/summary.txt"

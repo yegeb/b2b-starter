@@ -1,0 +1,16 @@
+# Trial-maximum sizing of the session root (#69). Use it only for a
+# measurement session: B2B_SIZING=trial-max infra/scripts/session-recreate.sh
+# adds this file to the plan. See "Sizing profiles" in infra/README.md.
+#
+# Six e2-standard-4 nodes are 24 vCPU at the peak. With the PostgreSQL VM of
+# the persistent profile (4), the Redis VM (2) and the Locust VM (2), the
+# project uses 32 vCPU, the CPUS_ALL_REGIONS quota of the trial.
+node_machine_type = "e2-standard-4"
+max_node_count    = 6
+
+# The Locust VM keeps two connections to the Gateway address for each user:
+# 1,500 users need about 3,000 ports to that address. 4096 ports on each of
+# the nine VMs at the peak use 36,864 of the 64,512 ports of the one NAT
+# address. A 30 s TIME_WAIT frees the ports of closed connections sooner.
+nat_min_ports_per_vm          = 4096
+nat_tcp_time_wait_timeout_sec = 30

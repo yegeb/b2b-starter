@@ -3,21 +3,25 @@
 # B2B_API_SCALING=fixed, which removes it and runs a fixed API replica count
 # for the comparison runs.
 #
-# Bounds: one node runs the baseline (K2, 08-gke.md). The P2 runs of
-# 5 December 2026 showed that four API pods on two e2-standard-2 nodes use
-# all their CPU at 25 users (#69), so the maximum is eight pods on at most
-# four nodes. The CPU request of api.yaml allows at most two API pods on a
-# node, and the spread rule of api.yaml balances them. The node that also
-# runs the storefront and the cluster's single system pods takes only one, so
-# four nodes always hold seven API pods, and the eighth runs only when the
-# storefront is on another node; otherwise it stays Pending at the node cap.
-# The cluster autoscaler adds a node when a new replica does not fit.
+# Bounds: one node runs the baseline (K2, 08-gke.md). The sizing profile
+# (sizing/<profile>.env, B2B_SIZING of deploy-release.sh) sets the maximum,
+# the CPU request of api.yaml, the target and the scaling step (#69):
+# - default: at most eight pods on one to four e2-standard-2 nodes. The P2
+#   runs of 5 December 2026 showed that four API pods on two nodes use all
+#   their CPU at 25 users. The request allows two API pods on a node, and the
+#   node with the storefront and the cluster's single system pods takes one,
+#   so four nodes always hold seven API pods; the eighth runs only when the
+#   storefront is on another node, and otherwise stays Pending at the cap.
+# - trial-max: at most twenty pods on one to six e2-standard-4 nodes, four
+#   on a node, for a measurement session within the trial CPU quota.
+# The spread rule of api.yaml balances the pods, and the cluster autoscaler
+# adds a node when a new replica does not fit.
 #
-# The HPA compares CPU use with the request of the API container (450m).
-# The target of 47 % (about 212m) keeps the trigger of the earlier 70 % of
-# 300m (210m), so the HPA starts to scale at the same CPU use (#69).
-# Scale-up adds at most one pod a minute, so a ramp shows each step, and
-# scale-down waits five minutes of lower use before it removes a pod.
+# The HPA compares CPU use with the request of the API container. Each
+# profile sets the target to about 210m, the trigger of the earlier 70 % of
+# 300m, so the HPA starts to scale at the same CPU use. Scale-up adds at most
+# API_SCALE_PODS pods a minute (one by default, so a ramp shows each step),
+# and scale-down waits five minutes of lower use before it removes as many.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
@@ -32,26 +36,26 @@ spec:
     kind: Deployment
     name: api
   minReplicas: 1
-  maxReplicas: 8
+  maxReplicas: ${API_MAX_REPLICAS}
   metrics:
     - type: Resource
       resource:
         name: cpu
         target:
           type: Utilization
-          averageUtilization: 47
+          averageUtilization: ${API_CPU_TARGET}
   behavior:
     scaleUp:
       stabilizationWindowSeconds: 0
       selectPolicy: Max
       policies:
         - type: Pods
-          value: 1
+          value: ${API_SCALE_PODS}
           periodSeconds: 60
     scaleDown:
       stabilizationWindowSeconds: 300
       selectPolicy: Max
       policies:
         - type: Pods
-          value: 1
+          value: ${API_SCALE_PODS}
           periodSeconds: 60

@@ -58,6 +58,8 @@ trap cleanup EXIT
 if k get horizontalpodautoscaler api >/dev/null 2>&1; then
   MODE=hpa
   BASELINE="$(k get horizontalpodautoscaler api -o jsonpath='{.spec.minReplicas}')"
+  # The maximum of the sizing profile that the release applied (#69).
+  HPA_MAX="$(k get horizontalpodautoscaler api -o jsonpath='{.spec.maxReplicas}')"
 else
   MODE=fixed
   BASELINE="$(k get deployment api -o jsonpath='{.spec.replicas}')"
@@ -202,7 +204,7 @@ peak_nodes="$(during | cut -d, -f7 | sort -n | tail -1)"
 peak_pending="$(during | cut -d, -f6 | sort -n | tail -1)"
 if [ "$MODE" = hpa ]; then
   expect "the HPA scaled the API out (from $START_REPLICAS to a peak of $peak_replicas ready replicas)" test "${peak_replicas:-0}" -gt "${START_REPLICAS:-0}"
-  expect "the HPA stayed within its maximum of 4" test "${peak_replicas:-0}" -le 4
+  expect "the HPA stayed within its maximum of $HPA_MAX" test "${peak_replicas:-0}" -le "$HPA_MAX"
 fi
 {
   echo "mode=$MODE"

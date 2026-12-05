@@ -123,9 +123,9 @@ ssl_cert_file = '$TLS_DIR/server.crt'
 ssl_key_file = '$TLS_DIR/server.key'
 ssl_min_protocol_version = 'TLSv1.2'
 password_encryption = 'scram-sha-256'
-max_connections = 150
-shared_buffers = 1GB
-effective_cache_size = 2GB
+max_connections = ${max_connections}
+shared_buffers = ${shared_buffers}
+effective_cache_size = ${effective_cache_size}
 EOF
 chown postgres:postgres "$CONF/conf.d/b2b.conf"
 

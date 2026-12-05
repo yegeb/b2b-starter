@@ -6,3 +6,4 @@ infra/**/*.tftpl text eol=lf
 # deploy-release.sh reads release.env line by line, and kubectl reads the
 # manifests: a carriage return would end up in an image name or a value.
 infra/kubernetes/* text eol=lf
+infra/kubernetes/sizing/* text eol=lf

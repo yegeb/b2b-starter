@@ -4,5 +4,7 @@
 *.tfstate.*
 *_override.tf
 *.tfvars
+# The sizing profiles hold no secret value (README.md, "Sizing profiles").
+!terraform/*/sizing/*.tfvars
 *.tfplan
 crash.log
