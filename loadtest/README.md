@@ -18,11 +18,14 @@ They send the same HTTPS requests that the storefront server and the browser sen
 | `SCENARIOS.md` | The pass criteria, the scenario catalogue and the run order of the final session |
 | `sample_cluster.py` | Samples the HPA, Deployment, pod and node status during a run (P6) |
 | `export_telemetry.py` | Writes the VM and cluster telemetry of a run as CSV series (P6) |
+| `sample_data.py` | Samples PostgreSQL and Redis on their VMs during a run, through IAP SSH (P8) |
+| `disrupt.py` | Deletes an API pod, drains a node or rolls out the API during a run, behind a cluster guard (P8) |
+| `analyze_stress.py` | Names the first component to saturate or fail, and checks the recovery (P8) |
 | `async_check.py` | Runs the bounded async and retry check of the three functions and reconciles their side effects (P3) |
 | `telemetry_targets.json` | The project, cluster, Deployment, VM and function names that the telemetry reads |
 | `local/path-routing.nginx.conf` | A local stand-in for the one-hostname HTTPS entry point |
 | `results/` | The calibrated smoke results of P1 and the async check results of P3 |
-| `tests/` | Unit tests of the run parameters, the request helpers, the journey assertions, the telemetry export, the pass criteria and the scenarios |
+| `tests/` | Unit tests of the run parameters, the request helpers, the journey assertions, the telemetry export, the pass criteria, the scenarios, the data probes, the failure driver and the stress analysis |
 
 ## Install
 
@@ -185,6 +188,7 @@ Each run directory holds these files:
 | `report.html` | The Locust HTML report |
 | `outcomes.json` | The result of `check_outcomes.py` |
 | `cluster_samples.jsonl`, `cluster_sampler.log` | With `--sample-cluster`: the cluster status every 5 seconds (see [Telemetry](#telemetry)) |
+| `data_samples.jsonl`, `data_sampler.log` | With `--sample-data`: the PostgreSQL and Redis status every 5 seconds (see [Stress analysis](#stress-analysis-p8)) |
 | `telemetry/` | The output of `export_telemetry.py` |
 
 Locust names each request by its route template, for example `/store/carts/{cart}/line-items`.
@@ -227,10 +231,14 @@ The export writes one CSV file of series on the grid of the Locust history, so t
 
 | Source | Series | Resolution |
 | --- | --- | --- |
-| Cluster API, through `sample_cluster.py` | Desired and current API replicas, the HPA CPU utilization, the specified and ready replicas of each Deployment, the pending pods of the cluster and of each Deployment in the namespace, split into unschedulable pods and pods that are starting, the nodes and the ready nodes, and the CPU and memory of each Deployment from the metrics API | One sample every 5 s. A status value stays valid for 10 s. A metrics API value covers its measurement window, about 15 s, and 10 s after it. |
+| Cluster API, through `sample_cluster.py` | Desired and current API replicas, the HPA CPU utilization, the specified and ready replicas of each Deployment, the pending pods of the cluster and of each Deployment in the namespace, split into unschedulable pods and pods that are starting, the nodes and the ready nodes, the CPU and memory of each Deployment from the metrics API, and for each Deployment its pods, the pods whose readiness probe fails, the pods in a crash loop, the container restarts, the containers killed out of memory, and the sum of the memory limits and CPU requests | One sample every 5 s. A status value stays valid for 10 s. A metrics API value covers its measurement window, about 15 s, and 10 s after it. |
 | Cloud Monitoring, GKE system metrics | CPU and memory of each Deployment, node count, node CPU and memory, and the highest CPU and memory use of a node as a percentage of its allocatable capacity | 60 s |
 | Cloud Monitoring, Compute Engine and the G4 Ops Agent | CPU of the PostgreSQL, Redis and generator VMs, and the memory of the PostgreSQL and Redis VMs | 60 s |
-| Cloud Monitoring, Cloud Run | Active instances, idle instances and billable instance time of each function | 60 s |
+| Cloud Monitoring, Cloud Run | Active instances, idle instances and billable instance time of each function, and the responses of each function that are not 2xx | 60 s |
+| Cloud Monitoring, load balancer | Requests, 5xx responses, 504 responses (backend timeouts) and the p95 total latency of the API and the storefront backend services | 60 s |
+| Cloud Monitoring, Pub/Sub | Undelivered messages, the age of the oldest unacknowledged message and the push responses that are not acknowledgements, for the Eventarc subscription of each function | 60 s |
+| Cloud Monitoring, Cloud NAT | The highest port use of a VM, the allocated ports and the connections dropped for lack of ports | 60 s |
+| `data_samples.jsonl` of the run, through `sample_data.py` | PostgreSQL: connections and their percentage of `max_connections`, active and idle-in-transaction sessions, lock waits, ungranted locks, queries that run longer than 1 s, the longest query, deadlocks, commits and rollbacks. Redis: PING time, memory and its percentage of `maxmemory`, CPU, clients, blocked clients, rejected connections, operations per second, evictions and the slow log length | One sample every 5 s, valid for 10 s |
 | `generator_cpu.csv` of the run | CPU of the Locust process and of the generator host | 5 s |
 | `locust_stats_history.csv` of the run | User count, requests per second and failures per second | 1 s |
 
@@ -272,7 +280,7 @@ python loadtest/run_load.py hpa --users 25 --repeat 1 --async-triggers paused --
 The sampler uses the current kubectl context.
 In `fixed` and `hpa` runs, the preflight sets it before the sampler starts.
 Otherwise get it with `gcloud container clusters get-credentials b2b-gke --zone us-central1-a --project b2b-starter-48a --dns-endpoint`.
-Each sample sends three read-only requests: the nodes, the HPA and the Deployments of the namespace, the pending pods of all namespaces, and the pod metrics of the namespace.
+Each sample sends four read-only requests: the nodes, the HPA and the Deployments of the namespace, the pending pods of all namespaces, the pods of the namespace, and the pod metrics of the namespace.
 The P5 generator VM reads the cluster with its own service account.
 If a generator cannot reach the cluster API, run the sampler on a workstation beside the run instead:
 
@@ -314,9 +322,12 @@ A Deployment without pod measurements gets a gap, not a zero.
 A row that no value covers has the status `gap` and no value.
 The report lists each gap with its start, end and length, and says whether each series has a value at the start and at the end of the window.
 Cloud Run writes no instance or billable time point while a function has no instance.
-So for the function series, a period without a point counts as zero, with the status `no_point_zero` and no source time.
-The export applies this only when the function reported a point in the window or in the 6 hours before it.
-Otherwise it cannot tell an idle function from a wrong name, so the series stays a gap and the report gives a warning.
+The load balancer request rate has no point while its backend gets no request.
+The error counts of the load balancer, the Pub/Sub pushes and the functions, and the NAT drops, have no point in a period without such an event.
+So for these series, a period without a point counts as zero, with the status `no_point_zero` and no source time.
+For the function series and the load balancer request rate, the export applies this only when the source reported a point in the window or in the 6 hours before it.
+Otherwise it cannot tell an idle source from a wrong name, so the series stays a gap and the report gives a warning.
+The error and drop counts are zero without this check: no point in the whole lookback means no event.
 
 The export checks the grid against `locust_stats_history.csv`.
 Every history timestamp must be within one interval of a grid timestamp, and the history must start and end within one interval of the window.
@@ -333,12 +344,128 @@ The GKE system metrics and the Compute Engine metrics are not chargeable.
 The Ops Agent metrics and logs of the two VMs are chargeable, and so are other logs that the project ingests.
 So the report records two kinds of volume for the P4 ledger:
 
-- `volume.monitoring_reads`: the API calls, response bytes, time series and points of the export. A P2 run of about 10 minutes needs one call for each of the 29 queries. Each series has about 12 points, and a function series up to 370 points, because it also reads the 6 hours before the window.
+- `volume.monitoring_reads`: the API calls, response bytes, time series and points of the export. A P2 run of about 10 minutes needs one call for each of the 52 queries. Each series has about 12 points, and a function series up to 370 points, because it also reads the 6 hours before the window.
 - `volume.ingested_bytes`: the chargeable log and metric bytes that the project ingested during the window, by monitored resource type, from `logging.googleapis.com/billing/bytes_ingested` and `monitoring.googleapis.com/billing/bytes_ingested`. Cloud Logging reports this usage in hourly batches, so these queries align to 1 hour, and each hour adds its bytes in proportion to its overlap with the window. The run's share is therefore an estimate that assumes even use within the hour. The recorded hourly totals are the measured figures. These billing metrics can lag by hours, so export the run again before P4 records the final figure.
 
-The sampler file of a 10-minute run holds about 120 samples of about 0.8 KB each.
-`telemetry.csv` holds about 600 rows for each of the 58 series, about 3 MB for a 10-minute run.
+The cluster sampler file of a 10-minute run holds about 120 samples of about 1.6 KB each.
+The data sampler file holds about 240 samples of about 0.4 KB each.
+`telemetry.csv` holds about 600 rows for each of the 121 series, about 6 MB for a 10-minute run.
 The deployed calibration run gives the first measured figures.
+
+## Stress analysis (P8)
+
+Task P8 ([issue 240](https://github.com/yegeb/b2b-starter/issues/240)) loads the system past its capacity and names the first component that saturates or fails.
+The [scenario catalogue](SCENARIOS.md) defines the runs: `breakpoint`, `stress-database`, `stress-storefront`, `failures-under-load` and the function burst.
+
+### Sample PostgreSQL and Redis
+
+The PostgreSQL and Redis VMs report only their CPU and memory to Cloud Monitoring.
+`sample_data.py` reads the database and the cache from inside their VMs.
+It opens one IAP SSH session to each VM and runs a read-only probe loop there every 5 s:
+
+- PostgreSQL: one query of `pg_stat_activity`, `pg_locks` and `pg_stat_database` as the `postgres` operating system user, through the local socket.
+- Redis: `PING`, `INFO` and `SLOWLOG LEN` through TLS. The probe reads the password from the VM configuration, so the password does not leave the VM.
+
+The probe sends its script in the SSH command, not in a file on the VM.
+The loop ends when its SSH session closes, and in any case one minute after the planned duration, so a lost connection leaves no process on the VM.
+If a session drops, the sampler records it and opens a new session after 10 s.
+
+`run_load.py --sample-data` starts the sampler before Locust and stops it after Locust.
+If the first sample of either VM fails, `run_load.py` records the error in `manifest.json` and starts no load.
+`manifest.json` records the samples, the failed samples and the dropped sessions, and `run_load.py` prints a warning when there are any.
+The sampler uses the gcloud account of the caller, which needs IAP tunnel access and OS Login administrator access to the data VMs, as for `infra/scripts/backup-restore-check.sh`.
+To run the sampler alone, or to see its commands and scripts without a connection:
+
+```sh
+python3 loadtest/sample_data.py --out ~/load/runs/<run id>/data_samples.jsonl
+python3 loadtest/sample_data.py --dry-run
+```
+
+`export_telemetry.py` reads `data_samples.jsonl` from the run directory, or from `--data-samples`.
+
+### Analyze a run
+
+Run the analysis after `check_outcomes.py` and `export_telemetry.py`:
+
+```sh
+python3 loadtest/analyze_stress.py --run-dir ~/load/runs/<run id>
+```
+
+The analysis finds the onset of each saturation and failure signal in `telemetry/telemetry.csv`.
+A signal starts when its series passes its threshold and stays past it, without a gap, for its sustain time.
+`b2b_load/stress.py` holds the rules:
+
+| Component | Saturation | Failure |
+| --- | --- | --- |
+| Generator | Locust process CPU at 90 % for 15 s, VM CPU at 90 % for 60 s | |
+| Nodes | Highest node CPU or memory at 90 % of its allocatable capacity for 60 s | Unschedulable pods for 60 s |
+| API | HPA at its maximum replicas for 30 s | |
+| Each Deployment | Memory at 90 % of its limit | A readiness probe fails for 30 s, a container restart, a container killed out of memory, a crash loop |
+| Load balancer | | 504 (backend timeout) or 5xx responses of the API or the storefront |
+| PostgreSQL | VM CPU at 90 %, connections at 90 % of `max_connections` | Lock waits or queries longer than 1 s for 15 s, a deadlock |
+| Redis | VM CPU or Redis CPU at 90 %, memory at 90 % of `maxmemory`, PING at 100 ms for 15 s | A rejected connection |
+| Pub/Sub | Undelivered messages for 120 s, an oldest unacknowledged message of 60 s | A push that is not acknowledged |
+| Functions | | A response that is not 2xx |
+| Cloud NAT | Port use at 90 % of the allocated ports for 60 s | A connection dropped for lack of ports |
+
+The report names the first component, the first saturation and the first failure, with the series, the value at the onset, the peak and the time the signal held.
+A generator that saturates before every system component measured the generator, not the system, and the report says so.
+The report also lists the signals without data, for example the data VM series of a run without `--sample-data`.
+
+For a Locust run, the analysis reuses the pass criteria of `b2b_load/slo.py` (see [Scenarios](SCENARIOS.md)).
+It reports the steps and the last passing step, and the client failures by kind.
+A stress run fails its error and latency limits on purpose, so the analysis judges only the recovery and the data:
+
+- `overload_recovery`: the request errors stop within 2 minutes of the end of the overload;
+- `orders_reconciled`, `orders_not_duplicated`, `stock_no_oversell`, `async_effects` and `run_records`: no order or message is lost or duplicated;
+- `no_crash_loop`: no pod is in a crash loop in the last cluster sample;
+- `backlog_drained`: each Eventarc subscription has no undelivered message at the end;
+- `messages_reconciled`: for an `async_check.py` run (the function burst), no job is lost, duplicated or outstanding in `reconciliation.json`;
+- `disruption_recovery_<action>`: for a run with `disruptions.jsonl`, see [Failures under load](#failures-under-load-p8).
+
+The analysis writes `stress_analysis.json` to the run directory.
+It exits with 0 when every criterion passes, 1 when one fails and 2 when `telemetry/telemetry.csv` is missing.
+
+## Failures under load (P8)
+
+`disrupt.py` changes the cluster during a load run, one action at a time, at offsets from its start:
+
+| Action | Command | Target |
+| --- | --- | --- |
+| `delete-pod` | `kubectl delete pod --wait=false` | The first ready API pod by name |
+| `drain-node` | `kubectl drain --ignore-daemonsets --delete-emptydir-data`, then `kubectl uncordon` | The node with the most ready API pods |
+| `rollout` | `kubectl rollout restart` and `kubectl rollout status` | The API Deployment |
+
+The drain honours the PodDisruptionBudget of the API.
+The driver uncordons the node also when the drain fails.
+It refuses to drain the only ready node unless `--allow-single-node` is given.
+An action ends when the API Deployment has all its replicas updated and ready.
+
+The driver refuses to act, with exit code 2, when:
+
+- `--project` is not the project of `telemetry_targets.json`;
+- `--context` is not the context of the cluster in `telemetry_targets.json`, `gke_<project>_<zone>_<cluster>`;
+- the current kubectl context is another one;
+- a node of the cluster is not in that project and zone;
+- the namespace has no API Deployment.
+
+Every kubectl command names the context, so a change of the current context during the run does not move the actions to another cluster.
+Run it with `--dry-run` first: the dry run checks the same guard and chooses the same targets, prints each command and changes nothing.
+
+```sh
+python3 loadtest/disrupt.py --context gke_b2b-starter-48a_us-central1-a_b2b-gke \
+  --project b2b-starter-48a --schedule delete-pod@420,drain-node@840,rollout@1260 \
+  --record ~/load/runs/<run id>/disruptions.jsonl --dry-run
+```
+
+Start the driver and `run_load.py` at the same time.
+The driver appends one JSON line for each action to the record file: the action, the target, each command, the UTC start and end, the time when the API was ready again and the result.
+It exits with 1 when an action fails, and writes a `stopped` line when it gets SIGINT or SIGTERM.
+
+`analyze_stress.py` reads `disruptions.jsonl` from the run directory.
+For each action, it counts the requests and the failed requests from the action start to 60 s after its end (`--grace`).
+`disruption_recovery_<action>` passes when no request fails from 2 minutes after the action ended (`--recovery-deadline`) until the next action or the end of the run.
+It fails when the action did not finish, or when the run ended before the deadline.
 
 ## Side effects
 

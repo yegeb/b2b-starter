@@ -72,7 +72,14 @@ class Thresholds:
 
 # The limits that judge the steps of a stepped scenario, by name. A stress
 # scenario can add looser limits that find the breaking point.
-STEP_LIMITS = {"slo": Thresholds()}
+STEP_LIMITS = {
+    "slo": Thresholds(),
+    # The stress scenarios of #240 step past the capacity until the system
+    # breaks: more than 1 % failed requests, or a p95 that a user would
+    # see as broken (5 s to read, 10 s to write). The load balancer gives up
+    # on a request after 30 s.
+    "breaking": Thresholds(max_error_rate=0.01, read_p95_ms=5000.0, write_p95_ms=10000.0),
+}
 
 
 @dataclass
