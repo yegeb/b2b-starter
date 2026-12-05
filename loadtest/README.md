@@ -421,7 +421,7 @@ A stress run fails its error and latency limits on purpose, so the analysis judg
 - `no_crash_loop`: no pod is in a crash loop in the last cluster sample;
 - `backlog_drained`: each Eventarc subscription has no undelivered message at the end;
 - `messages_reconciled`: for an `async_check.py` run (the function burst), no job is lost, duplicated or outstanding in `reconciliation.json`;
-- `disruption_recovery_<action>`: for a run with `disruptions.jsonl`, see [Failures under load](#failures-under-load-p8).
+- `disruption_schedule` and `disruption_recovery_<action>`: for a `failures-under-load` run or a run with `disruptions.jsonl`, see [Failures under load](#failures-under-load-p8).
 
 The analysis writes `stress_analysis.json` to the run directory.
 It exits with 0 when every criterion passes, 1 when one fails and 2 when `telemetry/telemetry.csv` is missing.
@@ -464,6 +464,8 @@ It exits with 1 when an action fails.
 On SIGINT or SIGTERM it stops: it records the running action with the result `stopped`, uncordons a drained node, writes a `stopped` line and exits with 130.
 
 `analyze_stress.py` reads `disruptions.jsonl` from the run directory.
+`disruption_schedule` passes when the last driver start in the file passed its guard, was not a dry run, ran every action of its schedule and was not stopped.
+A `failures-under-load` run without `disruptions.jsonl` fails it, because no failure was injected.
 For each action, it counts the requests and the failed requests from the action start to 60 s after its end (`--grace`).
 `disruption_recovery_<action>` passes when no request fails from 2 minutes after the action ended (`--recovery-deadline`) until the next action or the end of the run.
 It fails when the action did not finish, or when the run ended before the deadline.

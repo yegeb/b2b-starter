@@ -227,6 +227,14 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(fake.mutating(), [])
         guard, *actions = self.records()
         self.assertTrue(guard["passed"])
+        self.assertEqual(
+            guard["schedule"],
+            [
+                {"action": "delete-pod", "at_s": 0},
+                {"action": "drain-node", "at_s": 0},
+                {"action": "rollout", "at_s": 0},
+            ],
+        )
         self.assertEqual([a["action"] for a in actions], ["delete-pod", "drain-node", "rollout"])
         self.assertEqual(
             [a["target"] for a in actions],

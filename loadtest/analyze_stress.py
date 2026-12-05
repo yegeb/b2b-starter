@@ -112,6 +112,38 @@ def async_check_reconciliation(report: dict) -> dict:
     }
 
 
+def driver_coverage(records: list[dict]) -> dict:
+    """Did the failure driver pass its guard and run its whole schedule?
+
+    The record file may hold several driver starts. The last guard record
+    and the records after it count.
+    """
+    start = max((i for i, r in enumerate(records) if r.get("kind") == "guard"), default=None)
+    if start is None:
+        return {"passed": False, "reason": "no driver record: run disrupt.py beside the load"}
+    guard, later = records[start], records[start + 1 :]
+    schedule = guard.get("schedule") or []
+    actions = [r for r in later if r.get("kind") == "action"]
+    stopped = any(r.get("kind") == "stopped" for r in later)
+    problems = []
+    if not guard.get("passed"):
+        problems.append(f"the guard refused: {'; '.join(guard.get('problems') or [])}")
+    if guard.get("dry_run"):
+        problems.append("the driver ran as a dry run")
+    if not schedule:
+        problems.append("the guard record has no schedule")
+    if len(actions) < len(schedule):
+        problems.append(f"{len(actions)} of {len(schedule)} scheduled actions ran")
+    if stopped:
+        problems.append("the driver was stopped")
+    return {
+        "scheduled": [step["action"] for step in schedule],
+        "ran": [action["action"] for action in actions],
+        "problems": problems,
+        "passed": not problems,
+    }
+
+
 def analyze(args) -> tuple[dict, list[str]]:
     run_dir: Path = args.run_dir
     telemetry_path = run_dir / "telemetry" / "telemetry.csv"
@@ -148,9 +180,14 @@ def analyze(args) -> tuple[dict, list[str]]:
                     "passed": criterion.status != slo.FAIL,
                 }
         samples = slo.read_samples(run_dir / "requests.csv")
-        actions = [
-            r for r in read_lines(run_dir / "disruptions.jsonl") if r.get("kind") == "action"
-        ]
+        records = read_lines(run_dir / "disruptions.jsonl")
+        manifest = read_json(run_dir / "manifest.json") or {}
+        scenario = (manifest.get("scenario") or {}).get("name")
+        if records or scenario == "failures-under-load":
+            # A run with failures must show that the driver did its work.
+            criteria["disruption_schedule"] = driver_coverage(records)
+        start = max((i for i, r in enumerate(records) if r.get("kind") == "guard"), default=-1)
+        actions = [r for r in records[start + 1 :] if r.get("kind") == "action"]
         if actions:
             report["disruptions"] = disruption_windows(samples, actions, args.grace)
             after = disruption_recovery(

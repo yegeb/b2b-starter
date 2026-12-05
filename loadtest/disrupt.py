@@ -87,6 +87,7 @@ def guard(args, targets: dict, kubectl: Kubectl, runner) -> dict:
         "passed": not problems,
         "problems": problems,
         "dry_run": args.dry_run,
+        "schedule": [{"action": step.action, "at_s": step.at_s} for step in args.steps],
     }
     return record
 
