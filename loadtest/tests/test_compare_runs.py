@@ -163,6 +163,18 @@ class CompareRunsTest(unittest.TestCase):
             self.assertEqual([row["status"] for row in reconciled], ["FAIL", "FAIL"])
             self.assertIn("| criterion | status |", (output / "pass_criteria.md").read_text())
 
+    def test_a_segmented_run_is_named_for_the_session_report(self):
+        def run(run_id, phases):
+            return report.Run(
+                {"run_id": run_id}, {"phases_utc": phases}, {}, [], {}, 5, {}, 5, {}, {}
+            )
+
+        segments = [{"phase": "step-50", "measured": True}, {"phase": "recovery", "measured": True}]
+        self.assertEqual(
+            list(report.unmeasured([run("cap", segments), run("cal", [{"phase": "ramp"}])])),
+            [("cap", "segmented run: use session_report.py"), ("cal", "no measurement phase")],
+        )
+
     def test_request_series_excludes_journeys(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = report.read_run(self.make_run(Path(tmp), "fixed", 17))

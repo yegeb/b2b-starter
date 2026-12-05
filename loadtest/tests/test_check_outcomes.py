@@ -30,10 +30,11 @@ MIX = {"browse": 50, "cart": 25, "approval": 15, "quote": 10}
 class FakeBackend:
     """Answer the outcome check's Admin and Store calls from Python data."""
 
-    def __init__(self, orders, approvals=None, quotes=None):
+    def __init__(self, orders, approvals=None, quotes=None, revisions=None):
         self.orders = orders  # order ID -> (customer ID, cart ID)
         self.approvals = approvals or {}
         self.quotes = quotes or {}
+        self.revisions = revisions or {}  # quote ID -> committed revision numbers
 
     def call(self, method, path, body=None, token=None):
         if path.startswith("/auth/"):
@@ -60,6 +61,15 @@ class FakeBackend:
                 "carts_with_approvals": [
                     {"approvals": [{"id": i, "status": s} for i, s in self.approvals.items()]}
                 ]
+            }
+        if path.startswith("/admin/quotes/") and "fields=id,revisions" in path:
+            quote_id = path.split("/")[3].split("?")[0]
+            numbers = self.revisions.get(quote_id, [])
+            return {
+                "quote": {
+                    "id": quote_id,
+                    "revisions": [{"id": f"qrev_{n}", "revision": n} for n in numbers],
+                }
             }
         if path.startswith("/admin/quotes/"):
             quote_id = path.split("/")[3]
@@ -99,7 +109,9 @@ GOOD_ORDERS = {"o1": ("cus_open", "c1"), "o2": ("cus_gated", "c2"), "o3": ("cus_
 
 
 class OutcomeCheckTest(unittest.TestCase):
-    def run_check(self, entries, orders, *, exit_code=0, users=None, summary_counts=None):
+    def run_check(
+        self, entries, orders, *, exit_code=0, users=None, summary_counts=None, revisions=None
+    ):
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp) / "run-1"
             run_dir.mkdir()
@@ -115,7 +127,12 @@ class OutcomeCheckTest(unittest.TestCase):
                 )
             )
             (run_dir / "journeys.jsonl").write_text("".join(json.dumps(e) + "\n" for e in entries))
-            backend = FakeBackend(orders, approvals={"ap1": "approved"}, quotes={"q1": "cus_open"})
+            backend = FakeBackend(
+                orders,
+                approvals={"ap1": "approved"},
+                quotes={"q1": "cus_open"},
+                revisions=revisions,
+            )
             return check_outcomes.evaluate(run_dir, FIXTURES, backend)
 
     def test_a_complete_run_passes_and_reports_side_effects(self):
@@ -154,6 +171,15 @@ class OutcomeCheckTest(unittest.TestCase):
         users = {"planned": 1, "started": 0, "failed_to_start": 1}
         report = self.run_check(GOOD, GOOD_ORDERS, users=users)
         self.assertEqual(report["problems"], ["0 of 1 planned users started, 1 failed to start."])
+
+    def test_a_quote_send_with_a_lost_response_names_its_committed_revision(self):
+        lost = entry("quote", ok=False, error="interrupted", quote="q7", sending_quote="q7")
+        never = entry("quote", ok=False, error="interrupted", quote="q8", sending_quote="q8")
+        report = self.run_check([*GOOD, lost, never], GOOD_ORDERS, revisions={"q7": [1]})
+        self.assertEqual(
+            report["unrecorded_quote_sends"],
+            [{"quote": "q7", "revision": "qrev_1", "revision_number": 1}],
+        )
 
     def test_journal_counts_that_differ_from_the_summary_fail(self):
         summary_counts = counts(GOOD)

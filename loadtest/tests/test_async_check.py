@@ -865,7 +865,10 @@ class LoadRunJobsTest(unittest.TestCase):
         ]
 
     # check_outcomes.py found the order of cart c9. Cart c10 placed none.
-    UNRECORDED = [{"order": "order_9", "cart": "c9", "customer_id": "cus_open"}]
+    OUTCOMES = {
+        "unrecorded_orders": [{"order": "order_9", "cart": "c9", "customer_id": "cus_open"}],
+        "unrecorded_quote_sends": [],
+    }
 
     def test_orders_from_carts_approvals_and_quote_sends_make_jobs(self):
         jobs, unnamed = aj.load_run_jobs(self.entries(), self.FIXTURES)
@@ -888,12 +891,37 @@ class LoadRunJobsTest(unittest.TestCase):
         self.assertEqual(unnamed, {"orders": 2, "quote_sends": 0})
 
     def test_the_outcome_check_names_the_orders_of_unfinished_checkouts(self):
-        jobs, unnamed = aj.load_run_jobs(self.entries(), self.FIXTURES, self.UNRECORDED)
+        jobs, unnamed = aj.load_run_jobs(self.entries(), self.FIXTURES, self.OUTCOMES)
         self.assertIn(aj.send_key(aj.order_event("order_9"), "cus_open"), {job.key for job in jobs})
         self.assertEqual(unnamed, {"orders": 0, "quote_sends": 0})
 
+    def test_a_quote_send_with_a_lost_response_is_checked_or_fails(self):
+        entries = [
+            *self.entries(),
+            {
+                "slot": 0,
+                "journey": "quote",
+                "ok": False,
+                "ids": {"quote": "quo_7", "sending_quote": "quo_7"},
+            },
+        ]
+        outcomes = {
+            **self.OUTCOMES,
+            "unrecorded_quote_sends": [
+                {"quote": "quo_7", "revision": "qrev_7", "revision_number": 1}
+            ],
+        }
+        jobs, unnamed = aj.load_run_jobs(entries, self.FIXTURES, outcomes)
+        self.assertIn(aj.quote_event("quo_7", 1), {job.key for job in jobs})
+        self.assertEqual(unnamed["quote_sends"], 0)
+        # Without the outcome check, the send may have committed unchecked.
+        _, unnamed = aj.load_run_jobs(entries, self.FIXTURES, None)
+        self.assertEqual(unnamed["quote_sends"], 1)
+        problems = aj.load_run_report([], {}, unnamed)["problems"]
+        self.assertTrue(any("1 quote sends have no known revision" in p for p in problems))
+
     def test_unnamed_effects_fail_the_reconciliation(self):
-        report = self.settle(unrecorded=None)
+        report = self.settle(outcomes=None)
         self.assertEqual(report["result"], "fail")
         self.assertIn("2 unfinished checkouts may have placed orders", report["problems"][0])
         entries = [
@@ -905,15 +933,15 @@ class LoadRunJobsTest(unittest.TestCase):
                 "ids": {"quote": "quo_2", "quote_revision": "rev_2"},
             },
         ]
-        jobs, unnamed = aj.load_run_jobs(entries, self.FIXTURES, self.UNRECORDED)
+        jobs, unnamed = aj.load_run_jobs(entries, self.FIXTURES, self.OUTCOMES)
         self.assertEqual(unnamed["quote_sends"], 1)
         report = aj.load_run_report([], {}, unnamed)
-        self.assertIn("1 quote sends have no revision number", " ".join(report["problems"]))
+        self.assertIn("1 quote sends have no known revision number", " ".join(report["problems"]))
 
-    def settle(self, receipt_state="accepted", pdf_state="ready", duplicate=False, unrecorded=()):
-        if unrecorded == ():
-            unrecorded = self.UNRECORDED
-        jobs, unnamed = aj.load_run_jobs(self.entries(), self.FIXTURES, unrecorded)
+    def settle(self, receipt_state="accepted", pdf_state="ready", duplicate=False, outcomes=()):
+        if outcomes == ():
+            outcomes = self.OUTCOMES
+        jobs, unnamed = aj.load_run_jobs(self.entries(), self.FIXTURES, outcomes)
         checks = {}
         for job in jobs:
             if job.kind == "notification":

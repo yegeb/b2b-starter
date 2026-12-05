@@ -1135,8 +1135,8 @@ def cmd_reconcile_load(args, targets: dict, gcp: Gcp) -> int:
         if line.strip()
     ]
     outcomes_path = run_dir / "outcomes.json"
-    outcomes = json.loads(outcomes_path.read_text()) if outcomes_path.exists() else {}
-    jobs, unnamed = aj.load_run_jobs(entries, fixtures, outcomes.get("unrecorded_orders"))
+    outcomes = json.loads(outcomes_path.read_text()) if outcomes_path.exists() else None
+    jobs, unnamed = aj.load_run_jobs(entries, fixtures, outcomes)
     checks: dict[str, dict] = {}
     for job in jobs:
         effects = effects_of(gcp, targets, job)

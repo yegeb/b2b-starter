@@ -218,7 +218,13 @@ def mismatches(runs):
 def unmeasured(runs):
     """Name the runs that give no measurement-phase rows, with the reason."""
     for run in runs:
-        if "measure" not in run.phases:
+        segmented = any("measured" in row for row in run.summary.get("phases_utc") or [])
+        if "measure" not in run.phases and segmented:
+            # The tables compare one measurement phase for each user level. A
+            # segmented scenario has a window for each segment: the session
+            # report gives a row for each of them.
+            yield run.manifest["run_id"], "segmented run: use session_report.py"
+        elif "measure" not in run.phases:
             yield run.manifest["run_id"], "no measurement phase"
         elif run.measure_window[1] <= run.measure_window[0]:
             yield run.manifest["run_id"], "stopped before the measurement phase"

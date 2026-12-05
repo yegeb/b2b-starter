@@ -293,6 +293,7 @@ class QuoteJourneyTest(unittest.TestCase):
             {
                 "cart": "cart_1",
                 "quote": "quo_1",
+                "sending_quote": "quo_1",
                 "quote_revision": "rev_1",
                 "accepting_draft_order": "order_draft",
                 "order": "order_draft",
@@ -454,3 +455,13 @@ class AsyncIdsTest(unittest.TestCase):
         out = Outcome()
         journeys(FakeClient(routes)).quote(out)
         self.assertEqual(out.ids["quote_revision_number"], 2)
+
+    def test_a_quote_send_with_a_lost_response_keeps_its_attempt(self):
+        routes, _quantity = QuoteJourneyTest().routes(47.2)
+        routes[("POST", "/admin/quotes/{quote}/send")] = (504, {"message": "upstream timeout"})
+        out = Outcome()
+        with self.assertRaises(JourneyFailure):
+            journeys(FakeClient(routes)).quote(out)
+        quote = out.ids["quote"]
+        self.assertEqual(out.ids["sending_quote"], quote)
+        self.assertNotIn("quote_revision", out.ids)

@@ -11,6 +11,7 @@ The [Locust README](README.md) describes the journeys, the fixtures and the run 
 | `evaluate_run.py` | Prints PASS, FAIL or INFO for each criterion of a run and writes `slo.json` |
 | `list_scenarios.py` | Prints the catalogue with the duration and cost of each scenario |
 | `analysis/compare_runs.py` | Also writes the `pass_criteria` table of all compared runs |
+| `analysis/session_report.py` | Writes the tables and figures of a session, with one row for each measured window and the verdict of `evaluate_run.py` (see the [analysis README](analysis/README.md)) |
 
 ## Pass criteria
 
@@ -200,7 +201,7 @@ The preflight still refuses the run when the release runs another count.
 3. Run `check_outcomes.py`, and for `async-active` also `async_check.py reconcile-load`.
 4. Copy the run directory to the workstation and run `export_telemetry.py` at least 5 minutes after the run.
 5. Run `evaluate_run.py` on the run directory. Keep its `slo.json` with the run.
-6. Compare the runs with `analysis/compare_runs.py --allow-mismatch`, which also writes the `pass_criteria` table.
+6. Report the session with `analysis/session_report.py`. It gives a row for each measured window, also for each step and segment of a segmented scenario, with the verdict of the evaluator. `analysis/compare_runs.py` compares staged runs by user level and writes the `pass_criteria` table of every run, but its measurement tables leave out segmented runs.
 
 ## Run order of the final session
 

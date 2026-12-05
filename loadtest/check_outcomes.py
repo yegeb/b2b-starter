@@ -293,6 +293,22 @@ def evaluate(run_dir: Path, fixtures: dict, client) -> dict:
             f"line accounts for: {', '.join(unaccounted[:5])}."
         )
 
+    # A quote send whose response was lost has no revision in the journal.
+    # Its committed revisions name the PDFs that reconcile-load checks.
+    unrecorded_sends = []
+    for entry in entries:
+        ids = entry["ids"]
+        if "sending_quote" in ids and "quote_revision" not in ids:
+            quote = client.call(
+                "GET",
+                f"/admin/quotes/{ids['sending_quote']}?fields=id,revisions.id,revisions.revision",
+                token=merchant,
+            )["quote"]
+            unrecorded_sends += [
+                {"quote": quote["id"], "revision": r["id"], "revision_number": r["revision"]}
+                for r in quote.get("revisions") or []
+            ]
+
     stock = None
     if fixtures.get("stock") and any(entry["journey"] == "stock" for entry in entries):
         stock = check_stock(client, merchant, fixtures, entries)
@@ -312,6 +328,7 @@ def evaluate(run_dir: Path, fixtures: dict, client) -> dict:
         "orders_of_unfinished_journeys": len(unrecorded),
         # The orders that the journal cannot name, for async_check.py
         # reconcile-load: an order from a cart sends a notification.
+        "unrecorded_quote_sends": unrecorded_sends,
         "unrecorded_orders": [
             {"order": order, "cart": cart, "customer_id": buyers.get(order)}
             for order, cart in sorted(unrecorded.items())

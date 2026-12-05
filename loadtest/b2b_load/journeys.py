@@ -310,6 +310,9 @@ class Journeys:
             if isinstance(revision.get("revision"), int):
                 out.ids["quote_revision_number"] = revision["revision"]
 
+        # The send can commit although its response is lost. Mark the attempt,
+        # so the outcome check reads the committed revision from the backend.
+        out.ids["sending_quote"] = quote_id
         api.call(
             "POST",
             "/admin/quotes/{quote}/send",
