@@ -760,6 +760,27 @@ class PlainClientTest(unittest.TestCase):
         response = PlainClient(send=send).request("GET", "https://x/a", name="/a")
         self.assertEqual(response.status_code, 0)
 
+    def test_a_retried_conflict_through_the_plain_client_is_retried(self):
+        # async_check.py places its orders through PlainClient, which must
+        # take the rename of a retried attempt like a Locust response.
+        from b2b_load.http import Api, Retry
+        from b2b_load.journeys import lock_conflict
+
+        def send(request, timeout):
+            return 409, json.dumps(tj.CONFLICT).encode(), {}
+
+        client = PlainClient(send=send)
+        api = Api(client, "https://x", "https://x", "pk_test")
+        with self.assertRaises(Retry):
+            api.call(
+                "POST",
+                "/store/carts/{cart}/complete",
+                path={"cart": "c1"},
+                body={},
+                retry=lock_conflict,
+            )
+        self.assertEqual(client.last("POST", "/store/carts/{cart}/complete").status, 409)
+
 
 class JourneyStepTest(unittest.TestCase):
     def test_send_quote_stops_after_the_send(self):

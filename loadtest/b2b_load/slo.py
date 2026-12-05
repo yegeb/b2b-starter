@@ -136,11 +136,18 @@ def request_class(kind: str, name: str) -> str | None:
     return "write"
 
 
-def nearest_rank(values: list[float], percent: float) -> float | None:
+def exact_rank(values: list[float], percent: float) -> float | None:
+    """The nearest-rank percentile, unrounded: compare this with a limit."""
     if not values:
         return None
     ordered = sorted(values)
-    return round(ordered[max(0, math.ceil(percent / 100 * len(ordered)) - 1)], 1)
+    return ordered[max(0, math.ceil(percent / 100 * len(ordered)) - 1)]
+
+
+def nearest_rank(values: list[float], percent: float) -> float | None:
+    """The nearest-rank percentile, rounded to 0.1 ms for the report."""
+    value = exact_rank(values, percent)
+    return None if value is None else round(value, 1)
 
 
 _HTTP_5XX = re.compile(r"HTTP 5\d\d")
@@ -288,19 +295,24 @@ def judge_window(samples: list[Sample], limits: Thresholds) -> list[Criterion]:
     """
     http = [s for s in samples if s.kind != "JOURNEY"]
     journeys = [s for s in samples if s.kind == "JOURNEY"]
-    failed = sum(1 for s in http if not s.ok)
+    # A retried attempt is neither an error nor an outcome: counting it as a
+    # success would dilute the error share under contention. Its time stays
+    # in the p95, so the latency includes the waits.
+    outcomes = [s for s in http if not s.name.endswith(RETRY_SUFFIX)]
+    failed = sum(1 for s in outcomes if not s.ok)
     failed_journeys = sum(1 for s in journeys if not s.ok)
     criteria = [
-        _rate_criterion("request_errors", failed, len(http), limits.max_error_rate),
+        _rate_criterion("request_errors", failed, len(outcomes), limits.max_error_rate),
         _rate_criterion("journey_failures", failed_journeys, len(journeys), limits.max_error_rate),
     ]
     for kind, limit in (("read", limits.read_p95_ms), ("write", limits.write_p95_ms)):
         times = [s.ms for s in http if request_class(s.kind, s.name) == kind]
-        p95 = nearest_rank(times, 95)
-        if p95 is None:
+        exact = exact_rank(times, 95)
+        if exact is None:
             criteria.append(Criterion(f"p95_{kind}_ms", INFO, None, limit, "no samples"))
         else:
-            status = PASS if p95 < limit else FAIL
+            p95 = round(exact, 1)
+            status = PASS if exact < limit else FAIL
             criteria.append(
                 Criterion(f"p95_{kind}_ms", status, p95, limit, f"{len(times)} samples")
             )
@@ -544,7 +556,16 @@ def autoscaler_reaction(records: list[dict], spike_start: float) -> list[Criteri
     before = [r for r in records if r["ts"] < spike_start]
     after = [r for r in records if r["ts"] >= spike_start]
     if not before or not after:
-        return [Criterion("autoscaler_reaction", INFO, None, None, "no cluster samples")]
+        # The scenario declares the check, so a run without the evidence fails.
+        return [
+            Criterion(
+                "autoscaler_reaction",
+                FAIL,
+                None,
+                None,
+                "no cluster samples before and after the spike (--sample-cluster)",
+            )
+        ]
     desired0 = _path(before[-1], "hpa", "desired") or 0
     nodes0 = _path(before[-1], "nodes", "count") or 0
     peak = max((_path(r, "deployments", "api", "ready") or 0) for r in after)
@@ -580,20 +601,21 @@ def drift_criteria(
     _name, start, end = window
     span = min(limits.drift_window_s, (end - start) / 3)
     http = [s for s in samples if s.kind != "JOURNEY"]
-    head = nearest_rank([s.ms for s in http if start <= s.ts < start + span], 95)
-    tail = nearest_rank([s.ms for s in http if end - span <= s.ts < end], 95)
+    head = exact_rank([s.ms for s in http if start <= s.ts < start + span], 95)
+    tail = exact_rank([s.ms for s in http if end - span <= s.ts < end], 95)
     criteria = []
     if head is None or tail is None or not head:
         criteria.append(Criterion("soak_p95_drift", FAIL, None, None, "no samples"))
     else:
-        ratio = round(tail / head, 2)
+        # Compare the exact ratio and round only the reported value.
+        ratio = tail / head
         criteria.append(
             Criterion(
                 "soak_p95_drift",
                 PASS if ratio <= limits.max_p95_drift else FAIL,
-                ratio,
+                round(ratio, 2),
                 limits.max_p95_drift,
-                f"p95 {head} ms in the first {span:.0f} s, {tail} ms in the last",
+                f"p95 {head:.1f} ms in the first {span:.0f} s, {tail:.1f} ms in the last",
             )
         )
     memory = [
@@ -602,17 +624,26 @@ def drift_criteria(
         if start <= r["ts"] < end and _path(r, "usage", "api", "memory_bytes")
     ]
     if len(memory) < 2:
-        criteria.append(Criterion("soak_api_memory_growth", INFO, None, None, "no usage samples"))
+        # The soak declares the check, so a run without the evidence fails.
+        criteria.append(
+            Criterion(
+                "soak_api_memory_growth",
+                FAIL,
+                None,
+                limits.max_memory_growth,
+                "no API memory samples (--sample-cluster)",
+            )
+        )
     else:
         # Compare the memory of one pod: the replica count can change.
         first = memory[0][1] / max(memory[0][2] or 1, 1)
         last = memory[-1][1] / max(memory[-1][2] or 1, 1)
-        growth = round(last / first - 1, 3)
+        growth = last / first - 1
         criteria.append(
             Criterion(
                 "soak_api_memory_growth",
                 PASS if growth <= limits.max_memory_growth else FAIL,
-                growth,
+                round(growth, 3),
                 limits.max_memory_growth,
                 f"{first / 2**20:.0f} MiB to {last / 2**20:.0f} MiB per API pod",
             )
@@ -740,6 +771,10 @@ def evaluate(run_dir: Path, limits: Thresholds | None = None) -> Report:
         )
         if spike is not None:
             report.criteria += autoscaler_reaction(records, parse_utc(spike["start"]))
+        else:
+            report.criteria.append(
+                Criterion("autoscaler_reaction", FAIL, None, None, "the run has no spike phase")
+            )
     if "drift" in checks:
         if windows:
             report.criteria += drift_criteria(samples, windows[0], records, limits)

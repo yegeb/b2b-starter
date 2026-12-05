@@ -260,13 +260,23 @@ class ScenarioRunTest(unittest.TestCase):
     run_main = RunLoadPreflightTest.run_main
 
     def test_a_scenario_sets_the_profile_and_refuses_its_own_options(self):
-        args, _fx, users, rid, built = run_load_args(self, "soak", "--capacity", "8")
+        args, _fx, users, rid, built = run_load_args(
+            self, "soak", "--capacity", "8", "--sample-cluster"
+        )
         self.assertEqual((users, rid), (6, "3a14382-b1-hpa-soak-u6-r1"))
         self.assertEqual((args.wait_min, args.wait_max), (10.0, 30.0))
         self.assertEqual(built.measure_s, 1800)
         self.assertIn("Leave them out", self.rejects("hpa", "--scenario", "soak", "--users", "5"))
         self.assertIn("only for --scenario", self.rejects("hpa", "--capacity", "8"))
         self.assertIn("only for fixed and hpa", self.rejects("smoke", "--scenario", "soak"))
+
+    def test_a_scenario_with_cluster_checks_needs_the_sampler(self):
+        for name in ("spike", "soak", "scale-down"):
+            self.assertIn(
+                "Pass --sample-cluster",
+                self.rejects("hpa", "--scenario", name, "--capacity", "8"),
+            )
+        self.assertFalse(scenarios.get("capacity").needs_cluster_samples)
 
     def test_a_fixed_run_refuses_an_hpa_only_scenario(self):
         self.assertIn(
@@ -290,7 +300,7 @@ class ScenarioRunTest(unittest.TestCase):
 
     def test_a_segmented_scenario_passes_its_segments_to_locust(self):
         status, _calls, locust, _out, _err = self.run_main(
-            ["hpa", "--scenario", "spike", "--capacity", "8"], hpa_baseline()
+            ["hpa", "--scenario", "spike", "--capacity", "8", "--sample-cluster"], hpa_baseline()
         )
         self.assertEqual(status, 0)
         env = locust.call_args.kwargs["env"]
@@ -309,7 +319,7 @@ class ScenarioRunTest(unittest.TestCase):
 
     def test_a_staged_scenario_passes_its_own_phases_to_locust(self):
         status, _calls, locust, _out, _err = self.run_main(
-            ["hpa", "--scenario", "soak", "--capacity", "8"], RECORDED
+            ["hpa", "--scenario", "soak", "--capacity", "8", "--sample-cluster"], RECORDED
         )
         self.assertEqual(status, 0)
         env = locust.call_args.kwargs["env"]
@@ -321,12 +331,14 @@ class ScenarioRunTest(unittest.TestCase):
     def test_a_cold_start_scenario_needs_the_baseline_and_a_warm_one_does_not(self):
         # The recorded cluster still has its second node after a run.
         status, _calls, locust, _out, err = self.run_main(
-            ["hpa", "--scenario", "spike", "--capacity", "8"], RECORDED
+            ["hpa", "--scenario", "spike", "--capacity", "8", "--sample-cluster"], RECORDED
         )
         self.assertEqual(status, 2)
         self.assertIn("the cluster has 2 nodes, not 1", err)
         locust.assert_not_called()
-        status, *_ = self.run_main(["hpa", "--scenario", "soak", "--capacity", "8"], RECORDED)
+        status, *_ = self.run_main(
+            ["hpa", "--scenario", "soak", "--capacity", "8", "--sample-cluster"], RECORDED
+        )
         self.assertEqual(status, 0)
 
 

@@ -44,6 +44,8 @@ REALISTIC_WAIT = (10.0, 30.0)
 
 # The scenario criteria of b2b_load/slo.py that a scenario can require.
 CHECKS = ("stock", "async", "recovery", "scale_down", "autoscaler", "drift")
+# The checks that read the samples of sample_cluster.py.
+CLUSTER_CHECKS = frozenset({"scale_down", "autoscaler", "drift"})
 
 
 @dataclass(frozen=True)
@@ -72,6 +74,12 @@ class Scenario:
     # False for a contention scenario: its requests wait for one lock on
     # purpose, so its latency is reported, not judged.
     judge_latency: bool = True
+
+    @property
+    def needs_cluster_samples(self) -> bool:
+        """The autoscaler, drift and scale-down checks read the cluster samples."""
+        return bool(CLUSTER_CHECKS.intersection(self.checks))
+
     notes: tuple[str, ...] = field(default_factory=tuple)
 
     def __post_init__(self):

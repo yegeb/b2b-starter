@@ -24,6 +24,7 @@ from b2b_load.slo import (  # noqa: E402
     PASS,
     Sample,
     Thresholds,
+    drift_criteria,  # noqa: E402
     evaluate,
     failure_kind,
     judge_window,
@@ -289,6 +290,45 @@ class CoreCriteriaTest(unittest.TestCase):
         self.assertEqual(errors(3, 2999).status, FAIL)
         self.assertEqual(errors(3, 3000).status, PASS)
 
+    def test_a_p95_just_below_the_limit_passes_although_it_rounds_to_it(self):
+        samples = [Sample(T0 + i, "POST", "/store/carts", 4999.96, True) for i in range(100)]
+        p95 = {c.name: c for c in judge_window(samples, Thresholds())}["p95_write_ms"]
+        self.assertEqual((p95.value, p95.status), (5000.0, PASS))
+        samples = [Sample(T0 + i, "POST", "/store/carts", 5000.0, True) for i in range(100)]
+        p95 = {c.name: c for c in judge_window(samples, Thresholds())}["p95_write_ms"]
+        self.assertEqual(p95.status, FAIL)
+
+    def test_retried_attempts_do_not_dilute_the_error_share(self):
+        # 1 error of 1000 outcomes passes; 2 errors fail although 1000
+        # retried attempts would halve the share.
+        ok = [Sample(T0 + i, "POST", "/store/carts", 100, True) for i in range(998)]
+        bad = [Sample(T0, "POST", "/store/carts", 100, False)] * 2
+        retried = [
+            Sample(T0, "POST", "/store/carts/{cart}/complete [409 retry]", 15_000, True)
+        ] * 1000
+        errors = {c.name: c for c in judge_window(ok + bad + retried, Thresholds())}
+        self.assertEqual(errors["request_errors"].status, FAIL)
+        self.assertIn("2 of 1000", errors["request_errors"].detail)
+
+    def test_the_soak_compares_exact_values_and_needs_memory_samples(self):
+        window = ("measure", T0, T0 + 1800)
+        head = [Sample(T0 + i, "GET", "/a", 1000, True) for i in range(100)]
+        tail = [Sample(T0 + 1700 + i, "GET", "/a", 1504, True) for i in range(100)]
+
+        def memory(ts, mib):
+            usage = {"usage": {"api": {"memory_bytes": mib * 2**20, "pods": 1}}}
+            return {"ts": ts, "summary": usage}
+
+        records = [memory(T0 + 10, 1000), memory(T0 + 1790, 1250.4)]
+        criteria = {c.name: c for c in drift_criteria(head + tail, window, records, Thresholds())}
+        self.assertEqual(criteria["soak_p95_drift"].value, 1.5)
+        self.assertEqual(criteria["soak_p95_drift"].status, FAIL)
+        self.assertEqual(criteria["soak_api_memory_growth"].value, 0.25)
+        self.assertEqual(criteria["soak_api_memory_growth"].status, FAIL)
+        unsampled = {c.name: c for c in drift_criteria(head + tail, window, [], Thresholds())}
+        self.assertEqual(unsampled["soak_api_memory_growth"].status, FAIL)
+        self.assertIn("--sample-cluster", unsampled["soak_api_memory_growth"].detail)
+
     def test_retried_conflicts_are_reported_and_are_not_errors(self):
         retried = [
             Sample(T0 + 150 + i, "POST", "/store/carts/{cart}/complete [409 retry]", 15_000, True)
@@ -551,6 +591,25 @@ class AutoscalerTest(unittest.TestCase):
         self.assertIn("peak_ready_s 360", criterion.detail)
         self.assertIn("first_new_node_s 360", criterion.detail)
         self.assertIn("max_unschedulable_api_pods 4", criterion.detail)
+
+    def test_a_spike_without_cluster_samples_or_spike_phase_fails(self):
+        phases = segment_phases(
+            [
+                ("baseline", 0, 240, 60, False, 60, True),
+                ("spike", 240, 720, 240, False, 120, True),
+                ("recovery", 720, 1080, 60, False, 0, True),
+            ]
+        )
+        scenario = {"name": "spike", "checks": ["autoscaler", "recovery"]}
+        run = RunDir(self, scenario=scenario, phases=phases)
+        run.samples(requests(T0, T0 + 1080))
+        criterion = by_name(evaluate(run.path))["autoscaler_reaction"]
+        self.assertEqual(criterion.status, FAIL)
+        self.assertIn("--sample-cluster", criterion.detail)
+        run = RunDir(self, scenario=scenario, phases=phases[:1])
+        run.samples(requests(T0, T0 + 240))
+        criterion = by_name(evaluate(run.path))["autoscaler_reaction"]
+        self.assertEqual((criterion.status, criterion.detail), (FAIL, "the run has no spike phase"))
 
 
 class EvaluateRunTest(unittest.TestCase):

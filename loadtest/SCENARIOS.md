@@ -58,10 +58,12 @@ The evaluator also runs a criterion when the run directory has its input.
 | `async` | `async_effects` | Each order from a cart has one notification receipt and one captured message, each approval request one for each company admin, and each quote send one PDF. None is lost, failed or duplicated. `async_check.py reconcile-load` computes it. |
 | `recovery` | `overload_recovery_errors`, `overload_recovery_p95_*` | In the `recovery` segment after an overload, no request fails later than 120 s after the segment starts, requests still end after that time, and the p95 latencies of the rest of the segment meet the limits above. |
 | `scale_down` | `scale_down` | After the last segment with users, the HPA wants its minimum, that many API pods are ready, and the node count is back at the count of the first sample, until the end of the run. The detail gives the time to the baseline. |
-| `autoscaler` | `autoscaler_reaction` (INFO) | Reports the seconds from the start of the `spike` segment to the first HPA scale-up, to the peak of ready API pods and to the first new node, and the most unschedulable API pods. |
+| `autoscaler` | `autoscaler_reaction` (INFO) | Reports the seconds from the start of the `spike` segment to the first HPA scale-up, to the peak of ready API pods and to the first new node, and the most unschedulable API pods. It fails when the run has no spike phase or no cluster samples around it. |
 | `drift` | `soak_p95_drift`, `soak_api_memory_growth` | The p95 of all requests in the last 10 minutes of the measurement is at most 1.5 times the p95 of the first 10 minutes. The memory of one API pod grows by at most 25 %. |
 
-The scale-down, spike and soak criteria read `cluster_samples.jsonl`, so run those scenarios with `--sample-cluster`.
+The scale-down, spike and soak criteria read `cluster_samples.jsonl`, so `run_load.py` refuses those scenarios without `--sample-cluster`.
+A run without the samples fails these criteria: the evidence is missing, so the run cannot pass them.
+The evaluator compares the exact values with each limit and rounds only the reported values.
 
 ### Stepped runs
 

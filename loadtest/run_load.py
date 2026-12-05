@@ -201,6 +201,10 @@ def parse_args(argv: list[str] | None):
             parser.error(
                 f"The {scenario.name} scenario runs only in {' or '.join(scenario.modes)} mode."
             )
+        if scenario.needs_cluster_samples and not args.sample_cluster:
+            parser.error(
+                f"The {scenario.name} scenario reads the cluster samples. Pass --sample-cluster."
+            )
         args.mix = scenario.mix
         args.wait_min, args.wait_max = scenario.wait
     elif args.capacity is not None:

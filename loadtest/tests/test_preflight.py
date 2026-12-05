@@ -246,6 +246,9 @@ class RunLoadPreflightTest(unittest.TestCase):
             mock.patch.object(run_load, "cluster_credentials", credentials),
             mock.patch.object(run_load, "current_context", lambda: "gke_test"),
             mock.patch.object(run_load.subprocess, "run", run),
+            # A stand-in sampler: a scenario with cluster checks needs one.
+            mock.patch.object(run_load, "start_sampler", lambda a, d: (mock.Mock(), None)),
+            mock.patch.object(run_load, "sampler_outcome", lambda s, d: {"warning": None}),
             redirect_stdout(StringIO()) as out,
             redirect_stderr(StringIO()) as err,
         ):

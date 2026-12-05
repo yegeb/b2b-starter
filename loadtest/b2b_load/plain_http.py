@@ -35,6 +35,8 @@ class PlainResponse:
         self.status_code = status_code
         self.text = text
         self.result: str | None = None
+        # Api.call renames a retried attempt here, as in a Locust response.
+        self.request_meta: dict[str, Any] = {}
 
     def __enter__(self):
         return self
