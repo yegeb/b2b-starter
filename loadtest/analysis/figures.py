@@ -138,15 +138,15 @@ def telemetry_xy(run: Run, series: str):
 
 
 def shade(axis, run: Run, unit_s: float = 1):
-    """Shade the measurement window; ``unit_s`` is the length of one x unit in seconds."""
-    start, end = run.measure_window
-    axis.axvspan(
-        (start - run.start) / unit_s,
-        (end - run.start) / unit_s,
-        color="#999999",
-        alpha=0.12,
-        linewidth=0,
-    )
+    """Shade each measured window; ``unit_s`` is the length of one x unit in seconds."""
+    for window in run.windows:
+        axis.axvspan(
+            (window.start - run.start) / unit_s,
+            (window.end - run.start) / unit_s,
+            color="#999999",
+            alpha=0.12,
+            linewidth=0,
+        )
 
 
 def event_lines(axis, run: Run, events, *, labels=False):
@@ -217,7 +217,7 @@ def scaling(run: Run, output: Path, events) -> list[Path]:
         axis.set_ylim(bottom=0)
         axis.grid(alpha=0.3)
     figure.suptitle(
-        f"{run.scenario}: {run.users} users, {run.mode}, "
+        f"{run.scenario_name}: {run.users} users, {run.mode}, "
         f"application {run.manifest.get('application_revision', '')}"
     )
     figure.tight_layout()
@@ -238,7 +238,7 @@ def scaling_overview(runs: list[Run], output: Path) -> list[Path]:
             x, y = telemetry_xy(run, series)
             axis.step([value / 60 for value in x], y, where="post", color=color, label=label)
         shade(axis, run, 60)
-        axis.set_title(f"{run.users} users, {run.mode}\n{run.scenario}", fontsize=13)
+        axis.set_title(f"{run.users} users, {run.mode}\n{run.scenario_name}", fontsize=13)
         axis.yaxis.set_major_locator(MaxNLocator(integer=True))
         axis.set_ylim(bottom=0)
         axis.grid(alpha=0.3)
@@ -290,7 +290,7 @@ def disruptions(run: Run, output: Path, events, table) -> list[Path]:
         event_lines(axis, run, events)
         axis.set_ylim(bottom=0)
         axis.grid(alpha=0.3)
-    figure.suptitle(f"Errors around events: {run.scenario}, {run.users} users")
+    figure.suptitle(f"Errors around events: {run.scenario_name}, {run.users} users")
     figure.tight_layout()
     return save(figure, output, f"disruptions_{run.run_id}")
 

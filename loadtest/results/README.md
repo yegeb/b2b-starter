@@ -244,7 +244,7 @@ A backend order without a journal order is a `complete` call that the API finish
 
 - **The CPU of the two nodes was the first limit.** The busiest node ran at 102 to 106 % of its allocatable CPU in every run, and the API used 2.1 to 2.6 cores. PostgreSQL stayed at 32 to 43 % CPU, Redis at 11 to 22 % and the generator below 6 % of one core.
 - **Throughput did not grow with the users.** From 25 to 100 users the completed journeys stayed at 1.1 to 1.7 per second. The added users only waited, and requests passed the 30 s load balancer timeout.
-- **No run passed all criteria of #239.** The p95 latency of reads was 3.5 to 30 s, above the 2 s limit, in every run.
+- **No run passed all criteria of #239.** The p95 latency of reads was 3.2 to 30 s, above the 2 s limit, in every run.
 - **The saturated API pods failed their readiness probe.** The ready API pods fell while the Deployment kept its pod count once at 50 users and twice at 100 users. The Service then had fewer endpoints during the overload.
 - **At stress pace 25 users equal about 24 to 35 realistic shoppers.** The capacity table multiplies the journey rate by the 20 s mean realistic think time.
 - **The projection for 10,000 and 100,000 realistic shoppers is an estimate.** With the measured CPU per journey, 10,000 shoppers need about 1,400 API pods on about 210 e2-standard-8 nodes and more database vCPU than one Cloud SQL primary has. The report lists the assumptions and the required changes.

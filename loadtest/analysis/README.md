@@ -101,28 +101,33 @@ Without a session file, pass the run directories on the command line.
 | --- | --- |
 | `title`, `description` | The heading and the introduction of `README.md`. |
 | `realistic_think_time_s` | The realistic think time range, default `[10, 30]`. The capacity table converts the journey rate to realistic shoppers with its mean. |
-| `evaluator` | The pass criteria as `module:function`, relative to `loadtest/`. Empty for the built-in criteria. |
+| `evaluator` | The pass criteria as `module:function`, relative to `loadtest/`, or `builtin`. Empty or `auto` uses the #239 evaluator `b2b_load.slo:evaluate` when it exists, else the built-in criteria. |
 | `runs` | One object for each run: `dir`, `scenario`, `series` and `events`. Runs of one `series` form one line in the capacity figure. Each event has `at_utc`, `label` and an optional `kind` (default `disruption`). |
-| `defects` | One object for each defect: `id`, `title`, `description`, `metrics` (`key` and `label`), `before` and `after`. A side names a `run` of the session, gives `values`, or both. `values` take priority over the run metrics. A side without a value shows `pending`. With `figure` set to `placement`, the report also draws the mean CPU of each workload on each node from the workstation `pods.csv`, with an optional `node_allocatable_cores` line. |
+| `defects` | One object for each defect: `id`, `title`, `description`, `metrics` (`key` and `label`), `before` and `after`. A side names a `run` of the session (`<run ID>/<segment>` for one measured segment of a segmented run), gives `values`, or both. `values` take priority over the run metrics. A side without a value shows `pending`. With `figure` set to `placement`, the report also draws the mean CPU of each workload on each node from the workstation `pods.csv`, with an optional `node_allocatable_cores` line. |
 | `component_limits` | Optional limits in percent for the first-limit table, by metric name. |
 | `projection` | The projection parameters. `reference_runs` names the runs that give the CPU per journey. Without it, the passing runs are the references. The other keys override the defaults in `projection.py`, for example `shoppers` or `node`. `required_changes` lists the changes that the report prints. |
 
 ### Pass criteria
 
-`criteria.py` holds the criteria of #239:
+By default the report uses the evaluator of #239, `b2b_load.slo:evaluate`, when it exists.
+Without it, the report uses the built-in criteria of #239 in `criteria.py`:
 
 - The error rate is at most 0.1 %, for requests and for journeys.
-- The p95 latency of read requests (GET) is below 2 s.
+- The p95 latency of read requests (GET, and `POST /store/search`) is below 2 s.
 - The p95 latency of write requests is below 5 s.
 - The backend has as many orders as the journey journal.
 
-The evaluator of #239 replaces these criteria with `--evaluator module:function` or the `evaluator` key.
+`--evaluator module:function` or the `evaluator` key names another evaluator, and `builtin` forces the built-in criteria.
 The function gets the run directory as a `Path`.
-It returns an iterable of mappings with `criterion`, `passed`, `observed` and `threshold`.
+Where the run has only compressed files, it gets a temporary copy with plain files.
+It returns a report with `to_json()` as `b2b_load.slo` does, or an iterable of mappings with `criterion`, `passed`, `observed` and `threshold`.
+A criterion with the status `INFO` does not fail the run.
+A measured segment of a stepped run uses the criteria of its step, and the other windows use the criteria of the run.
 
 ### Definitions
 
-- Requests and journeys count when they end in the measurement phase.
+- The capacity table has one row for each measured window: the measurement phase of a staged run, or each measured segment of a segmented run (#239) after its settle time, with the users of the segment.
+- Requests and journeys count when they end in the measured window.
 - Latency percentiles use the nearest-rank method over the HTTP requests, without the journey samples.
 - A run with a think time below 10 s has stress pace. A run with a think time of 10 s or more has realistic pace.
 - Timeouts are the failed requests with HTTP 504 or a timeout in the whole run.

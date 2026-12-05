@@ -251,18 +251,25 @@ def report(args) -> int:
             Event(timestamp(event["at_utc"]), event["label"], event.get("kind", "disruption"))
             for event in entry.get("events", [])
         ]
-        row = run_metrics(run, cost, cycle)
-        checks = criteria.evaluate(evaluator, run.directory, row)
-        row["verdict"] = criteria.verdict(checks)
-        row["failed_criteria"] = ", ".join(c["criterion"] for c in checks if not c["passed"])
-        for check in checks:
-            results.append({"run_id": run.run_id, "scenario": row["scenario"], **check})
+        judged = None if evaluator is None else criteria.external(evaluator, run.directory)
+        for window in run.windows or [None]:
+            row = run_metrics(run, cost, cycle, window)
+            if judged is None:
+                checks = criteria.builtin(row)
+            else:
+                checks = criteria.for_window(judged, row["window"])
+            row["verdict"] = criteria.verdict(checks)
+            row["failed_criteria"] = ", ".join(c["criterion"] for c in checks if not c["passed"])
+            for check in checks:
+                results.append({"run_id": row["key"], "scenario": row["scenario"], **check})
+            rows.append(row)
         runs.append(run)
-        rows.append(row)
     ids = [run.run_id for run in runs]
     if len(set(ids)) != len(ids):
         raise SystemExit("Run IDs must be unique in a session.")
-    by_id = {row["run_id"]: row for row in rows}
+    # A run with one measured window is named by its run ID, a stepped run's
+    # windows by run ID/window name, in the defects and the projection.
+    by_id = {row["key"]: row for row in rows}
 
     write_csv(output / "capacity.csv", rows)
     write_csv(output / "criteria.csv", results)
@@ -295,7 +302,7 @@ def report(args) -> int:
     settings = session.get("projection")
     if settings is not None:
         reference_ids = settings.get("reference_runs") or [
-            row["run_id"] for row in rows if row["verdict"] == "PASS"
+            row["key"] for row in rows if row["verdict"] == "PASS"
         ]
         reference = [by_id[run_id] for run_id in reference_ids if run_id in by_id]
         if not reference:
@@ -310,7 +317,7 @@ def report(args) -> int:
         if projection_skipped:
             print(f"Warning: projection skipped: {projection_skipped}", file=sys.stderr)
         if projection_rows:
-            projection_inputs["reference_runs"] = [row["run_id"] for row in reference]
+            projection_inputs["reference_runs"] = [row["key"] for row in reference]
             write_csv(output / "projection.csv", projection_rows)
             (output / "projection_inputs.json").write_text(
                 json.dumps(projection_inputs, indent=2) + "\n", encoding="utf-8"
@@ -355,6 +362,11 @@ def report(args) -> int:
     return 0
 
 
+def first_rows(rows: list[dict]) -> list[dict]:
+    """The first row of each run, in session order."""
+    return list({row["run_id"]: row for row in reversed(rows)}.values())[::-1]
+
+
 def write_markdown(
     output,
     session,
@@ -378,7 +390,9 @@ def write_markdown(
     blocks.append(f"{MARKER} from the run directories. Do not edit by hand.")
     blocks += [
         "## Capacity",
-        "Measurement phase only: requests and journeys that ended inside it. "
+        "One row per measured window: the measurement phase of a run, or each measured "
+        "segment after its settle time in a segmented run. Requests and journeys count when "
+        "they ended inside the window. "
         "Latency percentiles are nearest-rank over the HTTP requests, without journey samples. "
         f"Pace is stress below a {REALISTIC_THINK_S:g} s think time and realistic from "
         f"{REALISTIC_THINK_S:g} s on. "
@@ -394,10 +408,10 @@ def write_markdown(
         markdown_table(rows, CAPACITY_COLUMNS),
         "Runs:\n\n"
         + "\n".join(
-            f"- {row['scenario']}: `{row['run_id']}`, mode {row['mode']}, "
+            f"- {row['run_scenario']}: `{row['run_id']}`, mode {row['mode']}, "
             f"application {row['application_revision']}, think time {row['think_time_s']} s, "
-            f"{row['measure_s']:g} s measured."
-            for row in rows
+            f"{sum(r['measure_s'] for r in rows if r['run_id'] == row['run_id']):g} s measured."
+            for row in first_rows(rows)
         ),
         "![Capacity against users](capacity_vs_users.png)",
         "![API pods and nodes against time](scaling_overview.png)",
@@ -415,11 +429,11 @@ def write_markdown(
                 ("criterion", "Criterion"),
                 ("observed", "Observed"),
                 ("threshold", "Threshold"),
-                ("passed", "Passed"),
+                ("status", "Result"),
             ),
         ),
         "## First limit",
-        "Peak utilization of each component in the measurement phase against its limit. "
+        "Peak utilization of each component in the measured window against its limit. "
         "The first limit is the component closest to or past its limit. "
         "Timeouts counts the requests that the load balancer ended with HTTP 504 in the whole run. "
         "Readiness drops counts the times that the ready API pods fell while the Deployment "

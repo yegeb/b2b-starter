@@ -10,6 +10,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ANALYSIS = Path(__file__).resolve().parents[1] / "analysis"
 sys.path.insert(0, str(ANALYSIS))
@@ -42,6 +43,7 @@ def write_run(
     failures="",
     pods=None,
     compress=False,
+    phases=None,
 ):
     """Write a run with a 10-110 s measurement window and a 130 s stop."""
     path = Path(root) / run_id
@@ -58,7 +60,8 @@ def write_run(
     summary = {
         "test_start_utc": utc(0),
         "test_stop_utc": utc(130),
-        "phases_utc": [
+        "phases_utc": phases
+        or [
             {"phase": "ramp", "start": utc(0), "end": utc(10)},
             {"phase": "measure", "start": utc(10), "end": utc(110)},
             {"phase": "cooldown", "start": utc(110), "end": utc(130)},
@@ -188,11 +191,59 @@ class RunMetricsTest(unittest.TestCase):
         compressed = runs.run_metrics(
             runs.read_run(write_run(self.root, "gz-run", compress=True)), lambda n: n
         )
-        plain.pop("run_id")
-        compressed.pop("run_id")
-        plain.pop("scenario")
-        compressed.pop("scenario")
+        for key in ("run_id", "key", "scenario", "run_scenario"):
+            plain.pop(key)
+            compressed.pop(key)
         self.assertEqual(plain, compressed)
+
+    def test_segmented_run_has_one_row_per_measured_segment(self):
+        phases = [
+            {
+                "phase": "step-1",
+                "start": utc(0),
+                "end": utc(60),
+                "measured_start": utc(10),
+                "measured": True,
+                "step": True,
+                "users": 5,
+            },
+            {
+                "phase": "step-2",
+                "start": utc(60),
+                "end": utc(120),
+                "measured_start": utc(70),
+                "measured": True,
+                "step": True,
+                "users": 10,
+            },
+            {
+                "phase": "cooldown",
+                "start": utc(120),
+                "end": utc(130),
+                "measured_start": utc(120),
+                "measured": False,
+                "step": False,
+                "users": 0,
+            },
+        ]
+        run = runs.read_run(write_run(self.root, phases=phases))
+        windows = run.windows
+        self.assertEqual([(w.name, w.users) for w in windows], [("step-1", 5), ("step-2", 10)])
+        # The second window ends at the recorded stop of Locust, not at 120 s.
+        self.assertEqual(windows[1].end - run.start, 120)
+        rows = [runs.run_metrics(run, window=window) for window in windows]
+        self.assertEqual(
+            [row["key"] for row in rows], [f"{run.run_id}/step-1", f"{run.run_id}/step-2"]
+        )
+        self.assertEqual([row["users"] for row in rows], [5, 10])
+        # 10-59 s: the 50 GETs; 70-119 s: the POSTs of 70-109 s. Those of 60-69 s settle.
+        self.assertEqual([row["requests"] for row in rows], [50, 40])
+        self.assertTrue(rows[0]["scenario"].endswith(", step-1"))
+
+    def test_search_post_is_a_read(self):
+        self.assertFalse(runs.is_write("POST", "/store/search"))
+        self.assertTrue(runs.is_write("POST", "/store/carts"))
+        self.assertFalse(runs.is_write("GET", "/store/carts"))
 
     def test_timeouts_and_pod_placement(self):
         failures = (
@@ -312,15 +363,69 @@ class CriteriaTest(unittest.TestCase):
             sys.path.insert(0, temp)
             try:
                 evaluator = criteria.load("external_criteria_fixture:evaluate")
-                results = criteria.evaluate(evaluator, Path("ok"), {})
+                results = criteria.external(evaluator, Path("ok"))
             finally:
                 sys.path.remove(temp)
         self.assertEqual(
-            results, [{"criterion": "custom", "observed": 1, "threshold": 2, "passed": True}]
+            results["run"],
+            [
+                {
+                    "criterion": "custom",
+                    "status": "PASS",
+                    "observed": 1,
+                    "threshold": 2,
+                    "passed": True,
+                }
+            ],
         )
-        self.assertIsNone(criteria.load(None))
+        self.assertEqual(results["steps"], {})
+        self.assertIsNone(criteria.load("builtin"))
         with self.assertRaises(ValueError):
             criteria.load("no_function")
+
+    def test_auto_uses_the_builtin_criteria_without_the_evaluator_module(self):
+        with mock.patch.object(criteria, "AUTO", "absent_slo_module_fixture:evaluate"):
+            self.assertIsNone(criteria.load(None))
+            self.assertIsNone(criteria.load("auto"))
+
+    def test_report_with_steps_and_compressed_files(self):
+        class Report:
+            def __init__(self, directory):
+                self.directory = directory
+
+            def to_json(self):
+                rows = (self.directory / "requests.csv").read_text().splitlines()[1:]
+                return {
+                    "criteria": [
+                        {"name": "requests", "status": "INFO", "value": len(rows), "limit": None},
+                        {"name": "steps", "status": "FAIL", "value": "1 of 2", "limit": None},
+                    ],
+                    "steps": [
+                        {
+                            "step": "step-1",
+                            "criteria": [
+                                {
+                                    "name": "read_p95_ms",
+                                    "status": "PASS",
+                                    "value": 140,
+                                    "limit": 2000,
+                                }
+                            ],
+                        },
+                    ],
+                }
+
+        with tempfile.TemporaryDirectory() as temp:
+            run = write_run(temp, compress=True)
+            self.assertFalse((run / "requests.csv").exists())
+            result = criteria.external(Report, run)
+        self.assertEqual(result["run"][0]["observed"], 101)
+        self.assertTrue(result["run"][0]["passed"])
+        self.assertEqual(criteria.verdict(result["run"]), "FAIL")
+        step = criteria.for_window(result, "step-1")
+        self.assertEqual(criteria.verdict(step), "PASS")
+        self.assertEqual(step[0]["threshold"], 2000)
+        self.assertIs(criteria.for_window(result, "measure"), result["run"])
 
 
 class ProjectionTest(unittest.TestCase):
@@ -460,6 +565,23 @@ class SessionReportTest(unittest.TestCase):
         )
         failing = [(10 + i, "GET", "/store", 100, i != 50) for i in range(100)]
         write_run(runs_dir, "abc-b2-hpa-u20-r1", users=20, requests=failing)
+        write_run(
+            runs_dir,
+            "abc-b3-hpa-u30-r1",
+            users=30,
+            phases=[
+                {
+                    "phase": name,
+                    "start": utc(start),
+                    "end": utc(start + 60),
+                    "measured_start": utc(start + 10),
+                    "measured": True,
+                    "step": True,
+                    "users": users,
+                }
+                for name, start, users in (("step-1", 0, 15), ("step-2", 60, 30))
+            ],
+        )
         session = {
             "title": "Test session",
             "runs": [
@@ -470,6 +592,7 @@ class SessionReportTest(unittest.TestCase):
                     "series": "HPA",
                     "events": [{"at_utc": utc(40), "label": "pod deleted"}],
                 },
+                {"dir": "abc-b3-hpa-u30-r1", "scenario": "Steps", "series": "HPA"},
             ],
             "defects": [
                 {
@@ -478,7 +601,7 @@ class SessionReportTest(unittest.TestCase):
                     "title": "Example defect",
                     "metrics": [{"key": "p95_ms", "label": "p95"}],
                     "before": {"run": "abc-b1-fixed-u10-r1", "label": "before run"},
-                    "after": {"label": "pending"},
+                    "after": {"run": "abc-b3-hpa-u30-r1/step-2", "label": "second step"},
                 }
             ],
             "projection": {"reference_runs": ["abc-b1-fixed-u10-r1"], "shoppers": [100]},
@@ -491,8 +614,11 @@ class SessionReportTest(unittest.TestCase):
             )
         with (output / "capacity.csv").open() as source:
             capacity = list(csv.DictReader(source))
-        self.assertEqual([row["scenario"] for row in capacity], ["Fixed", "HPA"])
-        self.assertEqual([row["verdict"] for row in capacity], ["PASS", "FAIL"])
+        self.assertEqual(
+            [(row["scenario"], row["users"]) for row in capacity],
+            [("Fixed", "10"), ("HPA", "20"), ("Steps, step-1", "15"), ("Steps, step-2", "30")],
+        )
+        self.assertEqual([row["verdict"] for row in capacity], ["PASS", "FAIL", "FAIL", "FAIL"])
         with (output / "events.csv").open() as source:
             events = list(csv.DictReader(source))
         # The fixed run has no listed event, but a request failed in its ramp, so it
@@ -502,11 +628,14 @@ class SessionReportTest(unittest.TestCase):
             [
                 ("abc-b1-fixed-u10-r1", "first failed request (overload)", "1"),
                 ("abc-b2-hpa-u20-r1", "pod deleted", "1"),
+                ("abc-b3-hpa-u30-r1", "first failed request (overload)", "1"),
             ],
         )
         readme = (output / "README.md").read_text()
         self.assertIn("## Projection (ESTIMATE)", readme)
-        self.assertIn("| p95 | 1,044 | pending |  |", readme)
+        # The after side reads the second step: its window holds the POSTs of 70-109 s.
+        self.assertIn("| p95 | 1,044 | 1,047 | +0 % |", readme)
+        self.assertEqual(readme.count("`abc-b3-hpa-u30-r1`"), 1)
         self.assertNotIn("\u2014", readme)
         for name in (
             "capacity_vs_users",

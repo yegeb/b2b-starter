@@ -89,6 +89,16 @@ class Journey:
 
 
 @dataclass
+class Window:
+    """A measured part of a run: the measurement phase or one measured segment."""
+
+    name: str
+    start: float
+    end: float
+    users: int
+
+
+@dataclass
 class Event:
     at: float
     label: str
@@ -155,6 +165,34 @@ class Run:
         """The planned measurement window, cut at the recorded stop of Locust."""
         start, end = self.phases.get("measure", (self.start, self.stop))
         return start, min(end, self.stop)
+
+    @property
+    def windows(self) -> list[Window]:
+        """The measured windows of the run, cut at the recorded stop of Locust.
+
+        A staged run has one: its measurement phase. A segmented run (#239)
+        has one for each segment that it marks as measured, from the end of
+        the settle time, with the user count of the segment.
+        """
+        segments = [row for row in self.summary.get("phases_utc") or [] if "measured" in row]
+        if not segments:
+            start, end = self.measure_window
+            return [Window("measure", start, end, self.users)] if end > start else []
+        windows = []
+        for row in segments:
+            if not row["measured"]:
+                continue
+            start = timestamp(row.get("measured_start") or row["start"])
+            end = min(timestamp(row["end"]), self.stop)
+            if end > start:
+                windows.append(Window(row["phase"], start, end, int(row.get("users", self.users))))
+        return windows
+
+    @property
+    def scenario_name(self) -> str:
+        """The scenario of the session file, else of the manifest, else mode and users."""
+        recorded = (self.manifest.get("scenario") or {}).get("name")
+        return self.scenario or recorded or f"{self.mode} {self.users} users"
 
     def window_values(self, series: str, start: float, end: float) -> list[float]:
         return [
@@ -225,8 +263,12 @@ def max_or_none(values):
     return max(values) if values else None
 
 
-def is_write(method: str) -> bool:
-    return method.upper() not in {"GET", "HEAD", "OPTIONS"}
+# Requests that only read although they use POST, as in the #239 criteria.
+READ_POSTS = frozenset({"/store/search"})
+
+
+def is_write(method: str, name: str = "") -> bool:
+    return method.upper() not in {"GET", "HEAD", "OPTIONS"} and name not in READ_POSTS
 
 
 def timeouts(run: Run) -> int:
@@ -307,24 +349,32 @@ def readiness_drops(run: Run) -> int:
     return drops
 
 
-def run_metrics(run: Run, cost_per_hour=None, realistic_cycle_s: float = 20.0) -> dict:
-    """Measurement-phase metrics of one run, as one row of the capacity table.
+def run_metrics(
+    run: Run, cost_per_hour=None, realistic_cycle_s: float = 20.0, window: Window | None = None
+) -> dict:
+    """Metrics of one measured window of a run, as one row of the capacity table.
 
-    Requests and journeys count when they ended inside the measurement window.
+    ``window`` defaults to the first measured window of the run. Requests and
+    journeys count when they ended inside the window.
     Latency percentiles use the nearest-rank method over the HTTP requests,
     without the synthetic journey samples. ``realistic_cycle_s`` is the time
     one realistic shopper takes per journey; the journey rate times this
     cycle gives the realistic shoppers that would cause the same load.
     """
-    start, end = run.measure_window
+    windows = run.windows
+    if window is None:
+        start, end = run.measure_window
+        window = windows[0] if windows else Window("measure", start, start, run.users)
+    start, end = window.start, window.end
+    several = len(windows) > 1
     duration = max(end - start, 0)
     requests = [request for request in run.requests if start <= request.end < end]
     journeys = [journey for journey in run.journeys if start <= journey.end < end]
     ok_journeys = [journey for journey in journeys if journey.ok]
     orders = [journey for journey in ok_journeys if journey.ids.get("order")]
     overall = latency_summary([(request.ms, request.ok) for request in requests])
-    reads = latency_summary([(r.ms, r.ok) for r in requests if not is_write(r.method)])
-    writes = latency_summary([(r.ms, r.ok) for r in requests if is_write(r.method)])
+    reads = latency_summary([(r.ms, r.ok) for r in requests if not is_write(r.method, r.name)])
+    writes = latency_summary([(r.ms, r.ok) for r in requests if is_write(r.method, r.name)])
     pods = run.window_values("api_replicas_ready", start, end)
     nodes = run.window_values("cluster_nodes", start, end) or run.window_values(
         "node_count", start, end
@@ -344,11 +394,14 @@ def run_metrics(run: Run, cost_per_hour=None, realistic_cycle_s: float = 20.0) -
     mean_nodes = mean_or_none(nodes)
     metrics = {
         "run_id": run.run_id,
-        "scenario": run.scenario or f"{run.mode} {run.users} users",
+        "key": f"{run.run_id}/{window.name}" if several else run.run_id,
+        "window": window.name,
+        "run_scenario": run.scenario_name,
+        "scenario": f"{run.scenario_name}, {window.name}" if several else run.scenario_name,
         "series": run.series or f"{run.mode}, {run.pace} pace",
         "mode": run.mode,
         "pace": run.pace,
-        "users": run.users,
+        "users": window.users,
         "think_time_s": "-".join(f"{value:g}" for value in run.think_time_s),
         "application_revision": run.manifest.get("application_revision", ""),
         "measure_s": round(duration, 1),

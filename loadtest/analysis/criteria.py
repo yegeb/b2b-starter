@@ -4,17 +4,25 @@ The built-in criteria follow issue #239: an error rate of at most 0.1 %,
 p95 latency below 2 s for read requests and below 5 s for writes, and
 every order reconciled between the journey journal and the backend.
 
-An external evaluator replaces them with ``--evaluator module:function``
-or the ``evaluator`` key of the session file. The function receives the
-run directory as a ``Path`` and returns an iterable of mappings with the
-keys ``criterion`` (str), ``passed`` (bool), ``observed`` and
-``threshold``. A module path is resolved relative to ``loadtest/``.
+An external evaluator replaces them. By default the report uses the #239
+evaluator ``b2b_load.slo:evaluate`` when it exists. ``--evaluator
+module:function`` or the ``evaluator`` key of the session file names
+another one, and ``builtin`` forces the built-in criteria. The function
+receives the run directory as a ``Path``. It returns a report with
+``to_json()`` (criteria with ``name``, ``status``, ``value`` and ``limit``,
+and ``steps``), or an iterable of mappings with ``criterion``, ``passed``,
+``observed`` and ``threshold``. A module path is resolved relative to
+``loadtest/``.
 """
 
 from __future__ import annotations
 
+import contextlib
+import gzip
 import importlib
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 LOADTEST = Path(__file__).resolve().parents[1]
@@ -28,11 +36,13 @@ def builtin(metrics: dict) -> list[dict]:
     """Evaluate the run metrics of ``runs.run_metrics`` against the #239 criteria."""
 
     def check(criterion, observed, threshold, passed):
+        passed = bool(passed) if observed is not None else False
         return {
             "criterion": criterion,
+            "status": "PASS" if passed else "FAIL",
             "observed": observed,
             "threshold": threshold,
-            "passed": bool(passed) if observed is not None else False,
+            "passed": passed,
         }
 
     request_errors = metrics.get("request_error_percent")
@@ -67,33 +77,102 @@ def builtin(metrics: dict) -> list[dict]:
     ]
 
 
+AUTO = "b2b_load.slo:evaluate"
+
+
 def load(spec: str | None):
-    """Return an evaluator for ``module:function``, or None for the built-in criteria."""
-    if not spec:
+    """Return the external evaluator of ``spec``, or None for the built-in criteria.
+
+    ``spec`` is ``module:function``, ``builtin``, or empty or ``auto``. Auto
+    uses the #239 evaluator ``b2b_load.slo:evaluate`` when that module exists,
+    and the built-in criteria otherwise.
+    """
+    if spec == "builtin":
         return None
+    if str(LOADTEST) not in sys.path:
+        sys.path.insert(0, str(LOADTEST))
+    if not spec or spec == "auto":
+        module_name, _, function = AUTO.partition(":")
+        try:
+            module = importlib.import_module(module_name)
+        except ModuleNotFoundError as error:
+            if error.name not in ("b2b_load", module_name):
+                raise
+            return None
+        return getattr(module, function)
     module_name, _, function = spec.partition(":")
     if not function:
         raise ValueError(f"Evaluator {spec!r} must have the form module:function.")
-    if str(LOADTEST) not in sys.path:
-        sys.path.insert(0, str(LOADTEST))
     return getattr(importlib.import_module(module_name), function)
 
 
-def evaluate(evaluator, run_directory: Path, metrics: dict) -> list[dict]:
-    if evaluator is None:
-        return builtin(metrics)
-    results = []
-    for item in evaluator(Path(run_directory)):
-        results.append(
-            {
-                "criterion": str(item["criterion"]),
-                "observed": item.get("observed"),
-                "threshold": item.get("threshold"),
-                "passed": bool(item["passed"]),
+@contextlib.contextmanager
+def readable(run_directory: Path):
+    """Yield the run directory, or a copy with plain files where it has only .gz files.
+
+    ``loadtest/results`` stores the large run files compressed, and an
+    external evaluator reads the plain names.
+    """
+    packed = [
+        path
+        for path in run_directory.rglob("*.gz")
+        if not path.with_name(path.name[: -len(".gz")]).exists()
+    ]
+    if not packed:
+        yield run_directory
+        return
+    with tempfile.TemporaryDirectory() as temp:
+        copy = Path(temp) / run_directory.name
+        shutil.copytree(run_directory, copy)
+        for path in copy.rglob("*.gz"):
+            with gzip.open(path, "rb") as source:
+                path.with_name(path.name[: -len(".gz")]).write_bytes(source.read())
+        yield copy
+
+
+def entry(item) -> dict:
+    """One criterion of an external evaluator as a mapping of the report."""
+    if not isinstance(item, dict):
+        item = vars(item)
+    status = item.get("status") or ("PASS" if item.get("passed") else "FAIL")
+    return {
+        "criterion": str(item.get("criterion") or item.get("name")),
+        "status": status,
+        "observed": item.get("observed", item.get("value")),
+        "threshold": item.get("threshold", item.get("limit")),
+        "passed": status != "FAIL",
+    }
+
+
+def external(evaluator, run_directory: Path) -> dict:
+    """Run an external evaluator once for a run.
+
+    The evaluator returns an iterable of criteria, or a report with
+    ``to_json()`` as the #239 evaluator does. The result holds the criteria
+    of the run and, for a stepped run, the criteria of each step by name.
+    """
+    # Read the whole result while the directory exists: a generator or a
+    # report may read the files only when asked for its criteria.
+    with readable(Path(run_directory)) as directory:
+        result = evaluator(directory)
+        if hasattr(result, "to_json"):
+            result = result.to_json()
+        if isinstance(result, dict):
+            return {
+                "run": [entry(item) for item in result.get("criteria") or []],
+                "steps": {
+                    row["step"]: [entry(item) for item in row.get("criteria") or []]
+                    for row in result.get("steps") or []
+                },
             }
-        )
-    return results
+        return {"run": [entry(item) for item in result], "steps": {}}
+
+
+def for_window(result: dict, window: str) -> list[dict]:
+    """The criteria of one measured window: its step's, else the run's."""
+    return result["steps"].get(window) or result["run"]
 
 
 def verdict(results: list[dict]) -> str:
+    """FAIL when a criterion failed or none was judged; INFO criteria do not fail."""
     return "PASS" if results and all(result["passed"] for result in results) else "FAIL"
