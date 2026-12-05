@@ -212,7 +212,7 @@ class RunLoadPreflightTest(unittest.TestCase):
 
     def test_a_fixed_run_needs_its_replica_count(self):
         self.assertIn("needs --api-replicas", self.rejects("fixed"))
-        self.assertIn("invalid choice", self.rejects("fixed", "--api-replicas", "5"))
+        self.assertIn("invalid choice", self.rejects("fixed", "--api-replicas", "21"))
         args = run_load.parse_args(self.argv("fixed", "--api-replicas", "4"))[0]
         self.assertEqual(args.api_replicas, 4)
 
@@ -237,7 +237,7 @@ class RunLoadPreflightTest(unittest.TestCase):
         def run(command, *args, **kwargs):
             # Only the Locust command is replaced: git and platform still run.
             if command[1:3] == ["-m", "locust"]:
-                return locust(command)
+                return locust(command, *args, **kwargs)
             return real_run(command, *args, **kwargs)
 
         locust = mock.Mock(return_value=mock.Mock(returncode=0))
@@ -246,6 +246,9 @@ class RunLoadPreflightTest(unittest.TestCase):
             mock.patch.object(run_load, "cluster_credentials", credentials),
             mock.patch.object(run_load, "current_context", lambda: "gke_test"),
             mock.patch.object(run_load.subprocess, "run", run),
+            # A stand-in sampler: a scenario with cluster checks needs one.
+            mock.patch.object(run_load, "start_sampler", lambda a, d: (mock.Mock(), None)),
+            mock.patch.object(run_load, "sampler_outcome", lambda s, d: {"warning": None}),
             redirect_stdout(StringIO()) as out,
             redirect_stderr(StringIO()) as err,
         ):

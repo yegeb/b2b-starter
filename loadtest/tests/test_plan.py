@@ -8,8 +8,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from b2b_load.plan import (  # noqa: E402
+    CORE_JOURNEYS,
     DEFAULT_MIX,
-    JOURNEYS,
     JourneyPicker,
     PlanError,
     StagedProfile,
@@ -79,7 +79,7 @@ class SlotTest(unittest.TestCase):
             slot_for(5, 5)
 
     def test_calibration_gives_each_of_four_users_another_journey(self):
-        self.assertEqual([calibration_journey(s) for s in range(4)], list(JOURNEYS))
+        self.assertEqual([calibration_journey(s) for s in range(4)], list(CORE_JOURNEYS))
 
 
 class RunIdTest(unittest.TestCase):

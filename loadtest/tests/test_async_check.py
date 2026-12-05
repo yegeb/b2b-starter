@@ -760,6 +760,27 @@ class PlainClientTest(unittest.TestCase):
         response = PlainClient(send=send).request("GET", "https://x/a", name="/a")
         self.assertEqual(response.status_code, 0)
 
+    def test_a_retried_conflict_through_the_plain_client_is_retried(self):
+        # async_check.py places its orders through PlainClient, which must
+        # take the rename of a retried attempt like a Locust response.
+        from b2b_load.http import Api, Retry
+        from b2b_load.journeys import lock_conflict
+
+        def send(request, timeout):
+            return 409, json.dumps(tj.CONFLICT).encode(), {}
+
+        client = PlainClient(send=send)
+        api = Api(client, "https://x", "https://x", "pk_test")
+        with self.assertRaises(Retry):
+            api.call(
+                "POST",
+                "/store/carts/{cart}/complete",
+                path={"cart": "c1"},
+                body={},
+                retry=lock_conflict,
+            )
+        self.assertEqual(client.last("POST", "/store/carts/{cart}/complete").status, 409)
+
 
 class JourneyStepTest(unittest.TestCase):
     def test_send_quote_stops_after_the_send(self):
@@ -827,3 +848,183 @@ class RunnerNameTest(unittest.TestCase):
         self.assertNotEqual(first["order_id"], second["order_id"])
         self.assertNotEqual(first["event_id"], second["event_id"])
         self.assertNotEqual(first_job.key, second_job.key)
+
+
+class LoadRunJobsTest(unittest.TestCase):
+    """The expected effects of a Locust run with active triggers (reconcile-load)."""
+
+    FIXTURES = {
+        "slots": [
+            {
+                "open": {"buyer": {"customer_id": "cus_open"}},
+                "gated": {
+                    "buyer": {"customer_id": "cus_gated"},
+                    "approver": {"customer_id": "cus_admin"},
+                },
+            }
+        ]
+    }
+
+    def entries(self):
+        def line(journey, **ids):
+            return {"slot": 0, "journey": journey, "ok": True, "ids": ids}
+
+        return [
+            line("browse", product="p"),
+            line("cart", order="order_1", completing_cart="c1"),
+            line("approval", order="order_2", approval_requests="appr_1"),
+            line(
+                "quote",
+                quote="quo_1",
+                quote_revision="rev_1",
+                quote_revision_number=1,
+                order="order_draft",
+            ),
+            # Locust stopped these journeys before the order response.
+            line("cart", completing_cart="c9"),
+            line("cart", completing_cart="c10"),
+        ]
+
+    # check_outcomes.py found the order of cart c9. Cart c10 placed none.
+    OUTCOMES = {
+        "unrecorded_orders": [{"order": "order_9", "cart": "c9", "customer_id": "cus_open"}],
+        "unrecorded_quote_sends": [],
+    }
+
+    def test_orders_from_carts_approvals_and_quote_sends_make_jobs(self):
+        jobs, unnamed = aj.load_run_jobs(self.entries(), self.FIXTURES)
+        keys = {(job.kind, job.case, job.key) for job in jobs}
+        self.assertEqual(
+            keys,
+            {
+                ("notification", "load_order", aj.send_key(aj.order_event("order_1"), "cus_open")),
+                ("notification", "load_order", aj.send_key(aj.order_event("order_2"), "cus_gated")),
+                (
+                    "notification",
+                    "load_approval",
+                    aj.send_key(aj.approval_event("appr_1"), "cus_admin"),
+                ),
+                ("pdf", "load_quote", aj.quote_event("quo_1", 1)),
+            },
+        )
+        # A quote's order has no cart, so it sends no order notification.
+        # Without the outcome check, the unfinished checkouts are unnamed.
+        self.assertEqual(unnamed, {"orders": 2, "approval_requests": 0, "quote_sends": 0})
+
+    def test_the_outcome_check_names_the_orders_of_unfinished_checkouts(self):
+        jobs, unnamed = aj.load_run_jobs(self.entries(), self.FIXTURES, self.OUTCOMES)
+        self.assertIn(aj.send_key(aj.order_event("order_9"), "cus_open"), {job.key for job in jobs})
+        self.assertEqual(unnamed, {"orders": 0, "approval_requests": 0, "quote_sends": 0})
+
+    def test_a_quote_send_with_a_lost_response_is_checked_or_fails(self):
+        entries = [
+            *self.entries(),
+            {
+                "slot": 0,
+                "journey": "quote",
+                "ok": False,
+                "ids": {"quote": "quo_7", "sending_quote": "quo_7"},
+            },
+        ]
+        outcomes = {
+            **self.OUTCOMES,
+            "unrecorded_quote_sends": [
+                {"quote": "quo_7", "revision": "qrev_7", "revision_number": 1}
+            ],
+        }
+        jobs, unnamed = aj.load_run_jobs(entries, self.FIXTURES, outcomes)
+        self.assertIn(aj.quote_event("quo_7", 1), {job.key for job in jobs})
+        self.assertEqual(unnamed["quote_sends"], 0)
+        # Without the outcome check, the send may have committed unchecked.
+        _, unnamed = aj.load_run_jobs(entries, self.FIXTURES, None)
+        self.assertEqual(unnamed["quote_sends"], 1)
+        problems = aj.load_run_report([], {}, unnamed)["problems"]
+        self.assertTrue(any("1 quote sends have no known revision" in p for p in problems))
+
+    def test_an_approval_request_with_a_lost_response_is_checked_or_fails(self):
+        lost = {"slot": 0, "journey": "approval", "ok": False, "ids": {"requesting_approval": "c7"}}
+        entries = [*self.entries(), lost]
+        outcomes = {
+            **self.OUTCOMES,
+            "unrecorded_approval_requests": [{"approval": "appr_7", "cart": "c7", "slot": 0}],
+        }
+        jobs, unnamed = aj.load_run_jobs(entries, self.FIXTURES, outcomes)
+        self.assertIn(aj.send_key(aj.approval_event("appr_7"), "cus_admin"), {j.key for j in jobs})
+        self.assertEqual(unnamed["approval_requests"], 0)
+        _, unnamed = aj.load_run_jobs(entries, self.FIXTURES, None)
+        self.assertEqual(unnamed["approval_requests"], 1)
+        problems = aj.load_run_report([], {}, unnamed)["problems"]
+        self.assertTrue(any("1 approval requests have no known approvals" in p for p in problems))
+
+    def test_unnamed_effects_fail_the_reconciliation(self):
+        report = self.settle(outcomes=None)
+        self.assertEqual(report["result"], "fail")
+        self.assertIn("2 unfinished checkouts may have placed orders", report["problems"][0])
+        entries = [
+            *self.entries(),
+            {
+                "slot": 0,
+                "journey": "quote",
+                "ok": True,
+                "ids": {"quote": "quo_2", "quote_revision": "rev_2"},
+            },
+        ]
+        jobs, unnamed = aj.load_run_jobs(entries, self.FIXTURES, self.OUTCOMES)
+        self.assertEqual(unnamed["quote_sends"], 1)
+        report = aj.load_run_report([], {}, unnamed)
+        self.assertIn("1 quote sends have no known revision number", " ".join(report["problems"]))
+
+    def settle(self, receipt_state="accepted", pdf_state="ready", duplicate=False, outcomes=()):
+        if outcomes == ():
+            outcomes = self.OUTCOMES
+        jobs, unnamed = aj.load_run_jobs(self.entries(), self.FIXTURES, outcomes)
+        checks = {}
+        for job in jobs:
+            if job.kind == "notification":
+                receipt = (
+                    {
+                        "state": receipt_state,
+                        "transport_message_id": "m#1",
+                        "accepted_at": "2026-12-06T10:00:00Z",
+                    }
+                    if receipt_state
+                    else None
+                )
+                messages = [{"generation": "1", "time_created": "2026-12-06T09:59:59Z"}]
+                if duplicate:
+                    messages.append({"generation": "2", "time_created": "2026-12-06T10:00:01Z"})
+                effects = aj.Effects(primary=messages if receipt else [], status=receipt)
+            else:
+                status = {
+                    "state": pdf_state,
+                    "generation": "7",
+                    "updated_at": "2026-12-06T10:00:00Z",
+                }
+                effects = aj.Effects(
+                    primary=[{"generation": "7", "time_created": "2026-12-06T09:59:59Z"}],
+                    status=status,
+                )
+            aj.settle_from_effects(job, effects)
+            checks[f"{job.kind}:{job.key}"] = aj.RECONCILERS[job.kind](job, effects)
+        return aj.load_run_report(jobs, checks, unnamed)
+
+    def test_one_effect_for_each_job_passes(self):
+        report = self.settle()
+        self.assertEqual(report["result"], "pass", report["problems"])
+        self.assertEqual(report["totals"]["notification"]["verified"], 4)
+        self.assertEqual(report["totals"]["pdf"]["verified"], 1)
+
+    def test_a_lost_notification_fails(self):
+        report = self.settle(receipt_state=None)
+        self.assertEqual(report["result"], "fail")
+        self.assertEqual(report["totals"]["notification"]["lost"], 4)
+
+    def test_a_duplicate_message_fails(self):
+        report = self.settle(duplicate=True)
+        self.assertEqual(report["result"], "fail")
+        self.assertEqual(report["totals"]["notification"]["duplicates"], 4)
+
+    def test_a_failed_pdf_fails(self):
+        report = self.settle(pdf_state="failed")
+        self.assertEqual(report["totals"]["pdf"]["failed"], 1)
+        self.assertEqual(report["result"], "fail")

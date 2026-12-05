@@ -11,6 +11,10 @@ the run when the cluster is not at the start state of that mode:
   that ``infra/scripts/k5-ramp.sh`` waits for.
 - ``fixed``: no HPA exists, and the API runs the fixed replica count that
   the operator gives, all ready.
+- ``hpa`` with a warm start: the HPA exists and can compute a replica count,
+  and the API rollout is complete, at any replica and node count. The
+  catalogue scenarios that do not measure the reaction from the baseline
+  use it, so they need not wait for the cluster to scale down.
 
 The helpers use only the standard library and take the parsed answer of
 ``kubectl get nodes,hpa,deployments -n <namespace> -o json``, so the unit
@@ -21,8 +25,9 @@ from __future__ import annotations
 
 PREFLIGHT_MODES = ("fixed", "hpa")
 
-# The K2 bounds of the API replica count (08-gke.md, K5).
-FIXED_REPLICAS = (1, 2, 3, 4)
+# The API replica counts of a fixed release: the K2 bounds (08-gke.md, K5)
+# up to the 20 pods of the trial-maximum profile.
+FIXED_REPLICAS = tuple(range(1, 21))
 
 # K2 leaves room for the baseline of the HPA, one API pod with the
 # storefront and the worker, on one node. A second node at the start would
@@ -95,13 +100,17 @@ def observe(objects: dict, deployment: str, hpa: str) -> dict:
     return observed
 
 
-def expected_state(mode: str, observed: dict, fixed_replicas: int | None) -> dict:
+def expected_state(
+    mode: str, observed: dict, fixed_replicas: int | None, warm: bool = False
+) -> dict:
     """The start state of the mode: the HPA, the API replica count and the nodes.
 
     In ``hpa`` mode the replica count is the HPA minimum, so it is ``None``
     when the HPA is missing. The node count of a fixed run is not part of
     its start state: its pods do not wait for a node during the run.
     """
+    if mode == "hpa" and warm:
+        return {"hpa": True, "api_replicas": None, "nodes": None}
     if mode == "hpa":
         replicas = observed["hpa"]["min_replicas"] if observed["hpa"] else None
         return {"hpa": True, "api_replicas": replicas, "nodes": HPA_BASELINE_NODES}
@@ -111,13 +120,19 @@ def expected_state(mode: str, observed: dict, fixed_replicas: int | None) -> dic
 
 
 def differences(
-    mode: str, observed: dict, fixed_replicas: int | None, namespace: str, deployment: str, hpa: str
+    mode: str,
+    observed: dict,
+    fixed_replicas: int | None,
+    namespace: str,
+    deployment: str,
+    hpa: str,
+    warm: bool = False,
 ) -> list[str]:
     """Each way in which the cluster differs from the start state of the mode.
 
     An empty list means the run can start.
     """
-    expected = expected_state(mode, observed, fixed_replicas)
+    expected = expected_state(mode, observed, fixed_replicas, warm)
     found: list[str] = []
     state = observed["hpa"]
     if mode == "hpa":
@@ -145,6 +160,21 @@ def differences(
     want = expected["api_replicas"]
     if api is None:
         found.append(f"the Deployment {deployment} does not exist in namespace {namespace}")
+    elif want is None and warm:
+        # A warm start needs a complete rollout at the current count.
+        spec = api["spec_replicas"]
+        if api["ready_replicas"] < spec or api["updated_replicas"] < spec:
+            found.append(
+                f"the API has {api['ready_replicas']} ready and {api['updated_replicas']} "
+                f"updated of {_count(spec, 'pod')}. Wait for the rollout to end."
+            )
+        if api["terminating_replicas"]:
+            found.append(f"the API has {_count(api['terminating_replicas'], 'terminating pod')}")
+        if api["observed_generation"] != api["generation"]:
+            found.append(
+                f"the Deployment status is from generation {api['observed_generation']}, not "
+                f"{api['generation']}. Wait for the rollout to end."
+            )
     elif want is not None:
         if api["spec_replicas"] != want:
             found.append(f"the API runs {_count(api['spec_replicas'], 'replica')}, not {want}")
@@ -182,18 +212,22 @@ def preflight(
     namespace: str,
     deployment: str,
     hpa: str,
+    warm: bool = False,
 ) -> dict:
     """Check the cluster for a run of the mode and return the record for the manifest.
 
     The record holds the expected and the observed state and the
     differences. ``passed`` is true only when there are none.
     """
+    if warm and mode != "hpa":
+        raise ValueError("only an hpa run has a warm start")
     observed = observe(objects, deployment, hpa)
-    found = differences(mode, observed, fixed_replicas, namespace, deployment, hpa)
+    found = differences(mode, observed, fixed_replicas, namespace, deployment, hpa, warm)
     return {
         "mode": mode,
+        "warm_start": warm,
         "namespace": namespace,
-        "expected": expected_state(mode, observed, fixed_replicas),
+        "expected": expected_state(mode, observed, fixed_replicas, warm),
         "observed": observed,
         "differences": found,
         "passed": not found,

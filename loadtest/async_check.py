@@ -11,12 +11,18 @@ Commands:
 * ``reconcile`` reads the buckets, the function logs and Cloud Monitoring
   and compares the unique side effects with the accepted jobs. It only
   reads, so run it again after the Monitoring and Logging delays.
+* ``reconcile-load`` derives the notifications and quote documents that a
+  Locust run with active triggers must produce from its journal, and checks
+  that each exists exactly once in the buckets. It writes
+  async_reconciliation.json to the run directory for evaluate_run.py.
 
 Example:
     python3 loadtest/async_check.py plan --images 20 --quotes 20 --orders 20 --approvals 10
     python3 loadtest/async_check.py run --host https://shop.example \\
         --fixtures ~/load/fixtures-p3a.json --revision 3a14382 --out-dir ~/load/runs
     python3 loadtest/async_check.py reconcile --run-dir ~/load/runs/<run id>
+    python3 loadtest/async_check.py reconcile-load --run-dir ~/load/runs/<locust run id> \
+        --fixtures ~/load/fixtures-b3.json
 
 See loadtest/README.md, section "Async check (P3)".
 """
@@ -1111,6 +1117,47 @@ def cmd_reconcile(args, targets: dict, gcp: Gcp) -> int:
     return 1 if bad else 0
 
 
+def cmd_reconcile_load(args, targets: dict, gcp: Gcp) -> int:
+    """Check the notifications and PDFs of a Locust run against its journal."""
+    run_dir = Path(args.run_dir).expanduser()
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    if manifest.get("async_triggers") != "active":
+        raise CheckError(
+            f"{manifest.get('run_id')} ran with the triggers {manifest.get('async_triggers')}, "
+            "so its effects are not expected yet."
+        )
+    fixtures = json.loads(Path(args.fixtures).expanduser().read_text())
+    if fixtures["batch"] != manifest.get("fixture_batch"):
+        raise CheckError("The fixture file is not the batch of the run.")
+    entries = [
+        json.loads(line)
+        for line in (run_dir / "journeys.jsonl").read_text().splitlines()
+        if line.strip()
+    ]
+    outcomes_path = run_dir / "outcomes.json"
+    outcomes = json.loads(outcomes_path.read_text()) if outcomes_path.exists() else None
+    jobs, unnamed = aj.load_run_jobs(entries, fixtures, outcomes)
+    checks: dict[str, dict] = {}
+    for job in jobs:
+        effects = effects_of(gcp, targets, job)
+        aj.settle_from_effects(job, effects)
+        checks[f"{job.kind}:{job.key}"] = aj.RECONCILERS[job.kind](job, effects)
+    report = {
+        "run_id": manifest["run_id"],
+        **aj.load_run_report(jobs, checks, unnamed),
+        "latency": aj.summarize(jobs),
+        "checks": checks,
+    }
+    (run_dir / "async_reconciliation.json").write_text(
+        json.dumps(report, indent=2, sort_keys=True) + "\n"
+    )
+    print(json.dumps({k: report[k] for k in ("totals", "unnamed", "result")}, indent=2))
+    for problem in report["problems"][:50]:
+        print(f"FAIL {problem}")
+    print(f"Wrote {run_dir / 'async_reconciliation.json'}")
+    return 0 if report["result"] == "pass" else 1
+
+
 def cmd_plan(args, targets: dict, gcp: Gcp) -> int:
     plan = check_plan(gcp, targets, args)
     print(json.dumps(plan, indent=2))
@@ -1163,6 +1210,11 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--observe", type=int, default=900, help="seconds to wait for completion")
     reconcile = sub.add_parser("reconcile", help="compare the side effects with the jobs")
     reconcile.add_argument("--run-dir", required=True)
+    load = sub.add_parser(
+        "reconcile-load", help="check the effects of a Locust run with active triggers"
+    )
+    load.add_argument("--run-dir", required=True)
+    load.add_argument("--fixtures", required=True)
     return parser
 
 
@@ -1171,9 +1223,13 @@ def main(argv: list[str] | None = None, gcp: Gcp | None = None) -> int:
     targets = json.loads(Path(args.targets).read_text())
     gcp = gcp or Gcp(targets["project"])
     try:
-        return {"plan": cmd_plan, "run": cmd_run, "reconcile": cmd_reconcile}[args.command](
-            args, targets, gcp
-        )
+        commands = {
+            "plan": cmd_plan,
+            "run": cmd_run,
+            "reconcile": cmd_reconcile,
+            "reconcile-load": cmd_reconcile_load,
+        }
+        return commands[args.command](args, targets, gcp)
     except (CheckError, GcpError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 2

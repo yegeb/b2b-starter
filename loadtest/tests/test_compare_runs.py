@@ -156,6 +156,24 @@ class CompareRunsTest(unittest.TestCase):
                 self.assertEqual([entry["configuration"] for entry in entries], ["fixed", "hpa"])
                 self.assertTrue(all(entry["count"] == "20" for entry in entries))
                 self.assertTrue(all(entry["samples_per_s"] == "2.0" for entry in entries))
+            criteria = list(csv.DictReader(io.StringIO((output / "pass_criteria.csv").read_text())))
+            self.assertEqual({row["run_id"] for row in criteria}, {"run-fixed", "run-hpa"})
+            # The runs have no outcome check, so the order criterion fails.
+            reconciled = [row for row in criteria if row["criterion"] == "orders_reconciled"]
+            self.assertEqual([row["status"] for row in reconciled], ["FAIL", "FAIL"])
+            self.assertIn("| criterion | status |", (output / "pass_criteria.md").read_text())
+
+    def test_a_segmented_run_is_named_for_the_session_report(self):
+        def run(run_id, phases):
+            return report.Run(
+                {"run_id": run_id}, {"phases_utc": phases}, {}, [], {}, 5, {}, 5, {}, {}
+            )
+
+        segments = [{"phase": "step-50", "measured": True}, {"phase": "recovery", "measured": True}]
+        self.assertEqual(
+            list(report.unmeasured([run("cap", segments), run("cal", [{"phase": "ramp"}])])),
+            [("cap", "segmented run: use session_report.py"), ("cal", "no measurement phase")],
+        )
 
     def test_request_series_excludes_journeys(self):
         with tempfile.TemporaryDirectory() as tmp:

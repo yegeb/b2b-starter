@@ -13,13 +13,16 @@ They send the same HTTPS requests that the storefront server and the browser sen
 | `b2b_load/` | Journeys, request helpers and run parameters |
 | `run_load.py` | Runs one calibration or measurement and records its parameters |
 | `check_outcomes.py` | Compares the journeys of a run with the records in the backend |
+| `evaluate_run.py` | Judges a run against the pass criteria and writes `slo.json` (see [Scenarios](SCENARIOS.md)) |
+| `list_scenarios.py` | Prints the scenario catalogue with the duration and cost of each scenario |
+| `SCENARIOS.md` | The pass criteria, the scenario catalogue and the run order of the final session |
 | `sample_cluster.py` | Samples the HPA, Deployment, pod and node status during a run (P6) |
 | `export_telemetry.py` | Writes the VM and cluster telemetry of a run as CSV series (P6) |
 | `async_check.py` | Runs the bounded async and retry check of the three functions and reconciles their side effects (P3) |
 | `telemetry_targets.json` | The project, cluster, Deployment, VM and function names that the telemetry reads |
 | `local/path-routing.nginx.conf` | A local stand-in for the one-hostname HTTPS entry point |
 | `results/` | The calibrated smoke results of P1 and the async check results of P3 |
-| `tests/` | Unit tests of the run parameters, the request helpers, the journey assertions and the telemetry export |
+| `tests/` | Unit tests of the run parameters, the request helpers, the journey assertions, the telemetry export, the pass criteria and the scenarios |
 
 ## Install
 
@@ -79,6 +82,10 @@ Seed a new batch for each measured run, before the run starts.
 The approver's list of pending approvals reads every cart of the company, so a company that collects carts over several runs makes later runs slower.
 A new batch also keeps the outcome check exact.
 In the local stack, seeding 60 slots took about 10 seconds.
+
+`--stock-units N` also creates a product of the batch for the `stock` scenario.
+Its variant manages its inventory, allows no backorder and has `N` units at the stock location of the publishable key's sales channel.
+The fixture file records it under `stock`.
 
 ## Journeys and expected outcomes
 
@@ -152,9 +159,12 @@ Use the Python of the Locust virtual environment for `run_load.py`.
 The run ID contains the application revision, the fixture batch, the mode, the user count and the repeat number, for example `3a14382-b20261205b-hpa-u25-r1`.
 The modes are `calibration`, `smoke`, `fixed` and `hpa`.
 `--async-triggers` records the state of the notification and quote document function triggers: `paused`, `active` or `absent`.
-The `fixed` and `hpa` modes refuse `active` (see [Side effects](#side-effects)).
-A `fixed` run needs `--api-replicas`, the API replica count of the fixed release: 4 for the main P2 arm, 1 for the optional arm.
+The `fixed` and `hpa` modes refuse `active` (see [Side effects](#side-effects)), except in the `async-active` scenario, which needs it.
+A `fixed` run needs `--api-replicas`, the API replica count of the fixed release, from 1 to 20: 4 for the main P2 arm, 1 for the optional arm, and up to 20 for the trial-maximum profile.
 It has no default, and the other modes refuse it.
+`--scenario <name> --capacity <users>` runs a scenario of the [catalogue](SCENARIOS.md) in the `fixed` or `hpa` mode.
+The scenario sets the load profile, the mix and the think time, so the run refuses the options that set them.
+The run ID then names the scenario after the mode, for example `3a14382-b20261206a-hpa-soak-u168-r1`.
 The `fixed` and `hpa` modes check the cluster first (see [Scaling mode preflight](#scaling-mode-preflight)).
 Locust checks the TLS certificate of the host.
 Use `--insecure-tls` only for a local stack with a self-signed certificate.
@@ -200,6 +210,7 @@ It then reads the nodes, the HPA and the Deployments of the namespace with one r
 | `fixed` | No HPA `api` exists. The API runs the `--api-replicas` count, all updated and ready. The node count is only recorded: four fixed pods need two nodes. |
 
 In both modes no API pod may be terminating, and the Deployment status must be from its current generation.
+A scenario without a cold start runs `hpa` warm: the HPA must exist and the API rollout must be complete, at any replica and node count (see [Warm start](SCENARIOS.md#warm-start)).
 When the cluster differs, the script prints each difference, starts no load and creates no run directory, so the run ID stays free.
 Wait or release again, then repeat the command.
 A switch from four fixed pods to the HPA took about 18 to 20 minutes to reach the one-node baseline under the earlier `BALANCED` autoscaling profile ([K5 ramp](../docs/project/implementation-plan/08-gke.md)). With `OPTIMIZE_UTILIZATION` the cluster left its second node about 3 to 4 minutes after the HPA reached one pod ([#211](https://github.com/yegeb/b2b-starter/issues/211)).
@@ -427,6 +438,11 @@ python3 loadtest/async_check.py run --host https://<host> --fixtures ~/load/fixt
 # Compare the side effects with the jobs. Run it again after about 10 minutes, because
 # Cloud Monitoring and Cloud Logging show the last points late.
 python3 loadtest/async_check.py reconcile --run-dir ~/load/runs/<run id>
+
+# After a Locust run with active triggers (the async-active scenario): compare the
+# notifications and PDFs with the orders, approval requests and quote sends of the run.
+python3 loadtest/async_check.py reconcile-load --run-dir ~/load/runs/<run id> \
+  --fixtures ~/load/fixtures-<batch>.json
 ```
 
 The defaults are 20 images, 20 quotes, 20 orders, 10 approval requests, a burst of 150 notifications and 5 duplicates of each topic.

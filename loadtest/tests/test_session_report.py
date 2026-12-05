@@ -453,6 +453,12 @@ class CriteriaTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             criteria.load("no_function")
 
+    def test_auto_uses_the_239_evaluator(self):
+        from b2b_load import slo
+
+        self.assertIs(criteria.load(None), slo.evaluate)
+        self.assertIs(criteria.load("auto"), slo.evaluate)
+
     def test_auto_uses_the_builtin_criteria_without_the_evaluator_module(self):
         with mock.patch.object(criteria, "AUTO", "absent_slo_module_fixture:evaluate"):
             self.assertIsNone(criteria.load(None))
@@ -621,6 +627,22 @@ class SessionReportTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             session_report.main(["import", str(source), "--dest", str(dest)])
 
+    def test_import_keeps_the_inputs_of_the_evaluator(self):
+        # An archived run must reproduce its verdict: the async check and the
+        # cluster samples are evaluator inputs.
+        source = write_run(self.root / "raw", outcomes={"backend_orders": 1})
+        (source / "async_reconciliation.json").write_text('{"result": "pass"}')
+        (source / "cluster_samples.jsonl").write_text('{"kind": "sample"}\n')
+        dest = self.root / "results"
+        with contextlib.redirect_stdout(io.StringIO()):
+            session_report.main(["import", str(source), "--dest", str(dest)])
+        target = dest / "abc-batch-hpa-u10-r1"
+        self.assertEqual((target / "async_reconciliation.json").read_text(), '{"result": "pass"}')
+        with gzip.open(target / "cluster_samples.jsonl.gz", "rt") as samples:
+            self.assertEqual(samples.read(), '{"kind": "sample"}\n')
+        with criteria.readable(target) as readable:
+            self.assertTrue((readable / "cluster_samples.jsonl").exists())
+
     def test_import_refuses_secrets(self):
         source = write_run(self.root / "raw")
         (source / "locust_failures.csv").write_text("Error\nlogin failed for buyer@example.com\n")
@@ -662,6 +684,9 @@ class SessionReportTest(unittest.TestCase):
         )
         session = {
             "title": "Test session",
+            # This test covers the built-in criteria. The #239 evaluator would
+            # fail these fixture runs: they have no users and no outcome check.
+            "evaluator": "builtin",
             "runs": [
                 {"dir": "abc-b1-fixed-u10-r1", "scenario": "Fixed", "series": "Fixed"},
                 {

@@ -9,18 +9,22 @@ import random
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from b2b_load import journeys as journeys_module  # noqa: E402
 from b2b_load.http import Api, JourneyFailure, page_problem  # noqa: E402
 from b2b_load.journeys import Journeys, Outcome, Session  # noqa: E402
 
 
 class FakeResponse:
-    def __init__(self, status, body):
+    def __init__(self, status, body, name=None):
         self.status_code = status
         self.text = body if isinstance(body, str) else json.dumps(body)
         self.result = None
+        # Locust reports the request under request_meta["name"] at the exit.
+        self.request_meta = {"name": name}
 
     def __enter__(self):
         return self
@@ -45,11 +49,24 @@ class FakeClient:
     def request(self, method, url, **kwargs):
         name = kwargs["name"]
         self.sent.append((method, url, kwargs))
-        status, body = self.routes[(method, name)]
-        response = FakeResponse(status, body)
+        answer = self.routes[(method, name)]
+        # A list holds the answers of consecutive requests, the last one repeats.
+        if isinstance(answer, list):
+            answer = answer.pop(0) if len(answer) > 1 else answer[0]
+        status, body = answer
+        response = FakeResponse(status, body, name)
         self.sent[-1] = (method, url, kwargs, response)
         return response
 
+
+# The body of a busy inventory lock since #257: Medusa answers every
+# conflict with this body.
+CONFLICT = {
+    "code": "invalid_state_error",
+    "type": "conflict",
+    "message": "The request conflicted with another request. You may retry the request "
+    "with the provided Idempotency-Key.",
+}
 
 FIXTURES = {
     "country": "dk",
@@ -169,6 +186,62 @@ class CheckoutJourneyTest(unittest.TestCase):
         self.assertEqual(cart_body["metadata"], {"company_id": "comp_open"})
         self.assertEqual(client.sent[0][2]["headers"]["authorization"], "Bearer buyer-token")
 
+    def test_a_busy_inventory_lock_is_retried_apart_from_the_errors(self):
+        quantity = self.quantity(1)
+        complete = {
+            "type": "order",
+            "order": {"id": "order_1", "total": 128, "items": [{"quantity": quantity}]},
+        }
+        busy = (409, CONFLICT)
+        routes = checkout_routes(quantity, complete)
+        routes[("POST", "/store/carts/{cart}/complete")] = [busy, (200, complete)]
+        client = FakeClient(routes)
+        out = Outcome()
+        pauses = []
+        with mock.patch.object(journeys_module, "pause", pauses.append):
+            journeys(client).cart(out)
+        self.assertEqual(out.ids["order"], "order_1")
+        self.assertEqual(out.ids["complete_retries"], 1)
+        self.assertEqual(len(pauses), 1)
+        self.assertTrue(1.0 <= pauses[0] <= 2.0)
+        attempts = [x[3] for x in client.sent if x[2]["name"] == "/store/carts/{cart}/complete"]
+        # The 409 counts as a success under its own name, not as an error.
+        self.assertEqual(
+            [(a.request_meta["name"], a.result) for a in attempts],
+            [
+                ("/store/carts/{cart}/complete [409 retry]", "success"),
+                ("/store/carts/{cart}/complete", "success"),
+            ],
+        )
+
+    def test_a_lock_that_stays_busy_fails_on_the_last_attempt(self):
+        quantity = self.quantity(1)
+        busy = (409, CONFLICT)
+        routes = checkout_routes(quantity, {})
+        routes[("POST", "/store/carts/{cart}/complete")] = [busy]
+        client = FakeClient(routes)
+        out = Outcome()
+        with (
+            mock.patch.object(journeys_module, "pause", lambda _s: None),
+            self.assertRaisesRegex(JourneyFailure, "HTTP 409"),
+        ):
+            journeys(client).cart(out)
+        attempts = [x[3] for x in client.sent if x[2]["name"] == "/store/carts/{cart}/complete"]
+        self.assertEqual(len(attempts), journeys_module.COMPLETE_ATTEMPTS)
+        self.assertTrue(attempts[-1].result.startswith("failure: HTTP 409"))
+        self.assertEqual(out.ids["complete_retries"], journeys_module.COMPLETE_ATTEMPTS - 1)
+
+    def test_another_conflict_is_not_retried(self):
+        quantity = self.quantity(1)
+        routes = checkout_routes(quantity, {})
+        other = {"code": "invalid_request_error", "type": "not_allowed", "message": "other"}
+        routes[("POST", "/store/carts/{cart}/complete")] = (409, other)
+        client = FakeClient(routes)
+        with self.assertRaisesRegex(JourneyFailure, "HTTP 409"):
+            journeys(client).cart(Outcome())
+        attempts = [x for x in client.sent if x[2]["name"] == "/store/carts/{cart}/complete"]
+        self.assertEqual(len(attempts), 1)
+
     def test_completion_error_with_http_200_fails_the_journey(self):
         quantity = self.quantity(1)
         complete = {"type": "cart", "cart": {}, "error": {"message": "Cart requires approval"}}
@@ -231,6 +304,7 @@ class ApprovalJourneyTest(unittest.TestCase):
             out.ids,
             {
                 "cart": "cart_1",
+                "requesting_approval": "cart_1",
                 "approval": "appr_1",
                 "completing_cart": "cart_1",
                 "order": "order_2",
@@ -293,6 +367,7 @@ class QuoteJourneyTest(unittest.TestCase):
             {
                 "cart": "cart_1",
                 "quote": "quo_1",
+                "sending_quote": "quo_1",
                 "quote_revision": "rev_1",
                 "accepting_draft_order": "order_draft",
                 "order": "order_draft",
@@ -358,3 +433,118 @@ class PendingApprovalTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+STOCK_FIXTURES = {**FIXTURES, "stock": {"variant_id": "variant_stock", "initial_stock": 50}}
+SOLD_OUT = {
+    "type": "not_allowed",
+    "code": "insufficient_inventory",
+    "message": "Some variant does not have the required inventory",
+}
+
+
+def stock_journeys(client):
+    api = Api(client, "https://shop.example", "https://shop.example", "pk_test")
+    return Journeys(api, STOCK_FIXTURES, SESSION, random.Random(1))
+
+
+def stock_routes(line=None, complete=None):
+    routes = checkout_routes(
+        1,
+        complete
+        or {"type": "order", "order": {"id": "order_9", "items": [{"quantity": 1}], "total": 128}},
+    )
+    routes[("POST", "/store/carts/{cart}/line-items")] = line or (
+        200,
+        {"cart": {"items": [{"variant_id": "variant_stock", "quantity": 1}]}},
+    )
+    return routes
+
+
+class StockJourneyTest(unittest.TestCase):
+    def test_a_buyer_orders_one_unit_of_the_stock_variant(self):
+        client = FakeClient(stock_routes())
+        out = Outcome()
+        stock_journeys(client).stock(out)
+        self.assertEqual(out.ids["order"], "order_9")
+        line = next(s for s in client.sent if s[2]["name"] == "/store/carts/{cart}/line-items")
+        self.assertEqual(line[2]["json"], {"variant_id": "variant_stock", "quantity": 1})
+
+    def test_a_refused_line_is_the_expected_sold_out_outcome(self):
+        client = FakeClient(stock_routes(line=(400, SOLD_OUT)))
+        out = Outcome()
+        stock_journeys(client).stock(out)
+        self.assertEqual(out.ids["sold_out"], "POST /store/carts/{cart}/line-items")
+        self.assertNotIn("order", out.ids)
+        self.assertEqual(client.sent[-1][3].result, "success")
+
+    def test_a_refused_completion_is_the_expected_sold_out_outcome(self):
+        refused = {"type": "cart", "error": {"message": "Not enough stock available for item"}}
+        client = FakeClient(stock_routes(complete=refused))
+        out = Outcome()
+        stock_journeys(client).stock(out)
+        self.assertEqual(out.ids["sold_out"], "POST /store/carts/{cart}/complete")
+        self.assertEqual(out.ids["completing_cart"], "cart_1")
+        self.assertEqual(client.sent[-1][3].result, "success")
+
+    def test_another_refusal_still_fails_the_journey(self):
+        client = FakeClient(stock_routes(line=(400, {"message": "Invalid region"})))
+        with self.assertRaisesRegex(JourneyFailure, "HTTP 400"):
+            stock_journeys(client).stock(Outcome())
+
+    def test_the_other_journeys_do_not_accept_a_sold_out_answer(self):
+        client = FakeClient(stock_routes(line=(400, SOLD_OUT)))
+        with self.assertRaises(JourneyFailure):
+            journeys(client).cart(Outcome())
+
+
+class SoldOutTest(unittest.TestCase):
+    def test_names_the_two_refusal_forms(self):
+        from b2b_load.journeys import sold_out
+
+        self.assertIsNotNone(sold_out(400, SOLD_OUT))
+        self.assertIsNotNone(sold_out(200, {"type": "cart", "error": {"message": "out of stock"}}))
+        self.assertIsNone(sold_out(200, {"type": "order", "order": {}}))
+        self.assertIsNone(sold_out(400, {"message": "Invalid region"}))
+        self.assertIsNone(sold_out(500, SOLD_OUT))
+
+
+class AsyncIdsTest(unittest.TestCase):
+    def test_the_approval_request_records_its_approval_ids(self):
+        routes = checkout_routes(1, {})
+        routes[("POST", "/store/carts/{cart}/approvals")] = (
+            200,
+            {"approvals": [{"id": "appr_1"}, {"id": "appr_2"}]},
+        )
+        out = Outcome()
+        journeys(FakeClient(routes)).request_approval(out)
+        self.assertEqual(out.ids["approval_requests"], "appr_1,appr_2")
+
+    def test_the_quote_send_records_the_revision_number(self):
+        routes, _quantity = QuoteJourneyTest().routes(47.2)
+        routes[("POST", "/admin/quotes/{quote}/send")] = (
+            200,
+            {"quote": {"status": "pending_customer"}, "revision": {"id": "rev_1", "revision": 2}},
+        )
+        out = Outcome()
+        journeys(FakeClient(routes)).quote(out)
+        self.assertEqual(out.ids["quote_revision_number"], 2)
+
+    def test_an_approval_request_with_a_lost_response_keeps_its_attempt(self):
+        routes = ApprovalJourneyTest().routes({"carts_with_approvals": []})
+        routes[("POST", "/store/carts/{cart}/approvals")] = (504, {"message": "upstream timeout"})
+        out = Outcome()
+        with self.assertRaises(JourneyFailure):
+            journeys(FakeClient(routes)).request_approval(out)
+        self.assertEqual(out.ids["requesting_approval"], out.ids["cart"])
+        self.assertNotIn("approval_requests", out.ids)
+
+    def test_a_quote_send_with_a_lost_response_keeps_its_attempt(self):
+        routes, _quantity = QuoteJourneyTest().routes(47.2)
+        routes[("POST", "/admin/quotes/{quote}/send")] = (504, {"message": "upstream timeout"})
+        out = Outcome()
+        with self.assertRaises(JourneyFailure):
+            journeys(FakeClient(routes)).quote(out)
+        quote = out.ids["quote"]
+        self.assertEqual(out.ids["sending_quote"], quote)
+        self.assertNotIn("quote_revision", out.ids)

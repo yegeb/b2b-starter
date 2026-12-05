@@ -57,6 +57,10 @@ maximum utilization across nodes. It does not export individual nodes.
 The generator figure reads `generator_cpu.csv` of each run. A missing
 telemetry sample or series leaves a gap in the figures.
 
+The `pass_criteria` table holds one row for each pass criterion of each
+run, with its status, value, limit and detail. It uses the evaluator of
+`evaluate_run.py` (see [Scenarios](../SCENARIOS.md)).
+
 To reproduce the committed smoke-run analysis, pass the directories in
 `loadtest/results/` that contain a manifest, with `--allow-mismatch`.
 Those runs are smoke and calibration runs. They have measurement
