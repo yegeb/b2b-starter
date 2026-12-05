@@ -153,8 +153,8 @@ The trial-max profile is in three files:
 | File | Values |
 | --- | --- |
 | `terraform/session/sizing/trial-max.tfvars` | Node pool of one to six e2-standard-4 nodes. Cloud NAT: 4096 ports for each VM and a 30 s TIME_WAIT |
-| `terraform/persistent/sizing/trial-max.tfvars` | PostgreSQL VM e2-standard-4 (4 vCPU, 16 GB), `max_connections` 300, `shared_buffers` 4GB, `effective_cache_size` 12GB |
-| `kubernetes/sizing/trial-max.env` | API CPU request 700m, HPA one to twenty pods at 30 %, four pods a minute up or down |
+| `terraform/persistent/sizing/trial-max.tfvars` | PostgreSQL VM e2-standard-4 (4 vCPU, 16 GB), `shared_buffers` 4GB, `effective_cache_size` 12GB. `max_connections` stays 150 |
+| `kubernetes/sizing/trial-max.env` | API CPU request 700m, HPA one to twenty pods at 30 %, four pods a minute up or down, five PostgreSQL connections for each API and worker process |
 
 | Setting | default | trial-max |
 | --- | --- | --- |
@@ -162,7 +162,8 @@ The trial-max profile is in three files:
 | API pods (HPA) | 1 to 8 | 1 to 20 |
 | API CPU request, HPA target | 450m, 47 % (212m) | 700m, 30 % (210m) |
 | HPA step | 1 pod a minute | 4 pods a minute |
-| PostgreSQL VM | e2-medium, `max_connections` 150, `shared_buffers` 1GB | e2-standard-4, `max_connections` 300, `shared_buffers` 4GB |
+| PostgreSQL VM | e2-medium, `max_connections` 150, `shared_buffers` 1GB | e2-standard-4, `max_connections` 150, `shared_buffers` 4GB |
+| PostgreSQL pool of each API and worker process (`DATABASE_POOL_MAX`) | 10 | 5 |
 | Redis VM, Locust VM | e2-small, e2-standard-2 | unchanged |
 | Cloud NAT ports for each VM, TIME_WAIT | 1024, 120 s | 4096, 30 s |
 
@@ -182,17 +183,29 @@ An API pod uses 500 to 700m under load.
 - The HPA scales at 30 % of 700m, 210m, the same CPU use as the default profile.
   At four pods a minute it reaches twenty pods about five minutes after the load starts.
 
-Each Medusa process has one connection pool of at most ten PostgreSQL connections (the knex default, which `medusa-config.ts` does not change).
-At the peak the processes are the twenty API pods, the API surge pod of a rollout, the worker and its surge pod and the migration Job: 24 processes and 240 connections.
-With the three reserved superuser connections that is 243, below the 300 of the profile.
-The default profile needs 11 processes and 113 connections, below 150.
-16 GB of memory holds the 4GB of shared buffers and 300 connections.
+Each Medusa process has one PostgreSQL connection pool, which all its modules share.
+`DATABASE_POOL_MAX` in the ConfigMap `backend-config` sets its size (`apps/backend/src/utils/database-pool.ts`); without it, knex allows ten connections.
+The profile sets it for the API and the worker. The migration Job reads no ConfigMap and keeps ten.
+
+| Connections at the peak | default | trial-max |
+| --- | ---: | ---: |
+| API pods at the HPA maximum and one surge pod | 9 x 10 = 90 | 21 x 5 = 105 |
+| Worker and its surge pod | 2 x 10 = 20 | 2 x 5 = 10 |
+| Migration Job | 10 | 10 |
+| Reserved superuser connections | 3 | 3 |
+| Total, of `max_connections` 150 | 123 | 128 |
+
+Both leave more than ten connections for an operator, so `max_connections` stays 150, and the e2-standard-4 VM uses its memory for 4GB of shared buffers.
+An API pod runs one Node.js thread at most about 0.7 cores, so five connections cover its concurrent queries.
+A local check on 5 December 2026 ran 40 concurrent clients that created carts, listed products and added line items for 60 s against one backend process.
+With `DATABASE_POOL_MAX` 3 and 5, PostgreSQL showed at most 3 and 5 connections of the process (10 without the variable), and no request failed.
+The host was shared with other work (load average up to 65), so the request rates of these runs do not compare the pool sizes.
 
 The Locust VM keeps two connections to the Gateway address for each user, so 1,500 users need about 3,000 NAT ports to that address.
 Nine VMs at the peak with 4096 ports each use 36,864 of the 64,512 ports of the one NAT address.
 The 30 s TIME_WAIT frees the port of a closed connection sooner: the API closes a connection after 50 requests.
 
-`infra/scripts/test-manifests.sh` checks this arithmetic for each profile, from the profile files: the vCPU sum, the API pods on a node, the baseline, the nodes at the cap, the HPA trigger, the connections and the NAT ports.
+`infra/scripts/test-manifests.sh` checks this arithmetic for each profile, from the profile files: the vCPU sum, the API pods on a node, the baseline, the nodes at the cap, the HPA trigger, the connections with the pool of the profile and the NAT ports.
 The `max_node_count` validation refuses more than 24 vCPU of nodes at the cap.
 
 ### Quota at the trial-max peak
@@ -271,12 +284,13 @@ kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.status.alloca
 kubectl describe nodes | grep -A6 'Allocated resources'
 kubectl -n b2b get hpa api
 kubectl -n b2b get deployment api -o jsonpath='{.spec.template.spec.containers[0].resources.requests.cpu}{"\n"}'
+kubectl -n b2b get configmap backend-config -o jsonpath='{.data.DATABASE_POOL_MAX}{"\n"}'
 gcloud compute ssh b2b-postgres --tunnel-through-iap --zone us-central1-a --project b2b-starter-48a -- \
   sudo -u postgres psql -tAc "select current_setting('max_connections'), current_setting('shared_buffers')"
 infra/scripts/verify-release.sh
 ```
 
-Expect one e2-standard-4 node with 3920m allocatable, an HPA from 1 to 20 pods at 30 %, an API request of 700m and PostgreSQL `300|4GB`.
+Expect one e2-standard-4 node with 3920m allocatable, an HPA from 1 to 20 pods at 30 %, an API request of 700m, a pool of 5 and PostgreSQL `150|4GB`.
 If the node has another allocatable CPU, or its system pods request more than 613m, correct the arithmetic and `test-manifests.sh` before the run.
 If PostgreSQL still shows `150|1GB`, the VM booted before its new startup script: run `sudo google_metadata_script_runner startup` on it.
 

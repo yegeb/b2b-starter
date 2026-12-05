@@ -5,6 +5,7 @@ import { PUBLICATION_MODULE } from "./src/modules/publication";
 import { PRODUCT_MEDIA_MODULE } from "./src/modules/product-media";
 import { SEARCH_REFRESH_MODULE } from "./src/modules/search-refresh";
 import { buildCloudStorageConfig } from "./src/utils/cloud-storage";
+import { buildDatabasePoolOptions } from "./src/utils/database-pool";
 import { buildDatabaseDriverOptions } from "./src/utils/database-tls";
 import { buildPublicationPublisherConfig } from "./src/utils/pubsub-config";
 import { buildRedisConfig } from "./src/utils/redis-config";
@@ -40,7 +41,15 @@ const cloudStorage = buildCloudStorageConfig();
 // DATABASE_CA_CERT_FILE turns on verified TLS to PostgreSQL for every database
 // connection. Unset, Medusa keeps its own TLS choice. See
 // src/utils/database-tls.ts.
-const databaseDriverOptions = buildDatabaseDriverOptions();
+//
+// DATABASE_POOL_MAX sets the connection pool size of this process. Unset,
+// knex allows ten connections. See src/utils/database-pool.ts.
+const databaseTls = buildDatabaseDriverOptions();
+const databasePool = buildDatabasePoolOptions();
+const databaseDriverOptions =
+  databaseTls || databasePool
+    ? { ...databaseTls, ...(databasePool ? { pool: databasePool } : {}) }
+    : undefined;
 
 module.exports = defineConfig({
   admin: role.admin,

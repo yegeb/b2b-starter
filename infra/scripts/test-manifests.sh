@@ -113,9 +113,11 @@ fi
 # - the nodes at the cap hold all but the last HPA pod (the node with the
 #   storefront takes fewer API pods);
 # - the HPA trigger stays at about 210m, as with 70 % of the earlier 300m;
-# - PostgreSQL max_connections exceeds ten connections (the Medusa pool) for
-#   each API pod at the HPA maximum, the API surge pod, the worker and its
-#   surge pod and the migration Job, plus three reserved connections;
+# - PostgreSQL max_connections holds the pool of the profile
+#   (DATABASE_POOL_MAX) for each API pod at the HPA maximum, the API surge
+#   pod, the worker and its surge pod, ten connections of the migration Job
+#   (the knex default: it reads no ConfigMap), three reserved connections
+#   and ten for an operator;
 # - the Cloud NAT ports of the VMs at the peak fit the 64,512 of one address,
 #   and the Locust VM has two ports for each user of the profile's peak.
 capacity() {
@@ -124,7 +126,7 @@ capacity() {
   mkdir -p "$dir"
   (
     SIZING="$profile" load_sizing
-    for base in api.yaml api-autoscaling.yaml storefront.yaml worker.yaml migration-job.yaml; do
+    for base in api.yaml api-autoscaling.yaml storefront.yaml worker.yaml migration-job.yaml config.yaml; do
       render_manifest "$base" > "$dir/$base"
     done
   ) || return 1
@@ -176,9 +178,14 @@ trigger = api * hpa["spec"]["metrics"][0]["resource"]["target"]["averageUtilizat
 abort "HPA trigger #{trigger}m" unless (200..220).cover?(trigger)
 steps = %w[scaleUp scaleDown].map { |k| hpa["spec"]["behavior"][k]["policies"][0]["value"] }
 abort "HPA steps #{steps}" unless steps.uniq.size == 1 && steps[0].is_a?(Integer) && steps[0] >= 1
-processes = (max + 1) + 2 + 1
-connections = processes * 10 + 3
-abort "#{connections} PostgreSQL connections, max_connections #{persistent["postgres_max_connections"]}" if connections > persistent["postgres_max_connections"]
+config = load.call("config.yaml", "ConfigMap").find { |d| d["metadata"]["name"] == "backend-config" }
+pool = config["data"]["DATABASE_POOL_MAX"]
+abort "DATABASE_POOL_MAX #{pool.inspect}" unless pool.to_s =~ /\A[1-9][0-9]*\z/
+pool = pool.to_i
+connections = (max + 1) * pool + 2 * pool + 10 + 3
+headroom = 10
+limit = persistent["postgres_max_connections"]
+abort "#{connections} PostgreSQL connections and #{headroom} for an operator, max_connections #{limit}" if connections + headroom > limit
 ports = session["nat_min_ports_per_vm"]
 abort "#{ports} NAT ports on #{nodes + 3} VMs exceed one address" if ports * (nodes + 3) > 64_512
 abort "#{ports} NAT ports for #{peak_users} users" if ports < 2 * peak_users

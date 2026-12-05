@@ -58,7 +58,7 @@ variable "postgres_machine_type" {
 }
 
 variable "postgres_max_connections" {
-  description = "PostgreSQL max_connections. Each Medusa process opens at most ten connections, so it must exceed ten times the API, worker and migration processes at the HPA maximum (#69)."
+  description = "PostgreSQL max_connections. It must hold the pool (DATABASE_POOL_MAX of the sizing profile) of every API and worker process at the HPA maximum and the migration Job; test-manifests.sh checks it (#238)."
   type        = number
   default     = 150
 }

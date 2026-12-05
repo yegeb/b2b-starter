@@ -8,11 +8,9 @@
 # so does the data.
 postgres_machine_type = "e2-standard-4"
 
-# Twenty API pods, the surge pod of a rollout, the worker and its surge pod
-# and the migration Job are 24 processes with a pool of at most ten
-# connections each: 240. 300 leaves room for the reserved superuser
-# connections and an operator. 16 GiB of memory holds 4 GiB of shared
-# buffers and the connections.
-postgres_max_connections      = 300
+# The API pool of the profile (DATABASE_POOL_MAX=5 in
+# infra/kubernetes/sizing/trial-max.env) keeps the connections at the peak
+# at 128, so max_connections stays 150. 16 GB of memory holds 4 GB of
+# shared buffers.
 postgres_shared_buffers       = "4GB"
 postgres_effective_cache_size = "12GB"
