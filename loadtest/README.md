@@ -467,6 +467,7 @@ On SIGINT or SIGTERM it stops: it records the running action with the result `st
 For each action, it counts the requests and the failed requests from the action start to 60 s after its end (`--grace`).
 `disruption_recovery_<action>` passes when no request fails from 2 minutes after the action ended (`--recovery-deadline`) until the next action or the end of the run.
 It fails when the action did not finish, or when the run ended before the deadline.
+A second action of the same kind gets the criterion `disruption_recovery_<action>_2`, and so on.
 
 ## Side effects
 

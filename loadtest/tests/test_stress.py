@@ -517,6 +517,24 @@ class AnalysisTest(unittest.TestCase):
         code, _, report = self.analyze("--recovery-deadline", "60")
         self.assertFalse(report["criteria"]["disruption_recovery_rollout"]["passed"])
 
+    def test_a_repeated_action_keeps_the_verdict_of_each_occurrence(self):
+        actions = [
+            {"kind": "action", "action": "rollout", "start_ts": T0 + 150, "end_ts": T0 + 160},
+            {"kind": "action", "action": "rollout", "start_ts": T0 + 300, "end_ts": T0 + 310},
+        ]
+        for action in actions:
+            action.update(target="deployment/api", result="ok")
+        (self.run / "disruptions.jsonl").write_text(
+            "".join(json.dumps(action) + "\n" for action in actions)
+        )
+        # The errors go on until 98 s after the first rollout: too late for a
+        # 60 s deadline. The second rollout recovers in time.
+        code, _, report = self.analyze("--recovery-deadline", "60")
+        self.assertEqual(code, 1)
+        self.assertFalse(report["criteria"]["disruption_recovery_rollout"]["passed"])
+        self.assertTrue(report["criteria"]["disruption_recovery_rollout_2"]["passed"])
+        self.assertFalse(report["passed"])
+
     def test_without_the_telemetry_export_it_stops(self):
         shutil.rmtree(self.run / "telemetry")
         err = StringIO()

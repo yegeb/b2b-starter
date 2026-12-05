@@ -160,8 +160,12 @@ def analyze(args) -> tuple[dict, list[str]]:
                 args.recovery_deadline,
             )
             report["disruption_recovery"] = after
+            seen: dict[str, int] = {}
             for item in after:
-                criteria[f"disruption_recovery_{item['action']}"] = item
+                # A schedule may repeat an action: each occurrence keeps its verdict.
+                seen[item["action"]] = seen.get(item["action"], 0) + 1
+                suffix = f"_{seen[item['action']]}" if seen[item["action"]] > 1 else ""
+                criteria[f"disruption_recovery_{item['action']}{suffix}"] = item
 
     reconciliation = read_json(run_dir / "reconciliation.json")
     if reconciliation is not None:
