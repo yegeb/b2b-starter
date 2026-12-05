@@ -17,7 +17,8 @@ mkdir -p "$WORK/rendered"
 for template in "$INFRA_DIR"/terraform/persistent/templates/*.sh.tftpl; do
   # The patterns are literal text, not shell expansions.
   # shellcheck disable=SC2016
-  sed -e 's|\${pods_cidr}|10.20.0.0/20|g' -e 's|\${maxmemory_mb}|1024|g' -e 's|\$\${|${|g' \
+  sed -e 's|\${pods_cidr}|10.20.0.0/20|g' -e 's|\${maxmemory_mb}|1024|g' -e 's|\${max_connections}|150|g' \
+    -e 's|\${shared_buffers}|1GB|g' -e 's|\${effective_cache_size}|2GB|g' -e 's|\$\${|${|g' \
     "$template" > "$WORK/rendered/$(basename "$template" .tftpl)"
 done
 

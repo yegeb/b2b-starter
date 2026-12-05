@@ -10,7 +10,8 @@
 # - the Locust VM plan guard and hours test of the session scripts
 # - the interrupted teardown test of session-teardown.sh and session-recreate.sh
 # - the TLS outcome test of verify-public.sh
-# - the render and entrypoint test of the Kubernetes manifests
+# - the render and entrypoint test of the Kubernetes manifests and the
+#   capacity test of each sizing profile
 # - the plan scope test of function-triggers.sh and the function archive test
 # - the acknowledgement deadline test of function-ack-deadlines.sh
 set -euo pipefail
@@ -36,7 +37,8 @@ mkdir -p "$WORK/rendered"
 for template in "$INFRA_DIR"/terraform/persistent/templates/*.sh.tftpl; do
   # The patterns are literal text, not shell expansions.
   # shellcheck disable=SC2016
-  sed -e 's|\${pods_cidr}|10.20.0.0/20|g' -e 's|\${maxmemory_mb}|1024|g' -e 's|\$\${|${|g' \
+  sed -e 's|\${pods_cidr}|10.20.0.0/20|g' -e 's|\${maxmemory_mb}|1024|g' -e 's|\${max_connections}|150|g' \
+    -e 's|\${shared_buffers}|1GB|g' -e 's|\${effective_cache_size}|2GB|g' -e 's|\$\${|${|g' \
     "$template" > "$WORK/rendered/$(basename "$template" .tftpl)"
 done
 # The templates use lowercase names only for Terraform variables.

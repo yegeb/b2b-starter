@@ -17,6 +17,50 @@ CLUSTER=b2b-gke
 LOG_DIR="${B2B_SESSION_LOG_DIR:-$HOME/.local/state/b2b-starter-48a/sessions}"
 mkdir -p "$LOG_DIR"
 
+# Sizing profile (#69): default, or trial-max for a measurement session that
+# uses the CPU quota of the trial project. B2B_SIZING selects it. Each root
+# and the manifests keep the default in their own defaults; a profile other
+# than default adds infra/terraform/<root>/sizing/<profile>.tfvars and
+# replaces infra/kubernetes/sizing/default.env. See "Sizing profiles" in
+# infra/README.md.
+SIZING="${B2B_SIZING:-default}"
+SIZING_PROFILES=(default trial-max)
+
+# check_sizing: return 1 with a message when B2B_SIZING names no profile.
+check_sizing() {
+  local profile
+  for profile in "${SIZING_PROFILES[@]}"; do
+    [ "$SIZING" = "$profile" ] && return 0
+  done
+  echo "B2B_SIZING must be one of: ${SIZING_PROFILES[*]}. Got: $SIZING" >&2
+  return 1
+}
+
+# sizing_var_file <root directory>: print the -var-file argument of the
+# profile for a Terraform root, or nothing for the default profile or a root
+# without a file for the profile.
+sizing_var_file() {
+  local file="$1/sizing/$SIZING.tfvars"
+  [ "$SIZING" = default ] || [ ! -f "$file" ] || echo "-var-file=$file"
+}
+
+# load_sizing: export the manifest values of the profile (SIZING_VARS).
+load_sizing() {
+  local file="$INFRA_DIR/kubernetes/sizing/$SIZING.env" name value
+  check_sizing || return 1
+  for name in "${SIZING_VARS[@]}"; do
+    value="$(sed -n "s/^$name=//p" "$file")"
+    if [ -z "$value" ]; then
+      echo "load_sizing: $name is missing in $file" >&2
+      return 1
+    fi
+    export "$name=$value"
+  done
+}
+
+# Manifest values that the sizing profile sets (infra/kubernetes/sizing).
+SIZING_VARS=(API_CPU_REQUEST API_MAX_REPLICAS API_CPU_TARGET API_SCALE_PODS)
+
 # Variables that deploy-release.sh renders in the manifests of
 # infra/kubernetes. Every other ${...} in a manifest is shell code that must
 # stay as it is. test-manifests.sh checks both.
@@ -25,7 +69,8 @@ MANIFEST_VARS=(BACKEND_IMAGE RELEASE_ID PUBLIC_ORIGIN PUBLIC_HOSTNAME PROJECT_ID
   CLOUD_STORAGE_ORIGINALS_BUCKET CLOUD_STORAGE_CATALOG_BUCKET CLOUD_STORAGE_FILES_BUCKET
   CLOUD_STORAGE_IMAGE_RESULTS_BUCKET CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET
   PUBSUB_PROJECT_ID PUBSUB_TOPIC_NOTIFICATIONS PUBSUB_TOPIC_QUOTE_DOCUMENTS
-  STOREFRONT_IMAGE STOREFRONT_RELEASE_ID)
+  STOREFRONT_IMAGE STOREFRONT_RELEASE_ID
+  "${SIZING_VARS[@]}")
 
 # render_manifest <file>: print a manifest of infra/kubernetes with the
 # exported values of MANIFEST_VARS. Stop when a variable that the manifest

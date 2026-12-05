@@ -104,14 +104,13 @@ spec:
             - configMapRef:
                 name: backend-config
           # CPU request (#69): an API pod uses 500-700m under load (P2 runs of
-          # 5 December 2026). 450m is the smallest request that keeps a third
-          # API pod off a node: an e2-standard-2 node has 1930m allocatable,
-          # and the per-node system pods request 613m, which leaves 1317m,
-          # less than 3 x 450m. The node with the storefront, the worker and
-          # the cluster's single system pods (206m) takes one API pod.
+          # 5 December 2026). The sizing profile sets a request that lets a
+          # node take only as many API pods as its CPU can run, so the cluster
+          # autoscaler adds a node for the next one (sizing/<profile>.env):
+          # 450m, two pods on an e2-standard-2 node, by default.
           resources:
             requests:
-              cpu: 450m
+              cpu: ${API_CPU_REQUEST}
               memory: 768Mi
             limits:
               memory: 1536Mi
