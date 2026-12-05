@@ -44,6 +44,8 @@ from pathlib import Path
 PASS = "PASS"
 FAIL = "FAIL"
 INFO = "INFO"
+# A step that the run stopped during its measured window. It is not judged.
+INCOMPLETE = "INCOMPLETE"
 
 # Requests that only read. The listing search is a POST that reads.
 READ_POSTS = frozenset({"/store/search"})
@@ -405,15 +407,19 @@ def recovery_criterion(summary: dict, samples: list[Sample], limits: Thresholds)
     failed = [s for s in window if not s.ok]
     late = [s for s in failed if s.ts >= settled]
     last = max((s.ts - start for s in failed), default=None)
+    # A service that answers nothing after the deadline has not recovered,
+    # so the settled part of the phase must have requests.
+    answered = sum(1 for s in window if s.ts >= settled)
     criteria = [
         Criterion(
             "overload_recovery_errors",
-            FAIL if late or end <= settled else PASS,
+            FAIL if late or end <= settled or not answered else PASS,
             len(late),
             0,
             f"{len(failed)} failed requests in the recovery phase"
             + (f", the last {last:.0f} s after its start" if last is not None else "")
-            + (", the phase ended before it settled" if end <= settled else ""),
+            + (", the phase ended before it settled" if end <= settled else "")
+            + (", no request ended after it settled" if end > settled and not answered else ""),
         )
     ]
     after = [s for s in samples if settled <= s.ts < end]
@@ -570,16 +576,26 @@ def step_rows(summary: dict, samples: list[Sample], limits: Thresholds) -> list[
             continue
         start = parse_utc(phase.get("measured_start") or phase["start"])
         end = parse_utc(phase["end"])
-        if summary.get("test_stop_utc"):
-            end = min(end, parse_utc(summary["test_stop_utc"]))
+        # A run that stopped before the end of a step's measured window
+        # judged only part of the step, so the step does not count.
+        incomplete = (
+            bool(summary.get("test_stop_utc")) and parse_utc(summary["test_stop_utc"]) < end
+        )
+        if incomplete:
+            end = max(start, parse_utc(summary["test_stop_utc"]))
         criteria = judge_window([s for s in samples if start <= s.ts < end], limits)
         http = [s for s in samples if start <= s.ts < end and s.kind != "JOURNEY"]
+        if incomplete:
+            result = INCOMPLETE
+        else:
+            result = FAIL if any(c.status == FAIL for c in criteria) else PASS
         rows.append(
             {
                 "step": phase["phase"],
                 "users": phase.get("users"),
                 "requests_per_s": round(len(http) / (end - start), 2) if end > start else None,
-                "result": FAIL if any(c.status == FAIL for c in criteria) else PASS,
+                "result": result,
+                "incomplete": incomplete,
                 "criteria": [asdict(c) for c in criteria],
             }
         )
@@ -620,6 +636,7 @@ def evaluate(run_dir: Path, limits: Thresholds | None = None) -> Report:
         report.steps = step_rows(summary, samples, step_limits)
         passed = [row for row in report.steps if row["result"] == PASS]
         failed = [row for row in report.steps if row["result"] == FAIL]
+        incomplete = [row for row in report.steps if row["result"] == INCOMPLETE]
         report.capacity_users = max((row["users"] for row in passed), default=None)
         for item in [*errors, *latency]:
             item.status = INFO
@@ -628,7 +645,8 @@ def evaluate(run_dir: Path, limits: Thresholds | None = None) -> Report:
             Criterion(
                 "steps",
                 PASS if passed else FAIL,
-                f"{len(passed)} passed, {len(failed)} failed",
+                f"{len(passed)} passed, {len(failed)} failed"
+                + (f", {len(incomplete)} incomplete" if incomplete else ""),
                 None,
                 f"capacity {report.capacity_users} users"
                 + (f", first failed step {failed[0]['step']}" if failed else ", no step failed"),

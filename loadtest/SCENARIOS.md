@@ -55,7 +55,7 @@ The evaluator also runs a criterion when the run directory has its input.
 | --- | --- | --- |
 | `stock` | `stock_no_oversell` | The units sold of the stock product are at most its stock. The reserved quantity equals the units sold, the stocked quantity did not change, and no buyer was refused while units were left. `check_outcomes.py` computes it. |
 | `async` | `async_effects` | Each order from a cart has one notification receipt and one captured message, each approval request one for each company admin, and each quote send one PDF. None is lost, failed or duplicated. `async_check.py reconcile-load` computes it. |
-| `recovery` | `overload_recovery_errors`, `overload_recovery_p95_*` | In the `recovery` segment after an overload, no request fails later than 120 s after the segment starts, and the p95 latencies of the rest of the segment meet the limits above. |
+| `recovery` | `overload_recovery_errors`, `overload_recovery_p95_*` | In the `recovery` segment after an overload, no request fails later than 120 s after the segment starts, requests still end after that time, and the p95 latencies of the rest of the segment meet the limits above. |
 | `scale_down` | `scale_down` | After the last segment with users, the HPA wants its minimum, that many API pods are ready, and the node count is back at the count of the first sample, until the end of the run. The detail gives the time to the baseline. |
 | `autoscaler` | `autoscaler_reaction` (INFO) | Reports the seconds from the start of the `spike` segment to the first HPA scale-up, to the peak of ready API pods and to the first new node, and the most unschedulable API pods. |
 | `drift` | `soak_p95_drift`, `soak_api_memory_growth` | The p95 of all requests in the last 10 minutes of the measurement is at most 1.5 times the p95 of the first 10 minutes. The memory of one API pod grows by at most 25 %. |
@@ -69,6 +69,7 @@ Locust judges each step at its end with the criteria above, over the step's meas
 The first failed step ends the steps, and the run continues with its recovery segment.
 The evaluator judges each step again from `requests.csv` and reports the steps in `slo.json`.
 Its capacity is the user count of the last step that passed.
+A step that the run stopped during its measured window is `INCOMPLETE`: it is not judged and does not count toward the capacity.
 Past the capacity, the whole-run error and latency figures are reported as INFO, because the run exceeds its limit on purpose.
 A stepped run passes when at least one step passed, the recovery passed and the orders reconcile.
 
@@ -163,8 +164,15 @@ Run `reconcile-load` again when a job is still missing a few minutes after the r
 100 buyers start within 2 seconds and order one unit of the same variant again and again for 3 minutes, with 0-1 s think time.
 The variant has 50 units and allows no backorder.
 Seed the batch with `seed_fixtures.py --slots 105 --stock-units 50`: the seed creates a product of the batch whose variant manages its inventory, at a stock location of the publishable key's sales channel.
+The product gets the shipping profile of that location's shipping options, so the region's shipping option serves it.
 The `stock` journey records a refusal for missing stock (HTTP 400 `insufficient_inventory` on the line, or a completion with an inventory error) as the expected outcome, not as an error.
 `check_outcomes.py` then compares the units sold with the stock and the reservations.
+
+In the local container preview on 5 December 2026, the shop sold exactly 50 units, reserved 50 and refused 548 orders cleanly as sold out.
+But 79 of 2759 requests failed with HTTP 500 on the cart completion.
+Medusa reserves the inventory under a lock on the inventory item, and the lock waits at most 5 seconds by default.
+When many completions wait for the same item, the later ones time out.
+So `stock` fails `request_errors` until the backend handles that wait, which is a separate change.
 
 ### `scale-down`
 

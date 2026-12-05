@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import evaluate_run  # noqa: E402
 from b2b_load.slo import (  # noqa: E402
     FAIL,
+    INCOMPLETE,
     INFO,
     PASS,
     Sample,
@@ -370,6 +371,47 @@ class SteppedRunTest(unittest.TestCase):
         self.assertEqual(report["overload_recovery_errors"].status, FAIL)
         report = by_name(evaluate(self.capacity_run(recovery_failures_at=100).path))
         self.assertEqual(report["overload_recovery_errors"].status, PASS)
+
+    def test_a_recovery_without_requests_after_its_deadline_fails(self):
+        # The API stops answering: the recovery has requests only before the
+        # deadline at 120 s, so nothing shows that the service recovered.
+        run = self.capacity_run()
+        phases = segment_phases(
+            [
+                ("step-50", 0, 300, 50, True, 60, True),
+                ("step-100", 300, 600, 100, True, 60, True),
+                ("step-200", 600, 900, 200, True, 60, True),
+                ("recovery", 900, 1260, 50, False, 0, True),
+            ]
+        )
+        run.summary(phases)
+        run.samples(
+            requests(T0, T0 + 600)
+            + requests(T0 + 600, T0 + 900, read_ms=3000, failed_every=10)
+            + requests(T0 + 900, T0 + 1000)
+        )
+        criterion = by_name(evaluate(run.path))["overload_recovery_errors"]
+        self.assertEqual(criterion.status, FAIL)
+        self.assertIn("no request ended after it settled", criterion.detail)
+
+    def test_a_step_cut_short_by_the_stop_does_not_count(self):
+        # The run stopped 100 s into the measured window of step-200, while
+        # its first samples were still fast.
+        run = self.capacity_run(step_200_read_ms=300)
+        phases = segment_phases(
+            [
+                ("step-50", 0, 300, 50, True, 60, True),
+                ("step-100", 300, 600, 100, True, 60, True),
+                ("step-200", 600, 900, 200, True, 60, True),
+            ]
+        )
+        run.summary(phases, stop=T0 + 760)
+        run.samples(requests(T0, T0 + 760))
+        report = evaluate(run.path)
+        self.assertEqual([row["result"] for row in report.steps], [PASS, PASS, INCOMPLETE])
+        self.assertTrue(report.steps[2]["incomplete"])
+        self.assertEqual(report.capacity_users, 100)
+        self.assertIn("1 incomplete", by_name(report)["steps"].value)
 
     def test_a_first_step_that_fails_fails_the_run(self):
         phases = segment_phases(
