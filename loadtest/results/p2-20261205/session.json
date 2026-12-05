@@ -1,0 +1,123 @@
+{
+  "title": "P2 load test runs, 5 December 2026",
+  "description": "Baseline for the final session. Release images fc4f8db21c15 (application b9d678a, then d7c4c9c with #235), triggers paused, spawn rate 2 users/s, 120 s warm-up, 300 s measurement, 120 s cooldown, seed 48, mix browse 50, cart 25, approval 15, quote 10, think time 1-3 s (stress pace). Locust 2.47.0 on the b2b-locust VM (e2-standard-2). The API ran with a 300m CPU request, at most 4 pods and at most 2 e2-standard-2 nodes.",
+  "realistic_think_time_s": [10, 30],
+  "evaluator": null,
+  "runs": [
+    {
+      "dir": "b9d678a-b1205hpa-hpa-u25-r1",
+      "scenario": "HPA 25 users, before #235",
+      "series": "HPA 1-4 pods, before #235"
+    },
+    {
+      "dir": "b9d678a-b1205fix4-fixed-u25-r1",
+      "scenario": "Fixed 4 pods 25 users, before #235",
+      "series": "Fixed 4 pods, before #235"
+    },
+    {
+      "dir": "d7c4c9c-b1205hpa2-hpa-u25-r1",
+      "scenario": "HPA 25 users, after #235",
+      "series": "HPA 1-4 pods, after #235"
+    },
+    {
+      "dir": "d7c4c9c-b1205fix4b-fixed-u25-r1",
+      "scenario": "Fixed 4 pods 25 users, after #235",
+      "series": "Fixed 4 pods, after #235"
+    },
+    {
+      "dir": "d7c4c9c-b1205s50-hpa-u50-r1",
+      "scenario": "HPA step 50 users",
+      "series": "HPA 1-4 pods, after #235"
+    },
+    {
+      "dir": "d7c4c9c-b1205s100-hpa-u100-r1",
+      "scenario": "HPA step 100 users",
+      "series": "HPA 1-4 pods, after #235"
+    }
+  ],
+  "defects": [
+    {
+      "id": "keepalive_pinning",
+      "title": "Keep-alive pinning of storefront calls (#232)",
+      "description": "The storefront kept its keep-alive connections to the first API pod, so pods that the HPA added took only load balancer traffic. The API now closes a connection after 50 responses. Before: HPA run of 4 December 2026 (release 2d349e769e92), 25 users. After: spread check after the release of 1f4c92a8b292 (120 storefront page loads, 3 API pods) and the HPA run of 5 December at 25 users.",
+      "metrics": [
+        {"key": "storefront_busiest_share_percent", "label": "Storefront calls on the busiest API pod (%)"},
+        {"key": "pods_with_storefront_calls", "label": "API pods with at least 10 % of storefront calls"},
+        {"key": "timeouts_whole_run", "label": "Load balancer timeouts at 25 users (HPA)"}
+      ],
+      "before": {
+        "label": "HPA run, 4 December 2026, release 2d349e769e92: storefront calls per pod 2288, 3, 0, 0",
+        "source": "API request logs 14:32-14:37 UTC and load balancer log of the run",
+        "values": {
+          "storefront_busiest_share_percent": 99.9,
+          "pods_with_storefront_calls": 1,
+          "timeouts_whole_run": 4
+        }
+      },
+      "after": {
+        "label": "Spread check after release 1f4c92a8b292: 233, 92, 46 calls on 3 pods; run b9d678a-b1205hpa-hpa-u25-r1",
+        "source": "API request logs of the spread check, 4 December 2026 15:36-15:38 UTC",
+        "run": "b9d678a-b1205hpa-hpa-u25-r1",
+        "values": {
+          "storefront_busiest_share_percent": 62.8,
+          "pods_with_storefront_calls": 3
+        }
+      }
+    },
+    {
+      "id": "pod_packing",
+      "title": "API pod packing on one node (#235)",
+      "description": "The scheduler put 3 of the 4 fixed API pods on one e2-standard-2 node, which ran out of CPU. A topology spread constraint now places at most one pod more on a node than on another.",
+      "metrics": [
+        {"key": "api_pods_per_node_max", "label": "Most API pods on one node"},
+        {"key": "timeouts_whole_run", "label": "Load balancer timeouts"},
+        {"key": "p95_ms", "label": "Request p95 (ms)"},
+        {"key": "p99_ms", "label": "Request p99 (ms)"},
+        {"key": "journeys_per_s", "label": "Completed journeys per second"}
+      ],
+      "before": {"label": "Fixed 4 pods, 25 users, b9d678a (3 + 1 placement)", "run": "b9d678a-b1205fix4-fixed-u25-r1"},
+      "after": {"label": "Fixed 4 pods, 25 users, d7c4c9c (2 + 2 placement)", "run": "d7c4c9c-b1205fix4b-fixed-u25-r1"}
+    },
+    {
+      "id": "autoscaler_ramp",
+      "title": "Autoscaler ramp from one pod",
+      "description": "The HPA reached 4 pods after about 2.5 minutes, and pods 3 and 4 waited about 2.5 more minutes for a new node. For about 4 minutes 25 users ran on 1 or 2 API pods on one node, and 20 requests passed the 30 s load balancer timeout. The after side is the HPA run at 25 users of the final session on the release with #237.",
+      "metrics": [
+        {"key": "seconds_to_peak_pods", "label": "Seconds from start to the most ready API pods"},
+        {"key": "timeouts_whole_run", "label": "Load balancer timeouts"},
+        {"key": "journey_error_percent", "label": "Failed journeys (%)"},
+        {"key": "p99_ms", "label": "Request p99 (ms)"}
+      ],
+      "before": {"label": "HPA 1-4 pods, 300m request, 25 users, d7c4c9c", "run": "d7c4c9c-b1205hpa2-hpa-u25-r1"},
+      "after": {"label": "pending: HPA run at 25 users of the final session"}
+    },
+    {
+      "id": "request_sizing",
+      "title": "API CPU request and capacity (#237)",
+      "description": "Each API pod requested 300m but used 500-700m under load, and the HPA could use at most 4 pods on 2 nodes. #237 raises the request to 450m, the HPA maximum to 8 pods and the node cap to 4. The after side is the 100-user run of the final session.",
+      "metrics": [
+        {"key": "api_pods_max", "label": "Most ready API pods"},
+        {"key": "nodes_max", "label": "Most nodes"},
+        {"key": "journeys_per_s", "label": "Completed journeys per second"},
+        {"key": "timeouts_whole_run", "label": "Load balancer timeouts"},
+        {"key": "p95_ms", "label": "Request p95 (ms)"}
+      ],
+      "before": {"label": "HPA 1-4 pods, 300m request, 2 nodes, 100 users, d7c4c9c", "run": "d7c4c9c-b1205s100-hpa-u100-r1"},
+      "after": {"label": "pending: HPA run at 100 users of the final session"}
+    }
+  ],
+  "projection": {
+    "reference_runs": ["d7c4c9c-b1205fix4b-fixed-u25-r1", "b9d678a-b1205hpa-hpa-u25-r1"],
+    "shoppers": [10000, 100000],
+    "think_time_s": [10, 30],
+    "required_changes": [
+      "Paid billing account and quota: the trial allows 32 vCPU in all regions. Request Compute Engine CPU quota for the vCPU column, plus Cloud SQL and load balancer quota.",
+      "Regional GKE cluster with several node pools across zones, HPA and cluster autoscaler bounds raised to the node column.",
+      "Managed PostgreSQL (Cloud SQL Enterprise or Enterprise Plus) with high availability, read replicas for the read share, and a connection pooler (PgBouncer or the managed pooler) in front of the primary: every API pod opens its own pool.",
+      "Where the primary column says no, a single primary cannot take the writes: reduce the database work per checkout (query and workflow profiling of the cart writes) or partition the data before this load.",
+      "Managed Redis (Memorystore) with replicas instead of the single e2-small VM.",
+      "Distributed load generation: Locust in master and worker mode on the generator VMs, several NAT addresses or a generator per zone, so one VM and its NAT ports do not limit the test.",
+      "Load balancer backend timeout and HPA policy tuned for fast ramps: start from a higher minimum of pods before known peaks."
+    ]
+  }
+}

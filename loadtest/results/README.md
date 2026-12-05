@@ -1,6 +1,6 @@
 # Load test results
 
-This directory holds the calibrated smoke results of P1 and the [async check of P3](#async-check-p3).
+This directory holds the calibrated smoke results of P1, the [async check of P3](#async-check-p3) and the [deployed P2 runs of 5 December 2026](#deployed-p2-runs-5-december-2026).
 
 ## Calibrated smoke results
 
@@ -196,3 +196,55 @@ The first full-run attempt stopped before it created a job, and both defects wer
   The names now carry the repeat, and unit tests cover both changes.
 
 The runs found no defect in the application or the functions.
+
+## Deployed P2 runs, 5 December 2026
+
+These runs are the baseline for the before and after comparison of the final session (#242).
+They ran against `https://b2b-starter-48a.site` from the `b2b-locust` VM (e2-standard-2, Locust 2.47.0).
+[`p2-20261205/session.json`](p2-20261205/session.json) lists the runs, their scenarios and the defects.
+Write the tables and figures with the [session report](../analysis/README.md#session-report):
+
+```sh
+python loadtest/analysis/session_report.py report \
+  --session loadtest/results/p2-20261205/session.json --output /tmp/p2-report
+```
+
+### Setup
+
+- Release images fc4f8db21c15. The first pair ran application `b9d678a`, the other runs `d7c4c9c` with the pod spread of #235.
+- The API requested 300m CPU. The HPA scaled it from 1 to 4 pods at 70 % of the request, and the node pool had 1 or 2 e2-standard-2 nodes. Fixed runs had 4 API pods on 2 nodes.
+- PostgreSQL on an e2-medium VM and Redis on an e2-small VM.
+- The notification and quote document triggers were paused.
+- Spawn rate 2 users per second, 120 s warm-up, 300 s measurement, 120 s cooldown, seed 48.
+- Mix browse 50, cart 25, approval 15 and quote 10, think time 1 to 3 s: stress pace.
+- A new fixture batch for each run.
+
+### Runs
+
+Each run directory holds `manifest.json`, `summary.json`, `outcomes.json`, the Locust statistics and failures, `generator_cpu.csv` and `telemetry/telemetry_report.json`.
+`requests.csv.gz`, `journeys.jsonl.gz`, `telemetry/telemetry.csv.gz` and `workstation/pods.csv.gz` are compressed.
+The import replaced the home directory paths with `~`.
+The fixture files, the Locust log and the HTML report stay with the run evidence outside the repository.
+
+The figures cover the measurement phase.
+Timeouts are the requests that the load balancer ended with HTTP 504 in the whole run.
+
+| Run ID | Users | Mode | Journeys ok / all | Journeys/s | p50 / p95 / p99 (ms) | Timeouts | Orders journal / backend |
+| --- | ---: | --- | --- | ---: | --- | ---: | --- |
+| [`b9d678a-b1205hpa-hpa-u25-r1`](p2-20261205/b9d678a-b1205hpa-hpa-u25-r1) | 25 | HPA | 423 / 423 | 1.41 | 933 / 10,163 / 18,982 | 0 | 334 / 334 |
+| [`b9d678a-b1205fix4-fixed-u25-r1`](p2-20261205/b9d678a-b1205fix4-fixed-u25-r1) | 25 | fixed 4 | 389 / 391 | 1.30 | 748 / 12,102 / 25,182 | 5 | 323 / 325 |
+| [`d7c4c9c-b1205hpa2-hpa-u25-r1`](p2-20261205/d7c4c9c-b1205hpa2-hpa-u25-r1) | 25 | HPA | 356 / 365 | 1.19 | 951 / 12,706 / 23,216 | 20 | 241 / 241 |
+| [`d7c4c9c-b1205fix4b-fixed-u25-r1`](p2-20261205/d7c4c9c-b1205fix4b-fixed-u25-r1) | 25 | fixed 4 | 518 / 518 | 1.73 | 700 / 7,826 / 17,179 | 0 | 413 / 413 |
+| [`d7c4c9c-b1205s50-hpa-u50-r1`](p2-20261205/d7c4c9c-b1205s50-hpa-u50-r1) | 50 | HPA | 352 / 513 | 1.17 | 963 / 30,004 / 30,006 | 269 | 182 / 234 |
+| [`d7c4c9c-b1205s100-hpa-u100-r1`](p2-20261205/d7c4c9c-b1205s100-hpa-u100-r1) | 100 | HPA | 316 / 800 | 1.05 | 3,330 / 30,006 / 30,009 | 911 | 40 / 52 |
+
+A backend order without a journal order is a `complete` call that the API finished after the client got a 504.
+
+### Findings
+
+- **The CPU of the two nodes was the first limit.** The busiest node ran at 102 to 106 % of its allocatable CPU in every run, and the API used 2.1 to 2.6 cores. PostgreSQL stayed at 32 to 43 % CPU, Redis at 11 to 22 % and the generator below 6 % of one core.
+- **Throughput did not grow with the users.** From 25 to 100 users the completed journeys stayed at 1.1 to 1.7 per second. The added users only waited, and requests passed the 30 s load balancer timeout.
+- **No run passed all criteria of #239.** The p95 latency of reads was 3.5 to 30 s, above the 2 s limit, in every run.
+- **The saturated API pods failed their readiness probe.** The ready API pods fell while the Deployment kept its pod count once at 50 users and twice at 100 users. The Service then had fewer endpoints during the overload.
+- **At stress pace 25 users equal about 24 to 35 realistic shoppers.** The capacity table multiplies the journey rate by the 20 s mean realistic think time.
+- **The projection for 10,000 and 100,000 realistic shoppers is an estimate.** With the measured CPU per journey, 10,000 shoppers need about 1,400 API pods on about 210 e2-standard-8 nodes and more database vCPU than one Cloud SQL primary has. The report lists the assumptions and the required changes.

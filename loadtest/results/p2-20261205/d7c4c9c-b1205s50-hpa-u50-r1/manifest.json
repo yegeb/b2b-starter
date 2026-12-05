@@ -1,0 +1,106 @@
+{
+  "run_id": "d7c4c9c-b1205s50-hpa-u50-r1",
+  "mode": "hpa",
+  "application_revision": "d7c4c9c",
+  "loadtest_revision": "b9d678adad3160f0d40d05684724569da05ea07e",
+  "fixture_batch": "b1205s50",
+  "fixture_created_at": "2026-12-05T09:47:50+00:00",
+  "host": "https://b2b-starter-48a.site",
+  "api_url": "https://b2b-starter-48a.site",
+  "users": 50,
+  "repeat": 1,
+  "spawn_rate": 2.0,
+  "phases_s": [
+    [
+      "ramp",
+      0.0,
+      25.0
+    ],
+    [
+      "warmup",
+      25.0,
+      145.0
+    ],
+    [
+      "measure",
+      145.0,
+      445.0
+    ],
+    [
+      "cooldown",
+      445.0,
+      565.0
+    ]
+  ],
+  "iterations_per_user": null,
+  "seed": 48,
+  "mix": {
+    "browse": 50,
+    "cart": 25,
+    "approval": 15,
+    "quote": 10
+  },
+  "think_time_s": [
+    1.0,
+    3.0
+  ],
+  "stop_timeout_s": 60,
+  "async_triggers": "paused",
+  "api_replicas": null,
+  "cluster_preflight": {
+    "mode": "hpa",
+    "namespace": "b2b",
+    "expected": {
+      "hpa": true,
+      "api_replicas": 1,
+      "nodes": 1
+    },
+    "observed": {
+      "hpa": {
+        "name": "api",
+        "target": "Deployment/api",
+        "min_replicas": 1,
+        "max_replicas": 4,
+        "current_replicas": 1,
+        "desired_replicas": 1,
+        "able_to_scale": "True",
+        "scaling_active": "True"
+      },
+      "api": {
+        "name": "api",
+        "spec_replicas": 1,
+        "replicas": 1,
+        "updated_replicas": 1,
+        "ready_replicas": 1,
+        "terminating_replicas": 0,
+        "generation": 46,
+        "observed_generation": 46
+      },
+      "nodes": 1,
+      "ready_nodes": 1
+    },
+    "differences": [],
+    "passed": true,
+    "context": "gke_b2b-starter-48a_us-central1-a_b2b-gke",
+    "credentials": "gcloud dns endpoint",
+    "checked_utc": "2026-12-05T12:49:16+00:00"
+  },
+  "tls_verified": true,
+  "locust": "2.47.0",
+  "python": "3.11.2",
+  "generator_platform": "Linux-6.1.0-57-cloud-amd64-x86_64-with-glibc2.36",
+  "generator_cpus": 2,
+  "csv_stats_interval_s": 1,
+  "cluster_sampler": {
+    "targets": "~/b2b-starter/loadtest/telemetry_targets.json",
+    "exit_code": 0,
+    "stopped_before_locust_ended": false,
+    "samples": 117,
+    "samples_with_errors": 0,
+    "last_sample_utc": "2026-12-05T12:58:56.509Z",
+    "warning": null
+  },
+  "started_utc": "2026-12-05T12:49:16+00:00",
+  "finished_utc": "2026-12-05T12:59:01+00:00",
+  "locust_exit_code": 1
+}

@@ -1,0 +1,29 @@
+{
+  "run_id": "d7c4c9c-b1205s100-hpa-u100-r1",
+  "fixture_batch": "b1205s100",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 100,
+    "started": 100,
+    "failed_to_start": 0,
+    "stopped": 100
+  },
+  "journeys": 1468,
+  "successful_journeys": 553,
+  "checked_records": {
+    "order": 40,
+    "approval": 5,
+    "quote": 21
+  },
+  "backend_orders": 52,
+  "journal_orders": 40,
+  "orders_of_unfinished_journeys": 12,
+  "side_effects": {
+    "orders": 52,
+    "quote_sends": 28
+  },
+  "problems": [
+    "Locust exited with 1."
+  ],
+  "result": "fail"
+}
