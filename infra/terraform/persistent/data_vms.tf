@@ -73,7 +73,10 @@ resource "google_compute_instance" "postgres" {
     enable-guest-attributes = "TRUE"
     block-project-ssh-keys  = "TRUE"
     startup-script = templatefile("${path.module}/templates/postgres-startup.sh.tftpl", {
-      pods_cidr = var.pods_cidr
+      pods_cidr            = var.pods_cidr
+      max_connections      = var.postgres_max_connections
+      shared_buffers       = var.postgres_shared_buffers
+      effective_cache_size = var.postgres_effective_cache_size
     })
   }
 

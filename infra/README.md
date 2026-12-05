@@ -24,7 +24,7 @@ The tasks, the decisions and the recorded results are in [07 · Foundation](../d
 | `scripts/backup-restore-check.sh`, `scripts/restore-vm-startup.sh` | Restores data disk snapshots to a temporary isolated VM and compares a synthetic company row and waiting job (G5) | |
 | `scripts/check-static.sh`, `scripts/test-startup-fail-closed.sh` | Formatting, validation, script lint and the fail-closed test of the startup scripts, without cloud access. They also need `shellcheck`, Ruby and Python 3. CI runs them | |
 | `scripts/k2-capacity-check.sh` | Request budget and two-node peak scheduling check (K2) | |
-| `kubernetes/` | Manifests of namespace `b2b`: service accounts, Secret Manager mounts, network policies, configuration, the migration Job, the API and the worker (K3), the storefront and the Gateway with its route and health checks (K4), and the API autoscaler and disruption budget (K5). `release.env` records the image digests of the current release | Session |
+| `kubernetes/` | Manifests of namespace `b2b`: service accounts, Secret Manager mounts, network policies, configuration, the migration Job, the API and the worker (K3), the storefront and the Gateway with its route and health checks (K4), and the API autoscaler and disruption budget (K5). `release.env` records the image digests of the current release. `sizing/` holds the API values of each [sizing profile](#sizing-profiles) | Session |
 | `scripts/deploy-release.sh` | Renders the manifests, runs the migration Job, rolls out the API, the worker and the storefront, applies the API autoscaler or a fixed API replica count, and applies the Gateway (K3, K4, K5) | |
 | `scripts/verify-public.sh` | Public checks through `https://b2b-starter-48a.site`: certificate, path routing, CORS, merchant and buyer sessions (K4) | |
 | `scripts/k5-ramp.sh` | Controlled load ramp on the API with a record of HPA conditions, replicas, Pending pods and nodes, and the return to the baseline (K5) | |
@@ -141,6 +141,199 @@ The teardown deletes the VM and records its hours.
 
 If Terraform reports `http2: client connection lost` on an unreliable network, set `GODEBUG=http2client=0` and run the command again.
 
+## Sizing profiles
+
+Two sizing profiles exist ([#69](https://github.com/yegeb/b2b-starter/issues/69)).
+`default` is the normal sizing.
+`trial-max` is for one measurement session that uses the CPU quota of the trial project, 32 vCPU in `CPUS_ALL_REGIONS`.
+`B2B_SIZING=trial-max` selects it in `session-recreate.sh` and `deploy-release.sh`.
+The defaults of the Terraform variables and `kubernetes/sizing/default.env` hold the default profile.
+The trial-max profile is in three files:
+
+| File | Values |
+| --- | --- |
+| `terraform/session/sizing/trial-max.tfvars` | Node pool of one to six e2-standard-4 nodes. Cloud NAT: 4096 ports for each VM and a 30 s TIME_WAIT |
+| `terraform/persistent/sizing/trial-max.tfvars` | PostgreSQL VM e2-standard-4 (4 vCPU, 16 GB), `shared_buffers` 4GB, `effective_cache_size` 12GB. `max_connections` stays 150 |
+| `kubernetes/sizing/trial-max.env` | API CPU request 700m, HPA one to twenty pods at 30 %, four pods a minute up or down, five PostgreSQL connections for each API and worker process |
+
+| Setting | default | trial-max |
+| --- | --- | --- |
+| Nodes | 1 to 4 e2-standard-2 | 1 to 6 e2-standard-4 |
+| API pods (HPA) | 1 to 8 | 1 to 20 |
+| API CPU request, HPA target | 450m, 47 % (212m) | 700m, 30 % (210m) |
+| HPA step | 1 pod a minute | 4 pods a minute |
+| PostgreSQL VM | e2-medium, `max_connections` 150, `shared_buffers` 1GB | e2-standard-4, `max_connections` 150, `shared_buffers` 4GB |
+| PostgreSQL pool of each API and worker process (`DATABASE_POOL_MAX`) | 10 | 5 |
+| Redis VM, Locust VM | e2-small, e2-standard-2 | unchanged |
+| Cloud NAT ports for each VM, TIME_WAIT | 1024, 120 s | 4096, 30 s |
+
+### Capacity arithmetic
+
+GKE reserves part of the CPU of each node: an e2-standard-2 node has 1930m allocatable (measured on 5 December 2026), and an e2-standard-4 node has 3920m by the same rule.
+The system pods on every node request 613m, and the cluster's single system pods request 206m on one node.
+An API pod uses 500 to 700m under load.
+
+- An e2-standard-4 node keeps 3920m - 613m = 3307m for workloads.
+  Four 700m API pods (2800m) fit, and five (3500m) do not.
+  Four pods at about 600m use 2400m, so the node keeps CPU for its system pods.
+  With the default 450m, seven pods would fit on a node and use about 4200m, more than the node has, and the cluster autoscaler would not add a node.
+- The node with the storefront (250m), the worker (200m) and the single system pods keeps 3307m - 656m = 2651m: three API pods.
+- Six nodes hold 3 + 5 x 4 = 23 API pods: the twenty of the HPA, the surge pod of a rollout and two more.
+- The baseline node holds one API pod, the storefront, the worker, the single system pods and the migration Job: 613m + 206m + 700m + 250m + 200m + 200m = 2169m of 3920m.
+- The HPA scales at 30 % of 700m, 210m, the same CPU use as the default profile.
+  At four pods a minute it reaches twenty pods about five minutes after the load starts.
+
+Each Medusa process has one PostgreSQL connection pool, which all its modules share.
+`DATABASE_POOL_MAX` in the ConfigMap `backend-config` sets its size (`apps/backend/src/utils/database-pool.ts`); without it, knex allows ten connections.
+The profile sets it for the API and the worker. The migration Job reads no ConfigMap and keeps ten.
+
+| Connections at the peak | default | trial-max |
+| --- | ---: | ---: |
+| API pods at the HPA maximum and one surge pod | 9 x 10 = 90 | 21 x 5 = 105 |
+| Worker and its surge pod | 2 x 10 = 20 | 2 x 5 = 10 |
+| Migration Job | 10 | 10 |
+| Reserved superuser connections | 3 | 3 |
+| Total, of `max_connections` 150 | 123 | 128 |
+
+Both leave more than ten connections for an operator, so `max_connections` stays 150, and the e2-standard-4 VM uses its memory for 4GB of shared buffers.
+An API pod runs one Node.js thread at most about 0.7 cores, so five connections cover its concurrent queries.
+A local check on 5 December 2026 ran 40 concurrent clients that created carts, listed products and added line items for 60 s against one backend process.
+With `DATABASE_POOL_MAX` 3 and 5, PostgreSQL showed at most 3 and 5 connections of the process (10 without the variable), and no request failed.
+The host was shared with other work (load average up to 65), so the request rates of these runs do not compare the pool sizes.
+
+The Locust VM keeps two connections to the Gateway address for each user, so 1,500 users need about 3,000 NAT ports to that address.
+Nine VMs at the peak with 4096 ports each use 36,864 of the 64,512 ports of the one NAT address.
+The 30 s TIME_WAIT frees the port of a closed connection sooner: the API closes a connection after 50 requests.
+
+`infra/scripts/test-manifests.sh` checks this arithmetic for each profile, from the profile files: the vCPU sum, the API pods on a node, the baseline, the nodes at the cap, the HPA trigger, the connections with the pool of the profile and the NAT ports.
+The `max_node_count` validation refuses more than 24 vCPU of nodes at the cap.
+
+### Quota at the trial-max peak
+
+| Quota | Limit | Trial-max peak | Default peak |
+| --- | ---: | --- | --- |
+| `CPUS_ALL_REGIONS` | 32 | 32: six nodes 24, PostgreSQL 4, Redis 2, Locust 2 | 14 |
+| `us-central1` `CPUS` | 200 | 32 | 14 |
+| `us-central1` `E2_CPUS` | 24 | 0 expected: it showed 0 in use on 5 December with 6 E2 vCPUs running, so E2 vCPUs count only toward `CPUS`. Check it before the apply | 0 |
+| `us-central1` `INSTANCES` | 24 | 9: six nodes, two data VMs, the Locust VM | 7 |
+| `us-central1` `SSD_TOTAL_GB` (balanced disks) | 500 | 340 GB: six 50 GB node disks and the 30 GB and 10 GB data disks | 240 GB |
+| Standard persistent disks | | unchanged: three 10 GB boot disks | unchanged |
+| External addresses | | unchanged: the NAT address and the Gateway address. The nodes have no external address | unchanged |
+
+The trial-max peak uses the full 32 vCPU, so nothing else may run then.
+A GKE surge upgrade needs one more node and fails at the peak: start the run only when `gcloud container operations list --filter="status=RUNNING"` shows no upgrade.
+
+### Cost per hour
+
+Compute list prices in `us-central1`, with the 50 GB balanced disk of each node, as in [08-gke.md](../docs/project/implementation-plan/08-gke.md#k5--autoscaling-verified-3-december-2026).
+The GKE cluster fee, Cloud NAT, the load balancer and the persistent disks of the data VMs are the same in both profiles.
+
+| State | default | trial-max |
+| --- | ---: | ---: |
+| Idle: one node, the data VMs | USD 0.12 | USD 0.29 |
+| Peak: all nodes, the data VMs, the Locust VM | USD 0.41 | USD 1.06 |
+
+With the USD 0.10 GKE cluster fee and the network the trial-max peak is about USD 1.20 per hour.
+Switch back after the run: the trial-max idle cost is more than twice the default.
+
+### Switch to trial-max
+
+1. Comment on [#230](https://github.com/yegeb/b2b-starter/issues/230) before any apply: the time window, the profile and that no other load test may run.
+   Wait until no other run uses the cluster.
+2. Check the quota:
+
+   ```sh
+   gcloud compute project-info describe --project=b2b-starter-48a --flatten=quotas \
+     --filter='quotas.metric=CPUS_ALL_REGIONS' --format='table(quotas.metric,quotas.limit,quotas.usage)'
+   gcloud compute regions describe us-central1 --project=b2b-starter-48a --flatten=quotas \
+     --filter='quotas.metric:(CPUS E2_CPUS INSTANCES SSD_TOTAL_GB)' --format='table(quotas.metric,quotas.limit,quotas.usage)'
+   ```
+
+   The usage must leave 26 vCPU free in `CPUS_ALL_REGIONS` before the session starts: 32 minus the 6 of the default idle state.
+3. End the running session, if any, with `infra/scripts/session-teardown.sh`. The data VMs then stop.
+4. Apply the persistent profile while the data VMs are stopped:
+
+   ```sh
+   terraform -chdir=infra/terraform/persistent plan -var-file=sizing/trial-max.tfvars -out=trial-max.tfplan
+   terraform -chdir=infra/terraform/persistent apply trial-max.tfplan
+   ```
+
+   The plan must change only `google_compute_instance.postgres` in place: the machine type and the startup script.
+   It adds and destroys nothing. The VM keeps its boot disk, its data disk and so its data.
+   On a running VM, Terraform stops it, changes the type and starts it again (`allow_stopping_for_update`): PostgreSQL is then down for one to two minutes.
+5. Start the session with the profile and the Locust VM:
+
+   ```sh
+   B2B_SIZING=trial-max B2B_ENABLE_LOCUST=1 infra/scripts/session-recreate.sh
+   ```
+
+   The recreate creates the node pool with e2-standard-4 nodes, starts the data VMs, checks that the repeat plans of both roots with the profile files show no changes and deploys the release with the trial-max API values.
+   The startup script of the PostgreSQL VM writes the new settings at boot.
+
+If a session already runs with the default profile, step 5 changes the running node pool instead.
+Terraform updates the pool in place, and GKE replaces every node of it with an e2-standard-4 node, one at a time (surge upgrade, `maxSurge 1`, `maxUnavailable 0`).
+Expect about five to ten minutes for each node.
+GKE drains each old node, so its pods restart on the new node; the one API pod of the baseline is unavailable until its new pod is ready, about one minute.
+Run this switch only while no load test runs.
+
+### Verify
+
+```sh
+kubectl get nodes -L node.kubernetes.io/instance-type
+kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.status.allocatable.cpu}{"\n"}{end}'
+kubectl describe nodes | grep -A6 'Allocated resources'
+kubectl -n b2b get hpa api
+kubectl -n b2b get deployment api -o jsonpath='{.spec.template.spec.containers[0].resources.requests.cpu}{"\n"}'
+kubectl -n b2b get configmap backend-config -o jsonpath='{.data.DATABASE_POOL_MAX}{"\n"}'
+gcloud compute ssh b2b-postgres --tunnel-through-iap --zone us-central1-a --project b2b-starter-48a -- \
+  sudo -u postgres psql -tAc "select current_setting('max_connections'), current_setting('shared_buffers')"
+infra/scripts/verify-release.sh
+```
+
+Expect one e2-standard-4 node with 3920m allocatable, an HPA from 1 to 20 pods at 30 %, an API request of 700m, a pool of 5 and PostgreSQL `150|4GB`.
+If the node has another allocatable CPU, or its system pods request more than 613m, correct the arithmetic and `test-manifests.sh` before the run.
+If PostgreSQL still shows `150|1GB`, the VM booted before its new startup script: run `sudo google_metadata_script_runner startup` on it.
+
+### Run
+
+Measure as [the load test README](../loadtest/README.md) describes, with a realistic pace: `run_load.py hpa --wait-min 10 --wait-max 30 --async-triggers paused --sample-cluster`.
+The user steps come from the scenario catalogue of `loadtest/`.
+Stop at the first step with failed requests or journeys, or with a saturated generator, and spend at most 30 minutes of measurement in total.
+Seed a fixture batch with at least as many slots as the largest step before the session.
+Keep the notification and quote document triggers paused, and keep their backlog from reaching the functions, as for P2: the orders of a long run far exceed the notification cap of P3.
+
+Generator sizing for about 1,500 users:
+
+- **CPU.** Locust runs as one process, because the slot numbers count the users of one process, so it uses one core of the e2-standard-2 VM.
+  A journey sends about seven requests (local calibration: 18.7 requests a second for 2.68 journeys a second), so a user that waits 10 to 30 s sends about 0.3 requests a second, and 1,500 users offer about 450 requests a second.
+  The local runs used 2.5 % of a laptop core for 19 requests a second, so one e2 vCPU, about half as fast, gives roughly 350 to 400 requests a second.
+  One process is therefore enough up to about 1,000 to 1,200 users at this pace.
+  The API is likely the limit first: the 5 December runs served 9 to 12 requests a second with 2.1 to 2.9 API cores, so twenty pods with about 13 cores serve roughly 50 to 70 requests a second, about 200 users at this pace.
+  Read `generator_cpu.csv`: above 80 % of one core for the Locust process, the step measures the generator.
+  For more users, run a second `run_load.py` on the same VM with its own fixture batch and output directory, so the two processes use both cores without a slot conflict.
+  A larger Locust VM does not fit the 32 vCPU budget without one node less.
+- **Spike runs.** Each new user signs in four accounts at start, so a fast spawn rate loads the API sign-in, not the generator.
+- **Soak runs.** Locust keeps little memory for each user: 1,500 users fit easily in the 8 GB of the VM. Check the free space of its 10 GB disk before a long run.
+- **Network.** The NAT ports of the profile hold 1,500 users (see above). Each extra process adds no ports: both share the VM's 4096.
+
+### Switch back to the default
+
+1. End the session: `infra/scripts/session-teardown.sh`.
+   The teardown destroys the trial-max node pool and stops the data VMs.
+2. Apply the persistent root without the profile file:
+
+   ```sh
+   terraform -chdir=infra/terraform/persistent plan -out=default.tfplan
+   terraform -chdir=infra/terraform/persistent apply default.tfplan
+   ```
+
+   The plan must again change only `google_compute_instance.postgres` in place, back to e2-medium and the default settings.
+3. Start the next session without `B2B_SIZING`.
+   Its repeat plan reports a change of the persistent root when step 2 is missing.
+4. Comment on [#230](https://github.com/yegeb/b2b-starter/issues/230) that the default sizing is back, with the measured results.
+
+To return a running session to the default without a teardown, run step 2 and then `infra/scripts/session-recreate.sh` without `B2B_SIZING`: GKE replaces every node again, as above, and the release applies the default API values.
+
 ## Backend release (K3)
 
 A release deploys one backend image, by digest, as three workloads in namespace `b2b`: the migration Job, the API (`MEDUSA_WORKER_MODE=server`) and the worker (`MEDUSA_WORKER_MODE=worker`).
@@ -166,7 +359,7 @@ It runs the Job `migrate-<first 12 digits of the digest>`, which runs `medusa db
 If the Job fails or runs longer than 15 minutes, the script stops: the API and the worker keep their earlier image.
 After the Job succeeds, it rolls out the API and then the worker, one surge pod at a time.
 A Job that already succeeded for the digest does not run again; `B2B_RERUN_MIGRATION=1` runs it again on the existing data.
-The release applies the API autoscaler (`kubernetes/api-autoscaling.yaml`, one to eight replicas on CPU, on a node pool of one to four nodes) and a PodDisruptionBudget of one unavailable API pod. For a comparison run with a fixed count, run `B2B_API_SCALING=fixed B2B_API_REPLICAS=<1-4> infra/scripts/deploy-release.sh`; the next release without the variable applies the autoscaler again.
+The release applies the API autoscaler (`kubernetes/api-autoscaling.yaml`, one to eight replicas on CPU, on a node pool of one to four nodes, or the values of the [sizing profile](#sizing-profiles)) and a PodDisruptionBudget of one unavailable API pod. For a comparison run with a fixed count, run `B2B_API_SCALING=fixed B2B_API_REPLICAS=<1-4> infra/scripts/deploy-release.sh`; the next release without the variable applies the autoscaler again.
 The pods read the Secret Manager files once, at start. After a secret rotation, restart them: `kubectl -n b2b rollout restart deployment/api deployment/worker`.
 To return to the previous image, deploy its digest from the git history of `release.env`, or run `kubectl -n b2b rollout undo deployment/api` and the same for the worker.
 Before a release, check that the earlier image works with the new schema, because the earlier pods serve while the Job migrates.
@@ -183,7 +376,7 @@ Settings of the workloads:
 
 | Workload | Service account | Requests | Memory limit | Probes and shutdown |
 | --- | --- | --- | --- | --- |
-| API | `api` → `b2b-api` | 450m, 768Mi | 1536Mi | Startup, readiness and liveness on `/health`. A 15 s `preStop` delay and a 45 s grace period. One to eight replicas (HPA) |
+| API | `api` → `b2b-api` | 450m (700m in trial-max), 768Mi | 1536Mi | Startup, readiness and liveness on `/health`. A 15 s `preStop` delay and a 45 s grace period. One to eight replicas (HPA), one to twenty in trial-max |
 | Worker | `worker` → `b2b-worker` | 200m, 512Mi | 1Gi | The same probes on `/health`. A 30 s grace period. No Service |
 | Migration Job | `migration` → `b2b-migration` | 200m, 512Mi | 1Gi | No retry. Deadline 900 s |
 

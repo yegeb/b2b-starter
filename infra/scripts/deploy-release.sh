@@ -17,6 +17,11 @@
 #    answer: the storefront build needs that public API (08-gke.md, step 3).
 #    Set B2B_SKIP_GATEWAY=1 to keep the release private.
 #
+# B2B_SIZING selects the sizing profile of the API: its CPU request and the
+# bounds and step of the HPA (infra/kubernetes/sizing/<profile>.env). The
+# default is "default"; "trial-max" needs the node pool of the same profile
+# (infra/README.md, "Sizing profiles").
+#
 # The images come from BACKEND_IMAGE and STOREFRONT_IMAGE, or else from
 # infra/kubernetes/release.env. Each must name a digest:
 # <registry>/<name>@sha256:<digest>, with or without a tag before the @. The
@@ -55,6 +60,9 @@ case "$API_SCALING" in
     exit 2
     ;;
 esac
+
+# Sizing profile, also checked before any change.
+load_sizing || exit 2
 
 MANIFESTS="$INFRA_DIR/kubernetes"
 NS=b2b
@@ -97,7 +105,7 @@ fi
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RECORD="$LOG_DIR/release-$STAMP"
 mkdir -p "$RECORD"
-say "release $RELEASE_ID of $BACKEND_IMAGE; records in $RECORD"
+say "release $RELEASE_ID of $BACKEND_IMAGE, sizing $SIZING; records in $RECORD"
 
 say "checking that the images exist in Artifact Registry"
 for ref in "$BACKEND_REF" ${STOREFRONT_REF:+"$STOREFRONT_REF"}; do
@@ -223,6 +231,7 @@ kubectl -n "$NS" get deployments,pods -o wide | tee "$RECORD/workloads.txt"
   echo "storefront_image=${STOREFRONT_IMAGE:-}"
   echo "backend_image=$BACKEND_IMAGE"
   echo "release_id=$RELEASE_ID"
+  echo "sizing=$SIZING"
   echo "migration_job=$JOB"
   echo "finished=$(now)"
 } | tee "$RECORD/summary.txt"

@@ -1,0 +1,27 @@
+{
+  "run_id": "b9d678a-b1205hpa-hpa-u25-r1",
+  "fixture_batch": "b1205hpa",
+  "locust_exit_code": 0,
+  "users": {
+    "planned": 25,
+    "started": 25,
+    "failed_to_start": 0,
+    "stopped": 25
+  },
+  "journeys": 688,
+  "successful_journeys": 688,
+  "checked_records": {
+    "order": 334,
+    "approval": 98,
+    "quote": 64
+  },
+  "backend_orders": 334,
+  "journal_orders": 334,
+  "orders_of_unfinished_journeys": 0,
+  "side_effects": {
+    "orders": 334,
+    "quote_sends": 64
+  },
+  "problems": [],
+  "result": "pass"
+}

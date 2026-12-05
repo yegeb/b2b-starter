@@ -1,0 +1,27 @@
+{
+  "run_id": "d7c4c9c-b1205fix4b-fixed-u25-r1",
+  "fixture_batch": "b1205fix4b",
+  "locust_exit_code": 0,
+  "users": {
+    "planned": 25,
+    "started": 25,
+    "failed_to_start": 0,
+    "stopped": 25
+  },
+  "journeys": 849,
+  "successful_journeys": 849,
+  "checked_records": {
+    "order": 413,
+    "approval": 115,
+    "quote": 77
+  },
+  "backend_orders": 413,
+  "journal_orders": 413,
+  "orders_of_unfinished_journeys": 0,
+  "side_effects": {
+    "orders": 413,
+    "quote_sends": 77
+  },
+  "problems": [],
+  "result": "pass"
+}

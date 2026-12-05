@@ -47,9 +47,32 @@ variable "redis_ip" {
 }
 
 variable "postgres_machine_type" {
-  description = "Machine type of the PostgreSQL VM (PDF section 3.1)."
+  description = "Machine type of the PostgreSQL VM (PDF section 3.1). The trial-max sizing profile sets e2-standard-4 (#69)."
   type        = string
   default     = "e2-medium"
+
+  validation {
+    condition     = contains(["e2-medium", "e2-standard-4"], var.postgres_machine_type)
+    error_message = "The PostgreSQL VM is e2-medium, or e2-standard-4 in the trial-max profile. Another type changes the vCPU budget of the trial quota (infra/README.md, \"Sizing profiles\")."
+  }
+}
+
+variable "postgres_max_connections" {
+  description = "PostgreSQL max_connections. It must hold the pool (DATABASE_POOL_MAX of the sizing profile) of every API and worker process at the HPA maximum and the migration Job; test-manifests.sh checks it (#238)."
+  type        = number
+  default     = 150
+}
+
+variable "postgres_shared_buffers" {
+  description = "PostgreSQL shared_buffers, about a quarter of the VM memory: 1GB of the 4 GB e2-medium."
+  type        = string
+  default     = "1GB"
+}
+
+variable "postgres_effective_cache_size" {
+  description = "PostgreSQL effective_cache_size, about half to three quarters of the VM memory."
+  type        = string
+  default     = "2GB"
 }
 
 variable "redis_machine_type" {

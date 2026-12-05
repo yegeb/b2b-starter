@@ -19,6 +19,9 @@ fail() { echo "FAIL $*"; failures=$((failures + 1)); }
 for name in "${MANIFEST_VARS[@]}"; do
   export "$name=sample-$(tr '[:upper:]_' '[:lower:]-' <<<"$name")"
 done
+# The manifests of the default sizing profile. The capacity test below
+# renders the API manifests of each profile.
+SIZING=default load_sizing
 BACKEND_IMAGE="us-central1-docker.pkg.dev/p/r/backend@sha256:$(printf '0%.0s' {1..64})"
 export BACKEND_IMAGE
 export POSTGRES_HOST=10.10.0.10 REDIS_HOST=10.10.0.11
@@ -87,50 +90,128 @@ if ! ruby -ryaml -e '
   abort "replicas set" if dep["spec"].key?("replicas")
   abort "budget" unless pdb && pdb["spec"] == {"maxUnavailable" => 1, "selector" => {"matchLabels" => dep["spec"]["selector"]["matchLabels"]}}
   abort "bounds" unless hpa["spec"]["minReplicas"] == 1 && hpa["spec"]["maxReplicas"] == 8 && hpa["spec"]["scaleTargetRef"]["name"] == "api"
+  steps = %w[scaleUp scaleDown].map { |k| hpa["spec"]["behavior"][k]["policies"] }
+  abort "step" unless steps.all? { |p| p == [{"type" => "Pods", "value" => 1, "periodSeconds" => 60}] }
   abort "rollout" unless dep["spec"]["strategy"] == {"type" => "RollingUpdate", "rollingUpdate" => {"maxSurge" => 1, "maxUnavailable" => "25%"}}' \
   "$WORK/api.yaml" "$WORK/api-autoscaling.yaml"; then
   fail "api.yaml or api-autoscaling.yaml: wrong API scaling"
 fi
 
-# Node cap and CPU request (#69), from the requests measured on an
-# e2-standard-2 node on 5 December 2026: 1930m allocatable, 613m of per-node
-# system pods, 206m of the cluster's single system pods. The API request must
-# keep a third API pod off any node, the baseline (one API pod with the
-# storefront, the worker and the single system pods) and the migration Job
-# must fit on one node, four nodes must hold all but the last HPA pod (the
-# node with the storefront takes one API pod), and the HPA trigger stays at
-# about 210m, as with 70 % of the earlier 300m.
-if ! ruby -ryaml -e '
-  load = lambda { |f, kind| YAML.load_stream(File.read(f)).compact.select { |d| d["kind"] == kind } }
-  milli = lambda { |v| v.to_s.end_with?("m") ? v.to_i : (v.to_f * 1000).round }
-  request = lambda { |d| milli.call(d["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]["cpu"]) }
-  api = request.call(load.call(ARGV[0], "Deployment")[0])
-  store = request.call(load.call(ARGV[1], "Deployment")[0])
-  worker = request.call(load.call(ARGV[2], "Deployment")[0])
-  job = milli.call(load.call(ARGV[3], "Job")[0]["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]["cpu"])
-  hpa = load.call(ARGV[4], "HorizontalPodAutoscaler")[0]
-  tf = File.read(ARGV[5])
-  block = lambda { |name| tf[/variable "#{name}" \{.*?\n\}/m] or abort "no variable #{name}" }
-  nodes = block.call("max_node_count")[/default\s*=\s*(\d+)/, 1].to_i
-  limit = block.call("max_node_count")[/max_node_count <= (\d+)/, 1].to_i
-  type = block.call("node_machine_type")[/default\s*=\s*"([^"]+)"/, 1]
-  alloc = {"e2-standard-2" => 1930}.fetch(type) { abort "measure the allocatable CPU of #{type} first" }
-  system, single = 613, 206
-  free = alloc - system
-  abort "default #{nodes} above the validation #{limit}" if nodes > limit
-  abort "three #{api}m API pods fit in #{free}m" if 3 * api <= free
-  base = system + single + api + store + worker
-  abort "baseline #{base}m and the Job do not fit #{alloc}m" if base + job > alloc
-  first = (free - single - store - worker) / api
-  total = first + (nodes - 1) * (free / api)
-  max = hpa["spec"]["maxReplicas"]
-  abort "#{nodes} nodes hold #{total} API pods, the HPA wants #{max}" if total < max - 1
-  trigger = api * hpa["spec"]["metrics"][0]["resource"]["target"]["averageUtilization"] / 100.0
-  abort "HPA trigger #{trigger}m" unless (200..220).cover?(trigger)' \
-  "$WORK/api.yaml" "$WORK/storefront.yaml" "$WORK/worker.yaml" "$WORK/migration-job.yaml" "$WORK/api-autoscaling.yaml" \
-  "$INFRA_DIR/terraform/session/variables.tf"; then
-  fail "api.yaml, api-autoscaling.yaml or session/variables.tf: API request, HPA trigger or node cap"
+# Capacity of each sizing profile (#69), from the requests measured on an
+# e2-standard-2 node on 5 December 2026: 613m of per-node system pods and
+# 206m of the cluster's single system pods. The allocatable CPU follows the
+# GKE reservation: 1930m of e2-standard-2 (measured) and 3920m of
+# e2-standard-4. For each profile, with the node pool of its session
+# variables and the PostgreSQL VM of its persistent variables:
+# - the nodes at the cap, the PostgreSQL VM, the Redis VM (2) and the Locust
+#   VM (2) fit the 32 vCPU of CPUS_ALL_REGIONS;
+# - the API pods that fit on a node by request, at the mean use of 600m
+#   under load, fit the CPU of the node, so the cluster autoscaler adds a
+#   node before the pods of a node need more CPU than it has;
+# - the baseline (one API pod with the storefront, the worker and the
+#   single system pods) and the migration Job fit on one node;
+# - the nodes at the cap hold all but the last HPA pod (the node with the
+#   storefront takes fewer API pods);
+# - the HPA trigger stays at about 210m, as with 70 % of the earlier 300m;
+# - PostgreSQL max_connections holds the pool of the profile
+#   (DATABASE_POOL_MAX) for each API pod at the HPA maximum, the API surge
+#   pod, the worker and its surge pod, ten connections of the migration Job
+#   (the knex default: it reads no ConfigMap), three reserved connections
+#   and ten for an operator;
+# - the Cloud NAT ports of the VMs at the peak fit the 64,512 of one address,
+#   and the Locust VM has two ports for each user of the profile's peak.
+capacity() {
+  local profile="$1"
+  local dir="$WORK/sizing-$profile"
+  mkdir -p "$dir"
+  (
+    SIZING="$profile" load_sizing
+    for base in api.yaml api-autoscaling.yaml storefront.yaml worker.yaml migration-job.yaml config.yaml; do
+      render_manifest "$base" > "$dir/$base"
+    done
+  ) || return 1
+  ruby -ryaml - "$profile" "$dir" "$INFRA_DIR/terraform" <<'RUBY'
+profile, dir, tf = ARGV
+load = lambda { |f, kind| YAML.load_stream(File.read("#{dir}/#{f}")).compact.select { |d| d["kind"] == kind } }
+milli = lambda { |v| v.to_s.end_with?("m") ? v.to_i : (v.to_f * 1000).round }
+request = lambda { |d| milli.call(d["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]["cpu"]) }
+# Variable defaults of a root, replaced by the values of the profile's file.
+vars = lambda do |root|
+  blocks = File.read("#{tf}/#{root}/variables.tf").split(/^variable /)
+  default = /^\s*default\s*=\s*("[^"]*"|\d+)\s*$/
+  values = blocks.select { |b| b[default] }.map { |b| [b[/\A"(\w+)"/, 1], b[default, 1]] }.to_h
+  file = "#{tf}/#{root}/sizing/#{profile}.tfvars"
+  abort "no #{file}" if profile != "default" && !File.file?(file)
+  if File.file?(file)
+    set = File.read(file).scan(/^\s*(\w+)\s*=\s*("[^"]*"|\d+)\s*$/).to_h
+    declared = blocks.map { |b| b[/\A"(\w+)"/, 1] }.compact
+    abort "#{file} sets undeclared #{set.keys - declared}" unless (set.keys - declared).empty?
+    values.merge!(set)
+  end
+  values.transform_values { |v| v.start_with?('"') ? v[1..-2] : v.to_i }
+end
+session, persistent = vars.call("session"), vars.call("persistent")
+vcpus = {"e2-medium" => 2, "e2-small" => 2, "e2-standard-2" => 2, "e2-standard-4" => 4}
+alloc = {"e2-standard-2" => 1930, "e2-standard-4" => 3920}
+peak_users = {"default" => 100, "trial-max" => 1500}.fetch(profile) { abort "no peak user count for #{profile}" }
+type, nodes = session["node_machine_type"], session["max_node_count"]
+cpu = alloc.fetch(type) { abort "measure the allocatable CPU of #{type} first" }
+api = request.call(load.call("api.yaml", "Deployment")[0])
+store = request.call(load.call("storefront.yaml", "Deployment")[0])
+worker = request.call(load.call("worker.yaml", "Deployment")[0])
+job = milli.call(load.call("migration-job.yaml", "Job")[0]["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]["cpu"])
+hpa = load.call("api-autoscaling.yaml", "HorizontalPodAutoscaler")[0]
+max = hpa["spec"]["maxReplicas"]
+total_vcpu = nodes * vcpus.fetch(type) + vcpus.fetch(persistent["postgres_machine_type"]) + vcpus.fetch(persistent["redis_machine_type"]) + 2
+abort "#{total_vcpu} vCPU at the peak, above 32" if total_vcpu > 32
+system, single, mean_use = 613, 206, 600
+free = cpu - system
+per_node = free / api
+abort "#{per_node} #{api}m API pods fit on a node and use #{per_node * mean_use}m of #{free}m" if per_node * mean_use > free
+abort "no API pod fits on a node" if per_node < 1
+base = system + single + api + store + worker
+abort "baseline #{base}m and the Job do not fit #{cpu}m" if base + job > cpu
+first = (free - single - store - worker) / api
+held = first + (nodes - 1) * per_node
+abort "#{nodes} nodes hold #{held} API pods, the HPA wants #{max}" if held < max - 1
+trigger = api * hpa["spec"]["metrics"][0]["resource"]["target"]["averageUtilization"] / 100.0
+abort "HPA trigger #{trigger}m" unless (200..220).cover?(trigger)
+steps = %w[scaleUp scaleDown].map { |k| hpa["spec"]["behavior"][k]["policies"][0]["value"] }
+abort "HPA steps #{steps}" unless steps.uniq.size == 1 && steps[0].is_a?(Integer) && steps[0] >= 1
+config = load.call("config.yaml", "ConfigMap").find { |d| d["metadata"]["name"] == "backend-config" }
+pool = config["data"]["DATABASE_POOL_MAX"]
+abort "DATABASE_POOL_MAX #{pool.inspect}" unless pool.to_s =~ /\A[1-9][0-9]*\z/
+pool = pool.to_i
+connections = (max + 1) * pool + 2 * pool + 10 + 3
+headroom = 10
+limit = persistent["postgres_max_connections"]
+abort "#{connections} PostgreSQL connections and #{headroom} for an operator, max_connections #{limit}" if connections + headroom > limit
+ports = session["nat_min_ports_per_vm"]
+abort "#{ports} NAT ports on #{nodes + 3} VMs exceed one address" if ports * (nodes + 3) > 64_512
+abort "#{ports} NAT ports for #{peak_users} users" if ports < 2 * peak_users
+puts "#{profile}: #{nodes} x #{type}, #{total_vcpu} vCPU at the peak, #{per_node} API pods a node, #{held} on #{nodes} nodes for #{max}, #{connections} connections"
+RUBY
+}
+# Each profile other than default has a variable file for the session and
+# the persistent root, and a missing file stops the scripts instead of
+# planning the default sizing.
+for profile in "${SIZING_PROFILES[@]}"; do
+  for root in "$SESSION_ROOT" "$PERSISTENT_ROOT"; do
+    arg="$(SIZING="$profile" sizing_var_file "$root")" || fail "sizing profile $profile: no file for $(basename "$root")"
+    [ "$profile" = default ] || [ "$arg" = "-var-file=$root/sizing/$profile.tfvars" ] || fail "sizing profile $profile: $arg"
+  done
+done
+mkdir -p "$WORK/root"
+if (SIZING=trial-max sizing_var_file "$WORK/root" >/dev/null 2>&1); then
+  fail "sizing_var_file accepted a missing profile file"
 fi
+if (SIZING=nope sizing_var_file "$SESSION_ROOT" >/dev/null 2>&1); then
+  fail "sizing_var_file accepted an unknown profile"
+fi
+
+for profile in "${SIZING_PROFILES[@]}"; do
+  capacity "$profile" || fail "sizing profile $profile: API request, HPA, node pool, vCPU quota, connections or NAT ports"
+done
 
 # Node spread (#69): the scheduler never puts two API pods more on one node
 # than on another, counts only the pods of one ReplicaSet and skips the nodes

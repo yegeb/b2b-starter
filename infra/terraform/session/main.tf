@@ -57,9 +57,11 @@ resource "google_compute_router_nat" "nat" {
   # is too few for the Locust VM (P5): each user keeps a connection to the
   # storefront host and one to the API host, and both resolve to the one
   # Gateway address, so 100 users need about 200. A closed connection holds
-  # its port for the 120 s TIME_WAIT. One address has 64,512 ports: enough
-  # for 1024 on each of the two nodes, the two data VMs and the generator.
-  min_ports_per_vm = 1024
+  # its port for the TIME_WAIT. One address has 64,512 ports: enough for
+  # 1024 on each of the four nodes, the two data VMs and the generator, and
+  # for the 4096 of the trial-max profile on its nine VMs (#69).
+  min_ports_per_vm          = var.nat_min_ports_per_vm
+  tcp_time_wait_timeout_sec = var.nat_tcp_time_wait_timeout_sec
 
   source_subnetwork_ip_ranges_to_nat = "LIST_OF_SUBNETWORKS"
   subnetwork {
@@ -187,7 +189,8 @@ resource "google_container_node_pool" "main" {
   initial_node_count = var.initial_node_count
 
   # One node for normal use. At most four for the HPA peak of eight API pods
-  # (#69); the PDF section 3.1 estimate plans two.
+  # (#69); the PDF section 3.1 estimate plans two. The trial-max profile
+  # (sizing/trial-max.tfvars) allows six e2-standard-4 nodes.
   autoscaling {
     min_node_count = 1
     max_node_count = var.max_node_count

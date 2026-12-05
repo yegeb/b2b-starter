@@ -45,6 +45,8 @@ jobs:
         run: node --test tests/deployment-docs.test.mjs
       - name: Test the clean checkout check of the release image build
         run: node --test tests/build-release-images.test.mjs
+      - name: Test that the pull request automation can start
+        run: node --test tests/pr-automation-workflows.test.mjs
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Type-check the backend
