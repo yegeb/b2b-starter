@@ -92,7 +92,7 @@ Print it for the measured capacity with `python3 loadtest/list_scenarios.py --ca
 The overhead is 5 minutes for each run: seeding, the fixture copy, the outcome check and the copy of the run directory.
 The cost uses USD 1.20 per hour for the trial-maximum stack.
 A stepped scenario shows the time of all its steps, so it is shorter when a step fails.
-A `baseline` start needs the HPA baseline of one API pod on one node.
+A `baseline` start needs the HPA baseline: the HPA minimum of API pods on one node.
 A `warm` start needs only the HPA and a finished rollout, at any replica and node count (see [Warm start](#warm-start)).
 
 <!-- The table below is the output of: python3 loadtest/list_scenarios.py --markdown -->
@@ -127,7 +127,7 @@ Seed a batch with 505 slots.
 A baseline of a quarter of the capacity for 4 minutes, then a jump to the full capacity at 50 new users per second, held for 8 minutes.
 The first 2 minutes of the spike are its settle time: the latency criteria start after them, but the error criteria count the whole run.
 Then 6 minutes back at the baseline (`recovery`) and a cooldown of 2 minutes.
-The `autoscaler_reaction` line gives the reaction time of the HPA (eight pods a minute in the trial-max profile) and of the cluster autoscaler.
+The `autoscaler_reaction` line gives the reaction time of the HPA (one pod a minute in the default profile, eight in the trial-max profile) and of the cluster autoscaler.
 
 ### `soak`
 
@@ -193,7 +193,8 @@ Before #257, 79 of 2759 requests failed with HTTP 500 after the 5-second default
 ### `scale-down`
 
 The capacity for 7 minutes, then 75, 50, 25 and 10 % of it for 3 minutes each, then 30 minutes without users while the sampler runs.
-The HPA waits 5 minutes and then removes up to eight pods a minute in the trial-max profile, and the cluster autoscaler then removes the empty nodes. On 5 December the cluster was back at its one-node baseline 20 to 30 minutes after a run.
+The HPA waits 5 minutes and then removes one pod a minute in the default profile and up to eight in the trial-max profile, and the cluster autoscaler then removes the empty nodes.
+The HPA is back at its minimum at most 12 minutes after the load ends in the default profile (8 to 1 pod) and 8 minutes in the trial-max profile (20 to 3 pods), so the 30 idle minutes leave time for the cluster autoscaler.
 The scenario runs only in the `hpa` mode, because it measures the return to the HPA minimum.
 Every request of the taper must pass, and the cluster must reach the baseline before the run ends.
 
@@ -273,7 +274,7 @@ Seed 100 slots for its quotes and orders.
 ## Warm start
 
 The `fixed` and `hpa` modes check the cluster before the load (see [Scaling mode preflight](README.md#scaling-mode-preflight)).
-The `capacity`, `spike` and `scale-down` scenarios measure the reaction from the baseline, so they need the baseline of one API pod on one node.
+The `capacity`, `spike` and `scale-down` scenarios measure the reaction from the baseline, so they need the baseline of the HPA minimum of API pods on one node.
 The other scenarios start warm: the HPA must exist and compute a replica count, and the API rollout must be complete, at any replica and node count.
 So they need not wait the 20 to 30 minutes that the cluster takes to scale down after a run.
 `manifest.json` records the choice as `cluster_preflight.warm_start`.
