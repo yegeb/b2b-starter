@@ -108,8 +108,13 @@ A `warm` start needs only the HPA and a finished rollout, at any replica and nod
 | `mix-quote-heavy` | #239 | warm | 168 | 10-30 | paused | 11.6 | 16.6 | 0.33 | 4 |
 | `async-active` | #239 | warm | 48 | 10-30 | active | 9.2 | 14.2 | 0.28 | 1 |
 | `stock` | #239 | warm | 100 | 0-1 | paused | 4.0 | 9.0 | 0.18 | 1 |
+| `breakpoint` | #240 | warm | 600 | 10-30 | paused | 36.0 | 41.0 | 0.82 | 1 |
+| `stress-database` | #240 | warm | 600 | 10-30 | paused | 28.0 | 33.0 | 0.66 | 2 |
+| `stress-storefront` | #240 | warm | 600 | 10-30 | paused | 28.0 | 33.0 | 0.66 | 2 |
+| `failures-under-load` | #240 | warm | 144 | 10-30 | paused | 30.5 | 35.5 | 0.71 | 2 |
 | `scale-down` | #239 | baseline | 240 | 10-30 | paused | 49.0 | 54.0 | 1.08 | 3 |
-| All | | | | | | 212.2 | 262.2 | 5.23 | |
+| All | | | | | | 334.7 | 404.7 | 8.08 | |
+
 ### `capacity`
 
 Steps of 50, 100, 150, 200, 250, 300, 400 and 500 users at the realistic pace, 5 minutes each, at 5 new users per second.
@@ -192,6 +197,79 @@ The HPA waits 5 minutes and then removes one pod a minute, so 16 pods need about
 The scenario runs only in the `hpa` mode, because it measures the return to the HPA minimum.
 Every request of the taper must pass, and the cluster must reach the baseline before the run ends.
 
+### `breakpoint`
+
+Issue [#240](https://github.com/yegeb/b2b-starter/issues/240).
+Steps of 0.5, 0.75, 1, 1.25, 1.5, 2 and 2.5 times the capacity, 4 minutes each at 5 new users per second, judged on their last 3 minutes.
+The steps use the `breaking` limits of `b2b_load/slo.py`, not the SLO: a step breaks when more than 1 % of its requests fail, or its read p95 passes 5 s or its write p95 passes 10 s.
+The SLO already fails at the capacity, so these limits find where the system breaks, not where it stops meeting the SLO.
+The first broken step ends the steps, and a recovery of 6 minutes at half the capacity and a cooldown of 2 minutes follow.
+Seed a batch with 2.5 times the capacity plus 5 slots, and run it with `--sample-cluster --sample-data`, so the analysis sees every component.
+
+After the run, export the telemetry and run the stress analysis:
+
+```sh
+python3 loadtest/check_outcomes.py --run-dir ~/load/runs/<run id> --fixtures ~/load/fixtures-<batch>.json
+python3 loadtest/export_telemetry.py --run-dir ~/load/runs/<run id>
+python3 loadtest/analyze_stress.py --run-dir ~/load/runs/<run id>
+```
+
+`analyze_stress.py` names the first component that saturated and the first that failed, and how (see [Stress analysis](README.md#stress-analysis-p8)).
+Its recovery criteria are the `overload_recovery_*` and order criteria of the evaluator, and no pod in a crash loop at the end of the run.
+
+### `stress-database`, `stress-storefront`
+
+Issue [#240](https://github.com/yegeb/b2b-starter/issues/240).
+The same steps and limits as `breakpoint` from 0.5 to 2.5 times the capacity (0.5, 1, 1.5, 2 and 2.5), with a mix that loads one component:
+
+| Scenario | browse | cart | approval | quote | Loads |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `stress-database` | 0 | 60 | 25 | 15 | PostgreSQL and Redis: every journey writes carts, line items, orders, approvals or quotes |
+| `stress-storefront` | 100 | 0 | 0 | 0 | The storefront: server-rendered pages, the listing search and product pages |
+
+Run `stress-database` with `--sample-data`, so the analysis has the PostgreSQL connections, locks and slow queries.
+
+### `failures-under-load`
+
+Issue [#240](https://github.com/yegeb/b2b-starter/issues/240).
+60 % of the capacity for 25 minutes after a warm-up of 3 minutes, while `disrupt.py` deletes an API pod, drains a node and rolls out the API.
+Start the driver in a second `tmux` window at the same time as `run_load.py`, on the workstation or the generator, with the schedule `delete-pod@420,drain-node@840,rollout@1260`:
+
+```sh
+python3 loadtest/disrupt.py --context gke_b2b-starter-48a_us-central1-a_b2b-gke \
+  --project b2b-starter-48a --schedule delete-pod@420,drain-node@840,rollout@1260 \
+  --record ~/load/runs/<run id>/disruptions.jsonl
+```
+
+Run it with `--dry-run` first: it checks the guard and prints each command without changing the cluster (see [Failures under load](README.md#failures-under-load-p8)).
+The actions start 7 minutes apart, so each one ends and its errors can stop before the next one.
+The error and latency criteria of the run fail by design during the disruptions.
+`analyze_stress.py` counts the errors in each disruption window and checks that no request fails later than 2 minutes after each action ended.
+
+### Function burst
+
+Issue [#240](https://github.com/yegeb/b2b-starter/issues/240), building on [#226](https://github.com/yegeb/b2b-starter/issues/226).
+This is not a Locust scenario: `async_check.py` sends many notifications and quote PDFs at once and reconciles every side effect.
+Resume the triggers first, check the caps with `plan`, then run with a high concurrency:
+
+```sh
+python3 loadtest/async_check.py plan --images 0 --quotes 100 --orders 100 --approvals 50 \
+  --burst 600 --duplicates 5 --no-replacement --no-invalid --no-pilot
+python3 loadtest/async_check.py run --images 0 --quotes 100 --orders 100 --approvals 50 \
+  --burst 600 --duplicates 5 --no-replacement --no-invalid --no-pilot --workers 32 \
+  --host https://<host> --fixtures ~/load/fixtures-<batch>.json --revision <deployed commit> \
+  --out-dir ~/load/runs
+python3 loadtest/async_check.py reconcile --run-dir ~/load/runs/<run id>
+python3 loadtest/export_telemetry.py --run-dir ~/load/runs/<run id>
+python3 loadtest/analyze_stress.py --run-dir ~/load/runs/<run id>
+```
+
+The export reads the window from the `started_at` and `ended_at` of the run's `manifest.json`; pass `--end` to extend it over the retries after the run.
+The run plans 115 quote PDFs and 765 notifications.
+With the ack deadlines of #226, a push that the functions refuse is delivered again, not lost.
+The analysis reads the Pub/Sub backlog and the push and function errors from the telemetry, requires the backlog to drain to 0, and takes the lost and duplicated jobs from `reconciliation.json`.
+Seed 100 slots for its quotes and orders.
+
 ## Warm start
 
 The `fixed` and `hpa` modes check the cluster before the load (see [Scaling mode preflight](README.md#scaling-mode-preflight)).
@@ -232,20 +310,26 @@ Recompute them with the measured capacity after the first run.
 | 8 | Wait for the HPA baseline | - | 25.0 | 194.0 | 0.50 |
 | 9 | `scale-down` | baseline | 54.0 | 248.0 | 1.08 |
 | 10 | `spike` | baseline | 25.0 | 273.0 | 0.50 |
-| 11 | Resume the function triggers | - | 10.0 | 283.0 | 0.20 |
-| 12 | `async-active` | warm | 14.2 | 297.2 | 0.28 |
+| 11 | `breakpoint` | warm | 41.0 | 314.0 | 0.82 |
+| 12 | `stress-database` | warm | 33.0 | 347.0 | 0.66 |
+| 13 | `stress-storefront` | warm | 33.0 | 380.0 | 0.66 |
+| 14 | `failures-under-load` | warm | 35.5 | 415.5 | 0.71 |
+| 15 | Resume the function triggers | - | 10.0 | 425.5 | 0.20 |
+| 16 | `async-active` | warm | 14.2 | 439.7 | 0.28 |
+| 17 | Function burst | - | 20.0 | 459.7 | 0.40 |
 
-The full order takes about 297 minutes (4.95 hours) of trial-maximum sizing and costs about USD 5.94.
+The full order takes about 460 minutes (7.7 hours) of trial-maximum sizing and costs about USD 9.19.
 The scale-up of the stack before the session and its scale-down after it are not included.
-The stress scenarios of [#240](https://github.com/yegeb/b2b-starter/issues/240) add their own runs to this order.
+The stress scenarios of [#240](https://github.com/yegeb/b2b-starter/issues/240) follow the SLO scenarios, because they overload the system on purpose.
+A stepped stress scenario that breaks early is shorter than the table shows.
 
 If time runs short, drop scenarios in this order, highest drop order first:
 
 1. Drop order 4: `mix-read-heavy`, `mix-approval-heavy` and `mix-quote-heavy` (saves about 50 minutes).
 2. Drop order 3: `soak`, `mix-write-heavy` and `scale-down` (saves about 86 minutes). Without `scale-down`, keep the wait for the baseline before `spike`.
-3. Drop order 2: `spike` (saves about 25 minutes).
+3. Drop order 2: `spike`, `stress-database`, `stress-storefront` and `failures-under-load` (saves about 127 minutes).
 
-Do not drop `capacity`, `stock` or `async-active`: the other scenarios need the capacity, and only these runs test oversell and the async side effects under load.
+Do not drop `capacity`, `stock`, `async-active` or `breakpoint`: the other scenarios need the capacity, only these runs test oversell and the async side effects under load, and `breakpoint` finds the first component to fail.
 
 ## Limits
 

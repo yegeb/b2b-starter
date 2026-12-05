@@ -190,6 +190,32 @@ def _scale_down(capacity: int) -> SegmentProfile:
     )
 
 
+# The breakpoint steps as shares of the capacity: from half of it to 2.5 times.
+BREAKPOINT_SHARES = (0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5)
+
+# The component stress runs step from half the capacity to 2.5 times.
+COMPONENT_SHARES = (0.5, 1.0, 1.5, 2.0, 2.5)
+
+# A traffic mix of writes only, and one of server-rendered pages only.
+DATABASE_WRITE_MIX = "browse=0,cart=60,approval=25,quote=15"
+STOREFRONT_PAGE_MIX = "browse=100,cart=0,approval=0,quote=0"
+
+# The schedule of disrupt.py in the failures-under-load scenario, in seconds
+# from the start of the run: after the ramp and the warm-up, 6 to 7 minutes
+# apart, so that each action has time to end and the errors to stop.
+DISRUPTION_SCHEDULE = "delete-pod@420,drain-node@840,rollout@1260"
+
+
+def _stepped(shares: tuple[float, ...]):
+    """Steps of 4 minutes, judged on their last 3, then a recovery at half the capacity."""
+
+    def build(capacity: int) -> SegmentProfile:
+        counts = [share(capacity, factor) for factor in shares]
+        return steps(counts, 240, 60, 5.0, recovery(share(capacity, 0.5)))
+
+    return build
+
+
 def _stock(_capacity: int) -> StagedProfile:
     # 100 buyers start within 2 s and order at once.
     return StagedProfile(100, 50.0, 0, 180, 60)
@@ -299,6 +325,66 @@ CATALOGUE: dict[str, Scenario] = {
             checks=("stock",),
             stock_units=50,
             judge_latency=False,
+        ),
+        Scenario(
+            "breakpoint",
+            "Breakpoint past the capacity",
+            "#240",
+            "Step from half the capacity to 2.5 times it, 4 minutes a step, until a step "
+            "breaks: more than 1 % failed requests or a p95 above 5 s (read) or 10 s (write). "
+            "A recovery phase at half the capacity follows. analyze_stress.py names the first "
+            "component that saturated or failed and checks the recovery.",
+            _stepped(BREAKPOINT_SHARES),
+            checks=("recovery",),
+            step_limits="breaking",
+            drop_order=1,
+            notes=(
+                "Run it with --sample-cluster and --sample-data, so the analysis has every "
+                "component.",
+            ),
+        ),
+        Scenario(
+            "stress-database",
+            "Database-heavy write stress",
+            "#240",
+            "Only cart, approval and quote journeys, which write carts, orders, approvals and "
+            "quotes, from half the capacity to 2.5 times it until a step breaks. It loads "
+            "PostgreSQL and Redis more than the default mix.",
+            _stepped(COMPONENT_SHARES),
+            mix=DATABASE_WRITE_MIX,
+            checks=("recovery",),
+            step_limits="breaking",
+            drop_order=2,
+            notes=("Run it with --sample-cluster and --sample-data.",),
+        ),
+        Scenario(
+            "stress-storefront",
+            "Storefront-heavy page stress",
+            "#240",
+            "Only the browse journey: server-rendered pages, the listing search and product "
+            "pages, from half the capacity to 2.5 times it until a step breaks. It loads the "
+            "storefront more than the default mix.",
+            _stepped(COMPONENT_SHARES),
+            mix=STOREFRONT_PAGE_MIX,
+            checks=("recovery",),
+            step_limits="breaking",
+            drop_order=2,
+            notes=("Run it with --sample-cluster.",),
+        ),
+        Scenario(
+            "failures-under-load",
+            "Failures under load",
+            "#240",
+            "Hold 60 % of the capacity for 25 minutes while disrupt.py deletes an API pod, "
+            "drains a node and rolls out the API. analyze_stress.py counts the errors in each "
+            "disruption window and checks that they end within 2 minutes of each action.",
+            _staged(0.6, 1500, warmup_s=180),
+            drop_order=2,
+            notes=(
+                "Start disrupt.py with the same start as run_load.py and the schedule "
+                f"{DISRUPTION_SCHEDULE}. The error and latency criteria of the run fail by "
+                "design during the disruptions; the analysis judges the recovery.",
+            ),
         ),
         Scenario(
             "scale-down",
