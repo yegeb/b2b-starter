@@ -77,6 +77,21 @@ if ! ruby -ryaml -e '
   fail "gateway.yaml: missing HSTS or TLS policy"
 fi
 
+# kube-dns budget (#211): one replica of the GKE kube-dns may stop at a time,
+# so the cluster autoscaler can drain a node, and the release applies it.
+if ! ruby -ryaml -e '
+  docs = YAML.load_stream(File.read(ARGV[0])).compact
+  abort "one document" unless docs.size == 1
+  pdb = docs[0]
+  abort "kind" unless pdb["kind"] == "PodDisruptionBudget" && pdb["metadata"]["namespace"] == "kube-system"
+  abort "spec" unless pdb["spec"] == {"maxUnavailable" => 1, "selector" => {"matchLabels" => {"k8s-app" => "kube-dns"}}}' \
+  "$WORK/kube-dns-pdb.yaml"; then
+  fail "kube-dns-pdb.yaml: wrong kube-dns budget"
+fi
+if ! grep -qE '^for manifest in .* kube-dns-pdb\.yaml; do$' "$INFRA_DIR/scripts/deploy-release.sh"; then
+  fail "deploy-release.sh does not apply kube-dns-pdb.yaml"
+fi
+
 # API scaling (K5, #69): the Deployment leaves the replica count to the HPA or
 # the fixed mode, the HPA scales from one to eight pods, the budget never
 # blocks a drain of one replica, and a rollout keeps every pod below four

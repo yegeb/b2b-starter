@@ -4,7 +4,8 @@
 # 1. Check that the backend image exists in Artifact Registry, by digest.
 # 2. Render the manifests in infra/kubernetes with the persistent Terraform
 #    outputs and apply the namespace, service accounts, secret mounts,
-#    network policies and configuration.
+#    network policies and configuration, and the disruption budget of
+#    kube-dns, so the cluster autoscaler can drain a node (#211).
 # 3. Run the migration Job of the image digest and wait for it. A failed or
 #    late Job stops the release: the API and the worker keep their earlier
 #    version.
@@ -143,9 +144,9 @@ render() {
 [ "${B2B_SKIP_CREDENTIALS:-}" = 1 ] || kube_credentials
 kubectl config current-context > "$RECORD/context.txt"
 
-say "applying the namespace, identities, secret mounts, network policies and configuration"
+say "applying the namespace, identities, secret mounts, network policies, configuration and the kube-dns budget"
 render namespace.yaml | kubectl apply -f -
-for manifest in namespace-guards.yaml service-accounts.yaml secrets.yaml network-policies.yaml config.yaml; do
+for manifest in namespace-guards.yaml service-accounts.yaml secrets.yaml network-policies.yaml config.yaml kube-dns-pdb.yaml; do
   render "$manifest" | kubectl apply -f -
 done
 
