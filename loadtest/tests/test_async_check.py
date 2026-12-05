@@ -827,3 +827,110 @@ class RunnerNameTest(unittest.TestCase):
         self.assertNotEqual(first["order_id"], second["order_id"])
         self.assertNotEqual(first["event_id"], second["event_id"])
         self.assertNotEqual(first_job.key, second_job.key)
+
+
+class LoadRunJobsTest(unittest.TestCase):
+    """The expected effects of a Locust run with active triggers (reconcile-load)."""
+
+    FIXTURES = {
+        "slots": [
+            {
+                "open": {"buyer": {"customer_id": "cus_open"}},
+                "gated": {
+                    "buyer": {"customer_id": "cus_gated"},
+                    "approver": {"customer_id": "cus_admin"},
+                },
+            }
+        ]
+    }
+
+    def entries(self):
+        def line(journey, **ids):
+            return {"slot": 0, "journey": journey, "ok": True, "ids": ids}
+
+        return [
+            line("browse", product="p"),
+            line("cart", order="order_1", completing_cart="c1"),
+            line("approval", order="order_2", approval_requests="appr_1"),
+            line(
+                "quote",
+                quote="quo_1",
+                quote_revision="rev_1",
+                quote_revision_number=1,
+                order="order_draft",
+            ),
+            line("cart", completing_cart="c9"),
+            line("quote", quote="quo_2", quote_revision="rev_2"),
+        ]
+
+    def test_orders_from_carts_approvals_and_quote_sends_make_jobs(self):
+        jobs, unnamed = aj.load_run_jobs(self.entries(), self.FIXTURES)
+        keys = {(job.kind, job.case, job.key) for job in jobs}
+        self.assertEqual(
+            keys,
+            {
+                ("notification", "load_order", aj.send_key(aj.order_event("order_1"), "cus_open")),
+                ("notification", "load_order", aj.send_key(aj.order_event("order_2"), "cus_gated")),
+                (
+                    "notification",
+                    "load_approval",
+                    aj.send_key(aj.approval_event("appr_1"), "cus_admin"),
+                ),
+                ("pdf", "load_quote", aj.quote_event("quo_1", 1)),
+            },
+        )
+        # A quote's order has no cart, so it sends no order notification.
+        self.assertEqual(unnamed, {"orders": 1, "quote_sends": 1})
+
+    def settle(self, receipt_state="accepted", pdf_state="ready", duplicate=False):
+        jobs, unnamed = aj.load_run_jobs(self.entries(), self.FIXTURES)
+        checks = {}
+        for job in jobs:
+            if job.kind == "notification":
+                receipt = (
+                    {
+                        "state": receipt_state,
+                        "transport_message_id": "m#1",
+                        "accepted_at": "2026-12-06T10:00:00Z",
+                    }
+                    if receipt_state
+                    else None
+                )
+                messages = [{"generation": "1", "time_created": "2026-12-06T09:59:59Z"}]
+                if duplicate:
+                    messages.append({"generation": "2", "time_created": "2026-12-06T10:00:01Z"})
+                effects = aj.Effects(primary=messages if receipt else [], status=receipt)
+            else:
+                status = {
+                    "state": pdf_state,
+                    "generation": "7",
+                    "updated_at": "2026-12-06T10:00:00Z",
+                }
+                effects = aj.Effects(
+                    primary=[{"generation": "7", "time_created": "2026-12-06T09:59:59Z"}],
+                    status=status,
+                )
+            aj.settle_from_effects(job, effects)
+            checks[f"{job.kind}:{job.key}"] = aj.RECONCILERS[job.kind](job, effects)
+        return aj.load_run_report(jobs, checks, unnamed)
+
+    def test_one_effect_for_each_job_passes(self):
+        report = self.settle()
+        self.assertEqual(report["result"], "pass", report["problems"])
+        self.assertEqual(report["totals"]["notification"]["verified"], 3)
+        self.assertEqual(report["totals"]["pdf"]["verified"], 1)
+
+    def test_a_lost_notification_fails(self):
+        report = self.settle(receipt_state=None)
+        self.assertEqual(report["result"], "fail")
+        self.assertEqual(report["totals"]["notification"]["lost"], 3)
+
+    def test_a_duplicate_message_fails(self):
+        report = self.settle(duplicate=True)
+        self.assertEqual(report["result"], "fail")
+        self.assertEqual(report["totals"]["notification"]["duplicates"], 3)
+
+    def test_a_failed_pdf_fails(self):
+        report = self.settle(pdf_state="failed")
+        self.assertEqual(report["totals"]["pdf"]["failed"], 1)
+        self.assertEqual(report["result"], "fail")

@@ -358,3 +358,99 @@ class PendingApprovalTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+STOCK_FIXTURES = {**FIXTURES, "stock": {"variant_id": "variant_stock", "initial_stock": 50}}
+SOLD_OUT = {
+    "type": "not_allowed",
+    "code": "insufficient_inventory",
+    "message": "Some variant does not have the required inventory",
+}
+
+
+def stock_journeys(client):
+    api = Api(client, "https://shop.example", "https://shop.example", "pk_test")
+    return Journeys(api, STOCK_FIXTURES, SESSION, random.Random(1))
+
+
+def stock_routes(line=None, complete=None):
+    routes = checkout_routes(
+        1,
+        complete
+        or {"type": "order", "order": {"id": "order_9", "items": [{"quantity": 1}], "total": 128}},
+    )
+    routes[("POST", "/store/carts/{cart}/line-items")] = line or (
+        200,
+        {"cart": {"items": [{"variant_id": "variant_stock", "quantity": 1}]}},
+    )
+    return routes
+
+
+class StockJourneyTest(unittest.TestCase):
+    def test_a_buyer_orders_one_unit_of_the_stock_variant(self):
+        client = FakeClient(stock_routes())
+        out = Outcome()
+        stock_journeys(client).stock(out)
+        self.assertEqual(out.ids["order"], "order_9")
+        line = next(s for s in client.sent if s[2]["name"] == "/store/carts/{cart}/line-items")
+        self.assertEqual(line[2]["json"], {"variant_id": "variant_stock", "quantity": 1})
+
+    def test_a_refused_line_is_the_expected_sold_out_outcome(self):
+        client = FakeClient(stock_routes(line=(400, SOLD_OUT)))
+        out = Outcome()
+        stock_journeys(client).stock(out)
+        self.assertEqual(out.ids["sold_out"], "POST /store/carts/{cart}/line-items")
+        self.assertNotIn("order", out.ids)
+        self.assertEqual(client.sent[-1][3].result, "success")
+
+    def test_a_refused_completion_is_the_expected_sold_out_outcome(self):
+        refused = {"type": "cart", "error": {"message": "Not enough stock available for item"}}
+        client = FakeClient(stock_routes(complete=refused))
+        out = Outcome()
+        stock_journeys(client).stock(out)
+        self.assertEqual(out.ids["sold_out"], "POST /store/carts/{cart}/complete")
+        self.assertEqual(out.ids["completing_cart"], "cart_1")
+        self.assertEqual(client.sent[-1][3].result, "success")
+
+    def test_another_refusal_still_fails_the_journey(self):
+        client = FakeClient(stock_routes(line=(400, {"message": "Invalid region"})))
+        with self.assertRaisesRegex(JourneyFailure, "HTTP 400"):
+            stock_journeys(client).stock(Outcome())
+
+    def test_the_other_journeys_do_not_accept_a_sold_out_answer(self):
+        client = FakeClient(stock_routes(line=(400, SOLD_OUT)))
+        with self.assertRaises(JourneyFailure):
+            journeys(client).cart(Outcome())
+
+
+class SoldOutTest(unittest.TestCase):
+    def test_names_the_two_refusal_forms(self):
+        from b2b_load.journeys import sold_out
+
+        self.assertIsNotNone(sold_out(400, SOLD_OUT))
+        self.assertIsNotNone(sold_out(200, {"type": "cart", "error": {"message": "out of stock"}}))
+        self.assertIsNone(sold_out(200, {"type": "order", "order": {}}))
+        self.assertIsNone(sold_out(400, {"message": "Invalid region"}))
+        self.assertIsNone(sold_out(500, SOLD_OUT))
+
+
+class AsyncIdsTest(unittest.TestCase):
+    def test_the_approval_request_records_its_approval_ids(self):
+        routes = checkout_routes(1, {})
+        routes[("POST", "/store/carts/{cart}/approvals")] = (
+            200,
+            {"approvals": [{"id": "appr_1"}, {"id": "appr_2"}]},
+        )
+        out = Outcome()
+        journeys(FakeClient(routes)).request_approval(out)
+        self.assertEqual(out.ids["approval_requests"], "appr_1,appr_2")
+
+    def test_the_quote_send_records_the_revision_number(self):
+        routes, _quantity = QuoteJourneyTest().routes(47.2)
+        routes[("POST", "/admin/quotes/{quote}/send")] = (
+            200,
+            {"quote": {"status": "pending_customer"}, "revision": {"id": "rev_1", "revision": 2}},
+        )
+        out = Outcome()
+        journeys(FakeClient(routes)).quote(out)
+        self.assertEqual(out.ids["quote_revision_number"], 2)

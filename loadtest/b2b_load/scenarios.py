@@ -211,10 +211,10 @@ CATALOGUE: dict[str, Scenario] = {
             "soak",
             "Soak at 70 % of capacity",
             "#239",
-            "Hold 70 % of the capacity for 40 minutes. Compare the p95 of the first and the "
+            "Hold 70 % of the capacity for 30 minutes. Compare the p95 of the first and the "
             "last 10 minutes and the memory of each API pod. Read the PostgreSQL "
             "connections from the component telemetry of the run.",
-            _staged(0.7, 2400, warmup_s=180),
+            _staged(0.7, 1800, warmup_s=180),
             checks=("drift",),
             drop_order=3,
         ),
@@ -268,8 +268,8 @@ CATALOGUE: dict[str, Scenario] = {
             checks=("async",),
             notes=(
                 "Check the project caps first: async_check.py plan. At a capacity of 240 "
-                "users this run creates about 600 orders, 190 approval requests and 120 "
-                "quote sends.",
+                "users this run has about 700 journeys: about 280 orders from carts, 105 "
+                "approval requests and 70 quote sends, so about 385 notifications and 70 PDFs.",
             ),
         ),
         Scenario(

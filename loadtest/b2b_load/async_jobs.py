@@ -545,7 +545,9 @@ def reconcile_pdf(job: Job, effects: Effects) -> dict:
         if rewritten_after_completion(job, pdfs):
             problems.append("the PDF was written again after the job completed")
         downloaded = job.ids.get("download_sha256")
-        if not job.ids.get("synthetic") and not downloaded:
+        # A load run checks the stored PDF only: its buyers' tokens are gone.
+        exempt = job.ids.get("synthetic") or job.ids.get("from_load_run")
+        if not exempt and not downloaded:
             # The buyer of a real quote must be able to download the PDF.
             problems.append(
                 f"the buyer download failed: {job.ids.get('download_error') or 'not attempted'}"
@@ -643,3 +645,132 @@ def totals(jobs: list[Job], checks: dict[str, dict]) -> dict:
         if job.state != job.expect:
             row["unexpected"] += 1
     return out
+
+
+# Load runs --------------------------------------------------------------
+#
+# A Locust run with active triggers (the async-active scenario) creates
+# orders, approval requests and quote sends through the journeys. Its
+# journal holds their IDs, so the expected side effects follow from it.
+
+
+def load_run_jobs(entries: list[dict], fixtures: dict) -> tuple[list[Job], dict]:
+    """The notification and PDF jobs that the journal of a Locust run implies.
+
+    * An order placed from a cart (cart, approval and stock journeys) sends
+      one ``order.placed`` notification to its buyer. A quote's order has
+      no cart, so it sends none.
+    * Each approval request sends one notification to each company admin.
+      The gated company of a slot has one admin, the slot's approver.
+    * Each quote send produces one PDF for its revision.
+
+    Return the jobs and the counts of effects that the journal cannot name:
+    orders of journeys that ended before their response, and quote sends
+    without a revision number.
+    """
+    jobs: list[Job] = []
+    unnamed = {"orders": 0, "quote_sends": 0}
+    for entry in entries:
+        ids = entry.get("ids") or {}
+        slot = fixtures["slots"][entry["slot"]]
+        journey = entry["journey"]
+        if journey in ("cart", "approval", "stock"):
+            if "order" in ids:
+                buyer = slot["gated" if journey == "approval" else "open"]["buyer"]["customer_id"]
+                business = order_event(ids["order"])
+                jobs.append(
+                    Job(
+                        kind="notification",
+                        case="load_order",
+                        key=send_key(business, buyer),
+                        state=OUTSTANDING,
+                        ids={
+                            "order_id": ids["order"],
+                            "event_id": recipient_event(business, buyer),
+                        },
+                    )
+                )
+            elif "completing_cart" in ids:
+                unnamed["orders"] += 1
+        approver = slot["gated"]["approver"].get("customer_id")
+        for approval_id in filter(None, (ids.get("approval_requests") or "").split(",")):
+            business = approval_event(approval_id)
+            jobs.append(
+                Job(
+                    kind="notification",
+                    case="load_approval",
+                    key=send_key(business, approver),
+                    state=OUTSTANDING,
+                    ids={
+                        "approval_id": approval_id,
+                        "event_id": recipient_event(business, approver),
+                    },
+                )
+            )
+        if "quote_revision" in ids:
+            number = ids.get("quote_revision_number")
+            if number is None:
+                unnamed["quote_sends"] += 1
+                continue
+            jobs.append(
+                Job(
+                    kind="pdf",
+                    case="load_quote",
+                    key=quote_event(ids["quote"], number),
+                    state=OUTSTANDING,
+                    ids={"quote_id": ids["quote"], "revision": number, "from_load_run": True},
+                )
+            )
+    return jobs, unnamed
+
+
+def settle_from_effects(job: Job, effects: Effects) -> None:
+    """Set the state of a load run job from its stored status object."""
+    status = effects.status or {}
+    if job.kind == "notification":
+        state = status.get("state")
+        if state == "accepted":
+            job.state, job.completed_at = SUCCEEDED, parse_time(status.get("accepted_at"))
+        elif state == "failed":
+            job.state, job.code = FAILED, (status.get("failure") or {}).get("code")
+    elif job.kind == "pdf":
+        state = status.get("state")
+        if state == "ready":
+            job.state, job.completed_at = SUCCEEDED, parse_time(status.get("updated_at"))
+        elif state == "failed":
+            job.state, job.code = FAILED, status.get("code")
+
+
+def load_run_report(jobs: list[Job], checks: dict[str, dict], unnamed: dict) -> dict:
+    """Totals and the result of the reconciliation of a load run.
+
+    Every job must have succeeded with exactly one effect: an outstanding
+    job lost its effect, and a second generation is a duplicate.
+    """
+    totals: dict[str, dict] = {}
+    problems: list[str] = []
+    for job in jobs:
+        check = checks[f"{job.kind}:{job.key}"]
+        entry = totals.setdefault(
+            job.kind, {"expected": 0, "verified": 0, "lost": 0, "failed": 0, "duplicates": 0}
+        )
+        entry["expected"] += 1
+        entry["duplicates"] += check["duplicates"]
+        if job.state == OUTSTANDING:
+            entry["lost"] += 1
+            problems.append(f"{job.kind} {job.key} ({job.case}): no effect")
+        elif job.state == FAILED:
+            entry["failed"] += 1
+            problems.append(f"{job.kind} {job.key} ({job.case}): failed with {job.code}")
+        elif check["problems"]:
+            problems.append(f"{job.kind} {job.key} ({job.case}): {'; '.join(check['problems'])}")
+        else:
+            entry["verified"] += 1
+    if not jobs:
+        problems.append("The journal names no order, approval request or quote send.")
+    return {
+        "totals": totals,
+        "unnamed": unnamed,
+        "problems": problems,
+        "result": "fail" if problems else "pass",
+    }

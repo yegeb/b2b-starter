@@ -237,7 +237,7 @@ class RunLoadPreflightTest(unittest.TestCase):
         def run(command, *args, **kwargs):
             # Only the Locust command is replaced: git and platform still run.
             if command[1:3] == ["-m", "locust"]:
-                return locust(command)
+                return locust(command, *args, **kwargs)
             return real_run(command, *args, **kwargs)
 
         locust = mock.Mock(return_value=mock.Mock(returncode=0))

@@ -210,3 +210,99 @@ class OutcomeCheckTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+STOCK = {
+    "variant_id": "var_stock",
+    "inventory_item_id": "iitem_1",
+    "location_id": "sloc_1",
+    "initial_stock": 2,
+}
+
+
+class StockBackend(FakeBackend):
+    """Orders hold lines of the stock variant; the inventory level is given."""
+
+    def __init__(self, orders, units, reserved, stocked=2):
+        super().__init__(orders)
+        self.units = units  # order ID -> units of the stock variant
+        self.level = {
+            "location_id": "sloc_1",
+            "stocked_quantity": stocked,
+            "reserved_quantity": reserved,
+        }
+
+    def call(self, method, path, body=None, token=None):
+        if path.startswith("/admin/inventory-items/iitem_1/location-levels"):
+            return {"inventory_levels": [{"location_id": "other"}, self.level]}
+        if path.startswith("/admin/orders?") and "items.variant_id" in path:
+            listing = super().call(method, path, body, token)
+            for order in listing["orders"]:
+                units = self.units.get(order["id"], 0)
+                order["items"] = [{"variant_id": "var_stock", "quantity": units}] if units else []
+            return listing
+        return super().call(method, path, body, token)
+
+
+class StockCheckTest(unittest.TestCase):
+    def run_check(self, entries, backend):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            mix = {"browse": 0, "cart": 0, "approval": 0, "quote": 0, "stock": 100}
+            (run_dir / "manifest.json").write_text(
+                json.dumps({"mode": "hpa", "users": 2, "mix": mix, "locust_exit_code": 0})
+            )
+            summary_counts = {name: {"ok": 0, "failed": 0, "interrupted": 0} for name in MIX}
+            summary_counts["stock"] = {"ok": len(entries), "failed": 0, "interrupted": 0}
+            (run_dir / "summary.json").write_text(
+                json.dumps(
+                    {
+                        "users": {"planned": 2, "started": 2, "failed_to_start": 0},
+                        "journeys": summary_counts,
+                    }
+                )
+            )
+            (run_dir / "journeys.jsonl").write_text("".join(json.dumps(e) + "\n" for e in entries))
+            return check_outcomes.evaluate(run_dir, {**FIXTURES, "stock": STOCK}, backend)
+
+    def entries(self, refused=1):
+        placed = [
+            entry("stock", cart=f"c{i}", completing_cart=f"c{i}", order=f"o{i}") for i in (1, 2)
+        ]
+        sold_out = [
+            entry("stock", cart=f"c{i}", sold_out="POST /store/carts/{cart}/line-items")
+            for i in range(3, 3 + refused)
+        ]
+        return placed + sold_out
+
+    ORDERS = {"o1": ("cus_open", "c1"), "o2": ("cus_open", "c2")}
+
+    def test_selling_exactly_the_stock_passes(self):
+        report = self.run_check(self.entries(), StockBackend(self.ORDERS, {"o1": 1, "o2": 1}, 2))
+        self.assertEqual(report["problems"], [])
+        self.assertEqual(
+            {k: report["stock"][k] for k in ("sold", "refused", "journeys_placed")},
+            {"sold": 2, "refused": 1, "journeys_placed": 2},
+        )
+
+    def test_an_oversell_fails(self):
+        orders = {**self.ORDERS, "o9": ("cus_open", "c9")}
+        entries = [*self.entries(), entry("stock", cart="c9", completing_cart="c9", order="o9")]
+        report = self.run_check(entries, StockBackend(orders, {"o1": 1, "o2": 1, "o9": 1}, 3))
+        self.assertIn("Oversold: 3 units sold of a stock of 2.", report["problems"])
+
+    def test_reservations_that_differ_from_the_sold_units_fail(self):
+        report = self.run_check(self.entries(), StockBackend(self.ORDERS, {"o1": 1, "o2": 1}, 1))
+        self.assertIn("The reserved quantity 1 differs from the 2 units sold.", report["problems"])
+
+    def test_a_refusal_while_units_remain_fails(self):
+        entries = [e for e in self.entries() if e["ids"].get("order") != "o2"]
+        orders = {"o1": ("cus_open", "c1")}
+        report = self.run_check(entries, StockBackend(orders, {"o1": 1}, 1))
+        self.assertIn(
+            "1 buyers were refused as sold out, but only 1 of 2 units sold.", report["problems"]
+        )
+
+    def test_a_run_without_the_stock_journey_skips_the_stock_check(self):
+        report = OutcomeCheckTest.run_check(OutcomeCheckTest(), GOOD, GOOD_ORDERS)
+        self.assertIsNone(report["stock"])

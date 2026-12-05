@@ -18,6 +18,7 @@ from statistics import median
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from b2b_load.plan import latency_summary  # noqa: E402
+from b2b_load.slo import evaluate  # noqa: E402
 
 PERCENTILES = {"median_ms": "p50", "p95_ms": "p95", "p99_ms": "p99"}
 COMPARED = ("fixed", "hpa")
@@ -65,6 +66,7 @@ class Run:
     phase_stats: dict[str, list[dict]]
     color: str = "#000000"
     marker: str = "o"
+    directory: Path | None = None
 
     @property
     def label(self):
@@ -176,6 +178,7 @@ def read_run(directory):
         telemetry_interval,
         phases,
         phase_stats,
+        directory=Path(directory),
     )
 
 
@@ -299,6 +302,23 @@ def configuration_rows(measurements):
                 for field, label in PERCENTILES.items()
             },
         }
+
+
+def pass_criteria_rows(runs):
+    """One row for each run and pass criterion of b2b_load/slo.py."""
+    for run in runs:
+        report = evaluate(run.directory)
+        for criterion in report.criteria:
+            yield {
+                "run_id": report.run_id,
+                "scenario": report.scenario or "",
+                "result": report.result,
+                "criterion": criterion.name,
+                "status": criterion.status,
+                "value": criterion.value,
+                "limit": criterion.limit,
+                "detail": criterion.detail,
+            }
 
 
 def write_table(output, name, data, fields, note):
@@ -806,6 +826,16 @@ def main(argv=None):
         "Rates weight the measurement time of every run, also of runs without samples of an "
         f"operation. Percentiles are medians of the run percentiles. {percentiles}\n\n"
         f"{provenance}{caveats}",
+    )
+
+    write_table(
+        args.output,
+        "pass_criteria",
+        list(pass_criteria_rows(runs)),
+        "run_id scenario result criterion status value limit detail".split(),
+        "Source: b2b_load/slo.py over each run directory, the same as evaluate_run.py. "
+        "PASS and FAIL are judged; INFO is reported only. The order criteria need the "
+        "outcomes.json of check_outcomes.py.",
     )
 
     import matplotlib

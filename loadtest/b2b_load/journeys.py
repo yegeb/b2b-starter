@@ -189,8 +189,21 @@ class Journeys:
         cart_id, quantity = self._fill_cart(
             token, self.s.gated_buyer_email, self.s.gated_company_id, out
         )
+
+        def keep_requests(body: dict) -> None:
+            # One approval notification goes to each company admin for each
+            # approval, so async_check.py reconcile-load needs their IDs.
+            approvals = [a["id"] for a in body.get("approvals") or [] if a.get("id")]
+            if approvals:
+                out.ids["approval_requests"] = ",".join(approvals)
+
         self.api.call(
-            "POST", "/store/carts/{cart}/approvals", path={"cart": cart_id}, body={}, token=token
+            "POST",
+            "/store/carts/{cart}/approvals",
+            path={"cart": cart_id},
+            body={},
+            token=token,
+            record=keep_requests,
         )
         return cart_id, quantity
 
@@ -291,7 +304,11 @@ class Journeys:
         )
 
         def keep_revision(body: dict) -> None:
-            out.ids["quote_revision"] = (body.get("revision") or {}).get("id") or "unknown"
+            revision = body.get("revision") or {}
+            out.ids["quote_revision"] = revision.get("id") or "unknown"
+            # The quote document function keys its PDF by the revision number.
+            if isinstance(revision.get("revision"), int):
+                out.ids["quote_revision_number"] = revision["revision"]
 
         api.call(
             "POST",

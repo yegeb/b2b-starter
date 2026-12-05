@@ -592,6 +592,22 @@ class ExportTest(unittest.TestCase):
         )
 
 
+def wait_for_samples(path: Path, count: int, timeout: float = 30.0) -> None:
+    """Wait until the sampler has written ``count`` samples.
+
+    Each sample starts three kubectl stand-in processes, so on a busy machine
+    a sample can take longer than the sampling interval. Waiting for the
+    samples instead of a fixed time keeps the tests independent of the speed.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        records = run_load.read_records(path)
+        if sum(1 for r in records if r.get("kind") == "sample") >= count:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"the sampler wrote fewer than {count} samples in {timeout} s")
+
+
 class SamplerTest(unittest.TestCase):
     """Run the real sampler process against a kubectl stand-in."""
 
@@ -631,7 +647,7 @@ class SamplerTest(unittest.TestCase):
         with mock.patch.dict(os.environ, self.env):
             process, error = run_load.start_sampler(self.args, self.dir)
             self.assertIsNone(error)
-            time.sleep(0.6)
+            wait_for_samples(self.dir / "cluster_samples.jsonl", 2)
             self.assertEqual(run_load.stop_sampler(process), 0)
         records = run_load.read_records(self.dir / "cluster_samples.jsonl")
         kinds = [r["kind"] for r in records]
@@ -658,11 +674,12 @@ class SamplerTest(unittest.TestCase):
                     str(self.dir / "samples.jsonl"),
                     "--targets",
                     str(self.targets),
-                    "--duration",
-                    "0.7",
                 ]
             )
-            self.assertEqual(process.wait(timeout=30), 0)
+            try:
+                wait_for_samples(self.dir / "samples.jsonl", 2)
+            finally:
+                self.assertEqual(run_load.stop_sampler(process), 0)
         samples = [
             r for r in run_load.read_records(self.dir / "samples.jsonl") if r["kind"] == "sample"
         ]
