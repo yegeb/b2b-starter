@@ -295,6 +295,15 @@ jobs:
             integration-tests/http/search/product-search-refresh.spec.ts \
             integration-tests/http/search/price-list-schedule.spec.ts \
             2>&1 | tee "$RUNNER_TEMP/redis-search-refresh.log"
+      - name: Complete carts under stock contention with Redis
+        env:
+          DB_HOST: localhost
+          DB_PORT: '5432'
+          DB_USERNAME: postgres
+        run: |
+          DB_PASSWORD="$REDIS_PASSWORD" pnpm --filter @b2b-starter/backend test:integration:http --runTestsByPath \
+            integration-tests/http/inventory/stock-contention.spec.ts \
+            2>&1 | tee "$RUNNER_TEMP/redis-stock-contention.log"
       - name: Inspect providers with REDIS_URL set
         working-directory: apps/backend
         env:
