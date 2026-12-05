@@ -108,8 +108,9 @@ fi
 # - the API pods that fit on a node by request, at the mean use of 600m
 #   under load, fit the CPU of the node, so the cluster autoscaler adds a
 #   node before the pods of a node need more CPU than it has;
-# - the baseline (one API pod with the storefront, the worker and the
-#   single system pods) and the migration Job fit on one node;
+# - the baseline (the HPA minimum of API pods with the storefront, the
+#   worker and the single system pods) and the migration Job fit on one
+#   node;
 # - the nodes at the cap hold all but the last HPA pod (the node with the
 #   storefront takes fewer API pods);
 # - the HPA trigger stays at about 210m, as with 70 % of the earlier 300m;
@@ -169,8 +170,10 @@ free = cpu - system
 per_node = free / api
 abort "#{per_node} #{api}m API pods fit on a node and use #{per_node * mean_use}m of #{free}m" if per_node * mean_use > free
 abort "no API pod fits on a node" if per_node < 1
-base = system + single + api + store + worker
-abort "baseline #{base}m and the Job do not fit #{cpu}m" if base + job > cpu
+min = hpa["spec"]["minReplicas"]
+abort "HPA minimum #{min.inspect}" unless min.is_a?(Integer) && min >= 1 && min <= max
+base = system + single + min * api + store + worker
+abort "baseline of #{min} API pods #{base}m and the Job do not fit #{cpu}m" if base + job > cpu
 first = (free - single - store - worker) / api
 held = first + (nodes - 1) * per_node
 abort "#{nodes} nodes hold #{held} API pods, the HPA wants #{max}" if held < max - 1

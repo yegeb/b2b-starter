@@ -66,7 +66,7 @@ load_sizing() {
 }
 
 # Manifest values that the sizing profile sets (infra/kubernetes/sizing).
-SIZING_VARS=(API_CPU_REQUEST API_MAX_REPLICAS API_CPU_TARGET API_SCALE_PODS DATABASE_POOL_MAX)
+SIZING_VARS=(API_CPU_REQUEST API_MIN_REPLICAS API_MAX_REPLICAS API_CPU_TARGET API_SCALE_PODS DATABASE_POOL_MAX)
 
 # Variables that deploy-release.sh renders in the manifests of
 # infra/kubernetes. Every other ${...} in a manifest is shell code that must

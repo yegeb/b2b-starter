@@ -35,7 +35,7 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: api
-  minReplicas: 1
+  minReplicas: ${API_MIN_REPLICAS}
   maxReplicas: ${API_MAX_REPLICAS}
   metrics:
     - type: Resource
