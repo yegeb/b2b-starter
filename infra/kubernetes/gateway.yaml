@@ -126,16 +126,19 @@ metadata:
   labels:
     app.kubernetes.io/part-of: b2b-starter
 spec:
+  # The probe thread of the API on port 9001 (#248), with the readiness
+  # settings: Medusa's /health on port 9000 waits behind the request work
+  # of a busy pod, so its 5 s timeout would take the pod out at peak load.
   default:
-    checkIntervalSec: 10
-    timeoutSec: 5
+    checkIntervalSec: 5
+    timeoutSec: 2
     healthyThreshold: 1
-    unhealthyThreshold: 3
+    unhealthyThreshold: 2
     config:
       type: HTTP
       httpHealthCheck:
-        port: 9000
-        requestPath: /health
+        port: 9001
+        requestPath: /ready
   targetRef:
     group: ""
     kind: Service

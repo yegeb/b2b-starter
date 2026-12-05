@@ -135,7 +135,9 @@ spec:
           port: 988
 ---
 # The API serves port 9000 to the storefront pods and to the Google load
-# balancer proxies and health checks (130.211.0.0/22, 35.191.0.0/16).
+# balancer proxies and health checks (130.211.0.0/22, 35.191.0.0/16), and
+# its probe port 9001 to the health checks (#248). The Gateway's firewall
+# rule admits these ranges on every port.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -159,6 +161,14 @@ spec:
       ports:
         - protocol: TCP
           port: 9000
+    - from:
+        - ipBlock:
+            cidr: 130.211.0.0/22
+        - ipBlock:
+            cidr: 35.191.0.0/16
+      ports:
+        - protocol: TCP
+          port: 9001
 ---
 # The storefront serves port 8000 to the Google load balancer proxies and
 # health checks (K4).

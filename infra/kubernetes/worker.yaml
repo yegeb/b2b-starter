@@ -51,6 +51,8 @@ spec:
           ports:
             - name: health
               containerPort: 9000
+            - name: probes
+              containerPort: 9001
           env:
             # The Medusa CLI writes its settings under $HOME/.config, and the
             # root filesystem is read-only.
@@ -58,6 +60,11 @@ spec:
               value: /tmp
             - name: MEDUSA_WORKER_MODE
               value: worker
+            # Readiness and liveness from a worker thread on port 9001, as
+            # for the API (#248): a worker that is busy with jobs is not
+            # restarted.
+            - name: NODE_OPTIONS
+              value: --require=/app/src/preload/probes.js
             - name: B2B_SECRETS
               value: database-url=DATABASE_URL redis-url=REDIS_URL jwt-secret=JWT_SECRET cookie-secret=COOKIE_SECRET
           envFrom:
@@ -78,18 +85,18 @@ spec:
             failureThreshold: 36
           readinessProbe:
             httpGet:
-              path: /health
-              port: health
-            periodSeconds: 10
-            timeoutSeconds: 3
-            failureThreshold: 3
+              path: /ready
+              port: probes
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
           livenessProbe:
             httpGet:
-              path: /health
-              port: health
-            periodSeconds: 20
-            timeoutSeconds: 5
-            failureThreshold: 6
+              path: /live
+              port: probes
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
