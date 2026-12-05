@@ -158,7 +158,10 @@ peak_users = {"default" => 100, "trial-max" => 1500}.fetch(profile) { abort "no 
 type, nodes = session["node_machine_type"], session["max_node_count"]
 cpu = alloc.fetch(type) { abort "measure the allocatable CPU of #{type} first" }
 api = request.call(load.call("api.yaml", "Deployment")[0])
-store = request.call(load.call("storefront.yaml", "Deployment")[0])
+store_dep = load.call("storefront.yaml", "Deployment")[0]
+stores = store_dep["spec"]["replicas"]
+abort "storefront replicas #{stores.inspect}" unless stores.is_a?(Integer) && stores >= 1
+store = stores * request.call(store_dep)
 worker = request.call(load.call("worker.yaml", "Deployment")[0])
 job = milli.call(load.call("migration-job.yaml", "Job")[0]["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]["cpu"])
 hpa = load.call("api-autoscaling.yaml", "HorizontalPodAutoscaler")[0]
