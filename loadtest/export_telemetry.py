@@ -226,6 +226,7 @@ def collect_series(args, targets: dict, start: float, end: float, interval: int,
                 "so the series stays a gap."
             )
         series.append(result)
+    report["warnings"] += monitoring.apply_companions(monitoring.build_queries(targets), series)
     ingested = {}
     volume_period = monitoring.VOLUME_PERIOD_S
     for query in monitoring.volume_queries():

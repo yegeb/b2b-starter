@@ -34,6 +34,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from b2b_load import slo  # noqa: E402
+from b2b_load.data_probe import DATA_SERIES  # noqa: E402
 from b2b_load.stress import (  # noqa: E402
     build_rules,
     disruption_recovery,
@@ -43,7 +44,7 @@ from b2b_load.stress import (  # noqa: E402
     onsets,
     read_telemetry,
 )
-from b2b_load.telemetry import format_utc  # noqa: E402
+from b2b_load.telemetry import cluster_series, format_utc  # noqa: E402
 
 DEFAULT_TARGETS = HERE / "telemetry_targets.json"
 
@@ -65,9 +66,12 @@ def read_json(path: Path) -> dict | None:
 
 
 def read_lines(path: Path) -> list[dict]:
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    """The records of a JSON lines file, up to its first incomplete line.
+
+    A writer killed during a write leaves a truncated last line. The
+    records after it are lost, so a lost action fails disruption_schedule.
+    """
+    return slo.read_jsonl(path)
 
 
 def with_utc(item: dict | None) -> dict | None:
@@ -114,6 +118,51 @@ def async_check_reconciliation(report: dict) -> dict:
     }
 
 
+def evidence_groups(targets: dict, telemetry: dict) -> dict[str, set[str]]:
+    """The series of each source of evidence that the analysis may need."""
+    names = set(telemetry)
+    return {
+        "cluster_samples": {s.name for s in cluster_series([], targets["deployments"], 10)},
+        "data_samples": {name for name, *_ in DATA_SERIES},
+        "nodes": {"node_cpu_allocatable_percent_max", "node_memory_allocatable_percent_max"},
+        "load_balancer": {n for n in names if n.startswith("lb_")},
+        "pubsub": {f"{key}_backlog_messages" for key in targets["functions"]},
+    }
+
+
+def telemetry_evidence(
+    targets: dict, telemetry: dict, export: dict, manifest: dict, locust_run: bool
+) -> dict:
+    """Does the export hold the series that the verdict of this run needs?
+
+    Without them every rule of a component is unobserved and cannot fail,
+    so a missing source must fail the analysis. A Locust run needs the
+    cluster samples; a run with the data sampler, or the stress-database
+    scenario, needs the PostgreSQL and Redis samples; Cloud Monitoring must
+    give the nodes, the load balancer (Locust runs) and the Pub/Sub backlog,
+    unless the export skipped it on purpose (--no-monitoring).
+    """
+    scenario = (manifest.get("scenario") or {}).get("name")
+    monitoring = (export.get("sources") or {}).get("cloud_monitoring") != "skipped"
+    needed = []
+    if locust_run:
+        needed.append("cluster_samples")
+    if manifest.get("data_sampler") or scenario == "stress-database":
+        needed.append("data_samples")
+    if monitoring:
+        needed += ["nodes", "pubsub"] + (["load_balancer"] if locust_run else [])
+    groups = evidence_groups(targets, telemetry)
+    observed = {name for name, rows in telemetry.items() if any(v is not None for _, v in rows)}
+    missing = [group for group in needed if not groups[group] & observed]
+    return {
+        "rows": sum(len(rows) for rows in telemetry.values()),
+        "needed": needed,
+        "missing": missing,
+        "cloud_monitoring": "skipped" if not monitoring else "read",
+        "passed": bool(observed) and not missing,
+    }
+
+
 def driver_coverage(records: list[dict]) -> dict:
     """Did the failure driver pass its guard and run its whole schedule?
 
@@ -156,9 +205,11 @@ def analyze(args) -> tuple[dict, list[str]]:
     if summary is None and reconciliation is None:
         # Not a Locust run, so a function burst: its verdict is the reconciliation.
         return {}, ["reconciliation.json (run async_check.py reconcile first)"]
+    export = read_json(run_dir / "telemetry" / "telemetry_report.json")
+    if export is None:
+        return {}, ["telemetry/telemetry_report.json (run export_telemetry.py first)"]
     targets = json.loads(args.targets.read_text())
     telemetry = read_telemetry(telemetry_path)
-    export = read_json(run_dir / "telemetry" / "telemetry_report.json") or {}
     interval = grid_interval(telemetry, export.get("interval_s"))
     found, unobserved = onsets(
         build_rules(targets["deployments"], targets["functions"]), telemetry, interval
@@ -176,6 +227,16 @@ def analyze(args) -> tuple[dict, list[str]]:
         "signals_without_data": unobserved,
         "criteria": criteria,
     }
+    manifest = read_json(run_dir / "manifest.json") or {}
+    alignment = export.get("alignment") or {}
+    criteria["telemetry_aligned"] = {
+        "passed": bool(alignment.get("passed")),
+        "detail": alignment.get("skipped") or "the grid matches the Locust history",
+        "warnings": export.get("warnings") or [],
+    }
+    criteria["telemetry_present"] = telemetry_evidence(
+        targets, telemetry, export, manifest, summary is not None
+    )
 
     if summary is not None:
         # A Locust run: reuse the pass criteria of #239.
@@ -192,7 +253,6 @@ def analyze(args) -> tuple[dict, list[str]]:
                 }
         samples = slo.read_samples(run_dir / "requests.csv")
         records = read_lines(run_dir / "disruptions.jsonl")
-        manifest = read_json(run_dir / "manifest.json") or {}
         scenario = (manifest.get("scenario") or {}).get("name")
         if records or scenario == "failures-under-load":
             # A run with failures must show that the driver did its work.
@@ -204,8 +264,10 @@ def analyze(args) -> tuple[dict, list[str]]:
             after = disruption_recovery(
                 samples,
                 actions,
+                slo.parse_utc(summary["test_start_utc"]),
                 slo.parse_utc(summary["test_stop_utc"]),
                 args.recovery_deadline,
+                args.grace,
             )
             report["disruption_recovery"] = after
             seen: dict[str, int] = {}

@@ -122,6 +122,7 @@ def run_action(action: str, args, targets: dict, kubectl: Kubectl, record: dict)
             nodes = kubectl.read_json(["get", "nodes"])
             record["target"] = choose_node(pods, nodes, targets, args.allow_single_node)
             cordoned = record["target"]
+            record["drain_target"] = cordoned
             kubectl.act(
                 [
                     "drain",
@@ -166,6 +167,7 @@ def run_action(action: str, args, targets: dict, kubectl: Kubectl, record: dict)
                     # further signals, so run it again to completion.
                     stopped = stop
                     kubectl.act(["uncordon", cordoned])
+                record["uncordoned"] = cordoned
             except DisruptionError as error:
                 record["result"] = "error"
                 record["error"] = f"{record.get('error', '')} uncordon failed: {error}".strip()
@@ -268,6 +270,14 @@ def run_schedule(args, targets: dict, kubectl: Kubectl, write, sleep) -> int:
                 prefix = "would run" if entry["dry_run"] else "ran"
                 print(f"  {prefix}: {' '.join(entry['command'])}", flush=True)
     except Stop:
+        target = record.get("drain_target")
+        if target and record.get("uncordoned") != target:
+            # The stop came before the uncordon of the action could start.
+            try:
+                kubectl.act(["uncordon", target])
+                record["uncordoned"] = target
+            except DisruptionError as error:
+                record["error"] = f"{record.get('error', '')} uncordon failed: {error}".strip()
         if "start_ts" in record:
             # Stopped during an action: keep what it did.
             record["result"] = "stopped"

@@ -231,7 +231,7 @@ The export writes one CSV file of series on the grid of the Locust history, so t
 
 | Source | Series | Resolution |
 | --- | --- | --- |
-| Cluster API, through `sample_cluster.py` | Desired and current API replicas, the HPA CPU utilization, the specified and ready replicas of each Deployment, the pending pods of the cluster and of each Deployment in the namespace, split into unschedulable pods and pods that are starting, the nodes and the ready nodes, the CPU and memory of each Deployment from the metrics API, and for each Deployment its pods, the pods whose readiness probe fails, the pods in a crash loop, the container restarts, the containers killed out of memory, and the sum of the memory limits and CPU requests | One sample every 5 s. A status value stays valid for 10 s. A metrics API value covers its measurement window, about 15 s, and 10 s after it. |
+| Cluster API, through `sample_cluster.py` | Desired and current API replicas, the HPA CPU utilization, the specified and ready replicas of each Deployment, the pending pods of the cluster and of each Deployment in the namespace, split into unschedulable pods and pods that are starting, the nodes and the ready nodes, the CPU and memory of each Deployment from the metrics API, and for each Deployment its pods, the pods whose readiness probe fails, the pods in a crash loop, the container restarts and the containers killed out of memory since the first sample (counted for each pod, so a restart counts also when another pod goes away), and the sum of the memory limits and CPU requests | One sample every 5 s. A status value stays valid for 10 s. A metrics API value covers its measurement window, about 15 s, and 10 s after it. |
 | Cloud Monitoring, GKE system metrics | CPU and memory of each Deployment, node count, node CPU and memory, and the highest CPU and memory use of a node as a percentage of its allocatable capacity | 60 s |
 | Cloud Monitoring, Compute Engine and the G4 Ops Agent | CPU of the PostgreSQL, Redis and generator VMs, and the memory of the PostgreSQL and Redis VMs | 60 s |
 | Cloud Monitoring, Cloud Run | Active instances, idle instances and billable instance time of each function, and the responses of each function that are not 2xx | 60 s |
@@ -324,10 +324,12 @@ The report lists each gap with its start, end and length, and says whether each 
 Cloud Run writes no instance or billable time point while a function has no instance.
 The load balancer request rate has no point while its backend gets no request.
 The error counts of the load balancer, the Pub/Sub pushes and the functions, and the NAT drops, have no point in a period without such an event.
+Each of them has a companion series of the same source: the request rate, the backlog, the billable instance time and the allocated ports.
 So for these series, a period without a point counts as zero, with the status `no_point_zero` and no source time.
 For the function series and the load balancer request rate, the export applies this only when the source reported a point in the window or in the 6 hours before it.
 Otherwise it cannot tell an idle source from a wrong name, so the series stays a gap and the report gives a warning.
-The error and drop counts are zero without this check: no point in the whole lookback means no event.
+An error or drop count without any point is zero only when its companion series has a point, which shows that the name is right.
+Otherwise it stays a gap, and the report gives a warning.
 
 The export checks the grid against `locust_stats_history.csv`.
 Every history timestamp must be within one interval of a grid timestamp, and the history must start and end within one interval of the window.
@@ -347,7 +349,7 @@ So the report records two kinds of volume for the P4 ledger:
 - `volume.monitoring_reads`: the API calls, response bytes, time series and points of the export. A P2 run of about 10 minutes needs one call for each of the 52 queries. Each series has about 12 points, and a function series up to 370 points, because it also reads the 6 hours before the window.
 - `volume.ingested_bytes`: the chargeable log and metric bytes that the project ingested during the window, by monitored resource type, from `logging.googleapis.com/billing/bytes_ingested` and `monitoring.googleapis.com/billing/bytes_ingested`. Cloud Logging reports this usage in hourly batches, so these queries align to 1 hour, and each hour adds its bytes in proportion to its overlap with the window. The run's share is therefore an estimate that assumes even use within the hour. The recorded hourly totals are the measured figures. These billing metrics can lag by hours, so export the run again before P4 records the final figure.
 
-The cluster sampler file of a 10-minute run holds about 120 samples of about 1.6 KB each.
+The cluster sampler file of a 10-minute run holds about 120 samples of about 2 KB each.
 The data sampler file holds about 240 samples of about 0.4 KB each.
 `telemetry.csv` holds about 600 rows for each of the 121 series, about 6 MB for a 10-minute run.
 The deployed calibration run gives the first measured figures.
@@ -416,6 +418,8 @@ For a Locust run, the analysis reuses the pass criteria of `b2b_load/slo.py` (se
 It reports the steps and the last passing step, and the client failures by kind.
 A stress run fails its error and latency limits on purpose, so the analysis judges only the recovery and the data:
 
+- `telemetry_aligned`: the export passed its alignment check;
+- `telemetry_present`: the export holds data from each source that the run needs: the cluster samples for a Locust run, the PostgreSQL and Redis samples for a run with `--sample-data` or a `stress-database` run, and from Cloud Monitoring the nodes, the Pub/Sub backlog and, for a Locust run, the load balancer, unless the export used `--no-monitoring`;
 - `measurement_complete`: every measured phase, the recovery included, ran to its planned end;
 
 - `overload_recovery`: the request errors stop within 2 minutes of the end of the overload;
@@ -470,6 +474,7 @@ On SIGINT or SIGTERM it stops: it records the running action with the result `st
 `disruption_schedule` passes when the last driver start in the file passed its guard, was not a dry run, ran every action of its schedule and was not stopped.
 A `failures-under-load` run without `disruptions.jsonl` fails it, because no failure was injected.
 For each action, it counts the requests and the failed requests from the action start to 60 s after its end (`--grace`).
+An action fails when it started outside the load test, or when no request ran in that window: it hit no load.
 `disruption_recovery_<action>` passes when no request fails from 2 minutes after the action ended (`--recovery-deadline`) until the next action or the end of the run.
 It fails when the action did not finish, or when the run ended before the deadline.
 A second action of the same kind gets the criterion `disruption_recovery_<action>_2`, and so on.

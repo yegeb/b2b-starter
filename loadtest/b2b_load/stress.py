@@ -396,14 +396,20 @@ def disruption_windows(
 
 
 def disruption_recovery(
-    samples: list[Sample], actions: list[dict], test_end: float, deadline_s: float
+    samples: list[Sample],
+    actions: list[dict],
+    test_start: float,
+    test_end: float,
+    deadline_s: float,
+    grace_s: float = 60,
 ) -> list[dict]:
     """Do the errors end within ``deadline_s`` after each action ends?
 
-    An action passes when no request failed from ``deadline_s`` after its
-    end to the start of the next action (or the end of the run), and
-    requests ran in that time. The result gives the seconds from the end of
-    the action to its last failed request.
+    An action passes when it ran during the load, requests ran in its
+    window (its start to ``grace_s`` after its end), no request failed from
+    ``deadline_s`` after its end to the start of the next action (or the
+    end of the run), and requests ran in that time. The result gives the
+    seconds from the end of the action to its last failed request.
     """
     requests = _requests(samples)
     result = []
@@ -415,6 +421,20 @@ def disruption_recovery(
             entry.update(
                 passed=False,
                 reason=f"the action did not finish ({action.get('result')}): {action.get('error')}",
+            )
+            result.append(entry)
+            continue
+        if not test_start <= action["start_ts"] < test_end:
+            entry.update(
+                passed=False,
+                reason="the action ran outside the load test: start the driver with the load",
+            )
+            result.append(entry)
+            continue
+        hit = sum(1 for ts, _ in requests if action["start_ts"] <= ts < end + grace_s)
+        if not hit:
+            entry.update(
+                passed=False, reason="no request ran in the window of the action, so it hit no load"
             )
             result.append(entry)
             continue

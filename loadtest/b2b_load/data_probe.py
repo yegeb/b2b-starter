@@ -185,11 +185,16 @@ def parse_line(source: str, line: str, received: float | None = None) -> dict:
         return {**record, "values": {}, "error": payload[:300]}
     if not isinstance(values, dict):
         return {**record, "values": {}, "error": f"not an object: {payload[:200]}"}
-    record["values"] = {
-        key: float(value)
-        for key, value in values.items()
-        if isinstance(value, int | float) and not isinstance(value, bool)
-    }
+    record["values"] = {}
+    for key, value in values.items():
+        if not isinstance(value, int | float) or isinstance(value, bool):
+            continue
+        try:
+            number = float(value)
+        except OverflowError:
+            continue
+        if math.isfinite(number):
+            record["values"][key] = number
     return record
 
 

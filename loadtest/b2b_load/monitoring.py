@@ -57,9 +57,10 @@ class MetricQuery:
     # An alignment period for this query instead of the export's period.
     period_s: int | None = None
     # The source writes no point for a period without events, such as a
-    # period without a 5xx response, and another series of the same source
-    # shows that the name is right. A period without a point is zero.
-    absent_means_none: bool = False
+    # period without a 5xx response. A period without a point is zero, but
+    # only when this companion series of the same source has a point, which
+    # shows that the name is right (apply_companions).
+    zero_with: str = ""
 
 
 # Ingested bytes are reported in hourly batches.
@@ -227,8 +228,9 @@ def stress_queries(targets: dict) -> list[MetricQuery]:
 
     Each event count (5xx responses, refused pushes, failed function
     requests, dropped packets) has no point in a period without events, so
-    such a period counts as zero. The request rate, the backlog and the
-    port use always have points and show that the names are right.
+    such a period counts as zero when its companion series (the request
+    rate, the backlog, the billable time or the allocated ports) has a point,
+    which shows that the names are right.
     """
     queries = []
     for key, pattern in targets.get("load_balancer", {}).get("backends", {}).items():
@@ -254,7 +256,7 @@ def stress_queries(targets: dict) -> list[MetricQuery]:
                 f"{count} metric.labels.response_code_class=500",
                 "ALIGN_RATE",
                 "REDUCE_SUM",
-                absent_means_none=True,
+                zero_with=f"lb_{key}_requests_per_s",
             ),
             # The load balancer answers 504 when the backend passes its timeout.
             MetricQuery(
@@ -263,7 +265,7 @@ def stress_queries(targets: dict) -> list[MetricQuery]:
                 f'{count} metric.labels.response_code="504"',
                 "ALIGN_RATE",
                 "REDUCE_SUM",
-                absent_means_none=True,
+                zero_with=f"lb_{key}_requests_per_s",
             ),
             MetricQuery(
                 f"lb_{key}_latency_p95_ms",
@@ -304,7 +306,7 @@ def stress_queries(targets: dict) -> list[MetricQuery]:
                 f'{subscription} metric.labels.response_class!="ack"',
                 "ALIGN_RATE",
                 "REDUCE_SUM",
-                absent_means_none=True,
+                zero_with=f"{key}_backlog_messages",
             ),
         ]
     for key, name in targets["functions"].items():
@@ -317,7 +319,7 @@ def stress_queries(targets: dict) -> list[MetricQuery]:
                 'metric.labels.response_code_class!="2xx"',
                 "ALIGN_RATE",
                 "REDUCE_SUM",
-                absent_means_none=True,
+                zero_with=f"{key}_function_billable_instance_s_per_s",
             )
         )
     nat = targets.get("nat")
@@ -348,7 +350,7 @@ def stress_queries(targets: dict) -> list[MetricQuery]:
                 'metric.labels.reason="OUT_OF_RESOURCES"',
                 "ALIGN_RATE",
                 "REDUCE_SUM",
-                absent_means_none=True,
+                zero_with="nat_allocated_ports_max",
             ),
         ]
     return queries
@@ -436,9 +438,36 @@ def response_series(query: MetricQuery, pages: list[dict], period_s: int) -> Ser
                 continue
             end = parse_utc(point["interval"]["endTime"])
             series.observations.append(window_observation(end, period_s, value * query.scale))
-    if (query.absent_is_zero and series.observations) or query.absent_means_none:
+    if (query.absent_is_zero and series.observations) or (query.zero_with and series.observations):
         series.absent_value = 0.0
     return series
+
+
+def apply_companions(queries: list[MetricQuery], series: list[Series]) -> list[str]:
+    """Count the periods without a point of an event series as zero.
+
+    An event series without any point is zero only when its companion
+    series has a point: then the source reports, and no event happened. If
+    the companion has no point either, the name in the targets file may be
+    wrong, so the series stays a gap. Return a warning for each such series.
+    """
+    by_name = {s.name: s for s in series}
+    warnings = []
+    for query in queries:
+        if not query.zero_with or query.series not in by_name:
+            continue
+        own, companion = by_name[query.series], by_name.get(query.zero_with)
+        if own.observations:
+            continue
+        if companion is not None and companion.observations:
+            own.absent_value = 0.0
+        else:
+            own.absent_value = None
+            warnings.append(
+                f"{query.series}: no point, and its companion {query.zero_with} has none "
+                "either. The name in the targets file may be wrong, so the series stays a gap."
+            )
+    return warnings
 
 
 def volume_totals(pages: list[dict], start: float, end: float, period_s: int) -> dict[str, int]:

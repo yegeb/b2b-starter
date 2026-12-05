@@ -228,6 +228,11 @@ class ParseTest(unittest.TestCase):
             self.assertEqual((record["ts"], record["values"]), (1796487600.0, {}), line)
             self.assertIn("no timestamp", record["error"])
         self.assertIsInstance(data_probe.parse_line("redis", "garbage")["ts"], float)
+
+    def test_a_value_too_large_for_a_float_is_dropped(self):
+        huge = "9" * 400
+        record = data_probe.parse_line("postgres", f'1796487598.1\t{{"a": {huge}, "b": 2}}')
+        self.assertEqual(record["values"], {"b": 2.0})
         self.assertIn("error", data_probe.parse_line("postgres", "1796487598.1\t[1, 2]"))
 
 

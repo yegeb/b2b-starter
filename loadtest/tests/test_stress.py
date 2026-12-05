@@ -157,17 +157,28 @@ class DisruptionWindowTest(unittest.TestCase):
 
     def test_recovery_needs_no_failure_after_the_deadline_until_the_next_action(self):
         requests = samples((150, "GET", False), (250, "GET", True), (390, "GET", True))
-        first = stress.disruption_recovery(requests, self.ACTIONS, 1000, 120)[0]
+        first = stress.disruption_recovery(requests, self.ACTIONS, 0, 1000, 120)[0]
         self.assertTrue(first["passed"])
         self.assertEqual(first["last_failure_after_s"], 40)
         late = samples((150, "GET", True), (300, "GET", False))
-        self.assertFalse(stress.disruption_recovery(late, self.ACTIONS, 1000, 120)[0]["passed"])
+        self.assertFalse(stress.disruption_recovery(late, self.ACTIONS, 0, 1000, 120)[0]["passed"])
         # The rollout record has no result: it did not finish.
-        self.assertFalse(stress.disruption_recovery(late, self.ACTIONS, 1000, 120)[1]["passed"])
+        self.assertFalse(stress.disruption_recovery(late, self.ACTIONS, 0, 1000, 120)[1]["passed"])
         # Too little time before the end of the run to see the recovery.
-        short = stress.disruption_recovery(requests, self.ACTIONS[:1], 200, 120)[0]
+        short = stress.disruption_recovery(requests, self.ACTIONS[:1], 0, 200, 120)[0]
         self.assertFalse(short["passed"])
         self.assertIn("cannot be checked", short["reason"])
+
+    def test_an_action_that_hit_no_load_fails(self):
+        requests = samples((250, "GET", True), (390, "GET", True))
+        # The driver acted before the load test started.
+        early = stress.disruption_recovery(requests, self.ACTIONS[:1], 200, 1000, 120)[0]
+        self.assertFalse(early["passed"])
+        self.assertIn("outside the load test", early["reason"])
+        # No request ran from the action start to 60 s after its end.
+        idle = stress.disruption_recovery(requests, self.ACTIONS[:1], 0, 1000, 120)[0]
+        self.assertFalse(idle["passed"])
+        self.assertIn("hit no load", idle["reason"])
 
 
 class ScenarioTest(unittest.TestCase):
@@ -279,6 +290,7 @@ class ComponentTelemetryTest(unittest.TestCase):
             None, None, None, TARGETS["deployments"], "api", "b2b", {}, self.PODS
         )
         api = summary["pods"]["api"]
+        self.assertEqual(sorted(api.pop("by_pod").values()), [[0, 0], [0, 0], [1, 0], [2, 1]])
         self.assertEqual(
             api,
             {
@@ -309,9 +321,33 @@ class ComponentTelemetryTest(unittest.TestCase):
             ),
         }
         series = {s.name: s for s in cluster_series([record], TARGETS["deployments"], 10)}
-        self.assertEqual(series["api_restarts"].observations[0].value, 3)
+        # The restarts before the first sample are the base.
+        self.assertEqual(series["api_restarts"].observations[0].value, 0)
         self.assertEqual(series["api_pods_crashloop"].observations[0].value, 1)
         self.assertIn("api_hpa_max_replicas", series)
+
+    def test_a_restart_counts_when_another_pod_with_restarts_goes_away(self):
+        def record(ts, pods):
+            entry = {"restarts": sum(r for r, _ in pods.values()), "by_pod": pods}
+            return {"ts": ts, "summary": {"pods": {"api": {**entry, "oomkilled": 0}}}}
+
+        records = [
+            record(T0, {"a": [1, 0], "b": [0, 0]}),
+            # Pod a goes away and pod b restarts: the sum stays 1.
+            record(T0 + 5, {"b": [1, 0]}),
+            # A new pod c with one restart, and an out-of-memory kill of b.
+            record(T0 + 10, {"b": [1, 1], "c": [1, 0]}),
+        ]
+        series = {s.name: s for s in cluster_series(records, TARGETS["deployments"], 10)}
+        self.assertEqual([o.value for o in series["api_restarts"].observations], [0, 1, 2])
+        self.assertEqual([o.value for o in series["api_oomkilled"].observations], [0, 0, 1])
+        # An older sampler without by_pod: the rises of the sum.
+        old = [
+            {"ts": T0 + i, "summary": {"pods": {"api": {"restarts": r, "oomkilled": 0}}}}
+            for i, r in enumerate([2, 0, 1])
+        ]
+        series = {s.name: s for s in cluster_series(old, TARGETS["deployments"], 10)}
+        self.assertEqual([o.value for o in series["api_restarts"].observations], [0, 0, 1])
 
     def test_the_stress_queries_read_the_load_balancer_pubsub_functions_and_nat(self):
         queries = {q.series: q for q in monitoring.build_queries(TARGETS)}
@@ -319,7 +355,17 @@ class ComponentTelemetryTest(unittest.TestCase):
         self.assertIn('resource.type="https_lb_rule"', timeouts.filter)
         self.assertIn('monitoring.regex.full_match("gkegw1-.*-b2b-api-9000-.*")', timeouts.filter)
         self.assertIn('metric.labels.response_code="504"', timeouts.filter)
-        self.assertTrue(timeouts.absent_means_none)
+        self.assertEqual(timeouts.zero_with, "lb_api_requests_per_s")
+        companions = {q.series: q.zero_with for q in queries.values() if q.zero_with}
+        self.assertEqual(companions["image_push_errors_per_s"], "image_backlog_messages")
+        self.assertEqual(
+            companions["image_function_errors_per_s"], "image_function_billable_instance_s_per_s"
+        )
+        self.assertEqual(
+            companions["nat_dropped_out_of_resources_per_s"], "nat_allocated_ports_max"
+        )
+        for companion in companions.values():
+            self.assertIn(companion, queries)
         self.assertIn("response_code_class=500", queries["lb_storefront_5xx_per_s"].filter)
         self.assertEqual(queries["lb_api_latency_p95_ms"].reducer, "REDUCE_PERCENTILE_95")
         backlog = queries["notification_backlog_messages"]
@@ -338,15 +384,39 @@ class ComponentTelemetryTest(unittest.TestCase):
             'reason="OUT_OF_RESOURCES"', queries["nat_dropped_out_of_resources_per_s"].filter
         )
 
-    def test_an_event_count_without_points_is_zero(self):
-        query = next(q for q in monitoring.build_queries(TARGETS) if q.series == "lb_api_5xx_per_s")
-        series = monitoring.response_series(query, [{}], 60)
-        self.assertEqual(series.absent_value, 0.0)
-        request_rate = next(
-            q for q in monitoring.build_queries(TARGETS) if q.series == "lb_api_requests_per_s"
+    def test_an_event_count_is_zero_only_when_its_companion_has_points(self):
+        queries = monitoring.build_queries(TARGETS)
+        by_name = {q.series: q for q in queries}
+        point = {
+            "timeSeries": [
+                {
+                    "points": [
+                        {
+                            "interval": {"endTime": "2026-12-05T13:56:00Z"},
+                            "value": {"doubleValue": 2.0},
+                        }
+                    ]
+                }
+            ]
+        }
+        # A right name: the request rate has a point, so no 5xx point means zero.
+        rate = monitoring.response_series(by_name["lb_api_requests_per_s"], [point], 60)
+        errors = monitoring.response_series(by_name["lb_api_5xx_per_s"], [{}], 60)
+        self.assertEqual(monitoring.apply_companions(queries, [rate, errors]), [])
+        self.assertEqual(errors.absent_value, 0.0)
+        # A wrong name: neither has a point, so the error series stays a gap.
+        rate = monitoring.response_series(by_name["lb_api_requests_per_s"], [{}], 60)
+        errors = monitoring.response_series(by_name["lb_api_5xx_per_s"], [{}], 60)
+        warnings = monitoring.apply_companions(queries, [rate, errors])
+        self.assertIsNone(errors.absent_value)
+        self.assertIsNone(rate.absent_value)
+        self.assertIn("lb_api_5xx_per_s", warnings[0])
+        # The analysis then lists the 5xx rule as a signal without data.
+        found, unobserved = stress.onsets(
+            stress.build_rules(TARGETS["deployments"], TARGETS["functions"]),
+            {"lb_api_5xx_per_s": [(T0, None)]},
         )
-        # The request rate is zero only when the backend reported a point.
-        self.assertIsNone(monitoring.response_series(request_rate, [{}], 60).absent_value)
+        self.assertIn("load_balancer: lb_api_5xx_per_s", unobserved)
 
 
 class ExportTest(unittest.TestCase):
@@ -479,8 +549,21 @@ class AnalysisTest(unittest.TestCase):
                     ("node_cpu_allocatable_percent_max", cpu),
                     ("lb_api_504_per_s", timeouts),
                     ("image_backlog_messages", 0),
+                    ("api_restarts", 0),
                 ):
                     writer.writerow([T0 + second, "", "", name, "", value, "ok", ""])
+        self.export = {
+            "interval_s": 1,
+            "alignment": {"passed": True},
+            "sources": {"cloud_monitoring": {"queries": 52}},
+            "warnings": [],
+        }
+        self.write_export()
+
+    def write_export(self, **changes):
+        (self.run / "telemetry" / "telemetry_report.json").write_text(
+            json.dumps({**self.export, **changes})
+        )
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -611,10 +694,85 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(report["criteria"]["measurement_complete"]["status"], "FAIL")
 
     def test_the_analysis_uses_the_grid_step_of_the_export(self):
-        (self.run / "telemetry" / "telemetry_report.json").write_text(json.dumps({"interval_s": 5}))
+        self.write_export(interval_s=5)
         _, _, report = self.analyze()
         self.assertEqual(report["grid_interval_s"], 5.0)
         self.assertEqual(report["first"]["held_s"], 5 * 140)
+
+    def test_an_empty_or_misaligned_export_fails(self):
+        csv_path = self.run / "telemetry" / "telemetry.csv"
+        header = csv_path.read_text().splitlines()[0]
+        full = csv_path.read_text()
+        csv_path.write_text(header + "\n")
+        code, _, report = self.analyze()
+        self.assertEqual(code, 1)
+        present = report["criteria"]["telemetry_present"]
+        self.assertFalse(present["passed"])
+        self.assertEqual(present["rows"], 0)
+        self.assertIsNone(report["first"])
+        csv_path.write_text(full)
+        self.write_export(alignment={"passed": False})
+        code, _, report = self.analyze()
+        self.assertEqual(code, 1)
+        self.assertFalse(report["criteria"]["telemetry_aligned"]["passed"])
+        (self.run / "telemetry" / "telemetry_report.json").unlink()
+        err = StringIO()
+        with mock.patch.object(sys, "stderr", err):
+            self.assertEqual(analyze_stress.main(["--run-dir", str(self.run)]), 2)
+        self.assertIn("telemetry_report.json", err.getvalue())
+
+    def test_each_needed_source_must_have_data(self):
+        manifest = json.loads((self.run / "manifest.json").read_text())
+        manifest["scenario"]["name"] = "stress-database"
+        (self.run / "manifest.json").write_text(json.dumps(manifest))
+        code, _, report = self.analyze()
+        self.assertEqual(code, 1)
+        self.assertEqual(report["criteria"]["telemetry_present"]["missing"], ["data_samples"])
+        manifest["scenario"]["name"] = "breakpoint"
+        (self.run / "manifest.json").write_text(json.dumps(manifest))
+        # Without the load balancer series, a Locust run misses them.
+        csv_path = self.run / "telemetry" / "telemetry.csv"
+        rows = [r for r in csv_path.read_text().splitlines() if ",lb_api_504_per_s," not in r]
+        csv_path.write_text("\n".join(rows) + "\n")
+        _, _, report = self.analyze()
+        self.assertEqual(report["criteria"]["telemetry_present"]["missing"], ["load_balancer"])
+        # An export that skipped Cloud Monitoring on purpose needs only the samples.
+        self.write_export(sources={"cloud_monitoring": "skipped"})
+        _, _, report = self.analyze()
+        present = report["criteria"]["telemetry_present"]
+        self.assertEqual((present["needed"], present["passed"]), (["cluster_samples"], True))
+
+    def test_a_driver_that_acted_before_the_load_fails(self):
+        manifest = json.loads((self.run / "manifest.json").read_text())
+        manifest["scenario"]["name"] = "failures-under-load"
+        (self.run / "manifest.json").write_text(json.dumps(manifest))
+        action = {
+            "kind": "action",
+            "action": "delete-pod",
+            "target": "api-1",
+            "start_ts": T0 - 900,
+            "end_ts": T0 - 899,
+            "result": "ok",
+        }
+        self.write_records(self.guard(["delete-pod"]), action)
+        code, _, report = self.analyze()
+        self.assertEqual(code, 1)
+        self.assertTrue(report["criteria"]["disruption_schedule"]["passed"])
+        recovery = report["criteria"]["disruption_recovery_delete-pod"]
+        self.assertFalse(recovery["passed"])
+        self.assertIn("outside the load test", recovery["reason"])
+
+    def test_a_truncated_record_file_loses_its_last_action(self):
+        manifest = json.loads((self.run / "manifest.json").read_text())
+        manifest["scenario"]["name"] = "failures-under-load"
+        (self.run / "manifest.json").write_text(json.dumps(manifest))
+        guard = json.dumps(self.guard(["delete-pod"]))
+        (self.run / "disruptions.jsonl").write_text(guard + '\n{"kind": "action", "act')
+        code, _, report = self.analyze()
+        self.assertEqual(code, 1)
+        self.assertIn(
+            "0 of 1 scheduled", " ".join(report["criteria"]["disruption_schedule"]["problems"])
+        )
 
     def test_without_the_telemetry_export_it_stops(self):
         shutil.rmtree(self.run / "telemetry")
@@ -638,7 +796,12 @@ class AnalysisTest(unittest.TestCase):
         )
         code, _, report = self.analyze()
         self.assertEqual(code, 0)
-        self.assertEqual(set(report["criteria"]), {"messages_reconciled", "backlog_drained"})
+        self.assertEqual(
+            set(report["criteria"]),
+            {"messages_reconciled", "backlog_drained", "telemetry_aligned", "telemetry_present"},
+        )
+        # A burst needs no cluster samples or load balancer series.
+        self.assertEqual(report["criteria"]["telemetry_present"]["needed"], ["nodes", "pubsub"])
         self.assertEqual(report["grid_interval_s"], 1.0)
         # Without the reconciliation, lost or duplicated messages are unchecked.
         (self.run / "reconciliation.json").unlink()

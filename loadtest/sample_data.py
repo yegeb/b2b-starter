@@ -101,7 +101,7 @@ def run_probe(source: str, command: list[str], writer: Writer, stop) -> None:
                 for line in process.stdout:
                     if line.strip():
                         writer.write(parse_line(source, line))
-            except (OSError, ValueError) as error:
+            except Exception as error:  # Any failure must leave a record.
                 # Record the failure and start a new session, so the thread
                 # does not end silently and the VM keeps its telemetry.
                 writer.write(

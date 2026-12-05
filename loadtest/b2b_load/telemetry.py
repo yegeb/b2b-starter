@@ -462,6 +462,9 @@ def _summarize_pods(pods: dict, deployments: dict[str, str]) -> dict:
     the pending series and the ready replicas show those. A container that
     waits in ``CrashLoopBackOff`` makes its pod a crash loop.
     The limits and requests add up over the pods that are not terminating.
+    ``by_pod`` keeps the restart and out-of-memory counts of each pod by its
+    UID, so the series can count a restart also when another pod with
+    restarts goes away in the same sample (pod_events).
     """
     result: dict[str, dict] = {
         key: {
@@ -472,6 +475,7 @@ def _summarize_pods(pods: dict, deployments: dict[str, str]) -> dict:
             "oomkilled": 0,
             "memory_limit_bytes": 0.0,
             "cpu_request_cores": 0.0,
+            "by_pod": {},
         }
         for key in deployments
     }
@@ -482,12 +486,16 @@ def _summarize_pods(pods: dict, deployments: dict[str, str]) -> dict:
         entry = result[key]
         status = pod.get("status", {})
         containers = status.get("containerStatuses") or []
-        entry["restarts"] += sum(c.get("restartCount", 0) for c in containers)
-        entry["oomkilled"] += sum(
+        restarts = sum(c.get("restartCount", 0) for c in containers)
+        oomkilled = sum(
             1
             for c in containers
             if (c.get("lastState", {}).get("terminated") or {}).get("reason") == "OOMKilled"
         )
+        entry["restarts"] += restarts
+        entry["oomkilled"] += oomkilled
+        uid = pod["metadata"].get("uid") or pod["metadata"]["name"]
+        entry["by_pod"][uid] = [restarts, oomkilled]
         if pod["metadata"].get("deletionTimestamp") or status.get("phase") in (
             "Succeeded",
             "Failed",
@@ -564,6 +572,52 @@ def summarize_cluster(
     return summary
 
 
+def pod_events(samples: list[dict], deployments: dict[str, str]) -> list[dict]:
+    """The restarts and out-of-memory kills of each Deployment since the start.
+
+    The sums of the counters fall when a pod with past restarts goes away,
+    and a restart of another pod in the same sample can hide in the sum.
+    So each pod counts on its own: the rises of its counters, and for a pod
+    that appears after the first sample, its counts when it appears. The
+    pods of the first sample give the base. A sample without ``by_pod``
+    (an older sampler) falls back to the rises of the sums.
+    Return, for each sample, ``{key: {"restarts": n, "oomkilled": n}}``.
+    """
+    last: dict[str, dict] = {key: {} for key in deployments}
+    sums: dict[str, list | None] = {key: None for key in deployments}
+    totals = {key: [0, 0] for key in deployments}
+    seen_first = {key: False for key in deployments}
+    result = []
+    for record in samples:
+        pods = (record.get("summary") or {}).get("pods")
+        events = {}
+        for key in deployments:
+            entry = (pods or {}).get(key) if isinstance(pods, dict) else None
+            if not isinstance(entry, dict):
+                continue
+            by_pod = entry.get("by_pod")
+            if isinstance(by_pod, dict):
+                for uid, counts in by_pod.items():
+                    previous = last[key].get(uid)
+                    if previous is None:
+                        base = counts if not seen_first[key] else [0, 0]
+                    else:
+                        base = previous
+                    for i in range(2):
+                        totals[key][i] += max(0, counts[i] - base[i])
+                    last[key][uid] = counts
+            else:
+                current = [entry.get("restarts", 0), entry.get("oomkilled", 0)]
+                if sums[key] is not None:
+                    for i in range(2):
+                        totals[key][i] += max(0, current[i] - sums[key][i])
+                sums[key] = current
+            seen_first[key] = True
+            events[key] = {"restarts": totals[key][0], "oomkilled": totals[key][1]}
+        result.append(events)
+    return result
+
+
 def cluster_series(
     samples: list[dict], deployments: dict[str, str], max_age: float
 ) -> list[Series]:
@@ -600,11 +654,16 @@ def cluster_series(
             (f"{key}_memory_bytes_metrics_api", "bytes", ("usage", key, "memory_bytes")),
             (f"{key}_pods_not_ready", "count", ("pods", key, "not_ready")),
             (f"{key}_pods_crashloop", "count", ("pods", key, "crashloop")),
-            (f"{key}_restarts", "count", ("pods", key, "restarts")),
-            (f"{key}_oomkilled", "count", ("pods", key, "oomkilled")),
+            # The restarts and kills since the start of the samples (pod_events).
+            (f"{key}_restarts", "count", ("pod_events", key, "restarts")),
+            (f"{key}_oomkilled", "count", ("pod_events", key, "oomkilled")),
             (f"{key}_memory_limit_bytes", "bytes", ("pods", key, "memory_limit_bytes")),
             (f"{key}_cpu_request_cores", "cores", ("pods", key, "cpu_request_cores")),
         ]
+    samples = [
+        {**record, "summary": {**(record.get("summary") or {}), "pod_events": events}}
+        for record, events in zip(samples, pod_events(samples, deployments), strict=True)
+    ]
     result = []
     for name, unit, path in paths:
         series = Series(name, unit, "cluster_samples.jsonl", resolution_s=max_age)

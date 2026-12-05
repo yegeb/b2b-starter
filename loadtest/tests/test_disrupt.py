@@ -315,6 +315,30 @@ class DriverTest(unittest.TestCase):
         # The rollout after the stop did not run.
         self.assertNotIn("restart", [word for c in fake.calls for word in c])
 
+    def test_a_failed_uncordon_after_a_stop_is_tried_again(self):
+        class Runner(FakeKubectl):
+            uncordons = 0
+
+            def __call__(self, command, timeout):
+                if "uncordon" in command:
+                    self.uncordons += 1
+                    self.calls.append(command)
+                    if self.uncordons == 1:
+                        raise disrupt.Stop()  # the signal arrives during the uncordon
+                    if self.uncordons == 2:
+                        return 1, "", "error: connection refused"
+                    return 0, "", ""
+                return super().__call__(command, timeout)
+
+        fake = Runner(stop_on="drain")
+        fake.stop_on = None
+        code, _, _ = self.drive(fake, schedule="drain-node@0")
+        self.assertEqual(code, 130)
+        self.assertEqual(fake.uncordons, 3)
+        drained = self.records()[1]
+        self.assertEqual(drained["result"], "stopped")
+        self.assertEqual(drained["uncordoned"], "gke-b2b-gke-pool-b")
+
     def test_the_driver_restores_the_signal_handlers(self):
         before = signal.getsignal(signal.SIGTERM)
         self.drive(FakeKubectl(), "--dry-run")
