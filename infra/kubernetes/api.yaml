@@ -87,8 +87,13 @@ spec:
             # module sets the server timeouts before `medusa start` listens.
             # It also closes a connection after 50 requests, so clients
             # spread over the pods that the HPA adds (#69).
+            # A 64 MiB semi-space makes fewer young-generation collections:
+            # the cart writes allocate many short-lived objects, and the
+            # local profile measured about 6 % less API CPU per cart journey
+            # (#69). The young generation then needs up to 192 MiB more
+            # memory, and an API pod uses about 320 MiB of its 1536 MiB limit.
             - name: NODE_OPTIONS
-              value: --require=/app/src/preload/http-keep-alive.js
+              value: --require=/app/src/preload/http-keep-alive.js --max-semi-space-size=64
             - name: B2B_SECRETS
               value: database-url=DATABASE_URL redis-url=REDIS_URL jwt-secret=JWT_SECRET cookie-secret=COOKIE_SECRET
           envFrom:
