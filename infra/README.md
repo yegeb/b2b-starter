@@ -152,7 +152,8 @@ A release deploys one backend image, by digest, as three workloads in namespace 
    ```
 
    The script prints the registry digest and writes it to `release-images.json`.
-2. Write the image with its digest to `infra/kubernetes/release.env`, as `BACKEND_IMAGE=<registry>/backend:<tag>@sha256:<digest>`, and commit it.
+2. Write the image with its digest to `infra/kubernetes/release.env`, as `BACKEND_IMAGE=<registry>/backend:<tag>@sha256:<digest>`.
+   Commit it after the storefront image of the same release is built ([Public entry point](#public-entry-point-k4)): the image build accepts a checkout whose only change is `release.env`.
 3. Deploy it in a running session:
 
    ```sh
@@ -227,8 +228,9 @@ Set `B2B_SKIP_GATEWAY=1` to keep a release private.
 The storefront image holds the public values of the domain and the publishable key, so it is built after the API answers at the domain:
 
 1. Deploy the backend release. The shop paths fail until the storefront exists; the API paths work.
+   A new Gateway can need a few minutes after it is programmed before the load balancer answers. Wait until `/health` returns HTTP 200.
 2. Build and push the storefront image with the public values (`08-gke.md`, K1) and the publishable key of the database.
-3. Write it to `release.env` as `STOREFRONT_IMAGE=<registry>/storefront:<tag>@sha256:<digest>`, deploy again and run `infra/scripts/verify-public.sh`.
+3. Write it to `release.env` as `STOREFRONT_IMAGE=<registry>/storefront:<tag>@sha256:<digest>`, commit `release.env` with both images, deploy again and run `infra/scripts/verify-public.sh`.
 
 `verify-public.sh` signs in with a new Admin user and registers a new customer, `k4-check-<time>@b2b-starter.invalid`, through the public URL.
 At the end, also after a failure, it removes both with the quotes, carts and draft orders of the check customers.

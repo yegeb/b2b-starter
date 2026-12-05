@@ -43,6 +43,8 @@ jobs:
         run: node --test tests/prune-runtime-dependencies.test.mjs
       - name: Test the links, paths and variables of the deployment procedure
         run: node --test tests/deployment-docs.test.mjs
+      - name: Test the clean checkout check of the release image build
+        run: node --test tests/build-release-images.test.mjs
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Type-check the backend

@@ -160,6 +160,11 @@ The scripts, Terraform roots and manifests that it names are at the same commit 
 Each step links the detailed document of its area. Those documents give the options, the failure behavior and the recorded results.
 The [architecture PDF](docs/project/tentative-cloud-architecture.pdf) is the target design, and the [deviation register](docs/project/implementation-plan/10-integration.md#deviations-from-the-architecture-pdf) records each change to it.
 
+Steps 3 to 6 make the first deployment, once per project.
+If the project already has the persistent and edge roots, do steps 1 and 2, start the session with [`session-recreate.sh`](infra/scripts/session-recreate.sh) as the end of step 6 describes, and continue at step 7.
+Set `B2B_SKIP_RELEASE=1` for that recreate when step 7 builds new images.
+Do not apply the step 4 plan with `workload_identity_bindings=false` on an existing project: it deletes the Workload Identity bindings that the workloads need.
+
 ### 1. Tools
 
 | Tool | Version | Used by |
@@ -282,7 +287,8 @@ Then it deploys the release that [`infra/kubernetes/release.env`](infra/kubernet
    It also writes them to `release-images.json` in a new temporary directory, which its last line names. Set `RELEASE_OUTPUT_DIR` to choose the directory.
    See [K1 release images](docs/project/implementation-plan/08-gke.md#k1-release-images).
 
-2. Write the image with its digest to [`infra/kubernetes/release.env`](infra/kubernetes/release.env) as `BACKEND_IMAGE=<registry>/backend:<tag>@sha256:<digest>`, and commit it.
+2. Write the image with its digest to [`infra/kubernetes/release.env`](infra/kubernetes/release.env) as `BACKEND_IMAGE=<registry>/backend:<tag>@sha256:<digest>`.
+   Do not commit it yet. Step 8 builds the storefront image from the same commit, and the image build accepts a checkout whose only change is `release.env`.
    On a new database, also delete the `STOREFRONT_IMAGE` line. An earlier storefront image holds the publishable key of an earlier database, and `deploy-release.sh` deploys every image that `release.env` names.
 
 3. Deploy the release and check it:
@@ -298,6 +304,8 @@ Then it deploys the release that [`infra/kubernetes/release.env`](infra/kubernet
    These are the sales channel, the publishable key, the store, the region, the stock location, the shipping options and the catalog.
    After the Job succeeds, the script rolls out the API ([`api.yaml`](infra/kubernetes/api.yaml)) and the worker ([`worker.yaml`](infra/kubernetes/worker.yaml)), applies the API autoscaler (step 11) and applies the Gateway ([`gateway.yaml`](infra/kubernetes/gateway.yaml)).
    The API paths then answer at `https://b2b-starter-48a.site`. The shop paths fail until step 8.
+   On a new Gateway, the load balancer can need a few minutes after the Gateway is programmed. Until then, the TLS connection fails or the URL answers 502.
+   Before step 8, wait until `curl https://b2b-starter-48a.site/health` returns HTTP 200.
    See [Backend release (K3)](infra/README.md#backend-release-k3).
 
 4. Create an Admin user for the operator. Type a new password at the prompt. The command sends it to the pod on stdin, so it is not in a process list or in the shell history:
@@ -325,7 +333,7 @@ Build it after step 7.
    ```
 
    The script stops before the build when the public API does not answer with that key, or when no region serves the default country `gb`.
-3. Write the image to [`release.env`](infra/kubernetes/release.env) as `STOREFRONT_IMAGE=<registry>/storefront:<tag>@sha256:<digest>`, commit it and deploy again:
+3. Write the image to [`release.env`](infra/kubernetes/release.env) as `STOREFRONT_IMAGE=<registry>/storefront:<tag>@sha256:<digest>`, commit `release.env` with both images and deploy again:
 
    ```sh
    infra/scripts/deploy-release.sh
