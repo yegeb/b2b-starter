@@ -60,5 +60,6 @@ done
 "$INFRA_DIR/scripts/test-manifests.sh"
 "$INFRA_DIR/scripts/test-function-triggers.sh"
 "$INFRA_DIR/scripts/test-function-ack-deadlines.sh"
+"$INFRA_DIR/scripts/test-verify-release.sh"
 python3 "$INFRA_DIR/scripts/test-package-functions.py"
 echo "infrastructure static checks passed"

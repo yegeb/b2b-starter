@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Check that verify-release.sh reads the complete worker log (#241).
+# The script runs against stub kubectl, curl and terraform commands of a
+# healthy release.
+#
+# - With a label selector, kubectl logs prints only the last 10 lines of each
+#   pod unless --tail is given. The stub does the same. The worker logs more
+#   than 10 lines after "Processing product.updated", as in the release of
+#   5 December 2026 that stopped after "API processed no event". The script
+#   must pass and write the line to the session record.
+# - A worker that logs no "Processing product.updated" still fails the
+#   consumption checks.
+set -euo pipefail
+
+SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+failures=0
+
+pass() { echo "PASS $1"; }
+fail() { echo "FAIL $1"; failures=$((failures + 1)); }
+
+BIN="$WORK/bin"
+mkdir -p "$BIN"
+# The stub cluster. Files in $STATE:
+# - silent: the worker logs no product.updated line.
+# - removed: the check users are removed, so the sign-in fails.
+cat > "$BIN/kubectl" <<'EOF'
+#!/bin/bash
+[ "$1 $2" = "-n b2b" ] && shift 2
+# logs <prefix> <event>: 12 log lines of one pod, the event line first.
+logs() {
+  local lines=() i
+  [ -z "$2" ] || lines+=("$1 Processing product.updated: {\"id\":\"prod_1\"}")
+  for i in $(seq 1 $((12 - ${#lines[@]}))); do lines+=("$1 info line $i"); done
+  case " $* $ARGS " in
+    *" --tail=-1 "*) printf '%s\n' "${lines[@]}" ;;
+    *) printf '%s\n' "${lines[@]}" | tail -n 10 ;;
+  esac
+}
+ARGS="$*"
+case "$ARGS" in
+  "get deployment api -o jsonpath={.metadata.labels.b2b-starter/release}") echo r1 ;;
+  "get deployment "*" -o jsonpath={.spec.template.spec.containers[0].image}") echo backend@sha256:1 ;;
+  "get deployment "*" -o jsonpath={.spec.template.spec.serviceAccountName}") echo "$3" ;;
+  "get deployment "*" -o jsonpath={.status.readyReplicas}/"*) echo "2/2 2" ;;
+  "get deployment worker -o jsonpath={.spec.replicas}") echo 2 ;;
+  "get job migrate-r1 -o jsonpath={.status.succeeded}") echo 1 ;;
+  "get job migrate-r1 -o jsonpath="*) echo "2026-12-05T09:00:00Z 2026-12-05T09:01:00Z" ;;
+  "get deployments,pods,services -o wide" | "get pods -o wide") echo "NAME READY" ;;
+  "get services -o jsonpath="*) echo 'api={"app.kubernetes.io/component":"api"}' ;;
+  "get namespaces -o jsonpath="*) printf 'b2b\nkube-system\n' ;;
+  "get networkpolicies -o json") echo '{"items":[{"spec":{"podSelector":{},"policyTypes":["Egress"]}}]}' ;;
+  "apply -f -") cat > /dev/null ;;
+  "wait "* | "scale "* | "rollout "* | "delete pod "*) ;;
+  "port-forward "*) exec /bin/sleep 60 ;;
+  "exec -i deployment/api -- "*) cat > /dev/null ;;
+  "exec deployment/"*169.254.169.254*) echo "b2b-${2#deployment/}@stub.iam.gserviceaccount.com" ;;
+  "exec deployment/api -- /opt/b2b/entrypoint.sh node -e "*provider_identity*) touch "$STATE/removed"; echo 1 ;;
+  "exec deployment/"*"lookup(\"storage.googleapis.com\""*) ;;
+  "exec "*"1.1.1.1"* | "exec k3-probe-"*) echo "timed out"; exit 1 ;;
+  "exec deployment/"*"connect("*) echo open ;;
+  "logs -l app.kubernetes.io/component=worker "*)
+    event=1; [ -e "$STATE/silent" ] && event=""
+    logs "[pod/worker-a/worker]" "$event"; logs "[pod/worker-b/worker]" "" ;;
+  "logs -l app.kubernetes.io/component=api "*) logs "[pod/api-a/api]" "" ;;
+  *) echo "unexpected kubectl $ARGS" >&2; exit 2 ;;
+esac
+EOF
+cat > "$BIN/curl" <<'EOF'
+#!/bin/bash
+case "$*" in
+  *"/health") ;;
+  *"/auth/user/emailpass") [ -e "$STATE/removed" ] && exit 22; echo '{"token":"t"}' ;;
+  *"/admin/users/me") echo '{"user":{"id":"user_1"}}' ;;
+  *"/admin/products?limit=1"*) echo '{"products":[{"id":"prod_1"}]}' ;;
+  *"/admin/products/prod_1") ;;
+  *) echo "unexpected curl $*" >&2; exit 2 ;;
+esac
+EOF
+cat > "$BIN/terraform" <<'EOF'
+#!/bin/bash
+case "$*" in
+  *"output -raw postgres_host") echo 10.0.0.2 ;;
+  *"output -raw redis_host") echo 10.0.0.3 ;;
+  *) echo "unexpected terraform $*" >&2; exit 2 ;;
+esac
+EOF
+# The script waits between log reads. The stub returns at once.
+printf '#!/bin/sh\n' > "$BIN/sleep"
+chmod +x "$BIN"/*
+
+# run <name>: run verify-release.sh against the stub cluster of $WORK/<name>.
+# Set the globals status, out and record.
+run() {
+  STATE="$WORK/$1"
+  mkdir -p "$STATE/log"
+  set -- "$STATE"
+  set +e
+  PATH="$BIN:$PATH" STATE="$1" B2B_SKIP_CREDENTIALS=1 B2B_SESSION_LOG_DIR="$1/log" \
+    "$SCRIPTS/verify-release.sh" > "$STATE/out" 2>&1
+  status=$?
+  set -e
+  out="$STATE/out"
+  record="$(find "$STATE/log" -maxdepth 1 -name 'verify-release-*' | head -n 1)"
+}
+processing() { grep -q 'Processing product.updated' "$1" 2>/dev/null; }
+
+run healthy
+if [ "$status" = 0 ] && grep -qx 'failures=0' "$record/summary.txt" 2>/dev/null; then
+  pass "a healthy release passes when the worker logs more than 10 lines after the event"
+else
+  fail "a healthy release passes when the worker logs more than 10 lines after the event (status $status)"
+  tail -n 20 "$out"
+fi
+for file in worker-consumption.txt worker-restart.txt; do
+  if processing "$record/$file"; then
+    pass "the record $file has the worker line"
+  else
+    fail "the record $file has the worker line"
+  fi
+done
+
+mkdir -p "$WORK/silent"
+touch "$WORK/silent/silent"
+run silent
+if [ "$status" != 0 ] && grep -q '^FAIL worker processed product.updated$' "$out" &&
+  grep -q '^FAIL the new worker processed the event emitted while it was stopped$' "$out" &&
+  grep -q '^FAIL worker processed an event from the restarted API$' "$out" &&
+  grep -qx 'failures=3' "$record/summary.txt" 2>/dev/null; then
+  pass "a worker that logs no product.updated fails the three consumption checks"
+else
+  fail "a worker that logs no product.updated fails the three consumption checks (status $status)"
+  tail -n 20 "$out"
+fi
+
+echo "failures=$failures"
+[ "$failures" = 0 ]

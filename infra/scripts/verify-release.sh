@@ -217,14 +217,28 @@ update_product() {
   curl -fsS -o /dev/null -H "Authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
     -d "{\"metadata\": {\"k3_check\": \"$1\"}}" "$API/admin/products/$PRODUCT"
 }
-# processed <since> <component>: count of product.updated lines in the logs of
-# the component's pods since the time.
+# processed_lines <since> <component>: the product.updated lines in the logs
+# of the component's pods since the time.
+# With a label selector, kubectl logs prints only the last 10 lines of each pod
+# unless --tail is given. The worker logs other lines after the event, so every
+# read uses --tail=-1: the complete log since the time.
 # It fails when the logs cannot be read, so a check never passes on missing
 # logs.
-processed() {
+processed_lines() {
   local logs
   logs="$(k logs -l "app.kubernetes.io/component=$2" --since-time="$1" --tail=-1 --prefix)" || return 1
-  grep -c 'Processing product.updated' <<<"$logs" || true
+  grep 'Processing product.updated' <<<"$logs" || true
+}
+# processed <since> <component>: count of those lines.
+processed() {
+  local lines
+  lines="$(processed_lines "$1" "$2")" || return 1
+  grep -c . <<<"$lines" || true
+}
+# record_processed <since> <file>: write the worker lines to the session record.
+# The checks before it count the lines, so the record never stops the script.
+record_processed() {
+  { processed_lines "$1" worker || echo "cannot read the worker logs"; } | tee "$RECORD/$2"
 }
 # shellcheck disable=SC2329 # called through expect
 wait_processed() {
@@ -238,7 +252,7 @@ SINCE="$(now)"
 update_product "$STAMP-1"
 expect "worker processed product.updated" wait_processed "$SINCE"
 expect "API processed no event" test "$(processed "$SINCE" api)" = 0
-k logs -l app.kubernetes.io/component=worker --since-time="$SINCE" --prefix | grep 'Processing product.updated' | tee "$RECORD/worker-consumption.txt"
+record_processed "$SINCE" worker-consumption.txt
 
 echo "== Restart"
 # The EXIT trap restores this count when a step below fails.
@@ -252,7 +266,7 @@ k scale deployment/worker --replicas="$WORKER_REPLICAS"
 k rollout status deployment/worker --timeout=5m
 WORKER_REPLICAS=""
 expect "the new worker processed the event emitted while it was stopped" wait_processed "$SINCE"
-k logs -l app.kubernetes.io/component=worker --since-time="$SINCE" --prefix | grep 'Processing product.updated' | tee "$RECORD/worker-restart.txt"
+record_processed "$SINCE" worker-restart.txt
 
 k rollout restart deployment/api
 k rollout status deployment/api --timeout=5m
