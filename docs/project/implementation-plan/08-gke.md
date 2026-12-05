@@ -459,6 +459,16 @@ The client then opens a new connection, which can go to a new pod.
 The client knows of the close before it sends another request, so the #196 race does not come back.
 Node.js `server.maxRequestsPerSocket` is not used: Node.js 22 sends the header but keeps the connection open and answers a further request with HTTP 503.
 
+**Node spread, 5 December 2026 ([#69](https://github.com/yegeb/b2b-starter/issues/69)).** The fixed run with four API pods (25 users) showed that the scheduler can put three API pods on one node.
+Each API pod requests 300 millicores but uses 500 to 700 millicores under this load, so three pods, the worker and the system pods fit the requests of one `e2-standard-2` node but need more CPU than it has.
+That node ran out of CPU: its pods took 8 to 30 s for cart writes, and five requests passed the 30 s load balancer timeout and got HTTP 504.
+The fourth pod, alone on the other node, stayed below 2.6 s.
+The API Deployment now has a topology spread constraint on `kubernetes.io/hostname` with `maxSkew: 1` and `whenUnsatisfiable: DoNotSchedule`.
+Four pods on two nodes run two on each node.
+One node still runs all pods of the baseline, and an API pod that no node with room can take stays Pending, so the cluster autoscaler still adds a node for the HPA.
+The rule counts only the pods of the current ReplicaSet (`matchLabelKeys: [pod-template-hash]`) and skips nodes with a taint that the pod does not tolerate (`nodeTaintsPolicy: Honor`), such as a node that the autoscaler is removing.
+The CPU request stays at 300 millicores, so the HPA target and the earlier P2 runs stay comparable.
+
 **Consolidation after a scale-out, 3 December 2026 ([#211](https://github.com/yegeb/b2b-starter/issues/211)).** With the default `BALANCED` autoscaling profile the cluster twice kept a second node long after the API was back at one pod: node `-xgsw` for 32 minutes, and node `-6tck` from about 12:35Z to 13:41:15Z, 66 minutes.
 The cluster autoscaler visibility log shows several blockers, each in its own interval:
 

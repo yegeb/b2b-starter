@@ -35,6 +35,26 @@ spec:
     spec:
       serviceAccountName: api
       automountServiceAccountToken: false
+      # Spread the API pods over the nodes (#69). The CPU request is below
+      # the use under load, so without this rule the scheduler can put three
+      # pods on one e2-standard-2 node, which then runs out of CPU while the
+      # other node is idle. One node still runs every pod of the baseline
+      # (the skew is 0 with one node). A pod that no node with room can take
+      # stays Pending and makes the cluster autoscaler add a node.
+      # matchLabelKeys counts only the pods of the same ReplicaSet, so a
+      # rollout spreads its new pods. Nodes with a taint that the pod does not
+      # tolerate, such as a node that the autoscaler removes, do not count.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: b2b-starter
+              app.kubernetes.io/component: api
+          matchLabelKeys:
+            - pod-template-hash
       # The preStop delay keeps the process serving while the load balancer
       # removes the endpoint. Medusa then stops within a few seconds of
       # SIGTERM (K1).

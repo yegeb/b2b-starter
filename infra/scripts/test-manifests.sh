@@ -89,6 +89,18 @@ if ! ruby -ryaml -e '
   fail "api.yaml or api-autoscaling.yaml: wrong API scaling"
 fi
 
+# Node spread (#69): the scheduler never puts two API pods more on one node
+# than on another, counts only the pods of one ReplicaSet and skips the nodes
+# that the pod cannot use because of a taint.
+if ! ruby -ryaml -e '
+  dep = YAML.load_stream(File.read(ARGV[0])).compact.find { |d| d["kind"] == "Deployment" }
+  want = [{"maxSkew" => 1, "topologyKey" => "kubernetes.io/hostname", "whenUnsatisfiable" => "DoNotSchedule",
+           "nodeTaintsPolicy" => "Honor", "labelSelector" => {"matchLabels" => dep["spec"]["selector"]["matchLabels"]},
+           "matchLabelKeys" => ["pod-template-hash"]}]
+  abort "spread" unless dep["spec"]["template"]["spec"]["topologySpreadConstraints"] == want' "$WORK/api.yaml"; then
+  fail "api.yaml: API pods not spread over the nodes"
+fi
+
 # Keep-alive (#196): the API preloads the timeout module, which the backend
 # build compiles from apps/backend/src to /app/src, and the storefront keeps
 # idle connections longer than the load balancer's 600 s.
