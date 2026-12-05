@@ -26,12 +26,14 @@ BACKEND_IMAGE="us-central1-docker.pkg.dev/p/r/backend@sha256:$(printf '0%.0s' {1
 export BACKEND_IMAGE
 export POSTGRES_HOST=10.10.0.10 REDIS_HOST=10.10.0.11
 
-# Shell variables of the entrypoint script and the migration command.
-SHELL_VARS='B2B_SECRETS:?B2B_SECRETS is not set'
+# Shell variables of the entrypoint script and the migration command, as
+# literal text.
+# shellcheck disable=SC2016
+SHELL_VARS="$(printf '%s\n' '${B2B_SECRETS:?B2B_SECRETS is not set}' '${B2B_SERVER_NODE_OPTIONS:-}')"
 for manifest in "$INFRA_DIR"/kubernetes/*.yaml; do
   base="$(basename "$manifest")"
   render_manifest "$base" > "$WORK/$base"
-  leftover="$(grep -oE '\$\{[A-Z0-9_][^}]*\}' "$WORK/$base" | grep -vxF "\${$SHELL_VARS}" || true)"
+  leftover="$(grep -oE '\$\{[A-Z0-9_][^}]*\}' "$WORK/$base" | grep -vxF "$SHELL_VARS" || true)"
   [ -z "$leftover" ] || fail "$base: unrendered $leftover"
   if ! ruby -ryaml -e '
     docs = YAML.load_stream(File.read(ARGV[0])).compact
@@ -253,7 +255,7 @@ fi
 if ! ruby -ryaml -e '
   env = lambda { |file, kind| YAML.load_stream(File.read(file)).compact.find { |d| d["kind"] == kind }["spec"]["template"]["spec"]["containers"][0]["env"].to_h { |e| [e["name"], e["value"]] } }
   api = env.call(ARGV[0], "Deployment")
-  abort "api" unless api["NODE_OPTIONS"].split.values_at(0, -1) == ["--require=/app/src/preload/http-keep-alive.js", "--max-semi-space-size=64"] && File.file?(ARGV[2])
+  abort "api" unless api["B2B_SERVER_NODE_OPTIONS"].split.values_at(0, -1) == ["--require=/app/src/preload/http-keep-alive.js", "--max-semi-space-size=64"] && File.file?(ARGV[2])
   store = env.call(ARGV[1], "Deployment")
   abort "storefront" unless store["KEEP_ALIVE_TIMEOUT"].to_i > 600_000' \
   "$WORK/api.yaml" "$WORK/storefront.yaml" "$INFRA_DIR/../apps/backend/src/preload/http-keep-alive.ts"; then
@@ -280,7 +282,9 @@ if ! ruby -ryaml -e '
   {"api" => [ARGV[0], "http"], "worker" => [ARGV[1], "health"]}.each do |name, (file, main)|
     c = load.call(file, "Deployment")[0]["spec"]["template"]["spec"]["containers"][0]
     abort "#{name} probe port" unless c["ports"].include?({"name" => "probes", "containerPort" => port})
-    abort "#{name} preload" unless c["env"].find { |e| e["name"] == "NODE_OPTIONS" }["value"].split.include?("--require=/app/src/preload/probes.js")
+    abort "#{name} preload" unless c["env"].find { |e| e["name"] == "B2B_SERVER_NODE_OPTIONS" }["value"].split.include?("--require=/app/src/preload/probes.js")
+    abort "#{name} sets NODE_OPTIONS for every process" if c["env"].any? { |e| e["name"] == "NODE_OPTIONS" }
+    abort "#{name} command" unless c["command"] == ["/opt/b2b/entrypoint.sh"] && c["args"] == ["medusa", "start"]
     abort "#{name} readiness #{c["readinessProbe"]}" unless c["readinessProbe"] == ready
     abort "#{name} liveness #{c["livenessProbe"]}" unless c["livenessProbe"] == live
     abort "#{name} startup" unless c["startupProbe"] == {"httpGet" => {"path" => "/health", "port" => main}, "periodSeconds" => 5, "timeoutSeconds" => 3, "failureThreshold" => 36}
@@ -316,6 +320,21 @@ B2B_SECRETS='database-url=DATABASE_URL redis-url=REDIS_URL' sh "$WORK/entrypoint
 B2B_SECRETS='jwt-secret=JWT_SECRET' sh "$WORK/entrypoint-test.sh" true 2>/dev/null &&
   fail "entrypoint.sh accepted a missing secret file"
 sh "$WORK/entrypoint-test.sh" true 2>/dev/null && fail "entrypoint.sh ran without B2B_SECRETS"
+# The server preloads reach `medusa start` only, not `kubectl exec` commands
+# (#248): a fake medusa prints the NODE_OPTIONS that it gets.
+mkdir -p "$WORK/bin"
+# shellcheck disable=SC2016 # the fake script expands it
+printf '#!/bin/sh\nprintf %%s "$NODE_OPTIONS"\n' > "$WORK/bin/medusa"
+chmod +x "$WORK/bin/medusa"
+out="$(PATH="$WORK/bin:$PATH" B2B_SERVER_NODE_OPTIONS='--require=x.js' B2B_SECRETS='database-url=DATABASE_URL' \
+  sh "$WORK/entrypoint-test.sh" medusa start)"
+[ "$out" = '--require=x.js' ] || fail "entrypoint.sh did not set NODE_OPTIONS for medusa start: $out"
+out="$(B2B_SERVER_NODE_OPTIONS='--require=x.js' B2B_SECRETS='database-url=DATABASE_URL' \
+  sh "$WORK/entrypoint-test.sh" sh -c 'printf %s "${NODE_OPTIONS:-}"')"
+[ -z "$out" ] || fail "entrypoint.sh set NODE_OPTIONS for another command: $out"
+out="$(PATH="$WORK/bin:$PATH" B2B_SERVER_NODE_OPTIONS='--require=x.js' B2B_SECRETS='database-url=DATABASE_URL' \
+  sh "$WORK/entrypoint-test.sh" medusa start --verbose)"
+[ -z "$out" ] || fail "entrypoint.sh set NODE_OPTIONS for medusa start with other arguments: $out"
 rm "$WORK/secrets/ca.crt"
 B2B_SECRETS='database-url=DATABASE_URL' sh "$WORK/entrypoint-test.sh" true 2>/dev/null &&
   fail "entrypoint.sh ran without the CA certificate"

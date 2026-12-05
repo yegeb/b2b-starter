@@ -35,6 +35,9 @@ data:
 # the process environment without a Kubernetes Secret. It stops when a
 # required file is missing or empty. Use it also for commands run with
 # `kubectl exec`, which do not inherit the environment of the main process.
+# For `medusa start` only, it sets NODE_OPTIONS to B2B_SERVER_NODE_OPTIONS:
+# the preloads of the server (keep-alive, probe thread, heap) must not run in
+# other commands, where the probe thread would fail on the taken port 9001.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -61,5 +64,8 @@ data:
     if [ ! -s "$dir/ca.crt" ]; then
       echo "entrypoint: CA certificate $dir/ca.crt is missing or empty" >&2
       exit 1
+    fi
+    if [ "$#" -eq 2 ] && [ "$1" = medusa ] && [ "$2" = start ]; then
+      export NODE_OPTIONS="${B2B_SERVER_NODE_OPTIONS:-}"
     fi
     exec "$@"
