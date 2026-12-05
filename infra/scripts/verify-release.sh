@@ -20,6 +20,10 @@
 # - Every namespace other than the GKE system namespaces has a default-deny
 #   egress policy. The firewall lets the whole pods range reach PostgreSQL and
 #   Redis, so a namespace without one could reach both ports.
+# - Every kube-system pod that the cluster autoscaler must evict to drain a
+#   node has exactly one disruption budget (#69). Without one the node cannot
+#   drain, and with two every eviction of the pod is refused. A GKE upgrade
+#   can add a system Deployment that kube-system-pdbs.yaml does not cover.
 #
 # The full output goes to output.txt in the session record.
 #
@@ -129,6 +133,18 @@ unguarded="$(kubectl get namespaces -o jsonpath='{range .items[*]}{.metadata.nam
       echo "$ns"
   done)"
 expect "every application namespace denies egress by default${unguarded:+ (missing: $(echo "$unguarded" | tr '\n' ' '))}" test -z "$unguarded"
+
+echo "== kube-system budgets"
+# The autoscaler does not move DaemonSet pods or static pods (owner Node).
+# Every other kube-system pod needs one budget from kube-system-pdbs.yaml.
+uncovered="$(jq -rs '.[1].items as $pdbs | .[0].items[]
+  | select(any(.metadata.ownerReferences[]?; .kind == "DaemonSet" or .kind == "Node") | not)
+  | .metadata as $m
+  | ([$pdbs[] | select((.spec.selector.matchLabels // {}) | to_entries | all(.value == $m.labels[.key]))] | length) as $n
+  | select($n != 1) | "\($m.name) (\($n) budgets)"' \
+  <(kubectl -n kube-system get pods -o json) <(kubectl -n kube-system get poddisruptionbudgets -o json))" ||
+  uncovered="the pods or budgets could not be read"
+expect "every movable kube-system pod has one disruption budget${uncovered:+ (not: $(echo "$uncovered" | tr '\n' ' '))}" test -z "$uncovered"
 
 echo "== Data ports"
 PG_HOST="$(tf "$PERSISTENT_ROOT" output -raw postgres_host)"

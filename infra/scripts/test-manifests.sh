@@ -79,19 +79,23 @@ if ! ruby -ryaml -e '
   fail "gateway.yaml: missing HSTS or TLS policy"
 fi
 
-# kube-dns budget (#211): one replica of the GKE kube-dns may stop at a time,
-# so the cluster autoscaler can drain a node, and the release applies it.
+# kube-system budgets (#211, #69): one pod of each GKE system Deployment may
+# stop at a time, so the cluster autoscaler can drain a node, and the release
+# applies them.
 if ! ruby -ryaml -e '
   docs = YAML.load_stream(File.read(ARGV[0])).compact
-  abort "one document" unless docs.size == 1
-  pdb = docs[0]
-  abort "kind" unless pdb["kind"] == "PodDisruptionBudget" && pdb["metadata"]["namespace"] == "kube-system"
-  abort "spec" unless pdb["spec"] == {"maxUnavailable" => 1, "selector" => {"matchLabels" => {"k8s-app" => "kube-dns"}}}' \
-  "$WORK/kube-dns-pdb.yaml"; then
-  fail "kube-dns-pdb.yaml: wrong kube-dns budget"
+  apps = %w[kube-dns kube-dns-autoscaler konnectivity-agent konnectivity-agent-autoscaler metrics-server event-exporter glbc antrea-controller-autoscaler]
+  docs.each do |d|
+    abort "#{d["metadata"]["name"]}: kind or namespace" unless d["kind"] == "PodDisruptionBudget" && d["metadata"]["namespace"] == "kube-system"
+    abort "#{d["metadata"]["name"]}: spec" unless d["spec"]["maxUnavailable"] == 1 && d["spec"].keys.sort == %w[maxUnavailable selector] && d["spec"]["selector"]["matchLabels"].keys == ["k8s-app"]
+  end
+  got = docs.map { |d| d["spec"]["selector"]["matchLabels"]["k8s-app"] }
+  abort "apps #{got}" unless got.sort == apps.sort' \
+  "$WORK/kube-system-pdbs.yaml"; then
+  fail "kube-system-pdbs.yaml: wrong kube-system budgets"
 fi
-if ! grep -qE '^for manifest in .* kube-dns-pdb\.yaml; do$' "$INFRA_DIR/scripts/deploy-release.sh"; then
-  fail "deploy-release.sh does not apply kube-dns-pdb.yaml"
+if ! grep -qE '^for manifest in .* kube-system-pdbs\.yaml; do$' "$INFRA_DIR/scripts/deploy-release.sh"; then
+  fail "deploy-release.sh does not apply kube-system-pdbs.yaml"
 fi
 
 # API scaling (K5, #69): the Deployment leaves the replica count to the HPA or

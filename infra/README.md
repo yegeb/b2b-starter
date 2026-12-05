@@ -28,7 +28,7 @@ The tasks, the decisions and the recorded results are in [07 · Foundation](../d
 | `scripts/deploy-release.sh` | Renders the manifests, runs the migration Job, rolls out the API, the worker and the storefront, applies the API autoscaler or a fixed API replica count, and applies the Gateway (K3, K4, K5) | |
 | `scripts/verify-public.sh` | Public checks through `https://b2b-starter-48a.site`: certificate, path routing, CORS, merchant and buyer sessions (K4) | |
 | `scripts/k5-ramp.sh` | Controlled load ramp on the API with a record of HPA conditions, replicas, Pending pods and nodes, and the return to the baseline (K5) | |
-| `scripts/verify-release.sh` | Release checks: Job, replicas, identities, data ports, worker consumption and restart (K3) | |
+| `scripts/verify-release.sh` | Release checks: Job, replicas, identities, data ports, worker consumption and restart (K3), kube-system disruption budgets | |
 | `scripts/test-manifests.sh` | Render and entrypoint test of the manifests, without cloud access. CI runs it | |
 
 All roots keep their state in `gs://b2b-starter-48a-tfstate`, under the prefixes `bootstrap`, `persistent`, `session`, `functions` and `edge`.
@@ -400,6 +400,7 @@ The network policies of namespace `b2b` refuse every connection that they do not
 The VPC firewall lets the whole pods range reach the data VMs, so the policies of `b2b` protect that namespace only.
 Every application workload runs in `b2b`, and the release applies a default-deny egress policy to namespace `default` (`kubernetes/namespace-guards.yaml`).
 `verify-release.sh` fails when a namespace other than the GKE system namespaces has no default-deny egress policy.
+It also fails when a `kube-system` pod that the cluster autoscaler must move has no disruption budget or more than one; add a budget to `kubernetes/kube-system-pdbs.yaml` for a new GKE system Deployment.
 Check scripts that make their own namespace, such as `verify-data-services.sh`, delete it at the end; run `verify-release.sh` after them.
 
 The private Cloud DNS zone `googleapis.com` of the edge root resolves every Google API name in `b2b-vpc` to `private.googleapis.com`, which Private Google Access serves. The API and the worker therefore reach the Google APIs and no other public address ([#185](https://github.com/yegeb/b2b-starter/issues/185)).

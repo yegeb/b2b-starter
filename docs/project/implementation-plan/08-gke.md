@@ -554,8 +554,16 @@ The session root now sets the GKE autoscaling profile `OPTIMIZE_UTILIZATION` (`c
 
 **kube-dns budget, 5 December 2026 ([#69](https://github.com/yegeb/b2b-starter/issues/69)).** With the trial-max node pool the cluster stayed on two nodes for more than 20 minutes after a scale-out.
 The cluster autoscaler reported `no.scale.down.node.pod.kube.system.unmovable` for a `kube-dns` replica on each node: the kube-dns autoscaler runs two replicas on two or more nodes, and GKE creates no disruption budget for them, so no node could drain.
-The release now applies [`kube-dns-pdb.yaml`](../../../infra/kubernetes/kube-dns-pdb.yaml), a budget of one unavailable `kube-dns` pod, as GKE documents for this case.
+The release now applies a budget of one unavailable `kube-dns` pod, as GKE documents for this case.
+It is now in [`kube-system-pdbs.yaml`](../../../infra/kubernetes/kube-system-pdbs.yaml).
 The autoscaler then moves one replica at a time, and the other keeps answering.
+After the release of `243bf7c` at 19:23Z, the cluster stayed on two nodes again: the autoscaler named, in turn, the single pods of `event-exporter-gke`, `kube-dns-autoscaler`, `metrics-server`, `l7-default-backend` and `antrea-controller-horizontal-autoscaler` as unmovable.
+The file now holds a budget of one unavailable pod for each GKE system Deployment that can sit on a node: `kube-dns`, `kube-dns-autoscaler`, `konnectivity-agent`, `konnectivity-agent-autoscaler`, `metrics-server`, `event-exporter`, `l7-default-backend` and the `antrea-controller` autoscaler.
+A single-pod Deployment is then away for about a minute while its pod restarts on the other node.
+The HPA keeps its last decision while `metrics-server` restarts.
+`verify-release.sh` now fails when a `kube-system` pod that is not a DaemonSet or static pod has no budget or two budgets: a GKE upgrade can add a system Deployment, and with two budgets every eviction of the pod is refused.
+Runtime result on the trial-max cluster, read-only: from 20:30Z the autoscaler named no `kube.system.unmovable` pod, only `not.enough.pdb` while a budgeted pod restarted, and it removed a node at 20:30:52Z.
+Every non-DaemonSet `kube-system` pod had exactly one budget, and the new check passed when run on its own against the cluster.
 
 **Server preloads, 5 December 2026 ([#248](https://github.com/yegeb/b2b-starter/issues/248)).** The release of `243bf7c` failed one check of `verify-release.sh`: `worker acts as Google service account`.
 `kubectl exec` runs a command with the environment of the container, so with `NODE_OPTIONS` in the container spec every `kubectl exec ... node` also loaded the probes preload of #254.
