@@ -29,9 +29,10 @@ PREFLIGHT_MODES = ("fixed", "hpa")
 # up to the 20 pods of the trial-maximum profile.
 FIXED_REPLICAS = tuple(range(1, 21))
 
-# K2 leaves room for the baseline of the HPA, one API pod with the
-# storefront and the worker, on one node. A second node at the start would
-# give the HPA arm capacity that it must otherwise wait for.
+# The baseline of the HPA, its minimum of API pods (one by default, three
+# in the trial-max sizing profile) with the storefront and the worker, fits
+# on one node (infra/README.md, "Sizing profiles"). A second node at the
+# start would give the HPA arm capacity that it must otherwise wait for.
 HPA_BASELINE_NODES = 1
 
 

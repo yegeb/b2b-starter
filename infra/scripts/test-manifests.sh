@@ -123,8 +123,9 @@ fi
 # - the API pods that fit on a node by request, at the mean use of 600m
 #   under load, fit the CPU of the node, so the cluster autoscaler adds a
 #   node before the pods of a node need more CPU than it has;
-# - the baseline (one API pod with the storefront, the worker and the
-#   single system pods) and the migration Job fit on one node;
+# - the baseline (the HPA minimum of API pods with the storefront, the
+#   worker and the single system pods) and the migration Job fit on one
+#   node;
 # - the nodes at the cap hold all but the last HPA pod (the node with the
 #   storefront takes fewer API pods);
 # - the HPA trigger stays at about 210m, as with 70 % of the earlier 300m;
@@ -172,7 +173,10 @@ peak_users = {"default" => 100, "trial-max" => 1500}.fetch(profile) { abort "no 
 type, nodes = session["node_machine_type"], session["max_node_count"]
 cpu = alloc.fetch(type) { abort "measure the allocatable CPU of #{type} first" }
 api = request.call(load.call("api.yaml", "Deployment")[0])
-store = request.call(load.call("storefront.yaml", "Deployment")[0])
+store_dep = load.call("storefront.yaml", "Deployment")[0]
+stores = store_dep["spec"]["replicas"]
+abort "storefront replicas #{stores.inspect}" unless stores.is_a?(Integer) && stores >= 1
+store = stores * request.call(store_dep)
 worker = request.call(load.call("worker.yaml", "Deployment")[0])
 job = milli.call(load.call("migration-job.yaml", "Job")[0]["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]["cpu"])
 hpa = load.call("api-autoscaling.yaml", "HorizontalPodAutoscaler")[0]
@@ -184,8 +188,10 @@ free = cpu - system
 per_node = free / api
 abort "#{per_node} #{api}m API pods fit on a node and use #{per_node * mean_use}m of #{free}m" if per_node * mean_use > free
 abort "no API pod fits on a node" if per_node < 1
-base = system + single + api + store + worker
-abort "baseline #{base}m and the Job do not fit #{cpu}m" if base + job > cpu
+min = hpa["spec"]["minReplicas"]
+abort "HPA minimum #{min.inspect}" unless min.is_a?(Integer) && min >= 1 && min <= max
+base = system + single + min * api + store + worker
+abort "baseline of #{min} API pods #{base}m and the Job do not fit #{cpu}m" if base + job > cpu
 first = (free - single - store - worker) / api
 held = first + (nodes - 1) * per_node
 abort "#{nodes} nodes hold #{held} API pods, the HPA wants #{max}" if held < max - 1

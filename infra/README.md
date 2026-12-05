@@ -154,12 +154,13 @@ The trial-max profile is in three files:
 | --- | --- |
 | `terraform/session/sizing/trial-max.tfvars` | Node pool of one to six e2-standard-4 nodes. Cloud NAT: 4096 ports for each VM and a 30 s TIME_WAIT |
 | `terraform/persistent/sizing/trial-max.tfvars` | PostgreSQL VM e2-standard-4 (4 vCPU, 16 GB), `shared_buffers` 4GB, `effective_cache_size` 12GB. `max_connections` stays 150 |
-| `kubernetes/sizing/trial-max.env` | API CPU request 700m, HPA one to twenty pods at 30 %, four pods a minute up or down, five PostgreSQL connections for each API and worker process |
+| `kubernetes/sizing/trial-max.env` | Two storefront pods, API CPU request 700m, HPA three to twenty pods at 30 %, four pods a minute up or down, five PostgreSQL connections for each API and worker process |
 
 | Setting | default | trial-max |
 | --- | --- | --- |
 | Nodes | 1 to 4 e2-standard-2 | 1 to 6 e2-standard-4 |
-| API pods (HPA) | 1 to 8 | 1 to 20 |
+| API pods (HPA) | 1 to 8 | 3 to 20 |
+| Storefront pods | 1 | 2 |
 | API CPU request, HPA target | 450m, 47 % (212m) | 700m, 30 % (210m) |
 | HPA step | 1 pod a minute | 4 pods a minute |
 | PostgreSQL VM | e2-medium, `max_connections` 150, `shared_buffers` 1GB | e2-standard-4, `max_connections` 150, `shared_buffers` 4GB |
@@ -177,9 +178,11 @@ An API pod uses 500 to 700m under load.
   Four 700m API pods (2800m) fit, and five (3500m) do not.
   Four pods at about 600m use 2400m, so the node keeps CPU for its system pods.
   With the default 450m, seven pods would fit on a node and use about 4200m, more than the node has, and the cluster autoscaler would not add a node.
-- The node with the storefront (250m), the worker (200m) and the single system pods keeps 3307m - 656m = 2651m: three API pods.
+- The node with the storefront (250m, two pods in trial-max), the worker (200m) and the single system pods keeps 3307m - 656m = 2651m (2401m with two storefront pods): three API pods.
 - Six nodes hold 3 + 5 x 4 = 23 API pods: the twenty of the HPA, the surge pod of a rollout and two more.
-- The baseline node holds one API pod, the storefront, the worker, the single system pods and the migration Job: 613m + 206m + 700m + 250m + 200m + 200m = 2169m of 3920m.
+- The baseline node holds the HPA minimum of three API pods, the two storefront pods, the worker, the single system pods and the migration Job: 613m + 206m + 3 x 700m + 2 x 250m + 200m + 200m = 3819m of 3920m.
+  A load step then starts on three warm pods, and the new pods of the scale-out start on new nodes, not next to the pods that serve.
+  With a minimum of one, the 50-user step of 5 December failed 18 of 2492 journeys while two new pods started next to the one serving pod (#69).
 - The HPA scales at 30 % of 700m, 210m, the same CPU use as the default profile.
   At four pods a minute it reaches twenty pods about five minutes after the load starts.
 
@@ -291,7 +294,7 @@ gcloud compute ssh b2b-postgres --tunnel-through-iap --zone us-central1-a --proj
 infra/scripts/verify-release.sh
 ```
 
-Expect one e2-standard-4 node with 3920m allocatable, an HPA from 1 to 20 pods at 30 %, an API request of 700m, a pool of 5 and PostgreSQL `150|4GB`.
+Expect one e2-standard-4 node with 3920m allocatable, three API pods and two storefront pods, an HPA from 3 to 20 pods at 30 %, an API request of 700m, a pool of 5 and PostgreSQL `150|4GB`.
 If the node has another allocatable CPU, or its system pods request more than 613m, correct the arithmetic and `test-manifests.sh` before the run.
 If PostgreSQL still shows `150|1GB`, the VM booted before its new startup script: run `sudo google_metadata_script_runner startup` on it.
 
@@ -377,7 +380,7 @@ Settings of the workloads:
 
 | Workload | Service account | Requests | Memory limit | Probes and shutdown |
 | --- | --- | --- | --- | --- |
-| API | `api` → `b2b-api` | 450m (700m in trial-max), 768Mi | 1536Mi | Startup on Medusa's `/health`. Readiness (`/ready`) and liveness (`/live`) on port 9001, from a probe thread that reports the age of the main-thread heartbeat, so a busy pod stays in the load balancer (#248). A 15 s `preStop` delay and a 45 s grace period. One to eight replicas (HPA), one to twenty in trial-max |
+| API | `api` → `b2b-api` | 450m (700m in trial-max), 768Mi | 1536Mi | Startup on Medusa's `/health`. Readiness (`/ready`) and liveness (`/live`) on port 9001, from a probe thread that reports the age of the main-thread heartbeat, so a busy pod stays in the load balancer (#248). A 15 s `preStop` delay and a 45 s grace period. One to eight replicas (HPA), three to twenty in trial-max |
 | Worker | `worker` → `b2b-worker` | 200m, 512Mi | 1Gi | The same probes. A 30 s grace period. No Service |
 | Migration Job | `migration` → `b2b-migration` | 200m, 512Mi | 1Gi | No retry. Deadline 900 s |
 

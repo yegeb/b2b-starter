@@ -23,7 +23,8 @@ metadata:
     app.kubernetes.io/component: storefront
     b2b-starter/release: "${STOREFRONT_RELEASE_ID}"
 spec:
-  replicas: 1
+  # The sizing profile sets the count (infra/kubernetes/sizing).
+  replicas: ${STOREFRONT_REPLICAS}
   revisionHistoryLimit: 5
   selector:
     matchLabels:
