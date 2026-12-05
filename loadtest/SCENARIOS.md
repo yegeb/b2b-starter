@@ -92,7 +92,7 @@ Print it for the measured capacity with `python3 loadtest/list_scenarios.py --ca
 The overhead is 5 minutes for each run: seeding, the fixture copy, the outcome check and the copy of the run directory.
 The cost uses USD 1.20 per hour for the trial-maximum stack.
 A stepped scenario shows the time of all its steps, so it is shorter when a step fails.
-A `baseline` start needs the HPA baseline: the HPA minimum of API pods on one node.
+A `baseline` start needs the HPA baseline: the HPA minimum of API pods on one node, and with API headroom (trial-max) its four placeholder pods ready on a second node.
 A `warm` start needs only the HPA and a finished rollout, at any replica and node count (see [Warm start](#warm-start)).
 
 <!-- The table below is the output of: python3 loadtest/list_scenarios.py --markdown -->

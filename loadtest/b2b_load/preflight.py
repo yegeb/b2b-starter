@@ -8,7 +8,9 @@ the run when the cluster is not at the start state of that mode:
 
 - ``hpa``: the HPA exists, can compute a replica count, and the API runs
   its minimum replica count, all ready, on one node. This is the baseline
-  that ``infra/scripts/k5-ramp.sh`` waits for.
+  that ``infra/scripts/k5-ramp.sh`` waits for. When the sizing profile keeps
+  API headroom (``infra/kubernetes/api-headroom.yaml``), its placeholder
+  pods are all ready on one more node.
 - ``fixed``: no HPA exists, and the API runs the fixed replica count that
   the operator gives, all ready.
 - ``hpa`` with a warm start: the HPA exists and can compute a replica count,
@@ -34,6 +36,11 @@ FIXED_REPLICAS = tuple(range(1, 21))
 # on one node (infra/README.md, "Sizing profiles"). A second node at the
 # start would give the HPA arm capacity that it must otherwise wait for.
 HPA_BASELINE_NODES = 1
+
+# The placeholder pods that keep room for new API pods (#69). The release
+# keeps at most one node of them, so a baseline with headroom has one more
+# node, which the run is meant to have.
+HEADROOM_DEPLOYMENT = "api-headroom"
 
 
 class PreflightError(ValueError):
@@ -64,6 +71,7 @@ def observe(objects: dict, deployment: str, hpa: str) -> dict:
     observed: dict = {
         "hpa": None,
         "api": None,
+        "headroom": None,
         "nodes": len(nodes),
         "ready_nodes": sum(
             1 for n in nodes if _condition(n.get("status", {}).get("conditions"), "Ready") == "True"
@@ -86,6 +94,11 @@ def observe(objects: dict, deployment: str, hpa: str) -> dict:
                 "able_to_scale": _condition(status.get("conditions"), "AbleToScale"),
                 "scaling_active": _condition(status.get("conditions"), "ScalingActive"),
             }
+        elif item.get("kind") == "Deployment" and name == HEADROOM_DEPLOYMENT:
+            observed["headroom"] = {
+                "spec_replicas": spec.get("replicas", 1),
+                "ready_replicas": status.get("readyReplicas", 0),
+            }
         elif item.get("kind") == "Deployment" and name == deployment:
             # Kubernetes omits the zero counts from the status.
             observed["api"] = {
@@ -101,6 +114,11 @@ def observe(objects: dict, deployment: str, hpa: str) -> dict:
     return observed
 
 
+def _headroom_nodes(observed: dict) -> int:
+    headroom = observed.get("headroom")
+    return 1 if headroom and headroom["spec_replicas"] > 0 else 0
+
+
 def expected_state(
     mode: str, observed: dict, fixed_replicas: int | None, warm: bool = False
 ) -> dict:
@@ -114,7 +132,11 @@ def expected_state(
         return {"hpa": True, "api_replicas": None, "nodes": None}
     if mode == "hpa":
         replicas = observed["hpa"]["min_replicas"] if observed["hpa"] else None
-        return {"hpa": True, "api_replicas": replicas, "nodes": HPA_BASELINE_NODES}
+        return {
+            "hpa": True,
+            "api_replicas": replicas,
+            "nodes": HPA_BASELINE_NODES + _headroom_nodes(observed),
+        }
     if mode == "fixed":
         return {"hpa": False, "api_replicas": fixed_replicas, "nodes": None}
     raise ValueError(f"no preflight for mode {mode}")
@@ -198,6 +220,13 @@ def differences(
                 f"{api['generation']}. Wait for the rollout to end."
             )
 
+    headroom = observed.get("headroom")
+    if mode == "hpa" and not warm and _headroom_nodes(observed):
+        if headroom["ready_replicas"] != headroom["spec_replicas"]:
+            found.append(
+                f"the API headroom {HEADROOM_DEPLOYMENT} has {headroom['ready_replicas']} of "
+                f"{_count(headroom['spec_replicas'], 'placeholder pod')} ready. Wait for its node."
+            )
     if expected["nodes"] is not None and observed["nodes"] != expected["nodes"]:
         found.append(
             f"the cluster has {_count(observed['nodes'], 'node')}, not {expected['nodes']}. "

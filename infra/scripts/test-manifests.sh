@@ -94,6 +94,9 @@ if ! ruby -ryaml -e '
   "$WORK/kube-system-pdbs.yaml"; then
   fail "kube-system-pdbs.yaml: wrong kube-system budgets"
 fi
+if ! grep -q '^  render api-headroom.yaml | kubectl apply -f -$' "$INFRA_DIR/scripts/deploy-release.sh"; then
+  fail "deploy-release.sh does not apply api-headroom.yaml"
+fi
 if ! grep -qE '^for manifest in .* kube-system-pdbs\.yaml; do$' "$INFRA_DIR/scripts/deploy-release.sh"; then
   fail "deploy-release.sh does not apply kube-system-pdbs.yaml"
 fi
@@ -148,7 +151,7 @@ capacity() {
   mkdir -p "$dir"
   (
     SIZING="$profile" load_sizing
-    for base in api.yaml api-autoscaling.yaml storefront.yaml worker.yaml migration-job.yaml config.yaml; do
+    for base in api.yaml api-autoscaling.yaml api-headroom.yaml storefront.yaml worker.yaml migration-job.yaml config.yaml; do
       render_manifest "$base" > "$dir/$base"
     done
   ) || return 1
@@ -205,6 +208,23 @@ trigger = api * hpa["spec"]["metrics"][0]["resource"]["target"]["averageUtilizat
 abort "HPA trigger #{trigger}m" unless (200..220).cover?(trigger)
 steps = %w[scaleUp scaleDown].map { |k| hpa["spec"]["behavior"][k]["policies"][0]["value"] }
 abort "HPA steps #{steps}" unless steps.uniq.size == 1 && steps[0].is_a?(Integer) && steps[0] >= 1
+up = hpa["spec"]["behavior"]["scaleUp"]["policies"][0]["periodSeconds"]
+abort "HPA scale-up period #{up.inspect}" unless up.is_a?(Integer) && (15..60).cover?(up)
+abort "HPA scale-down period" unless hpa["spec"]["behavior"]["scaleDown"]["policies"][0]["periodSeconds"] == 60
+# API headroom (#69): placeholders of exactly an API pod, at most one node of
+# them, below every other pod and above the autoscaler cutoff of -10.
+room = load.call("api-headroom.yaml", "Deployment")[0]
+prio = load.call("api-headroom.yaml", "PriorityClass")[0]
+spare = room["spec"]["replicas"]
+abort "headroom pods #{spare.inspect}" unless spare.is_a?(Integer) && spare >= 0 && spare <= per_node
+pod = room["spec"]["template"]["spec"]
+api_res = load.call("api.yaml", "Deployment")[0]["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]
+abort "headroom requests #{pod["containers"][0]["resources"]["requests"]}" unless pod["containers"][0]["resources"]["requests"] == api_res
+abort "headroom priority" unless pod["priorityClassName"] == prio["metadata"]["name"] && prio["value"] < 0 && prio["value"] > -10 &&
+  prio["preemptionPolicy"] == "Never" && prio["globalDefault"] == false
+abort "headroom pod" unless pod["automountServiceAccountToken"] == false && !pod.key?("volumes") && !pod.key?("serviceAccountName") &&
+  pod["terminationGracePeriodSeconds"] == 0 && room["spec"]["template"]["metadata"]["labels"]["app.kubernetes.io/component"] == "api-headroom"
+abort "headroom image" unless pod["containers"][0]["image"] == load.call("api.yaml", "Deployment")[0]["spec"]["template"]["spec"]["containers"][0]["image"]
 config = load.call("config.yaml", "ConfigMap").find { |d| d["metadata"]["name"] == "backend-config" }
 pool = config["data"]["DATABASE_POOL_MAX"]
 abort "DATABASE_POOL_MAX #{pool.inspect}" unless pool.to_s =~ /\A[1-9][0-9]*\z/

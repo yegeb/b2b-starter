@@ -55,6 +55,20 @@ def fixed(replicas, nodes=2):
     return objects
 
 
+def with_headroom(objects, replicas, ready):
+    """Add the API headroom Deployment with ``replicas`` placeholders, ``ready`` of them ready."""
+    status = {"replicas": replicas, "readyReplicas": ready} if ready else {"replicas": replicas}
+    objects["items"].append(
+        {
+            "kind": "Deployment",
+            "metadata": {"name": "api-headroom", "generation": 1},
+            "spec": {"replicas": replicas},
+            "status": status,
+        }
+    )
+    return objects
+
+
 def check(objects, mode, fixed_replicas=None):
     return preflight(objects, mode, fixed_replicas, "b2b", "api", "api")
 
@@ -123,6 +137,35 @@ class HpaPreflightTest(unittest.TestCase):
         found = check(objects, "hpa")["differences"]
         self.assertEqual(len(found), 1)
         self.assertIn("ScalingActive=False", found[0])
+
+    def test_a_baseline_with_headroom_has_its_node(self):
+        # Two nodes: the baseline node and the node of the four placeholders.
+        objects = with_headroom(copy.deepcopy(RECORDED), 4, 4)
+        record = check(objects, "hpa")
+        self.assertEqual(record["differences"], [])
+        self.assertEqual(record["expected"]["nodes"], 2)
+
+    def test_refuses_headroom_without_its_node(self):
+        record = check(with_headroom(hpa_baseline(), 4, 4), "hpa")
+        self.assertEqual(len(record["differences"]), 1)
+        self.assertIn("1 node, not 2", record["differences"][0])
+
+    def test_refuses_headroom_that_waits_for_its_node(self):
+        found = check(with_headroom(copy.deepcopy(RECORDED), 4, 0), "hpa")["differences"]
+        self.assertEqual(
+            found,
+            ["the API headroom api-headroom has 0 of 4 placeholder pods ready. Wait for its node."],
+        )
+
+    def test_no_headroom_pods_keep_the_one_node_baseline(self):
+        record = check(with_headroom(hpa_baseline(), 0, 0), "hpa")
+        self.assertEqual(record["differences"], [])
+        self.assertEqual(record["expected"]["nodes"], 1)
+
+    def test_a_warm_start_ignores_the_headroom(self):
+        objects = with_headroom(hpa_baseline(), 4, 0)
+        record = preflight(objects, "hpa", None, "b2b", "api", "api", warm=True)
+        self.assertEqual(record["differences"], [])
 
     def test_refuses_an_hpa_of_another_target(self):
         objects = hpa_baseline()
