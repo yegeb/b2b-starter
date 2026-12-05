@@ -73,13 +73,20 @@ IMPORTED = (
     "manifest.json",
     "summary.json",
     "outcomes.json",
+    # The inputs of the async and scale-down criteria of the evaluator.
+    "async_reconciliation.json",
     "locust_stats.csv",
     "locust_failures.csv",
     "locust_exceptions.csv",
     "generator_cpu.csv",
     "telemetry/telemetry_report.json",
 )
-COMPRESSED = ("requests.csv", "journeys.jsonl", "telemetry/telemetry.csv")
+COMPRESSED = (
+    "requests.csv",
+    "journeys.jsonl",
+    "telemetry/telemetry.csv",
+    "cluster_samples.jsonl",
+)
 HOME = re.compile(r"/(?:home|Users)/[^/\"'\s]+")
 FORBIDDEN = re.compile(
     r"password|passwd|secret|authorization|bearer|api[_-]?key|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}",

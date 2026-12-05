@@ -69,6 +69,9 @@ class Scenario:
     # The run starts from the HPA baseline (one API pod on one node). The
     # others start warm, at any replica count after a complete rollout.
     cold_start: bool = False
+    # False for a contention scenario: its requests wait for one lock on
+    # purpose, so its latency is reported, not judged.
+    judge_latency: bool = True
     notes: tuple[str, ...] = field(default_factory=tuple)
 
     def __post_init__(self):
@@ -287,6 +290,7 @@ CATALOGUE: dict[str, Scenario] = {
             wait=(0.0, 1.0),
             checks=("stock",),
             stock_units=50,
+            judge_latency=False,
         ),
         Scenario(
             "scale-down",

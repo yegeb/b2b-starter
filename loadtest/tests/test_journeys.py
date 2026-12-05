@@ -9,18 +9,22 @@ import random
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from b2b_load import journeys as journeys_module  # noqa: E402
 from b2b_load.http import Api, JourneyFailure, page_problem  # noqa: E402
 from b2b_load.journeys import Journeys, Outcome, Session  # noqa: E402
 
 
 class FakeResponse:
-    def __init__(self, status, body):
+    def __init__(self, status, body, name=None):
         self.status_code = status
         self.text = body if isinstance(body, str) else json.dumps(body)
         self.result = None
+        # Locust reports the request under request_meta["name"] at the exit.
+        self.request_meta = {"name": name}
 
     def __enter__(self):
         return self
@@ -45,8 +49,12 @@ class FakeClient:
     def request(self, method, url, **kwargs):
         name = kwargs["name"]
         self.sent.append((method, url, kwargs))
-        status, body = self.routes[(method, name)]
-        response = FakeResponse(status, body)
+        answer = self.routes[(method, name)]
+        # A list holds the answers of consecutive requests, the last one repeats.
+        if isinstance(answer, list):
+            answer = answer.pop(0) if len(answer) > 1 else answer[0]
+        status, body = answer
+        response = FakeResponse(status, body, name)
         self.sent[-1] = (method, url, kwargs, response)
         return response
 
@@ -168,6 +176,61 @@ class CheckoutJourneyTest(unittest.TestCase):
         cart_body = client.sent[0][2]["json"]
         self.assertEqual(cart_body["metadata"], {"company_id": "comp_open"})
         self.assertEqual(client.sent[0][2]["headers"]["authorization"], "Bearer buyer-token")
+
+    def test_a_busy_inventory_lock_is_retried_apart_from_the_errors(self):
+        quantity = self.quantity(1)
+        complete = {
+            "type": "order",
+            "order": {"id": "order_1", "total": 128, "items": [{"quantity": quantity}]},
+        }
+        busy = (409, {"type": "invalid_state_error", "message": "Timed-out acquiring lock."})
+        routes = checkout_routes(quantity, complete)
+        routes[("POST", "/store/carts/{cart}/complete")] = [busy, (200, complete)]
+        client = FakeClient(routes)
+        out = Outcome()
+        pauses = []
+        with mock.patch.object(journeys_module, "pause", pauses.append):
+            journeys(client).cart(out)
+        self.assertEqual(out.ids["order"], "order_1")
+        self.assertEqual(out.ids["complete_retries"], 1)
+        self.assertEqual(len(pauses), 1)
+        self.assertTrue(1.0 <= pauses[0] <= 2.0)
+        attempts = [x[3] for x in client.sent if x[2]["name"] == "/store/carts/{cart}/complete"]
+        # The 409 counts as a success under its own name, not as an error.
+        self.assertEqual(
+            [(a.request_meta["name"], a.result) for a in attempts],
+            [
+                ("/store/carts/{cart}/complete [409 retry]", "success"),
+                ("/store/carts/{cart}/complete", "success"),
+            ],
+        )
+
+    def test_a_lock_that_stays_busy_fails_on_the_last_attempt(self):
+        quantity = self.quantity(1)
+        busy = (409, {"type": "invalid_state_error", "message": "Timed-out acquiring lock."})
+        routes = checkout_routes(quantity, {})
+        routes[("POST", "/store/carts/{cart}/complete")] = [busy]
+        client = FakeClient(routes)
+        out = Outcome()
+        with (
+            mock.patch.object(journeys_module, "pause", lambda _s: None),
+            self.assertRaisesRegex(JourneyFailure, "HTTP 409"),
+        ):
+            journeys(client).cart(out)
+        attempts = [x[3] for x in client.sent if x[2]["name"] == "/store/carts/{cart}/complete"]
+        self.assertEqual(len(attempts), journeys_module.COMPLETE_ATTEMPTS)
+        self.assertTrue(attempts[-1].result.startswith("failure: HTTP 409"))
+        self.assertEqual(out.ids["complete_retries"], journeys_module.COMPLETE_ATTEMPTS - 1)
+
+    def test_another_conflict_is_not_retried(self):
+        quantity = self.quantity(1)
+        routes = checkout_routes(quantity, {})
+        routes[("POST", "/store/carts/{cart}/complete")] = (409, {"message": "other"})
+        client = FakeClient(routes)
+        with self.assertRaisesRegex(JourneyFailure, "HTTP 409"):
+            journeys(client).cart(Outcome())
+        attempts = [x for x in client.sent if x[2]["name"] == "/store/carts/{cart}/complete"]
+        self.assertEqual(len(attempts), 1)
 
     def test_completion_error_with_http_200_fails_the_journey(self):
         quantity = self.quantity(1)

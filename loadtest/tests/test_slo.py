@@ -278,6 +278,40 @@ class CoreCriteriaTest(unittest.TestCase):
         self.assertEqual(criterion.status, FAIL)
         self.assertEqual(criterion.detail, "the run has no measured phase")
 
+    def test_a_share_just_above_the_limit_fails_although_it_rounds_to_it(self):
+        from b2b_load.slo import judge_window
+
+        def errors(failed, total):
+            samples = [Sample(T0 + i, "GET", "/x", 100, i >= failed) for i in range(total)]
+            return {c.name: c for c in judge_window(samples, Thresholds())}["request_errors"]
+
+        self.assertEqual(errors(3, 2999).value, 0.001)
+        self.assertEqual(errors(3, 2999).status, FAIL)
+        self.assertEqual(errors(3, 3000).status, PASS)
+
+    def test_retried_conflicts_are_reported_and_are_not_errors(self):
+        retried = [
+            Sample(T0 + 150 + i, "POST", "/store/carts/{cart}/complete [409 retry]", 15_000, True)
+            for i in range(5)
+        ]
+        run = RunDir(self, samples=requests(T0, T0 + 500) + retried)
+        criteria = by_name(evaluate(run.path))
+        self.assertEqual(criteria["request_errors"].status, PASS)
+        self.assertEqual(criteria["retried_requests"].status, INFO)
+        self.assertEqual(criteria["retried_requests"].value, 5)
+        self.assertIn("/store/carts/{cart}/complete", criteria["retried_requests"].detail)
+        self.assertNotIn("retried_requests", by_name(evaluate(RunDir(self).path)))
+
+    def test_a_contention_scenario_reports_its_latency_without_judging_it(self):
+        slow = requests(T0, T0 + 500, write_ms=12_000)
+        judged = by_name(evaluate(RunDir(self, samples=slow).path))
+        self.assertEqual(judged["p95_write_ms"].status, FAIL)
+        run = RunDir(self, scenario={"name": "stock", "judge_latency": False}, samples=slow)
+        reported = by_name(evaluate(run.path))
+        self.assertEqual(reported["p95_write_ms"].status, INFO)
+        self.assertIn("contention scenario", reported["p95_write_ms"].detail)
+        self.assertEqual(reported["request_errors"].status, PASS)
+
     def test_a_run_without_request_samples_fails(self):
         run = RunDir(self, samples=[])
         report = evaluate(run.path)

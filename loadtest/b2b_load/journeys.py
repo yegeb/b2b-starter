@@ -10,9 +10,29 @@ See loadtest/README.md for the expected outcome of each journey.
 from __future__ import annotations
 
 import random
+import time
 from dataclasses import dataclass, field
 
-from .http import Api, Refused
+from .http import Api, Refused, Retry
+
+# A completion that waits too long for a busy inventory lock answers 409
+# invalid_state_error, and the failed completion reserves nothing (#257).
+# A buyer retries it after a short pause, at most this many attempts.
+COMPLETE_ATTEMPTS = 3
+RETRY_PAUSE_S = (1.0, 2.0)
+LOCK_TIMEOUT = "Timed-out acquiring lock."
+
+
+def lock_conflict(status: int, body: dict) -> str | None:
+    """A 409 of a busy inventory lock, which the client can retry."""
+    if status == 409 and body.get("message") == LOCK_TIMEOUT:
+        return "the inventory lock was busy"
+    return None
+
+
+# Locust patches time.sleep, so a pause yields to the other users. The tests
+# replace it.
+pause = time.sleep
 
 # The Medusa error code of a variant without enough stock.
 INSUFFICIENT_INVENTORY = "insufficient_inventory"
@@ -430,16 +450,24 @@ class Journeys:
                 )
             return None
 
-        api.call(
-            "POST",
-            "/store/carts/{cart}/complete",
-            path={"cart": cart_id},
-            body={},
-            token=token,
-            record=keep_order,
-            check=placed,
-            refusal=refusal,
-        )
+        for attempt in range(1, COMPLETE_ATTEMPTS + 1):
+            try:
+                api.call(
+                    "POST",
+                    "/store/carts/{cart}/complete",
+                    path={"cart": cart_id},
+                    body={},
+                    token=token,
+                    record=keep_order,
+                    check=placed,
+                    refusal=refusal,
+                    # The last attempt fails on a 409 like on any other error.
+                    retry=lock_conflict if attempt < COMPLETE_ATTEMPTS else None,
+                )
+                return
+            except Retry:
+                out.ids["complete_retries"] = attempt
+                pause(self.rng.uniform(*RETRY_PAUSE_S))
 
 
 def sold_out(status: int, body: dict) -> str | None:

@@ -157,9 +157,10 @@ python3 loadtest/async_check.py reconcile-load --run-dir ~/load/runs/<run id> \
 
 `reconcile-load` derives the expected notifications and PDFs from the journal, reads their receipts, messages, statuses and PDFs in the buckets and writes `async_reconciliation.json`.
 A quote's order has no cart, so it sends no `order.placed` notification.
-An order whose journey ended before its response has no ID in the journal.
-`check_outcomes.py` finds such orders by their cart and lists them in `outcomes.json`, so run it first: `reconcile-load` then checks their notifications too.
-Without `outcomes.json`, the report counts those checkouts under `unnamed` and fails, because their notifications are unchecked.
+A checkout, an approval request or a quote send can commit although its response is lost, and the journal then lacks its order, approval or revision ID.
+The journeys mark each such attempt, and `check_outcomes.py` reads the committed records from the backend and lists them in `outcomes.json`.
+So run it first: `reconcile-load` then checks their notifications and PDFs too.
+Without `outcomes.json`, the report counts those attempts under `unnamed` and fails, because their effects are unchecked.
 Run `reconcile-load` again when a job is still missing a few minutes after the run, because Pub/Sub retries a refused push with backoff.
 
 ### `stock`
@@ -181,6 +182,7 @@ So `stock` fails `request_errors` until the backend handles that wait, which is 
 
 The capacity for 7 minutes, then 75, 50, 25 and 10 % of it for 3 minutes each, then 30 minutes without users while the sampler runs.
 The HPA waits 5 minutes and then removes one pod a minute, so 16 pods need about 20 minutes, and the cluster autoscaler then removes the empty nodes.
+The scenario runs only in the `hpa` mode, because it measures the return to the HPA minimum.
 Every request of the taper must pass, and the cluster must reach the baseline before the run ends.
 
 ## Warm start

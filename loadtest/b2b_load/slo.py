@@ -41,6 +41,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from .http import RETRY_SUFFIX
+
 PASS = "PASS"
 FAIL = "FAIL"
 INFO = "INFO"
@@ -309,8 +311,31 @@ def _rate_criterion(name: str, failed: int, total: int, limit: float) -> Criteri
     rate = _rate(failed, total)
     if rate is None:
         return Criterion(name, FAIL, None, limit, "no samples")
-    status = PASS if rate <= limit else FAIL
+    # Compare the exact share: the rounded value can hide a share just above
+    # the limit, for example 3 of 2999.
+    status = PASS if failed / total <= limit else FAIL
     return Criterion(name, status, rate, limit, f"{failed} of {total}")
+
+
+def retry_criteria(samples: list[Sample]) -> list[Criterion]:
+    """The attempts that the backend asked to retry, such as a busy inventory lock.
+
+    They are not errors: the journey retries them. A run without them
+    reports nothing.
+    """
+    retried = [s for s in samples if s.name.endswith(RETRY_SUFFIX)]
+    if not retried:
+        return []
+    names = sorted({s.name.removesuffix(RETRY_SUFFIX) for s in retried})
+    return [
+        Criterion(
+            "retried_requests",
+            INFO,
+            len(retried),
+            None,
+            f"409 answers retried by the journeys: {', '.join(names)}",
+        )
+    ]
 
 
 def users_criterion(summary: dict) -> Criterion:
@@ -684,7 +709,13 @@ def evaluate(run_dir: Path, limits: Thresholds | None = None) -> Report:
             )
         )
     else:
+        if scenario.get("judge_latency") is False:
+            # 100 buyers wait for one inventory lock on purpose (up to 15 s).
+            for item in latency:
+                item.status = INFO
+                item.detail += ", contention scenario: reported, not judged"
         report.criteria += [*errors, *latency]
+    report.criteria += retry_criteria(samples)
 
     report.criteria += outcomes_criteria(read_json(run_dir / "outcomes.json"), "stock" in checks)
     report.criteria += async_criterion(

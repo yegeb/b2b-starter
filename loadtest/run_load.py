@@ -495,6 +495,7 @@ def scenario_record(args, profile) -> dict | None:
         "step_limits": scenario.step_limits,
         "stock_units": scenario.stock_units,
         "cold_start": scenario.cold_start,
+        "judge_latency": scenario.judge_latency,
         "segments": profile.to_json() if isinstance(profile, SegmentProfile) else None,
     }
 
