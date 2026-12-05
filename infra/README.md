@@ -166,7 +166,7 @@ It runs the Job `migrate-<first 12 digits of the digest>`, which runs `medusa db
 If the Job fails or runs longer than 15 minutes, the script stops: the API and the worker keep their earlier image.
 After the Job succeeds, it rolls out the API and then the worker, one surge pod at a time.
 A Job that already succeeded for the digest does not run again; `B2B_RERUN_MIGRATION=1` runs it again on the existing data.
-The release applies the API autoscaler (`kubernetes/api-autoscaling.yaml`, one to four replicas on CPU) and a PodDisruptionBudget of one unavailable API pod. For a comparison run with a fixed count, run `B2B_API_SCALING=fixed B2B_API_REPLICAS=<1-4> infra/scripts/deploy-release.sh`; the next release without the variable applies the autoscaler again.
+The release applies the API autoscaler (`kubernetes/api-autoscaling.yaml`, one to eight replicas on CPU, on a node pool of one to four nodes) and a PodDisruptionBudget of one unavailable API pod. For a comparison run with a fixed count, run `B2B_API_SCALING=fixed B2B_API_REPLICAS=<1-4> infra/scripts/deploy-release.sh`; the next release without the variable applies the autoscaler again.
 The pods read the Secret Manager files once, at start. After a secret rotation, restart them: `kubectl -n b2b rollout restart deployment/api deployment/worker`.
 To return to the previous image, deploy its digest from the git history of `release.env`, or run `kubectl -n b2b rollout undo deployment/api` and the same for the worker.
 Before a release, check that the earlier image works with the new schema, because the earlier pods serve while the Job migrates.
@@ -183,7 +183,7 @@ Settings of the workloads:
 
 | Workload | Service account | Requests | Memory limit | Probes and shutdown |
 | --- | --- | --- | --- | --- |
-| API | `api` → `b2b-api` | 300m, 768Mi | 1536Mi | Startup, readiness and liveness on `/health`. A 15 s `preStop` delay and a 45 s grace period. One to four replicas (HPA) |
+| API | `api` → `b2b-api` | 450m, 768Mi | 1536Mi | Startup, readiness and liveness on `/health`. A 15 s `preStop` delay and a 45 s grace period. One to eight replicas (HPA) |
 | Worker | `worker` → `b2b-worker` | 200m, 512Mi | 1Gi | The same probes on `/health`. A 30 s grace period. No Service |
 | Migration Job | `migration` → `b2b-migration` | 200m, 512Mi | 1Gi | No retry. Deadline 900 s |
 

@@ -61,7 +61,7 @@ Section numbers refer to the PDF's printed headings, and page numbers refer to t
 | HTTPS load balancer: one public entry point for the shop and API/Admin, with certificates | §1, §2.1 | G1, K4 | Gateway `Programmed`, each route `Accepted` and `ResolvedRefs`, active certificate, both hostnames on one address. |
 | Google Cloud VPC with private data endpoints | §2.1 | G2, G4 | Firewall matrix with allowed and denied results. The data VMs have no external IP. |
 | Public NAT for private hosts | §3.2 | G2, G6 | NAT in the session inventory. No VM has an external IP. |
-| GKE Standard in one `us-central1` zone, one or two e2-standard-2 nodes with 50 GiB disks | §2.1, §3.1 | K2 | Measured allocatable resources, request budget and peak scheduling on at most two nodes. |
+| GKE Standard in one `us-central1` zone, one or two e2-standard-2 nodes with 50 GiB disks | §2.1, §3.1 | K2 | Measured allocatable resources, request budget and peak scheduling on at most two nodes. The P2 runs of #69 raised the cap to four nodes for the HPA peak of eight API pods. |
 | Storefront Deployment | §1, §2.1 | K1, K4 | Release digest, healthy rollout and shop hostname checks. |
 | Medusa API + Admin Deployment | §1, §2.1 | R1, R2, K1, K3, K4 | Healthy replicas, one session across replicas, Admin assets through the public entry point. |
 | API horizontal pod autoscaling compared with fixed replicas | §2.1, §3.3 | K5, P2 | HPA conditions, replica counts and paired fixed/HPA runs. |

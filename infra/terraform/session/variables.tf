@@ -17,12 +17,12 @@ variable "initial_node_count" {
 }
 
 variable "max_node_count" {
-  description = "Upper bound of the cluster autoscaler (PDF section 3.1: at most two)."
+  description = "Upper bound of the cluster autoscaler. PDF section 3.1 plans two nodes; the P2 runs of 5 December 2026 need four for the HPA maximum of eight API pods (#69)."
   type        = number
-  default     = 2
+  default     = 4
 
   validation {
-    condition     = var.max_node_count >= 1 && var.max_node_count <= 2
-    error_message = "The PDF budget allows at most two nodes."
+    condition     = var.max_node_count >= 1 && var.max_node_count <= 4
+    error_message = "The node pool may grow to at most four nodes (#69)."
   }
 }

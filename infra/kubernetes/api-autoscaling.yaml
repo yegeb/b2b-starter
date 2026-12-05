@@ -3,13 +3,19 @@
 # B2B_API_SCALING=fixed, which removes it and runs a fixed API replica count
 # for the comparison runs.
 #
-# Bounds from the K2 capacity check (08-gke.md): one node runs the baseline,
-# and the cap of two nodes runs at most five API replicas. The maximum of four
-# keeps room for the one surge pod of a rollout at the peak. The cluster
-# autoscaler adds the second node when the third or fourth replica does not
-# fit on the first.
+# Bounds: one node runs the baseline (K2, 08-gke.md). The P2 runs of
+# 5 December 2026 showed that four API pods on two e2-standard-2 nodes use
+# all their CPU at 25 users (#69), so the maximum is eight pods on at most
+# four nodes. The CPU request of api.yaml allows at most two API pods on a
+# node, and the spread rule of api.yaml balances them. The node that also
+# runs the storefront and the cluster's single system pods takes only one, so
+# four nodes always hold seven API pods, and the eighth runs only when the
+# storefront is on another node; otherwise it stays Pending at the node cap.
+# The cluster autoscaler adds a node when a new replica does not fit.
 #
-# The HPA compares CPU use with the request of the API container (300m).
+# The HPA compares CPU use with the request of the API container (450m).
+# The target of 47 % (about 212m) keeps the trigger of the earlier 70 % of
+# 300m (210m), so the HPA starts to scale at the same CPU use (#69).
 # Scale-up adds at most one pod a minute, so a ramp shows each step, and
 # scale-down waits five minutes of lower use before it removes a pod.
 apiVersion: autoscaling/v2
@@ -26,14 +32,14 @@ spec:
     kind: Deployment
     name: api
   minReplicas: 1
-  maxReplicas: 4
+  maxReplicas: 8
   metrics:
     - type: Resource
       resource:
         name: cpu
         target:
           type: Utilization
-          averageUtilization: 70
+          averageUtilization: 47
   behavior:
     scaleUp:
       stabilizationWindowSeconds: 0
