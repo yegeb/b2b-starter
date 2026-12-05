@@ -12,7 +12,10 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field
 
-from .http import Api
+from .http import Api, Refused
+
+# The Medusa error code of a variant without enough stock.
+INSUFFICIENT_INVENTORY = "insufficient_inventory"
 
 PAYMENT_PROVIDER = "pp_system_default"
 
@@ -111,6 +114,32 @@ class Journeys:
             expect_texts=(self.fx["variant"]["product_title"],),
         )
         self._checkout(self.s.open_buyer_token, cart_id, quantity, out)
+
+    # Stock contention --------------------------------------------------
+
+    def stock(self, out: Outcome) -> None:
+        """A buyer orders one unit of the low-stock variant of the batch.
+
+        Many users run this journey at once, so the stock runs out during
+        the run. The backend must then refuse the line or the completion:
+        a refusal for missing stock is the expected outcome, not an error.
+        The outcome check compares the orders with the stock.
+        """
+        variant = self.fx["stock"]["variant_id"]
+        token = self.s.open_buyer_token
+        try:
+            cart_id, quantity = self._fill_cart(
+                token,
+                self.s.open_buyer_email,
+                self.s.open_company_id,
+                out,
+                variant_id=variant,
+                quantity=1,
+                refusal=sold_out,
+            )
+            self._checkout(token, cart_id, quantity, out, refusal=sold_out)
+        except Refused as refused:
+            out.ids["sold_out"] = refused.step
 
     # Approval ----------------------------------------------------------
 
@@ -277,7 +306,17 @@ class Journeys:
 
     # Shared steps ------------------------------------------------------
 
-    def _fill_cart(self, token: str, email: str, company_id: str, out: Outcome):
+    def _fill_cart(
+        self,
+        token: str,
+        email: str,
+        company_id: str,
+        out: Outcome,
+        *,
+        variant_id: str | None = None,
+        quantity: int | None = None,
+        refusal=None,
+    ):
         api = self.api
         address = {**ADDRESS, "country_code": self.country}
         created = api.call(
@@ -294,7 +333,8 @@ class Journeys:
             record=lambda body: out.ids.__setitem__("cart", body["cart"]["id"]),
         )
         cart_id = created["cart"]["id"]
-        quantity = self.rng.randint(1, 3)
+        if quantity is None:
+            quantity = self.rng.randint(1, 3)
 
         def holds_line(body: dict) -> str | None:
             items = body["cart"].get("items") or []
@@ -306,13 +346,16 @@ class Journeys:
             "POST",
             "/store/carts/{cart}/line-items",
             path={"cart": cart_id},
-            body={"variant_id": self.fx["variant"]["id"], "quantity": quantity},
+            body={"variant_id": variant_id or self.fx["variant"]["id"], "quantity": quantity},
             token=token,
             check=holds_line,
+            refusal=refusal,
         )
         return cart_id, quantity
 
-    def _checkout(self, token: str, cart_id: str, quantity: int, out: Outcome) -> None:
+    def _checkout(
+        self, token: str, cart_id: str, quantity: int, out: Outcome, *, refusal=None
+    ) -> None:
         api = self.api
         options = api.call(
             "GET",
@@ -372,7 +415,31 @@ class Journeys:
             token=token,
             record=keep_order,
             check=placed,
+            refusal=refusal,
         )
+
+
+def sold_out(status: int, body: dict) -> str | None:
+    """Name the refusal when the backend refuses a line or an order for missing stock.
+
+    Adding the line answers HTTP 400 with the code of insufficient
+    inventory. The cart completion answers HTTP 200 with type ``cart`` and
+    an error when the reservation fails.
+    """
+    if status == 400 and (
+        body.get("code") == INSUFFICIENT_INVENTORY or _mentions_stock(body.get("message"))
+    ):
+        return f"HTTP 400: {body.get('message')}"
+    if status == 200 and body.get("type") == "cart":
+        error = body.get("error") or {}
+        if error.get("code") == INSUFFICIENT_INVENTORY or _mentions_stock(error.get("message")):
+            return f"completion refused: {error.get('message')}"
+    return None
+
+
+def _mentions_stock(message) -> bool:
+    text = str(message or "").lower()
+    return "inventory" in text or "stock" in text
 
 
 def status_is(record: dict, expected: str) -> str | None:

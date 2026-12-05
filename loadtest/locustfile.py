@@ -23,7 +23,11 @@ Variables:
     LOAD_USERS       planned user count (required)
     LOAD_PROFILE     staged to use the ramp, warm-up, measure and cooldown
                      profile of LOAD_USERS, LOAD_SPAWN_RATE, LOAD_WARMUP_S,
-                     LOAD_MEASURE_S and LOAD_COOLDOWN_S
+                     LOAD_MEASURE_S and LOAD_COOLDOWN_S, or segments to use
+                     the segmented profile of a scenario in LOAD_SEGMENTS
+    LOAD_SEGMENTS    the segments of a segmented profile as JSON
+    LOAD_STEP_LIMITS slo (default) or breaking: the limits that end the step
+                     sequence of a segmented profile
     LOAD_INSECURE_TLS
                      1 to skip TLS certificate checks (default: check them)
 """
@@ -49,13 +53,15 @@ from b2b_load.journeys import Journeys, Outcome, Session
 from b2b_load.plan import (
     DEFAULT_MIX,
     JourneyPicker,
+    SegmentProfile,
     StagedProfile,
     calibration_journey,
     data_random,
     parse_mix,
     slot_for,
 )
-from b2b_load.records import INTERRUPTED, JourneyTally, MeasureWindow
+from b2b_load.records import INTERRUPTED, JourneyTally, MeasureWindow, StepJudge
+from b2b_load.slo import STEP_LIMITS
 
 
 def _env(name: str, default: str | None = None) -> str:
@@ -80,6 +86,7 @@ INSECURE_TLS = os.environ.get("LOAD_INSECURE_TLS") == "1"
 SIGN_IN_ATTEMPTS = 4
 
 PROFILE = None
+SEGMENTS = None
 if os.environ.get("LOAD_PROFILE") == "staged":
     PROFILE = StagedProfile(
         users=USERS,
@@ -88,6 +95,13 @@ if os.environ.get("LOAD_PROFILE") == "staged":
         measure_s=int(_env("LOAD_MEASURE_S", "300")),
         cooldown_s=int(_env("LOAD_COOLDOWN_S", "120")),
     )
+elif os.environ.get("LOAD_PROFILE") == "segments":
+    SEGMENTS = SegmentProfile.from_json(json.loads(_env("LOAD_SEGMENTS")))
+    STEP_LIMIT_NAME = _env("LOAD_STEP_LIMITS", "slo")
+    if STEP_LIMIT_NAME not in STEP_LIMITS:
+        raise SystemExit(f"LOAD_STEP_LIMITS must be one of {', '.join(STEP_LIMITS)}.")
+    if SEGMENTS.users != USERS:
+        raise SystemExit("LOAD_USERS must be the peak user count of LOAD_SEGMENTS.")
 
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 JOURNAL = OUT_DIR / "journeys.jsonl"
@@ -99,6 +113,7 @@ _started_at: datetime | None = None
 _cpu_samples: list[float] = []
 _samples_file = None
 _window: MeasureWindow | None = None
+_judge: StepJudge | None = None
 CPU_SAMPLE_S = 5
 
 
@@ -252,13 +267,25 @@ if PROFILE is not None:
         def tick(self):
             return PROFILE.tick(self.get_run_time())
 
+elif SEGMENTS is not None:
+
+    class SegmentShape(LoadTestShape):
+        """The segments of a scenario. A failed step ends the steps (StepJudge)."""
+
+        def tick(self):
+            if _judge is None:
+                return SEGMENTS.tick(self.get_run_time())
+            return _judge.tick(time.time())
+
 
 @events.test_start.add_listener
 def _on_test_start(environment, **_kwargs):
-    global _started_at, _samples_file, _window
+    global _started_at, _samples_file, _window, _judge
     _started_at = datetime.now(UTC)
     if PROFILE is not None:
         _window = MeasureWindow(PROFILE, _started_at.timestamp())
+    if SEGMENTS is not None:
+        _judge = StepJudge(SEGMENTS, _started_at.timestamp(), STEP_LIMITS[STEP_LIMIT_NAME])
     _samples_file = (OUT_DIR / "requests.csv").open("w")
     _samples_file.write("timestamp,type,name,response_time_ms,ok\n")
     gevent.spawn(_sample_generator_cpu)
@@ -279,6 +306,8 @@ def _on_request(request_type, name, response_time, exception, **_kwargs):
     _samples_file.write(f"{now:.3f},{request_type},{name},{response_time:.1f},{int(ok)}\n")
     if _window is not None:
         _window.add(now, request_type, name, response_time, ok)
+    if _judge is not None:
+        _judge.add(now, request_type, name, response_time, ok)
 
 
 def _sample_generator_cpu():
@@ -336,4 +365,20 @@ def _on_quitting(environment, **_kwargs):
             }
             for phase, start, end in PROFILE.phases()
         ]
+    if SEGMENTS is not None:
+        stopped_at = _judge.stopped_at if _judge else None
+        summary["phases_utc"] = [
+            {
+                "phase": part["name"],
+                "start": _utc(started + timedelta(seconds=part["start"])),
+                "end": _utc(started + timedelta(seconds=part["end"])),
+                "measured_start": _utc(started + timedelta(seconds=part["measured_start"])),
+                "measured": part["measured"],
+                "step": part["step"],
+                "users": part["users"],
+            }
+            for part in SEGMENTS.timeline(stopped_at)
+        ]
+        summary["steps"] = _judge.results if _judge else []
+        summary["stopped_at_step"] = stopped_at
     (OUT_DIR / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")

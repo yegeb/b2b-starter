@@ -19,6 +19,11 @@ Examples:
         --host https://shop.example --fixtures ~/load/fixtures-b2.json --revision 3a14382 \\
         --out-dir ~/load/runs
 
+    # A scenario of the catalogue (loadtest/SCENARIOS.md) at a measured capacity.
+    python3 loadtest/run_load.py hpa --scenario soak --capacity 240 --repeat 1 \
+        --async-triggers paused --sample-cluster --host https://shop.example \
+        --fixtures ~/load/fixtures-b3.json --revision 3a14382 --out-dir ~/load/runs
+
 Before a fixed or hpa run, the script checks that the cluster runs that API
 scaling mode at its start state (b2b_load/preflight.py). It starts no load
 and creates no run directory when the check fails.
@@ -39,7 +44,15 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from b2b_load.plan import DEFAULT_MIX, PlanError, StagedProfile, parse_mix, run_id  # noqa: E402
+from b2b_load import scenarios  # noqa: E402
+from b2b_load.plan import (  # noqa: E402
+    DEFAULT_MIX,
+    PlanError,
+    SegmentProfile,
+    StagedProfile,
+    parse_mix,
+    run_id,
+)
 from b2b_load.preflight import (  # noqa: E402
     FIXED_REPLICAS,
     PREFLIGHT_MODES,
@@ -50,6 +63,18 @@ from sample_cluster import kubectl_json  # noqa: E402
 
 CALIBRATION_USERS = 4
 ASYNC_TRIGGERS = ("paused", "active", "absent")
+
+# The options that a scenario sets. A scenario run refuses them.
+SCENARIO_OPTIONS = {
+    "users": None,
+    "spawn_rate": 2.0,
+    "warmup": 120,
+    "measure": 300,
+    "cooldown": 120,
+    "mix": DEFAULT_MIX,
+    "wait_min": 1.0,
+    "wait_max": 3.0,
+}
 
 
 def git_revision() -> str | None:
@@ -77,7 +102,8 @@ def parse_args(argv: list[str] | None):
     """Parse and check the arguments without side effects.
 
     Return the arguments, the fixtures, the user count, the run ID and the
-    staged profile (None for calibration).
+    profile (None for calibration): a staged profile, or the profile of the
+    scenario.
     """
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("mode", choices=["calibration", "smoke", "fixed", "hpa"])
@@ -88,17 +114,29 @@ def parse_args(argv: list[str] | None):
     parser.add_argument("--fixtures", required=True, type=Path, help="file from seed_fixtures.py")
     parser.add_argument("--revision", required=True, help="application revision under test")
     parser.add_argument("--out-dir", required=True, type=Path)
-    parser.add_argument("--users", type=int, default=CALIBRATION_USERS)
+    parser.add_argument("--users", type=int)
     parser.add_argument("--repeat", type=int, default=1)
-    parser.add_argument("--spawn-rate", type=float, default=2.0, help="users started per second")
-    parser.add_argument("--warmup", type=int, default=120, help="seconds")
-    parser.add_argument("--measure", type=int, default=300, help="seconds")
-    parser.add_argument("--cooldown", type=int, default=120, help="seconds")
+    parser.add_argument("--spawn-rate", type=float, help="users started per second (default 2)")
+    parser.add_argument("--warmup", type=int, help="seconds (default 120)")
+    parser.add_argument("--measure", type=int, help="seconds (default 300)")
+    parser.add_argument("--cooldown", type=int, help="seconds (default 120)")
     parser.add_argument("--iterations", type=int, default=1, help="journeys per calibration user")
     parser.add_argument("--seed", type=int, default=48)
-    parser.add_argument("--mix", default=DEFAULT_MIX)
-    parser.add_argument("--wait-min", type=float, default=1.0, help="think time, seconds")
-    parser.add_argument("--wait-max", type=float, default=3.0, help="think time, seconds")
+    parser.add_argument("--mix", help=f"journey weights (default {DEFAULT_MIX})")
+    parser.add_argument("--wait-min", type=float, help="think time, seconds (default 1)")
+    parser.add_argument("--wait-max", type=float, help="think time, seconds (default 3)")
+    parser.add_argument(
+        "--scenario",
+        choices=list(scenarios.CATALOGUE),
+        help="fixed and hpa modes: run a scenario of the catalogue (loadtest/SCENARIOS.md), "
+        "which sets the profile, the mix and the think time",
+    )
+    parser.add_argument(
+        "--capacity",
+        type=int,
+        help="with --scenario: the capacity in realistic users from the capacity scenario "
+        f"(default: the estimate of {scenarios.CAPACITY_ESTIMATE})",
+    )
     parser.add_argument(
         "--stop-timeout",
         type=int,
@@ -117,7 +155,9 @@ def parse_args(argv: list[str] | None):
         type=int,
         choices=FIXED_REPLICAS,
         help="fixed mode only, required: the API replica count that the fixed release runs "
-        "(B2B_API_REPLICAS of deploy-release.sh). The preflight refuses another count.",
+        f"(B2B_API_REPLICAS of deploy-release.sh, {FIXED_REPLICAS[0]} to "
+        f"{FIXED_REPLICAS[-1]}). The preflight refuses another count.",
+        metavar="N",
     )
     parser.add_argument(
         "--skip-credentials",
@@ -145,32 +185,75 @@ def parse_args(argv: list[str] | None):
 
     fixtures = json.loads(args.fixtures.read_text())
     calibration = args.mode == "calibration"
-    users = CALIBRATION_USERS if calibration else args.users
+    scenario = None
+    if args.scenario:
+        if args.mode not in PREFLIGHT_MODES:
+            parser.error("--scenario is only for fixed and hpa runs.")
+        given = [
+            "--" + name.replace("_", "-")
+            for name in SCENARIO_OPTIONS
+            if getattr(args, name) is not None
+        ]
+        if given:
+            parser.error(f"--scenario sets {', '.join(given)}. Leave them out.")
+        scenario = scenarios.get(args.scenario)
+        args.mix = scenario.mix
+        args.wait_min, args.wait_max = scenario.wait
+    elif args.capacity is not None:
+        parser.error("--capacity is only for --scenario runs.")
+    for name, default in SCENARIO_OPTIONS.items():
+        if getattr(args, name) is None:
+            setattr(args, name, default)
+    if args.users is None:
+        args.users = CALIBRATION_USERS
+    capacity = args.capacity or scenarios.CAPACITY_ESTIMATE
     try:
-        rid = run_id(args.revision, fixtures["batch"], args.mode, users, args.repeat)
         parse_mix(args.mix)
         profile = None
-        if not calibration:
-            profile = StagedProfile(
-                users, args.spawn_rate, args.warmup, args.measure, args.cooldown
-            )
+        if scenario is not None:
+            profile = scenario.build(capacity)
+            users = profile.users
+            args.spawn_rate = None
+        else:
+            users = CALIBRATION_USERS if calibration else args.users
+            if not calibration:
+                profile = StagedProfile(
+                    users, args.spawn_rate, args.warmup, args.measure, args.cooldown
+                )
+        rid = run_id(args.revision, fixtures["batch"], args.mode, users, args.repeat, args.scenario)
     except PlanError as error:
         parser.error(str(error))
+    args.capacity = capacity if scenario else None
     if users > len(fixtures["slots"]):
         parser.error(f"{users} users need {users} slots. The batch has {len(fixtures['slots'])}.")
     if args.wait_min < 0 or args.wait_max < args.wait_min:
         parser.error("Use 0 <= --wait-min <= --wait-max.")
     if args.stop_timeout < 0:
         parser.error("--stop-timeout cannot be negative.")
-    if args.mode in ("fixed", "hpa") and args.async_triggers == "active":
+    if scenario is not None:
+        if args.async_triggers != scenario.async_triggers:
+            parser.error(
+                f"The {scenario.name} scenario runs with the function triggers "
+                f"{scenario.async_triggers}. Set them so and pass --async-triggers "
+                f"{scenario.async_triggers}."
+            )
+        if scenario.stock_units and fixtures.get("stock", {}).get("initial_stock") != (
+            scenario.stock_units
+        ):
+            parser.error(
+                f"The {scenario.name} scenario needs a batch seeded with --stock-units "
+                f"{scenario.stock_units}."
+            )
+    elif args.mode in ("fixed", "hpa") and args.async_triggers == "active":
         parser.error(
             "P2 runs measure the synchronous API. Pause the notification and quote document "
             "function triggers and pass --async-triggers paused (see loadtest/README.md)."
         )
     if args.mode == "fixed" and args.api_replicas is None:
         parser.error(
-            "A fixed run needs --api-replicas, the replica count of the fixed release: "
-            "4 for the main P2 arm, 1 for the optional arm."
+            "A fixed run needs --api-replicas, the replica count of the fixed release "
+            f"({FIXED_REPLICAS[0]} to {FIXED_REPLICAS[-1]}): 4 for the main P2 arm, "
+            "up to 20 for the trial-maximum profile."
         )
     if args.mode != "fixed" and args.api_replicas is not None:
         parser.error("--api-replicas is only for fixed runs. The HPA sets the count of hpa runs.")
@@ -179,6 +262,13 @@ def parse_args(argv: list[str] | None):
     if (args.out_dir / rid).exists():
         parser.error(f"{args.out_dir / rid} exists. Use a new repeat number or fixture batch.")
     return args, fixtures, users, rid, profile
+
+
+def warm_start(args) -> bool:
+    """A scenario that does not measure the reaction from the baseline starts warm."""
+    return (
+        bool(args.scenario) and args.mode == "hpa" and not scenarios.get(args.scenario).cold_start
+    )
 
 
 def locust_env(args, users: int, run_dir: Path, inherited) -> dict[str, str]:
@@ -282,6 +372,7 @@ def check_cluster(args) -> tuple[dict | None, str | None]:
             cluster["namespace"],
             targets["deployments"]["api"],
             targets["hpa"],
+            warm_start(args),
         )
     except PreflightError as error:
         return None, f"the cluster answer is not usable ({error})"
@@ -388,6 +479,22 @@ def sampler_outcome(process: subprocess.Popen, run_dir: Path) -> dict:
     return outcome
 
 
+def scenario_record(args, profile) -> dict | None:
+    """The scenario of the run for the manifest and the evaluator."""
+    if not args.scenario:
+        return None
+    scenario = scenarios.get(args.scenario)
+    return {
+        "name": scenario.name,
+        "capacity_users": args.capacity,
+        "checks": list(scenario.checks),
+        "step_limits": scenario.step_limits,
+        "stock_units": scenario.stock_units,
+        "cold_start": scenario.cold_start,
+        "segments": profile.to_json() if isinstance(profile, SegmentProfile) else None,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     args, fixtures, users, rid, profile = parse_args(argv)
     calibration = args.mode == "calibration"
@@ -436,14 +543,22 @@ def main(argv: list[str] | None = None) -> int:
         # Each user stops after its journeys and the last one ends the run.
         # The run time is only a limit for a journey that hangs.
         command += ["--users", str(users), "--spawn-rate", str(users), "--run-time", "10m"]
+    elif isinstance(profile, SegmentProfile):
+        env.update(
+            {
+                "LOAD_PROFILE": "segments",
+                "LOAD_SEGMENTS": json.dumps(profile.to_json()),
+                "LOAD_STEP_LIMITS": scenarios.get(args.scenario).step_limits,
+            }
+        )
     else:
         env.update(
             {
                 "LOAD_PROFILE": "staged",
-                "LOAD_SPAWN_RATE": str(args.spawn_rate),
-                "LOAD_WARMUP_S": str(args.warmup),
-                "LOAD_MEASURE_S": str(args.measure),
-                "LOAD_COOLDOWN_S": str(args.cooldown),
+                "LOAD_SPAWN_RATE": str(profile.spawn_rate),
+                "LOAD_WARMUP_S": str(profile.warmup_s),
+                "LOAD_MEASURE_S": str(profile.measure_s),
+                "LOAD_COOLDOWN_S": str(profile.cooldown_s),
             }
         )
 
@@ -458,8 +573,9 @@ def main(argv: list[str] | None = None) -> int:
         "api_url": args.api_url or args.host,
         "users": users,
         "repeat": args.repeat,
-        "spawn_rate": None if calibration else args.spawn_rate,
+        "spawn_rate": profile.spawn_rate if isinstance(profile, StagedProfile) else None,
         "phases_s": profile.phases() if profile else None,
+        "scenario": scenario_record(args, profile),
         "iterations_per_user": args.iterations if calibration else None,
         "seed": args.seed,
         "mix": parse_mix(args.mix),

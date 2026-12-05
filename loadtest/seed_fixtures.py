@@ -6,7 +6,10 @@ and Store APIs only:
 
 * merchant Admin users for the quote journey, through Admin invites;
 * for each slot, a company without approvals with one buyer, and a company
-  that requires company-admin approval with one buyer and one approver.
+  that requires company-admin approval with one buyer and one approver;
+* with --stock-units, a product of the batch whose variant manages its
+  inventory and has that many units at one stock location, for the stock
+  contention scenario.
 
 It writes the batch, the catalog inputs and the generated passwords of the
 synthetic accounts to the output file with mode 0600. Keep that file outside
@@ -231,6 +234,85 @@ def catalog(client: Client, token: str, country: str, sku: str) -> dict:
     }
 
 
+def create_stock_product(
+    client: Client, token: str, batch: str, units: int, currency: str, price: float
+) -> dict:
+    """Create a published product of the batch with ``units`` units in stock.
+
+    The variant manages its inventory and allows no backorder, so the shop
+    must refuse an order once the units are gone. The product uses the
+    sales channel of the publishable key and a stock location of that
+    channel, so the shipping option of the region serves it.
+    """
+    keys = client.call(
+        "GET",
+        "/admin/api-keys?type=publishable&limit=20&fields=id,token,*sales_channels",
+        token=token,
+    )["api_keys"]
+    key = next(k for k in keys if k.get("token") == client.publishable_key)
+    channels = key.get("sales_channels") or []
+    if not channels:
+        raise SeedError("The publishable API key has no sales channel.")
+    channel = channels[0]["id"]
+    locations = client.call(
+        "GET",
+        f"/admin/stock-locations?sales_channel_id={channel}&limit=1&fields=id",
+        token=token,
+    )["stock_locations"]
+    if not locations:
+        raise SeedError(f"No stock location serves the sales channel {channel}.")
+    profiles = client.call(
+        "GET", "/admin/shipping-profiles?type=default&limit=1&fields=id", token=token
+    )["shipping_profiles"]
+    if not profiles:
+        raise SeedError("The backend has no default shipping profile.")
+    sku = f"LOAD-STOCK-{batch.upper()}"
+    product = client.call(
+        "POST",
+        "/admin/products",
+        {
+            "title": f"Load stock {batch}",
+            "handle": f"load-stock-{batch}",
+            "status": "published",
+            "shipping_profile_id": profiles[0]["id"],
+            "sales_channels": [{"id": channel}],
+            "options": [{"title": "Default", "values": ["Default"]}],
+            "variants": [
+                {
+                    "title": "Default",
+                    "sku": sku,
+                    "manage_inventory": True,
+                    "allow_backorder": False,
+                    "options": {"Default": "Default"},
+                    "prices": [{"currency_code": currency, "amount": price}],
+                }
+            ],
+        },
+        token,
+    )["product"]
+    variant = product["variants"][0]
+    items = client.call("GET", f"/admin/inventory-items?sku={sku}&fields=id", token=token)[
+        "inventory_items"
+    ]
+    if len(items) != 1:
+        raise SeedError(f"Expected one inventory item for {sku}, found {len(items)}.")
+    client.call(
+        "POST",
+        f"/admin/inventory-items/{items[0]['id']}/location-levels",
+        {"location_id": locations[0]["id"], "stocked_quantity": units},
+        token,
+    )
+    return {
+        "product_id": product["id"],
+        "product_title": product["title"],
+        "variant_id": variant["id"],
+        "sku": sku,
+        "inventory_item_id": items[0]["id"],
+        "location_id": locations[0]["id"],
+        "initial_stock": units,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument(
@@ -247,6 +329,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--country", default="dk")
     parser.add_argument("--sku", default="WEBCAM-BLACK")
     parser.add_argument("--workers", type=int, default=8, help="parallel API calls while seeding")
+    parser.add_argument(
+        "--stock-units",
+        type=int,
+        help="also create a product of the batch with this many units in stock (stock scenario)",
+    )
     args = parser.parse_args(argv)
 
     email = os.environ.get("LOAD_ADMIN_EMAIL")
@@ -255,6 +342,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("Set LOAD_ADMIN_EMAIL and LOAD_ADMIN_PASSWORD of an existing Admin user.")
     if args.slots < 1 or args.merchants < 1:
         parser.error("Use at least one slot and one merchant.")
+    if args.stock_units is not None and args.stock_units < 1:
+        parser.error("Use at least one unit with --stock-units.")
     if args.output.exists():
         parser.error(f"{args.output} exists. Use a new file for each batch.")
     batch = (args.batch or datetime.now(UTC).strftime("b%Y%m%d%H%M%S")).lower()
@@ -275,6 +364,12 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
 
+    stock = None
+    if args.stock_units is not None:
+        stock = create_stock_product(
+            client, token, batch, args.stock_units, shop["currency"], shop["variant"]["unit_price"]
+        )
+
     fixtures = {
         "version": FIXTURE_VERSION,
         "batch": batch,
@@ -284,6 +379,7 @@ def main(argv: list[str] | None = None) -> int:
         **shop,
         "merchants": merchants,
         "slots": slots,
+        **({"stock": stock} if stock else {}),
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     descriptor = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

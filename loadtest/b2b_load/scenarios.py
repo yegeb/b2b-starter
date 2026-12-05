@@ -1,0 +1,329 @@
+"""The scenario catalogue of the final measurement session.
+
+Each scenario is one runnable definition: the API scaling mode, the load
+profile, the journey mix, the think time, the state of the function
+triggers, the fixture needs and the pass criteria that it adds. ``run_load.py
+--scenario <name>`` runs it, and loadtest/SCENARIOS.md documents it.
+
+Most profiles are relative to the capacity: the highest user count at
+realistic pace (10-30 s think time) whose step passed the pass criteria in
+the ``capacity`` scenario. Give it with ``--capacity``. Before the capacity
+run, the catalogue uses an estimate (``CAPACITY_ESTIMATE``).
+
+The module uses only the standard library, so the unit tests run without
+Locust.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from .plan import DEFAULT_MIX, PlanError, Segment, SegmentProfile, StagedProfile, parse_mix
+from .slo import STEP_LIMITS
+
+# The cost of the trial-maximum stack per hour of a session: about 6
+# e2-standard-4 nodes, 16-20 API pods, a 4-vCPU PostgreSQL VM, Redis, the
+# load balancer and the generator.
+USD_PER_HOUR = 1.20
+
+# Seeding a fresh fixture batch, copying it to the generator, the outcome
+# check and the copy of the run directory, per run.
+RUN_OVERHEAD_S = 300
+
+# The capacity estimate before the capacity run measures it. On 5 December
+# 2026, two e2-standard-2 nodes served about 10-12 requests per second at
+# 25 fast-pace users. Trial-maximum sizing has about six times the API CPU,
+# so about 60 requests per second. A realistic user sends about 0.25
+# requests per second (about 7 requests per journey, 20 s think time and
+# about 8 s per journey), so the estimate is about 240 users.
+CAPACITY_ESTIMATE = 240
+
+REALISTIC_WAIT = (10.0, 30.0)
+
+# The scenario criteria of b2b_load/slo.py that a scenario can require.
+CHECKS = ("stock", "async", "recovery", "scale_down", "autoscaler", "drift")
+
+
+@dataclass(frozen=True)
+class Scenario:
+    name: str
+    title: str
+    issue: str
+    purpose: str
+    # The load profile for a capacity in realistic users.
+    profile: Callable[[int], StagedProfile | SegmentProfile]
+    mix: str = DEFAULT_MIX
+    wait: tuple[float, float] = REALISTIC_WAIT
+    mode: str = "hpa"
+    async_triggers: str = "paused"
+    checks: tuple[str, ...] = ()
+    # The limits that end the step sequence: a key of b2b_load.slo.STEP_LIMITS.
+    step_limits: str = "slo"
+    # Units of the stock product for the fixture batch.
+    stock_units: int | None = None
+    # The Sunday priority: scenarios with a higher number are dropped first.
+    drop_order: int = 1
+    # The run starts from the HPA baseline (one API pod on one node). The
+    # others start warm, at any replica count after a complete rollout.
+    cold_start: bool = False
+    notes: tuple[str, ...] = field(default_factory=tuple)
+
+    def __post_init__(self):
+        parse_mix(self.mix)
+        unknown = set(self.checks) - set(CHECKS)
+        if unknown:
+            raise PlanError(f"{self.name}: unknown checks {sorted(unknown)}.")
+        if self.mode not in ("hpa", "fixed"):
+            raise PlanError(f"{self.name}: the mode must be hpa or fixed.")
+        if self.async_triggers not in ("paused", "active"):
+            raise PlanError(f"{self.name}: the triggers must be paused or active.")
+        if self.step_limits not in STEP_LIMITS:
+            raise PlanError(f"{self.name}: unknown step limits {self.step_limits}.")
+        if "stock" in self.checks and not self.stock_units:
+            raise PlanError(f"{self.name}: the stock check needs stock units.")
+
+    def build(self, capacity: int) -> StagedProfile | SegmentProfile:
+        if capacity < 4:
+            raise PlanError("The capacity must be at least 4 users.")
+        return self.profile(capacity)
+
+    def load_s(self, capacity: int) -> float:
+        """The seconds that Locust runs. A stepped run that stops early is shorter."""
+        profile = self.build(capacity)
+        if isinstance(profile, StagedProfile):
+            return profile.phases()[-1][2]
+        return profile.duration_s()
+
+    def session_s(self, capacity: int) -> float:
+        """The session time of the scenario: the load and the run overhead."""
+        return self.load_s(capacity) + RUN_OVERHEAD_S
+
+    def cost_usd(self, capacity: int) -> float:
+        return round(self.session_s(capacity) / 3600 * USD_PER_HOUR, 2)
+
+    def peak_users(self, capacity: int) -> int:
+        return self.build(capacity).users
+
+
+def share(capacity: int, factor: float) -> int:
+    """A user count as a share of the capacity, at least one user."""
+    return max(1, math.ceil(capacity * factor))
+
+
+def steps(
+    counts: list[int], hold_s: int, settle_s: int, spawn_rate: float, after: list[Segment]
+) -> SegmentProfile:
+    unique = sorted(set(counts))
+    parts = [
+        Segment(f"step-{users}", users, hold_s, spawn_rate, settle_s=settle_s, step=True)
+        for users in unique
+    ]
+    return SegmentProfile(tuple(parts + after))
+
+
+def recovery(users: int, spawn_rate: float = 5.0) -> list[Segment]:
+    """A normal load after an overload, then a cooldown without users."""
+    return [
+        Segment("recovery", users, 360, spawn_rate),
+        Segment("cooldown", 0, 120, spawn_rate, measured=False),
+    ]
+
+
+CAPACITY_STEPS = (50, 100, 150, 200, 250, 300, 400, 500)
+
+
+def _capacity(_capacity: int) -> SegmentProfile:
+    # Absolute steps: this run measures the capacity that the others use.
+    return steps(list(CAPACITY_STEPS), 300, 60, 5.0, recovery(50))
+
+
+def _spike(capacity: int) -> SegmentProfile:
+    base = share(capacity, 0.25)
+    return SegmentProfile(
+        (
+            Segment("baseline", base, 240, 5.0, settle_s=60),
+            # 50 users a second: the full spike starts within seconds.
+            Segment("spike", capacity, 480, 50.0, settle_s=120),
+            Segment("recovery", base, 360, 50.0),
+            Segment("cooldown", 0, 120, 5.0, measured=False),
+        )
+    )
+
+
+def _staged(factor: float, measure_s: int, warmup_s: int = 120, cooldown_s: int = 120):
+    def build(capacity: int) -> StagedProfile:
+        return StagedProfile(share(capacity, factor), 5.0, warmup_s, measure_s, cooldown_s)
+
+    return build
+
+
+def _scale_down(capacity: int) -> SegmentProfile:
+    return SegmentProfile(
+        (
+            Segment("load", capacity, 420, 5.0, settle_s=120),
+            Segment("taper-75", share(capacity, 0.75), 180, 5.0, settle_s=30),
+            Segment("taper-50", share(capacity, 0.5), 180, 5.0, settle_s=30),
+            Segment("taper-25", share(capacity, 0.25), 180, 5.0, settle_s=30),
+            Segment("taper-10", share(capacity, 0.1), 180, 5.0, settle_s=30),
+            # The HPA waits 5 minutes and then removes one pod a minute, so
+            # 16 pods need about 20 minutes. The cluster autoscaler then
+            # removes the empty nodes.
+            Segment("idle", 0, 1800, 5.0, measured=False),
+        )
+    )
+
+
+def _stock(_capacity: int) -> StagedProfile:
+    # 100 buyers start within 2 s and order at once.
+    return StagedProfile(100, 50.0, 0, 180, 60)
+
+
+CATALOGUE: dict[str, Scenario] = {
+    s.name: s
+    for s in (
+        Scenario(
+            "capacity",
+            "Capacity steps at realistic pace",
+            "#239",
+            "Find the highest user count that meets the pass criteria at a realistic pace. "
+            "Each step holds 5 minutes and is judged on its last 4. The first failing step "
+            "ends the steps; a recovery phase at 50 users follows.",
+            _capacity,
+            checks=("recovery",),
+            cold_start=True,
+            notes=("The capacity of this run is the --capacity of the other scenarios.",),
+        ),
+        Scenario(
+            "spike",
+            "Spike from baseline",
+            "#239",
+            "From a quarter of the capacity, jump to the capacity at 50 users a second and "
+            "hold it for 8 minutes. Measure how fast the HPA and the cluster autoscaler react "
+            "and whether requests fail while new pods and nodes start.",
+            _spike,
+            checks=("autoscaler", "recovery"),
+            drop_order=2,
+            cold_start=True,
+        ),
+        Scenario(
+            "soak",
+            "Soak at 70 % of capacity",
+            "#239",
+            "Hold 70 % of the capacity for 40 minutes. Compare the p95 of the first and the "
+            "last 10 minutes and the memory of each API pod. Read the PostgreSQL "
+            "connections from the component telemetry of the run.",
+            _staged(0.7, 2400, warmup_s=180),
+            checks=("drift",),
+            drop_order=3,
+        ),
+        Scenario(
+            "mix-read-heavy",
+            "Read-heavy mix",
+            "#239",
+            "Mostly anonymous browsing and search at 70 % of the capacity.",
+            _staged(0.7, 420),
+            mix="browse=90,cart=5,approval=3,quote=2",
+            drop_order=4,
+        ),
+        Scenario(
+            "mix-write-heavy",
+            "Write-heavy mix",
+            "#239",
+            "Mostly cart and checkout at 70 % of the capacity.",
+            _staged(0.7, 420),
+            mix="browse=10,cart=60,approval=20,quote=10",
+            drop_order=3,
+        ),
+        Scenario(
+            "mix-approval-heavy",
+            "Approval-heavy mix",
+            "#239",
+            "Mostly approval requests, approver decisions and approved checkouts at 70 % of "
+            "the capacity. The approver's pending list grows with the company's carts.",
+            _staged(0.7, 420),
+            mix="browse=20,cart=10,approval=60,quote=10",
+            drop_order=4,
+        ),
+        Scenario(
+            "mix-quote-heavy",
+            "Quote-heavy mix",
+            "#239",
+            "Mostly quote requests, merchant edits, sends and acceptances at 70 % of the "
+            "capacity. Run it with the triggers paused: each send stages a quote PDF.",
+            _staged(0.7, 420),
+            mix="browse=20,cart=10,approval=10,quote=60",
+            drop_order=4,
+        ),
+        Scenario(
+            "async-active",
+            "Functions active under load",
+            "#239",
+            "The default mix at 20 % of the capacity with the notification and quote document "
+            "triggers active. async_check.py reconcile-load then confirms one notification "
+            "for each order and approval request and one PDF for each quote send.",
+            _staged(0.2, 300),
+            async_triggers="active",
+            checks=("async",),
+            notes=(
+                "Check the project caps first: async_check.py plan. At a capacity of 240 "
+                "users this run creates about 600 orders, 190 approval requests and 120 "
+                "quote sends.",
+            ),
+        ),
+        Scenario(
+            "stock",
+            "Stock contention",
+            "#239",
+            "100 buyers order one unit of a product with 50 units at once, again and again "
+            "for 3 minutes. The shop must sell exactly 50 units and refuse the rest.",
+            _stock,
+            mix="browse=0,cart=0,approval=0,quote=0,stock=100",
+            wait=(0.0, 1.0),
+            checks=("stock",),
+            stock_units=50,
+        ),
+        Scenario(
+            "scale-down",
+            "Scale-down after load",
+            "#239",
+            "Hold the capacity, taper to 75, 50, 25 and 10 % in 3-minute steps, then stop "
+            "the load and keep sampling for 30 minutes. The HPA and the cluster autoscaler "
+            "must return to the baseline without failed requests.",
+            _scale_down,
+            checks=("scale_down",),
+            drop_order=3,
+            cold_start=True,
+        ),
+    )
+}
+
+
+def get(name: str) -> Scenario:
+    try:
+        return CATALOGUE[name]
+    except KeyError:
+        raise PlanError(f"Unknown scenario {name!r}. Use one of {', '.join(CATALOGUE)}.") from None
+
+
+def catalogue_rows(capacity: int) -> list[dict]:
+    """One row for each scenario, for the documentation and the run order."""
+    rows = []
+    for scenario in CATALOGUE.values():
+        rows.append(
+            {
+                "name": scenario.name,
+                "title": scenario.title,
+                "issue": scenario.issue,
+                "peak_users": scenario.peak_users(capacity),
+                "think_s": f"{scenario.wait[0]:g}-{scenario.wait[1]:g}",
+                "triggers": scenario.async_triggers,
+                "load_min": round(scenario.load_s(capacity) / 60, 1),
+                "session_min": round(scenario.session_s(capacity) / 60, 1),
+                "cost_usd": scenario.cost_usd(capacity),
+                "drop_order": scenario.drop_order,
+                "start": "baseline" if scenario.cold_start else "warm",
+            }
+        )
+    return rows

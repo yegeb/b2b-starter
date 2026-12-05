@@ -212,7 +212,7 @@ class RunLoadPreflightTest(unittest.TestCase):
 
     def test_a_fixed_run_needs_its_replica_count(self):
         self.assertIn("needs --api-replicas", self.rejects("fixed"))
-        self.assertIn("invalid choice", self.rejects("fixed", "--api-replicas", "5"))
+        self.assertIn("invalid choice", self.rejects("fixed", "--api-replicas", "21"))
         args = run_load.parse_args(self.argv("fixed", "--api-replicas", "4"))[0]
         self.assertEqual(args.api_replicas, 4)
 

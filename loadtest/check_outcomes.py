@@ -15,7 +15,10 @@ directory and the fixture file of its batch. It fails the run when:
 * the backend holds an order of a batch buyer that the journal cannot
   account for. An order counts as accounted for when a journal line records
   its ID, or when a journey that did not finish recorded the completion of
-  its cart or the acceptance of its draft order.
+  its cart or the acceptance of its draft order;
+* the batch has a stock product (seed_fixtures.py --stock-units) and the
+  backend sold more units than its stock, its reservations differ from the
+  units sold, or it refused a buyer while units were still available.
 
 It reports the orders and quote sends of the run, which feed the
 notification and quote document functions (see loadtest/README.md). Use it
@@ -36,7 +39,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from b2b_load.plan import JOURNEYS  # noqa: E402
+from b2b_load.plan import CORE_JOURNEYS, JOURNEYS  # noqa: E402
 from seed_fixtures import Client, SeedError  # noqa: E402
 
 PAGE = 200
@@ -75,7 +78,7 @@ def orders_of(client, token: str, customer_id: str) -> dict[str, str | None]:
 def selected_journeys(manifest: dict) -> list[str]:
     """The journeys that the run must complete at least once."""
     if manifest.get("mode") == "calibration":
-        return list(JOURNEYS[: min(len(JOURNEYS), manifest.get("users", 0))])
+        return list(CORE_JOURNEYS[: min(len(CORE_JOURNEYS), manifest.get("users", 0))])
     return [name for name, weight in (manifest.get("mix") or {}).items() if weight > 0]
 
 
@@ -105,9 +108,80 @@ def check_run_records(manifest, summary, entries) -> list[str]:
                 interrupted = (entry.get("error") or "").startswith("interrupted")
                 journal["ok" if entry["ok"] else "interrupted" if interrupted else "failed"] += 1
         counted = (summary.get("journeys") or {}).get(name)
+        if counted is None and not any(journal.values()):
+            # A summary from before the journey existed.
+            continue
         if counted != journal:
             problems.append(f"The journal counts {name} as {journal}, summary.json as {counted}.")
     return problems
+
+
+def variant_units(client, token: str, customer_id: str, variant_id: str) -> tuple[int, int]:
+    """Return the units of one variant in the orders of one customer, and those orders."""
+    units = orders = offset = 0
+    while True:
+        listing = client.call(
+            "GET",
+            f"/admin/orders?customer_id={customer_id}&fields=id,items.variant_id,items.quantity"
+            f"&limit={PAGE}&offset={offset}",
+            token=token,
+        )
+        for order in listing["orders"]:
+            lines = [i for i in order.get("items") or [] if i.get("variant_id") == variant_id]
+            units += sum(int(i.get("quantity") or 0) for i in lines)
+            orders += bool(lines)
+        offset += PAGE
+        if offset >= listing["count"]:
+            return units, orders
+
+
+def check_stock(client, token: str, fixtures: dict, entries: list[dict]) -> dict:
+    """Compare the units sold of the stock product with its stock and reservations.
+
+    The shop must never sell more units than the stock. Each unplaced order
+    keeps a reservation, so the reserved quantity equals the units sold. A
+    buyer may be refused only when no unit is left.
+    """
+    stock = fixtures["stock"]
+    sold = ordered = 0
+    for slot in fixtures["slots"]:
+        for kind in ("open", "gated"):
+            units, orders = variant_units(
+                client, token, slot[kind]["buyer"]["customer_id"], stock["variant_id"]
+            )
+            sold += units
+            ordered += orders
+    levels = client.call(
+        "GET", f"/admin/inventory-items/{stock['inventory_item_id']}/location-levels", token=token
+    )["inventory_levels"]
+    level = next((lv for lv in levels if lv.get("location_id") == stock["location_id"]), {})
+    stocked = level.get("stocked_quantity")
+    reserved = level.get("reserved_quantity")
+    journeys = [e for e in entries if e["journey"] == "stock"]
+    refused = sum(1 for e in journeys if e["ok"] and "sold_out" in e["ids"])
+    placed = sum(1 for e in journeys if e["ok"] and "order" in e["ids"])
+    initial = stock["initial_stock"]
+    problems = []
+    if sold > initial:
+        problems.append(f"Oversold: {sold} units sold of a stock of {initial}.")
+    if reserved is not None and reserved != sold:
+        problems.append(f"The reserved quantity {reserved} differs from the {sold} units sold.")
+    if stocked is not None and stocked != initial:
+        problems.append(f"The stocked quantity changed from {initial} to {stocked}.")
+    if refused and sold < initial:
+        problems.append(
+            f"{refused} buyers were refused as sold out, but only {sold} of {initial} units sold."
+        )
+    return {
+        "initial_stock": initial,
+        "sold": sold,
+        "orders": ordered,
+        "stocked_quantity": stocked,
+        "reserved_quantity": reserved,
+        "journeys_placed": placed,
+        "refused": refused,
+        "problems": problems,
+    }
 
 
 def evaluate(run_dir: Path, fixtures: dict, client) -> dict:
@@ -145,7 +219,9 @@ def evaluate(run_dir: Path, fixtures: dict, client) -> dict:
         name = entry["journey"]
         where = f"{name} journey at {entry['start_utc']} (slot {entry['slot']})"
         buyer = slot["gated" if name == "approval" else "open"]["buyer"]["customer_id"]
-        if name in ("cart", "approval", "quote"):
+        if name == "stock" and "order" not in ids:
+            continue
+        if name in ("cart", "approval", "quote", "stock"):
             order = client.call(
                 "GET",
                 f"/admin/orders/{ids['order']}?fields=id,customer_id,is_draft_order,*items",
@@ -210,6 +286,11 @@ def evaluate(run_dir: Path, fixtures: dict, client) -> dict:
             f"line accounts for: {', '.join(unaccounted[:5])}."
         )
 
+    stock = None
+    if fixtures.get("stock") and any(entry["journey"] == "stock" for entry in entries):
+        stock = check_stock(client, merchant, fixtures, entries)
+        problems += stock["problems"]
+
     quote_sends = sum(1 for entry in entries if "quote_revision" in entry["ids"])
     report = {
         "run_id": run_dir.resolve().name,
@@ -223,6 +304,7 @@ def evaluate(run_dir: Path, fixtures: dict, client) -> dict:
         "journal_orders": len(set(recorded)),
         "orders_of_unfinished_journeys": len(unrecorded),
         "side_effects": {"orders": len(backend), "quote_sends": quote_sends},
+        "stock": stock,
         "problems": problems,
         "result": "pass" if not problems else "fail",
     }

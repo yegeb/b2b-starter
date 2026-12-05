@@ -12,12 +12,21 @@ import random
 import re
 from dataclasses import dataclass
 
-JOURNEYS = ("browse", "cart", "approval", "quote")
+# The journeys of the measurement contract. A mix names each of them.
+CORE_JOURNEYS = ("browse", "cart", "approval", "quote")
+
+# Journeys for one scenario only. A mix that omits one gives it no weight,
+# so the manifests of runs without it keep the mix of the contract.
+OPTIONAL_JOURNEYS = ("stock",)
+
+JOURNEYS = CORE_JOURNEYS + OPTIONAL_JOURNEYS
 
 # The proposed mix of completed journeys in 09-evaluation.md, in percent.
 DEFAULT_MIX = "browse=50,cart=25,approval=15,quote=10"
 
 RUN_MODES = ("calibration", "smoke", "fixed", "hpa")
+
+_SCENARIO = re.compile(r"^[a-z][a-z0-9-]*$")
 
 _RUN_ID_PART = re.compile(r"^[a-z0-9][a-z0-9.]*$")
 
@@ -29,8 +38,9 @@ class PlanError(ValueError):
 def parse_mix(text: str) -> dict[str, int]:
     """Parse ``name=weight`` pairs into journey weights.
 
-    Every journey must appear once with a non-negative integer weight, and
-    the weights must not all be zero.
+    Every core journey must appear once with a non-negative integer weight,
+    and the weights must not all be zero. An optional journey appears in
+    the result only when the text names it.
     """
     weights: dict[str, int] = {}
     for part in text.split(","):
@@ -47,7 +57,7 @@ def parse_mix(text: str) -> dict[str, int]:
         if weight < 0:
             raise PlanError(f"The weight of {name} is negative.")
         weights[name] = weight
-    missing = [name for name in JOURNEYS if name not in weights]
+    missing = [name for name in CORE_JOURNEYS if name not in weights]
     if missing:
         raise PlanError(f"The mix has no weight for {', '.join(missing)}.")
     if sum(weights.values()) == 0:
@@ -65,7 +75,7 @@ class JourneyPicker:
     """
 
     def __init__(self, weights: dict[str, int], seed: int, slot: int):
-        self._names = [name for name in JOURNEYS if weights[name] > 0]
+        self._names = [name for name in JOURNEYS if weights.get(name, 0) > 0]
         self._weights = [weights[name] for name in self._names]
         self.random = random.Random(f"{seed}:{slot}:mix")
 
@@ -80,7 +90,7 @@ def data_random(seed: int, slot: int) -> random.Random:
 
 def calibration_journey(slot: int) -> str:
     """Give each calibration user one journey: slot 0 browses, slot 1 buys..."""
-    return JOURNEYS[slot % len(JOURNEYS)]
+    return CORE_JOURNEYS[slot % len(CORE_JOURNEYS)]
 
 
 def slot_for(user_number: int, slot_count: int) -> int:
@@ -97,12 +107,16 @@ def slot_for(user_number: int, slot_count: int) -> int:
     return user_number
 
 
-def run_id(revision: str, batch: str, mode: str, users: int, repeat: int) -> str:
+def run_id(
+    revision: str, batch: str, mode: str, users: int, repeat: int, scenario: str | None = None
+) -> str:
     """Compose the run ID of the measurement contract.
 
     The ID contains the revision, the fixture batch, the fixed/HPA mode, the
     user count and the repeat number, for example
-    ``3a14382-b20261205a-hpa-u25-r2``.
+    ``3a14382-b20261205a-hpa-u25-r2``. A run of a catalogue scenario also
+    names the scenario after the mode, for example
+    ``3a14382-b20261206c-hpa-capacity-u400-r1``. Its user count is the peak.
     """
     revision = revision[:7].lower()
     batch = batch.lower()
@@ -112,6 +126,10 @@ def run_id(revision: str, batch: str, mode: str, users: int, repeat: int) -> str
         raise PlanError(f"The mode must be one of {', '.join(RUN_MODES)}.")
     if users < 1 or repeat < 1:
         raise PlanError("The user count and the repeat number start at 1.")
+    if scenario is not None:
+        if not _SCENARIO.match(scenario):
+            raise PlanError("A scenario name may contain only lowercase letters, digits and -.")
+        mode = f"{mode}-{scenario}"
     return f"{revision}-{batch}-{mode}-u{users}-r{repeat}"
 
 
@@ -156,6 +174,132 @@ class StagedProfile:
                     return (0, self.spawn_rate)
                 return (self.users, self.spawn_rate)
         return None
+
+
+@dataclass(frozen=True)
+class Segment:
+    """One part of a segmented load profile.
+
+    Locust moves to ``users`` at ``spawn_rate`` users per second when the
+    segment starts and keeps that count until the segment ends. The first
+    ``settle_s`` seconds are not measured: they hold the transition and the
+    reaction of the autoscaler to it. A ``step`` segment is judged at its
+    end. When it fails, the profile skips the remaining step segments.
+    """
+
+    name: str
+    users: int
+    duration_s: int
+    spawn_rate: float
+    settle_s: int = 0
+    measured: bool = True
+    step: bool = False
+
+    def to_json(self) -> dict:
+        return {
+            "name": self.name,
+            "users": self.users,
+            "duration_s": self.duration_s,
+            "spawn_rate": self.spawn_rate,
+            "settle_s": self.settle_s,
+            "measured": self.measured,
+            "step": self.step,
+        }
+
+
+_SEGMENT_NAME = re.compile(r"^[a-z][a-z0-9-]*$")
+
+
+@dataclass(frozen=True)
+class SegmentProfile:
+    """A load profile of consecutive segments: steps, a spike, a taper.
+
+    The step segments must be consecutive. When a step fails its judgement,
+    the run continues with the segments after the steps, for example a
+    recovery segment and a cooldown, from the end of the failed step.
+    """
+
+    segments: tuple[Segment, ...]
+
+    def __post_init__(self):
+        if not self.segments:
+            raise PlanError("A segmented profile needs at least one segment.")
+        names = [segment.name for segment in self.segments]
+        if len(set(names)) != len(names):
+            raise PlanError("Each segment needs its own name.")
+        for segment in self.segments:
+            if not _SEGMENT_NAME.match(segment.name):
+                raise PlanError(f"Segment name {segment.name!r}: use lowercase letters, digits, -.")
+            if segment.users < 0 or segment.duration_s < 1 or segment.spawn_rate <= 0:
+                raise PlanError(
+                    f"Segment {segment.name}: use users >= 0, a duration of at least 1 s "
+                    "and a positive spawn rate."
+                )
+            if not 0 <= segment.settle_s < segment.duration_s:
+                raise PlanError(f"Segment {segment.name}: the settle time must be shorter.")
+        steps = [index for index, segment in enumerate(self.segments) if segment.step]
+        if steps and steps != list(range(steps[0], steps[-1] + 1)):
+            raise PlanError("The step segments must be consecutive.")
+        if max(segment.users for segment in self.segments) < 1:
+            raise PlanError("A segmented profile needs at least one user in one segment.")
+
+    @property
+    def users(self) -> int:
+        """The peak user count, which the run ID and the fixture slots use."""
+        return max(segment.users for segment in self.segments)
+
+    def timeline(self, stopped_at: str | None = None) -> list[dict]:
+        """The segments with their start, end and measured start in seconds.
+
+        ``stopped_at`` names a failed step: the timeline then ends the step
+        sequence with it and continues with the segments after the steps.
+        """
+        if stopped_at is not None and not any(
+            segment.step and segment.name == stopped_at for segment in self.segments
+        ):
+            raise PlanError(f"{stopped_at!r} is not a step segment.")
+        timeline = []
+        clock = 0.0
+        skipping = False
+        for segment in self.segments:
+            if skipping and segment.step:
+                continue
+            end = clock + segment.duration_s
+            timeline.append(
+                {
+                    **segment.to_json(),
+                    "start": clock,
+                    "end": end,
+                    "measured_start": clock + segment.settle_s,
+                }
+            )
+            clock = end
+            if segment.name == stopped_at:
+                skipping = True
+        return timeline
+
+    def phases(self, stopped_at: str | None = None) -> list[tuple[str, float, float]]:
+        return [(part["name"], part["start"], part["end"]) for part in self.timeline(stopped_at)]
+
+    def duration_s(self, stopped_at: str | None = None) -> float:
+        return self.timeline(stopped_at)[-1]["end"]
+
+    def tick(self, run_time: float, stopped_at: str | None = None) -> tuple[int, float] | None:
+        """Return the target users and spawn rate, or None to stop the run."""
+        for part in self.timeline(stopped_at):
+            if run_time < part["end"]:
+                return (part["users"], part["spawn_rate"])
+        return None
+
+    def to_json(self) -> list[dict]:
+        return [segment.to_json() for segment in self.segments]
+
+    @classmethod
+    def from_json(cls, data: list[dict]) -> SegmentProfile:
+        try:
+            return cls(tuple(Segment(**item) for item in data))
+        except TypeError as error:
+            raise PlanError(f"A segment is not valid: {error}") from None
 
 
 def latency_summary(samples: list[tuple[float, bool]]) -> dict:

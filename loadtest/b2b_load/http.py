@@ -18,6 +18,10 @@ from typing import Any
 # None when it is right.
 Check = Callable[[dict], "str | None"]
 
+# An expected refusal: return why the status and body are a correct refusal,
+# such as a sold-out variant, or None when they are not.
+Refusal = Callable[[int, dict], "str | None"]
+
 # Text that Next.js renders when a server component throws. The page can
 # still return HTTP 200 when streaming has started, so the status alone does
 # not show the failure.
@@ -33,6 +37,19 @@ class JourneyFailure(Exception):
     def __init__(self, step: str, message: str):
         super().__init__(f"{step}: {message}")
         self.step = step
+        self.message = message
+
+
+class Refused(Exception):
+    """The backend correctly refused a step, for example a sold-out variant.
+
+    The request counts as a success: the refusal is the expected outcome.
+    """
+
+    def __init__(self, step: str, reason: str):
+        super().__init__(f"{step}: {reason}")
+        self.step = step
+        self.reason = reason
 
 
 def page_problem(body: str, expected_texts: tuple[str, ...]) -> str | None:
@@ -71,13 +88,16 @@ class Api:
         expect: int = 200,
         record: Callable[[dict], None] | None = None,
         check: Check | None = None,
+        refusal: Refusal | None = None,
     ) -> dict:
         """Send one API request and return its JSON body.
 
         ``record`` keeps record IDs from the body before ``check`` runs, so a
         failed assertion does not lose them. ``check`` runs inside the response
         context, so a failed business assertion also fails the request in the
-        Locust statistics, not only the journey.
+        Locust statistics, not only the journey. When ``refusal`` names a
+        reason for the status and body, the request counts as a success and
+        the call raises ``Refused``.
         """
         url = self.api_url + template.format(**(path or {}))
         if query:
@@ -91,6 +111,14 @@ class Api:
         if body is not None:
             kwargs["json"] = body
         with self.client.request(method, url, **kwargs) as response:
+            if refusal:
+                try:
+                    reason = refusal(response.status_code, json.loads(response.text or "{}"))
+                except ValueError:
+                    reason = None
+                if reason:
+                    response.success()
+                    raise Refused(f"{method} {template}", reason)
             if response.status_code != expect:
                 detail = (response.text or "")[:300]
                 response.failure(f"HTTP {response.status_code}, expected {expect}: {detail}")
