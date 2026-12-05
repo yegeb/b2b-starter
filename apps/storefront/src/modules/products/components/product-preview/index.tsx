@@ -1,4 +1,5 @@
 import { getProductPrice } from "@/lib/util/get-product-price"
+import { getManagedInventoryQuantity } from "@/lib/util/inventory"
 import { HttpTypes } from "@medusajs/types"
 import { Text, clx } from "@medusajs/ui"
 import LocalizedClientLink from "@/modules/common/components/localized-client-link"
@@ -23,9 +24,7 @@ export default async function ProductPreview({
     product,
   })
 
-  const inventoryQuantity = product.variants?.reduce((acc, variant) => {
-    return acc + (variant?.inventory_quantity || 0)
-  }, 0)
+  const inventoryQuantity = getManagedInventoryQuantity(product)
 
   return (
     <LocalizedClientLink href={`/products/${product.handle}`} className="group">
@@ -53,23 +52,25 @@ export default async function ProductPreview({
           <Text className="text-neutral-600 text-[0.6rem]">Excl. VAT</Text>
         </div>
         <div className="flex justify-between">
-          <div className="flex flex-row gap-1 items-center">
-            <span
-              className={clx({
-                "text-green-500": inventoryQuantity && inventoryQuantity > 50,
-                "text-orange-500":
-                  inventoryQuantity &&
-                  inventoryQuantity <= 50 &&
-                  inventoryQuantity > 0,
-                "text-red-500": inventoryQuantity === 0,
-              })}
-            >
-              •
-            </span>
-            <Text className="text-neutral-600 text-xs">
-              {inventoryQuantity} left
-            </Text>
-          </div>
+          {inventoryQuantity === null ? (
+            <span />
+          ) : (
+            <div className="flex flex-row gap-1 items-center">
+              <span
+                className={clx({
+                  "text-green-500": inventoryQuantity > 50,
+                  "text-orange-500":
+                    inventoryQuantity <= 50 && inventoryQuantity > 0,
+                  "text-red-500": inventoryQuantity <= 0,
+                })}
+              >
+                •
+              </span>
+              <Text className="text-neutral-600 text-xs">
+                {inventoryQuantity} left
+              </Text>
+            </div>
+          )}
           <PreviewAddToCart product={product} region={region} />
         </div>
       </div>
