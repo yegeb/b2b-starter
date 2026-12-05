@@ -195,5 +195,32 @@ medusaIntegrationTestRunner({
       ).resolves.toBeUndefined();
       await locking.release(key, { ownerId: "owner-b" });
     });
+
+    it("waits up to the configured 15 s for a busy lock instead of the 5 s default", async () => {
+      // Medusa core steps such as the inventory reservation of a cart
+      // completion lock without their own wait, so they use this one (#255).
+      const locking: ILockingModule = getContainer().resolve(Modules.LOCKING);
+      const key = `r1-redis-lock-wait-${Date.now()}`;
+      const holdMs = 7_000;
+
+      await locking.acquire(key, { ownerId: "holder", expire: 30 });
+      const released = sleep(holdMs).then(() =>
+        locking.release(key, { ownerId: "holder" })
+      );
+      const started = Date.now();
+      const waited = await locking.execute(key, async () => Date.now() - started);
+      await released;
+
+      expect(waited).toBeGreaterThanOrEqual(holdMs - 100);
+      expect(await keys(`medusa_lock:${key}`)).toEqual([]);
+
+      await locking.acquire(key, { ownerId: "holder", expire: 30 });
+      const timedOut = Date.now();
+      await expect(locking.execute(key, async () => undefined)).rejects.toThrow(
+        "Timed-out acquiring lock."
+      );
+      expect(Date.now() - timedOut).toBeGreaterThanOrEqual(14_900);
+      await locking.release(key, { ownerId: "holder" });
+    });
   },
 });

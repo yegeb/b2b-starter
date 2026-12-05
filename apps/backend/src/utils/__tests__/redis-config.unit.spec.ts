@@ -1,4 +1,4 @@
-import { buildRedisConfig } from "../redis-config";
+import { buildRedisConfig, LOCK_WAIT_TIMEOUT_SECONDS } from "../redis-config";
 
 const REDIS_URL = "redis://redis.test:6379/0";
 
@@ -43,22 +43,31 @@ describe("buildRedisConfig", () => {
     });
   });
 
-  it("registers the Redis locking provider as the default", () => {
+  it("registers the Redis locking provider as the default with a 15 s lock wait", () => {
     const { locking } = buildRedisConfig({ REDIS_URL }).modules;
 
     expect(locking).toEqual({
       resolve: "@medusajs/medusa/locking",
       options: {
+        waitLockingTimeout: 15,
         providers: [
           {
             resolve: "@medusajs/medusa/locking-redis",
             id: "locking-redis",
             is_default: true,
-            options: { redisUrl: REDIS_URL },
+            options: { redisUrl: REDIS_URL, waitLockingTimeout: 15 },
           },
         ],
       },
     });
+  });
+
+  it("keeps the lock wait above the provider default and below the load balancer timeout", () => {
+    // The Redis provider waits 5 s by default. The load balancer of the
+    // cluster ends a request after 30 s, and the request needs time after the
+    // wait.
+    expect(LOCK_WAIT_TIMEOUT_SECONDS).toBeGreaterThan(5);
+    expect(LOCK_WAIT_TIMEOUT_SECONDS).toBeLessThanOrEqual(20);
   });
 
   it("trims whitespace around REDIS_URL", () => {
@@ -110,6 +119,7 @@ describe("medusa-config.ts", () => {
         resolve: "@medusajs/medusa/locking-redis",
         id: "locking-redis",
         is_default: true,
+        options: expect.objectContaining({ waitLockingTimeout: 15 }),
       }),
     ]);
   });
