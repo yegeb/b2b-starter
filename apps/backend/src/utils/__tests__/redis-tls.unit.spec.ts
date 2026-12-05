@@ -36,6 +36,7 @@ describe("buildRedisConfig with REDIS_CA_CERT_FILE", () => {
     expect((config.modules.locking.options as { providers: { options: unknown }[] }).providers[0].options).toEqual({
       redisUrl: REDISS_URL,
       ...TLS,
+      waitLockingTimeout: 15,
     });
   });
 

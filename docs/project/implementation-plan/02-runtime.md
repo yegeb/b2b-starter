@@ -56,7 +56,7 @@ Each concern needs an explicit setting in the application config.
 | Event bus | `modules.event_bus` with `options.redisUrl` | `@medusajs/medusa/event-bus-redis`. Queue is `events-queue`. | `@medusajs/medusa/event-bus-local`. |
 | Event retries | `options.jobOptions` | The module default is `attempts: 1` and `removeOnComplete: true`. The config sets three attempts, exponential backoff from 1 second, and a bounded failed-job history. | One attempt, so a failed subscriber is logged and not retried. |
 | Workflow engine | `modules.workflows` with `options.redis.redisUrl` | `@medusajs/medusa/workflow-engine-redis`. Queues are `medusa-workflows` and `medusa-workflows-jobs`. | `@medusajs/medusa/workflow-engine-inmemory`. |
-| Locks | `modules.locking` with `options.providers[]` | `@medusajs/medusa/locking` with provider `@medusajs/medusa/locking-redis`, `id: "locking-redis"`, `is_default: true` and `options.redisUrl`. Key prefix is `medusa_lock:`. | The in-memory provider, which locks inside one process only. |
+| Locks | `modules.locking` with `options.providers[]` | `@medusajs/medusa/locking` with provider `@medusajs/medusa/locking-redis`, `id: "locking-redis"`, `is_default: true` and `options.redisUrl`. Key prefix is `medusa_lock:`. `waitLockingTimeout: 15` in the module options makes a lock wait 15 s for a busy key instead of the provider default of 5 s (#255). Medusa 2.22.7 gives the module options, not the provider options, to the provider. | The in-memory provider, which locks inside one process only and waits 5 s for a busy key. |
 
 **Event retry policy.** The module default is one attempt and `removeOnComplete: true`.
 The R1 config sets three attempts, exponential backoff from 1 second, and a failed-job history bounded by age and count.

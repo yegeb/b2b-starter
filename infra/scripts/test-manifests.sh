@@ -232,11 +232,51 @@ fi
 if ! ruby -ryaml -e '
   env = lambda { |file, kind| YAML.load_stream(File.read(file)).compact.find { |d| d["kind"] == kind }["spec"]["template"]["spec"]["containers"][0]["env"].to_h { |e| [e["name"], e["value"]] } }
   api = env.call(ARGV[0], "Deployment")
-  abort "api" unless api["NODE_OPTIONS"] == "--require=/app/src/preload/http-keep-alive.js --max-semi-space-size=64" && File.file?(ARGV[2])
+  abort "api" unless api["NODE_OPTIONS"].split.values_at(0, -1) == ["--require=/app/src/preload/http-keep-alive.js", "--max-semi-space-size=64"] && File.file?(ARGV[2])
   store = env.call(ARGV[1], "Deployment")
   abort "storefront" unless store["KEEP_ALIVE_TIMEOUT"].to_i > 600_000' \
   "$WORK/api.yaml" "$WORK/storefront.yaml" "$INFRA_DIR/../apps/backend/src/preload/http-keep-alive.ts"; then
   fail "api.yaml or storefront.yaml: keep-alive timeouts"
+fi
+
+# Probes (#248): readiness, liveness and the load balancer health check of the
+# API ask the probe thread on port 9001, which answers however busy the main
+# thread is and decides from the main-thread heartbeat (30 s for readiness,
+# 120 s for liveness). The kubelet and the health check allow one lost probe
+# only. The startup probe still asks Medusa on port 9000. The worker uses the
+# same probe thread, and the health check reaches the probe port.
+if ! ruby -ryaml -e '
+  load = lambda { |f, kind| YAML.load_stream(File.read(f)).compact.select { |d| d["kind"] == kind } }
+  code = File.read(ARGV[4])
+  const = lambda { |name| (code[/export const #{name} = ([\d_]+)/, 1] or abort "no #{name}").delete("_").to_i }
+  port = const.call("PROBE_PORT")
+  ready_stall, live_stall = const.call("READY_MAX_STALL_MS") / 1000, const.call("LIVE_MAX_STALL_MS") / 1000
+  abort "probe port #{port}" unless port == 9001
+  abort "stall limits #{ready_stall} s, #{live_stall} s" unless ready_stall == 30 && live_stall == 120
+  abort "no probes preload" unless File.file?(ARGV[5])
+  ready = {"httpGet" => {"path" => "/ready", "port" => "probes"}, "periodSeconds" => 5, "timeoutSeconds" => 2, "failureThreshold" => 2}
+  live = {"httpGet" => {"path" => "/live", "port" => "probes"}, "periodSeconds" => 10, "timeoutSeconds" => 2, "failureThreshold" => 3}
+  {"api" => [ARGV[0], "http"], "worker" => [ARGV[1], "health"]}.each do |name, (file, main)|
+    c = load.call(file, "Deployment")[0]["spec"]["template"]["spec"]["containers"][0]
+    abort "#{name} probe port" unless c["ports"].include?({"name" => "probes", "containerPort" => port})
+    abort "#{name} preload" unless c["env"].find { |e| e["name"] == "NODE_OPTIONS" }["value"].split.include?("--require=/app/src/preload/probes.js")
+    abort "#{name} readiness #{c["readinessProbe"]}" unless c["readinessProbe"] == ready
+    abort "#{name} liveness #{c["livenessProbe"]}" unless c["livenessProbe"] == live
+    abort "#{name} startup" unless c["startupProbe"] == {"httpGet" => {"path" => "/health", "port" => main}, "periodSeconds" => 5, "timeoutSeconds" => 3, "failureThreshold" => 36}
+  end
+  # A stalled pod leaves within 40 s of its last heartbeat; liveness acts later.
+  leave = ready_stall + ready["periodSeconds"] * ready["failureThreshold"]
+  restart = live_stall + live["periodSeconds"] * live["failureThreshold"]
+  abort "readiness #{leave} s, liveness #{restart} s" unless leave <= 40 && restart > 2 * leave
+  check = load.call(ARGV[2], "HealthCheckPolicy").find { |d| d["metadata"]["name"] == "api" }["spec"]["default"]
+  abort "health check #{check}" unless check == {"checkIntervalSec" => 5, "timeoutSec" => 2, "healthyThreshold" => 1, "unhealthyThreshold" => 2,
+    "config" => {"type" => "HTTP", "httpHealthCheck" => {"port" => port, "requestPath" => "/ready"}}}
+  policy = load.call(ARGV[3], "NetworkPolicy").find { |d| d["metadata"]["name"] == "allow-api-ingress" }
+  rule = {"from" => [{"ipBlock" => {"cidr" => "130.211.0.0/22"}}, {"ipBlock" => {"cidr" => "35.191.0.0/16"}}], "ports" => [{"protocol" => "TCP", "port" => port}]}
+  abort "network policy" unless policy["spec"]["ingress"].include?(rule)' \
+  "$WORK/api.yaml" "$WORK/worker.yaml" "$WORK/gateway.yaml" "$WORK/network-policies.yaml" \
+  "$INFRA_DIR/../apps/backend/src/utils/probe-server.ts" "$INFRA_DIR/../apps/backend/src/preload/probes.ts"; then
+  fail "api.yaml, worker.yaml, gateway.yaml or network-policies.yaml: probes"
 fi
 
 # The entrypoint script, run outside a container with a temporary directory.

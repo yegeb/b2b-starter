@@ -376,8 +376,8 @@ Settings of the workloads:
 
 | Workload | Service account | Requests | Memory limit | Probes and shutdown |
 | --- | --- | --- | --- | --- |
-| API | `api` → `b2b-api` | 450m (700m in trial-max), 768Mi | 1536Mi | Startup, readiness and liveness on `/health`. A 15 s `preStop` delay and a 45 s grace period. One to eight replicas (HPA), one to twenty in trial-max |
-| Worker | `worker` → `b2b-worker` | 200m, 512Mi | 1Gi | The same probes on `/health`. A 30 s grace period. No Service |
+| API | `api` → `b2b-api` | 450m (700m in trial-max), 768Mi | 1536Mi | Startup on Medusa's `/health`. Readiness (`/ready`) and liveness (`/live`) on port 9001, from a probe thread that reports the age of the main-thread heartbeat, so a busy pod stays in the load balancer (#248). A 15 s `preStop` delay and a 45 s grace period. One to eight replicas (HPA), one to twenty in trial-max |
+| Worker | `worker` → `b2b-worker` | 200m, 512Mi | 1Gi | The same probes. A 30 s grace period. No Service |
 | Migration Job | `migration` → `b2b-migration` | 200m, 512Mi | 1Gi | No retry. Deadline 900 s |
 
 Every backend pod runs as the `node` user with a read-only root filesystem, no capability and no Kubernetes API token. The storefront pod also runs as `node` without a capability or a token; its root filesystem stays writable, because Next.js writes its cache under `.next`. Namespace `b2b` enforces the Pod Security Standard `restricted`.
@@ -390,7 +390,7 @@ The network policies of namespace `b2b` refuse every connection that they do not
 | All | DNS to kube-dns and to the NodeLocal DNSCache pods (`node-local-dns`) |
 | API, worker, migration Job | PostgreSQL, TCP 5432 |
 | API, worker | Redis, TCP 6379. HTTPS to `private.googleapis.com`, `199.36.153.8/30`, only. The GKE metadata server (Workload Identity) |
-| API, incoming | TCP 9000 from storefront pods and from the Google load balancer ranges `130.211.0.0/22` and `35.191.0.0/16` |
+| API, incoming | TCP 9000 from storefront pods and from the Google load balancer ranges `130.211.0.0/22` and `35.191.0.0/16`. TCP 9001 (probes) from the load balancer ranges |
 | Storefront | The API, TCP 9000. Incoming TCP 8000 from the Google load balancer ranges |
 
 The VPC firewall lets the whole pods range reach the data VMs, so the policies of `b2b` protect that namespace only.

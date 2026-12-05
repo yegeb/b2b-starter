@@ -78,6 +78,9 @@ spec:
           ports:
             - name: http
               containerPort: 9000
+            # Readiness, liveness and the load balancer health check (#248).
+            - name: probes
+              containerPort: 9001
           env:
             # The Medusa CLI writes its settings under $HOME/.config, and the
             # root filesystem is read-only.
@@ -96,8 +99,10 @@ spec:
             # local profile measured about 6 % less API CPU per cart journey
             # (#69). The young generation then needs up to 192 MiB more
             # memory, and an API pod uses about 320 MiB of its 1536 MiB limit.
+            # The probes preload answers the probes on port 9001 from a
+            # worker thread (#248, see the probes below).
             - name: NODE_OPTIONS
-              value: --require=/app/src/preload/http-keep-alive.js --max-semi-space-size=64
+              value: --require=/app/src/preload/http-keep-alive.js --require=/app/src/preload/probes.js --max-semi-space-size=64
             - name: B2B_SECRETS
               value: database-url=DATABASE_URL redis-url=REDIS_URL jwt-secret=JWT_SECRET cookie-secret=COOKIE_SECRET
           envFrom:
@@ -114,6 +119,23 @@ spec:
               memory: 768Mi
             limits:
               memory: 1536Mi
+          # Probes (#248). On 5 December 2026 the busy API pods answered
+          # /health on port 9000 in more than 5 s for over a minute at 100
+          # users: Medusa answers it on the main event loop, behind the
+          # request work. They failed readiness (3 s timeout) and left the
+          # load balancer at peak traffic, and liveness (5 s) failed three of
+          # the six times that restart a pod. Readiness and liveness now ask
+          # the probe thread on port 9001 (src/utils/probe-server.ts). It
+          # answers in milliseconds however busy the main thread is, and
+          # reports the age of the main-thread heartbeat: /ready fails when
+          # the HTTP server does not listen or the heartbeat is older than
+          # 30 s (the load balancer backend timeout), /live when it is older
+          # than 120 s. The decision is in the probe thread, so the kubelet
+          # settings only allow for one lost probe: a stalled pod leaves the
+          # Service within 40 s of its last heartbeat beyond 30 s, and a stuck
+          # one restarts within 150 s. The startup probe still asks Medusa on
+          # port 9000, so a pod starts to receive traffic only after Medusa
+          # itself answered.
           startupProbe:
             httpGet:
               path: /health
@@ -123,18 +145,18 @@ spec:
             failureThreshold: 36
           readinessProbe:
             httpGet:
-              path: /health
-              port: http
-            periodSeconds: 10
-            timeoutSeconds: 3
-            failureThreshold: 3
+              path: /ready
+              port: probes
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
           livenessProbe:
             httpGet:
-              path: /health
-              port: http
-            periodSeconds: 20
-            timeoutSeconds: 5
-            failureThreshold: 6
+              path: /live
+              port: probes
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
           lifecycle:
             preStop:
               sleep:

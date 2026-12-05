@@ -39,10 +39,14 @@ export type DemoStore = {
   token: (account: DemoAccountKey) => Promise<string>;
   headers: (token?: string) => { headers: Record<string, string> };
   adminHeaders: (token: string) => { headers: Record<string, string> };
+  /** Creates a cart with one unit of the demo variant or of `variantId`. */
   createCart: (
     account: "buyer_a" | "buyer_b",
-    token: string
+    token: string,
+    variantId?: string
   ) => Promise<{ id: string }>;
+  /** Adds shipping and a system payment session to the cart. */
+  prepareCheckout: (cartId: string, token: string) => Promise<void>;
   /** Adds shipping and a system payment session, then completes the cart. */
   completeCart: (cartId: string, token: string) => Promise<any>;
 };
@@ -94,7 +98,11 @@ export async function seedDemoStore(
         { email: DEMO_EMAILS[account], password: passwords[account] }
       )
     ).data.token as string;
-  const createCart = async (account: "buyer_a" | "buyer_b", value: string) => {
+  const createCart = async (
+    account: "buyer_a" | "buyer_b",
+    value: string,
+    variantId = fixtures.storefront.variant_id
+  ) => {
     const { storefront, companies } = fixtures;
     return (
       await api.post(
@@ -115,13 +123,13 @@ export async function seedDemoStore(
             postal_code: "1050",
             country_code: "dk",
           },
-          items: [{ variant_id: storefront.variant_id, quantity: 1 }],
+          items: [{ variant_id: variantId, quantity: 1 }],
         },
         headers(value)
       )
     ).data.cart;
   };
-  const completeCart = async (cartId: string, value: string) => {
+  const prepareCheckout = async (cartId: string, value: string) => {
     const options = (
       await api.get(`/store/shipping-options?cart_id=${cartId}`, headers(value))
     ).data.shipping_options;
@@ -142,10 +150,21 @@ export async function seedDemoStore(
       { provider_id: DEMO_PAYMENT_PROVIDER_ID },
       headers(value)
     );
+  };
+  const completeCart = async (cartId: string, value: string) => {
+    await prepareCheckout(cartId, value);
     return (
       await api.post(`/store/carts/${cartId}/complete`, {}, headers(value))
     ).data;
   };
 
-  return { fixtures, token, headers, adminHeaders, createCart, completeCart };
+  return {
+    fixtures,
+    token,
+    headers,
+    adminHeaders,
+    createCart,
+    prepareCheckout,
+    completeCart,
+  };
 }

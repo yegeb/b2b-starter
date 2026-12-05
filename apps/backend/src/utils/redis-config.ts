@@ -32,6 +32,21 @@ export const REDIS_PROVIDER_PACKAGES = {
 export const REDIS_LOCKING_PROVIDER_ID = "locking-redis";
 
 /**
+ * Seconds that a Redis lock waits for a busy key before it fails (#255).
+ *
+ * Some Medusa core steps lock without their own wait, so the provider default
+ * applies. That default is 5 s. `reserveInventoryStep` of the cart completion
+ * locks each inventory item of the cart. When many buyers complete carts with
+ * the same item, the later completions wait longer than 5 s. They then fail
+ * with 409, although the item still has units or the shop would refuse them
+ * cleanly as sold out. The longer wait lets these completions finish. It
+ * stays well below the 30 s request timeout of the load balancer, so a
+ * waiting request still gets its answer from the API. A completion that
+ * still times out gets 409, which the client can retry.
+ */
+export const LOCK_WAIT_TIMEOUT_SECONDS = 15;
+
+/**
  * Retry policy for event bus jobs. The module default is a single attempt, so a
  * failed subscriber is logged and never retried. Three attempts with exponential
  * backoff (1 s, then 2 s) bound the retries. BullMQ keeps failed jobs forever by
@@ -95,12 +110,23 @@ export function buildRedisConfig(
       [Modules.LOCKING]: {
         resolve: REDIS_PROVIDER_PACKAGES.locking,
         options: {
+          // Medusa 2.22.7 constructs a module provider with the options of
+          // its module, not with its own options: see `loadInternalModule` in
+          // @medusajs/modules-sdk. Only the provider's loader, which opens the
+          // Redis connection, reads `providers[].options`. So the provider
+          // reads the wait from here. The provider options below keep the
+          // same value for a release that passes them.
+          waitLockingTimeout: LOCK_WAIT_TIMEOUT_SECONDS,
           providers: [
             {
               resolve: REDIS_PROVIDER_PACKAGES.lockingProvider,
               id: REDIS_LOCKING_PROVIDER_ID,
               is_default: true,
-              options: { redisUrl, ...tls },
+              options: {
+                redisUrl,
+                ...tls,
+                waitLockingTimeout: LOCK_WAIT_TIMEOUT_SECONDS,
+              },
             },
           ],
         },
