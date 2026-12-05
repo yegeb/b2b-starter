@@ -184,9 +184,11 @@ An API pod uses 500 to 700m under load.
   A load step then starts on three warm pods, and the new pods of the scale-out start on new nodes, not next to the pods that serve.
   With a minimum of one, the 50-user step of 5 December failed 18 of 2492 journeys while two new pods started next to the one serving pod (#69).
 - The HPA scales at 30 % of 700m, 210m, the same CPU use as the default profile.
-  At eight pods a minute it reaches twenty pods about two minutes after the load starts, and the cluster autoscaler adds two nodes in each round.
   A new pod serves about two minutes after the HPA asks for it: about 45 s for a new node, 30 s for the retried secret mount on that node, 20 s for the image pull and 20 s for Medusa to start.
-  At four pods a minute, the 100-user ramp of 5 December (one user every 3 s) failed 17 of 9718 journeys while the ready pods lagged the load (#69).
+  At four pods a minute, the 100-user ramp of 5 December (one user every 3 s) failed 17 of 9718 journeys while the ready pods lagged the load, and twenty pods served only six minutes after the start (#69).
+  At eight pods a minute the HPA asks for twenty pods about two minutes after the load starts, and the cluster autoscaler adds two nodes in each round, so twenty pods can serve after about four minutes.
+  The step does not change the first two minutes, when only the three warm pods serve.
+  10 of the 17 failed journeys of the ramp, and 68 of the 101 of the 100-user step, sent their failed request in that time.
 
 Each Medusa process has one PostgreSQL connection pool, which all its modules share.
 `DATABASE_POOL_MAX` in the ConfigMap `backend-config` sets its size (`apps/backend/src/utils/database-pool.ts`); without it, knex allows ten connections.
