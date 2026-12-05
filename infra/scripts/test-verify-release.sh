@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Check that verify-release.sh reads the complete worker log (#241).
-# The script runs against stub kubectl, curl and terraform commands of a
-# healthy release.
+# Check that verify-release.sh reads the complete worker log (#241) and
+# checks the kube-system disruption budgets (#69). The script runs against
+# stub kubectl, curl and terraform commands of a healthy release.
 #
 # - With a label selector, kubectl logs prints only the last 10 lines of each
 #   pod unless --tail is given. The stub does the same. The worker logs more
@@ -10,6 +10,8 @@
 #   must pass and write the line to the session record.
 # - A worker that logs no "Processing product.updated" still fails the
 #   consumption checks.
+# - A kube-system pod without a budget, or with two, fails the budget check.
+#   DaemonSet and static pods need none.
 set -euo pipefail
 
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,6 +27,8 @@ mkdir -p "$BIN"
 # The stub cluster. Files in $STATE:
 # - silent: the worker logs no product.updated line.
 # - removed: the check users are removed, so the sign-in fails.
+# - unbudgeted: the kube-system budgets miss metrics-server and select
+#   kube-dns twice.
 cat > "$BIN/kubectl" <<'EOF'
 #!/bin/bash
 [ "$1 $2" = "-n b2b" ] && shift 2
@@ -50,6 +54,17 @@ case "$ARGS" in
   "get deployments,pods,services -o wide" | "get pods -o wide") echo "NAME READY" ;;
   "get services -o jsonpath="*) echo 'api={"app.kubernetes.io/component":"api"}' ;;
   "get namespaces -o jsonpath="*) printf 'b2b\nkube-system\n' ;;
+  "-n kube-system get pods -o json")
+    pod() { printf '{"metadata":{"name":"%s","labels":{"k8s-app":"%s"},"ownerReferences":[{"kind":"%s"}]}}' "$@"; }
+    printf '{"items":[%s,%s,%s,%s]}\n' "$(pod kube-dns-a kube-dns ReplicaSet)" "$(pod metrics-server-a metrics-server ReplicaSet)" \
+      "$(pod fluentbit-gke-a fluentbit-gke DaemonSet)" "$(pod kube-proxy-a kube-proxy Node)" ;;
+  "-n kube-system get poddisruptionbudgets -o json")
+    pdb() { printf '{"spec":{"selector":{"matchLabels":{"k8s-app":"%s"}}}}' "$1"; }
+    if [ -e "$STATE/unbudgeted" ]; then
+      printf '{"items":[%s,%s]}\n' "$(pdb kube-dns)" "$(pdb kube-dns)"
+    else
+      printf '{"items":[%s,%s]}\n' "$(pdb kube-dns)" "$(pdb metrics-server)"
+    fi ;;
   "get networkpolicies -o json") echo '{"items":[{"spec":{"podSelector":{},"policyTypes":["Egress"]}}]}' ;;
   "apply -f -") cat > /dev/null ;;
   "wait "* | "scale "* | "rollout "* | "delete pod "*) ;;
@@ -132,6 +147,17 @@ if [ "$status" != 0 ] && grep -q '^FAIL worker processed product.updated$' "$out
 else
   fail "a worker that logs no product.updated fails the three consumption checks (status $status)"
   tail -n 20 "$out"
+fi
+
+mkdir -p "$WORK/unbudgeted"
+touch "$WORK/unbudgeted/unbudgeted"
+run unbudgeted
+check="every movable kube-system pod has one disruption budget (not: kube-dns-a (2 budgets) metrics-server-a (0 budgets) )"
+if [ "$status" != 0 ] && grep -qxF "FAIL $check" "$out" && grep -qx 'failures=1' "$record/summary.txt" 2>/dev/null; then
+  pass "a kube-system pod without one budget fails the budget check"
+else
+  fail "a kube-system pod without one budget fails the budget check (status $status)"
+  grep 'kube-system pod' "$out" || tail -n 20 "$out"
 fi
 
 echo "failures=$failures"
