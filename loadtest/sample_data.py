@@ -94,13 +94,22 @@ def run_probe(source: str, command: list[str], writer: Writer, stop) -> None:
             )
             stop.wait(10)
             continue
-        watcher = threading.Thread(target=_stop_on, args=(stop, process), daemon=True)
-        watcher.start()
-        for line in process.stdout:
-            if line.strip():
-                writer.write(parse_line(source, line))
-        process.wait()
-        stderr = process.stderr.read().strip().splitlines()
+        with process:
+            watcher = threading.Thread(target=_stop_on, args=(stop, process), daemon=True)
+            watcher.start()
+            try:
+                for line in process.stdout:
+                    if line.strip():
+                        writer.write(parse_line(source, line))
+            except (OSError, ValueError) as error:
+                # Record the failure and start a new session, so the thread
+                # does not end silently and the VM keeps its telemetry.
+                writer.write(
+                    {"kind": "session", "source": source, "ts": time.time(), "error": repr(error)}
+                )
+                process.terminate()
+            process.wait()
+            stderr = process.stderr.read().strip().splitlines()
         if stop.is_set():
             break
         writer.write(

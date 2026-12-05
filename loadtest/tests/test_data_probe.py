@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import redirect_stdout
@@ -179,6 +180,34 @@ class LoopTest(unittest.TestCase):
             process.stdout.close()
 
 
+class ProbeSessionTest(unittest.TestCase):
+    """run_probe with a local command in place of the SSH session."""
+
+    def test_a_line_without_a_time_is_recorded_and_sampling_goes_on(self):
+        out = StringIO()
+        writer = sample_data.Writer(out)
+        stop = threading.Event()
+        lines = 'printf "1796487598.1\\t{\\"connections\\":1}\\nbanner text\\n1796487599.1\\t{}\\n"'
+        thread = threading.Thread(
+            target=sample_data.run_probe, args=("postgres", ["sh", "-c", lines], writer, stop)
+        )
+        thread.start()
+        deadline = time.monotonic() + 5
+        while '"kind": "session"' not in out.getvalue() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        stop.set()
+        thread.join(timeout=15)
+        self.assertFalse(thread.is_alive())
+        records = [json.loads(line) for line in out.getvalue().splitlines()]
+        samples = [r for r in records if r["kind"] == "sample"]
+        self.assertEqual(len(samples), 3)
+        self.assertIn("no timestamp", samples[1]["error"])
+        self.assertEqual(writer.samples["postgres"], 3)
+        self.assertEqual(writer.errors["postgres"], 1)
+        # The session ended by itself, so the sampler records it as dropped.
+        self.assertEqual(records[-1]["kind"], "session")
+
+
 class ParseTest(unittest.TestCase):
     def test_a_line_gives_its_time_and_numeric_values(self):
         record = data_probe.parse_line(
@@ -192,8 +221,13 @@ class ParseTest(unittest.TestCase):
         record = data_probe.parse_line("postgres", "1796487598.1\tpsql: error: connection refused")
         self.assertEqual(record["values"], {})
         self.assertIn("connection refused", record["error"])
-        self.assertIn("error", data_probe.parse_line("postgres", "garbage"))
         self.assertIn("error", data_probe.parse_line("postgres", "1796487598.1"))
+        # A line without a valid time gets the time when it arrived.
+        for line in ("garbage", "nan\t{}", "Warning: no time\t{}"):
+            record = data_probe.parse_line("postgres", line, received=1796487600.0)
+            self.assertEqual((record["ts"], record["values"]), (1796487600.0, {}), line)
+            self.assertIn("no timestamp", record["error"])
+        self.assertIsInstance(data_probe.parse_line("redis", "garbage")["ts"], float)
         self.assertIn("error", data_probe.parse_line("postgres", "1796487598.1\t[1, 2]"))
 
 

@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import base64
 import json
+import math
+import time
 
 from .telemetry import Series, instant_observation
 
@@ -158,17 +160,22 @@ def ssh_command(vm: str, zone: str, project: str, script: str) -> list[str]:
     ]
 
 
-def parse_line(source: str, line: str) -> dict:
+def parse_line(source: str, line: str, received: float | None = None) -> dict:
     """Turn one probe line into a sample record.
 
     A line that is not ``<time> TAB <JSON object>`` becomes a record with
-    an error and no values, so the export marks a gap.
+    an error and no values, so the export marks a gap. A line without a
+    valid time gets the time when the sampler received it (``received``,
+    or now).
     """
     stamp, sep, payload = line.rstrip("\n").partition("\t")
     record: dict = {"kind": "sample", "source": source}
     try:
         record["ts"] = round(float(stamp), 3)
     except ValueError:
+        record["ts"] = None
+    if record["ts"] is None or not math.isfinite(record["ts"]):
+        record["ts"] = round(time.time() if received is None else received, 3)
         return {**record, "values": {}, "error": f"no timestamp: {line[:200]!r}"}
     if not sep:
         return {**record, "values": {}, "error": "no payload"}
