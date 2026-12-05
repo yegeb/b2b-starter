@@ -231,6 +231,7 @@ class ApprovalJourneyTest(unittest.TestCase):
             out.ids,
             {
                 "cart": "cart_1",
+                "requesting_approval": "cart_1",
                 "approval": "appr_1",
                 "completing_cart": "cart_1",
                 "order": "order_2",
@@ -455,6 +456,15 @@ class AsyncIdsTest(unittest.TestCase):
         out = Outcome()
         journeys(FakeClient(routes)).quote(out)
         self.assertEqual(out.ids["quote_revision_number"], 2)
+
+    def test_an_approval_request_with_a_lost_response_keeps_its_attempt(self):
+        routes = ApprovalJourneyTest().routes({"carts_with_approvals": []})
+        routes[("POST", "/store/carts/{cart}/approvals")] = (504, {"message": "upstream timeout"})
+        out = Outcome()
+        with self.assertRaises(JourneyFailure):
+            journeys(FakeClient(routes)).request_approval(out)
+        self.assertEqual(out.ids["requesting_approval"], out.ids["cart"])
+        self.assertNotIn("approval_requests", out.ids)
 
     def test_a_quote_send_with_a_lost_response_keeps_its_attempt(self):
         routes, _quantity = QuoteJourneyTest().routes(47.2)

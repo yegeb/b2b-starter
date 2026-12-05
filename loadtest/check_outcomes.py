@@ -309,6 +309,28 @@ def evaluate(run_dir: Path, fixtures: dict, client) -> dict:
                 for r in quote.get("revisions") or []
             ]
 
+    # An approval request whose response was lost has no approval IDs in
+    # the journal. The approvals of its cart name the notifications that
+    # reconcile-load checks.
+    unrecorded_approvals = []
+    buyer_tokens: dict[int, str] = {}
+    for entry in entries:
+        ids = entry["ids"]
+        if "requesting_approval" in ids and "approval_requests" not in ids:
+            if entry["slot"] not in buyer_tokens:
+                account = slots[entry["slot"]]["gated"]["buyer"]
+                buyer_tokens[entry["slot"]] = sign_in(client, "customer", account)
+            buyer = buyer_tokens[entry["slot"]]
+            cart = client.call(
+                "GET",
+                f"/store/carts/{ids['requesting_approval']}?fields=id,*approvals",
+                token=buyer,
+            )["cart"]
+            unrecorded_approvals += [
+                {"approval": approval["id"], "cart": cart["id"], "slot": entry["slot"]}
+                for approval in cart.get("approvals") or []
+            ]
+
     stock = None
     if fixtures.get("stock") and any(entry["journey"] == "stock" for entry in entries):
         stock = check_stock(client, merchant, fixtures, entries)
@@ -329,6 +351,7 @@ def evaluate(run_dir: Path, fixtures: dict, client) -> dict:
         # The orders that the journal cannot name, for async_check.py
         # reconcile-load: an order from a cart sends a notification.
         "unrecorded_quote_sends": unrecorded_sends,
+        "unrecorded_approval_requests": unrecorded_approvals,
         "unrecorded_orders": [
             {"order": order, "cart": cart, "customer_id": buyers.get(order)}
             for order, cart in sorted(unrecorded.items())

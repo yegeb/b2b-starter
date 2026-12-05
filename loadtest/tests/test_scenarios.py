@@ -219,6 +219,18 @@ class CatalogueTest(unittest.TestCase):
         # 16 pods at one a minute after the 5-minute window.
         self.assertGreaterEqual(segments[-1].duration_s, 300 + 16 * 60)
 
+    def test_the_scale_down_scenario_needs_the_hpa(self):
+        self.assertEqual(scenarios.get("scale-down").modes, ("hpa",))
+        with self.assertRaisesRegex(PlanError, "needs the HPA mode"):
+            scenarios.Scenario(
+                "x",
+                "X",
+                "#0",
+                "x",
+                lambda c: StagedProfile(c, 1, 0, 1, 0),
+                checks=("scale_down",),
+            )
+
     def test_a_scenario_rejects_an_unknown_check(self):
         with self.assertRaisesRegex(PlanError, "unknown checks"):
             scenarios.Scenario(
@@ -255,6 +267,12 @@ class ScenarioRunTest(unittest.TestCase):
         self.assertIn("Leave them out", self.rejects("hpa", "--scenario", "soak", "--users", "5"))
         self.assertIn("only for --scenario", self.rejects("hpa", "--capacity", "8"))
         self.assertIn("only for fixed and hpa", self.rejects("smoke", "--scenario", "soak"))
+
+    def test_a_fixed_run_refuses_an_hpa_only_scenario(self):
+        self.assertIn(
+            "runs only in hpa mode",
+            self.rejects("fixed", "--api-replicas", "4", "--scenario", "scale-down"),
+        )
 
     def test_the_trigger_state_and_the_stock_fixture_must_match_the_scenario(self):
         self.assertIn(

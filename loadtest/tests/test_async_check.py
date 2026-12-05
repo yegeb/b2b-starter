@@ -888,12 +888,12 @@ class LoadRunJobsTest(unittest.TestCase):
         )
         # A quote's order has no cart, so it sends no order notification.
         # Without the outcome check, the unfinished checkouts are unnamed.
-        self.assertEqual(unnamed, {"orders": 2, "quote_sends": 0})
+        self.assertEqual(unnamed, {"orders": 2, "approval_requests": 0, "quote_sends": 0})
 
     def test_the_outcome_check_names_the_orders_of_unfinished_checkouts(self):
         jobs, unnamed = aj.load_run_jobs(self.entries(), self.FIXTURES, self.OUTCOMES)
         self.assertIn(aj.send_key(aj.order_event("order_9"), "cus_open"), {job.key for job in jobs})
-        self.assertEqual(unnamed, {"orders": 0, "quote_sends": 0})
+        self.assertEqual(unnamed, {"orders": 0, "approval_requests": 0, "quote_sends": 0})
 
     def test_a_quote_send_with_a_lost_response_is_checked_or_fails(self):
         entries = [
@@ -919,6 +919,21 @@ class LoadRunJobsTest(unittest.TestCase):
         self.assertEqual(unnamed["quote_sends"], 1)
         problems = aj.load_run_report([], {}, unnamed)["problems"]
         self.assertTrue(any("1 quote sends have no known revision" in p for p in problems))
+
+    def test_an_approval_request_with_a_lost_response_is_checked_or_fails(self):
+        lost = {"slot": 0, "journey": "approval", "ok": False, "ids": {"requesting_approval": "c7"}}
+        entries = [*self.entries(), lost]
+        outcomes = {
+            **self.OUTCOMES,
+            "unrecorded_approval_requests": [{"approval": "appr_7", "cart": "c7", "slot": 0}],
+        }
+        jobs, unnamed = aj.load_run_jobs(entries, self.FIXTURES, outcomes)
+        self.assertIn(aj.send_key(aj.approval_event("appr_7"), "cus_admin"), {j.key for j in jobs})
+        self.assertEqual(unnamed["approval_requests"], 0)
+        _, unnamed = aj.load_run_jobs(entries, self.FIXTURES, None)
+        self.assertEqual(unnamed["approval_requests"], 1)
+        problems = aj.load_run_report([], {}, unnamed)["problems"]
+        self.assertTrue(any("1 approval requests have no known approvals" in p for p in problems))
 
     def test_unnamed_effects_fail_the_reconciliation(self):
         report = self.settle(outcomes=None)

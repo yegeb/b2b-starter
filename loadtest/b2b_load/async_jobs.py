@@ -654,6 +654,18 @@ def totals(jobs: list[Job], checks: dict[str, dict]) -> dict:
 # journal holds their IDs, so the expected side effects follow from it.
 
 
+def approval_job(approval_id: str, approver: str | None) -> Job:
+    """The notification of one approval request to the company admin."""
+    business = approval_event(approval_id)
+    return Job(
+        kind="notification",
+        case="load_approval",
+        key=send_key(business, approver),
+        state=OUTSTANDING,
+        ids={"approval_id": approval_id, "event_id": recipient_event(business, approver)},
+    )
+
+
 def load_run_jobs(
     entries: list[dict], fixtures: dict, outcomes: dict | None = None
 ) -> tuple[list[Job], dict]:
@@ -667,20 +679,24 @@ def load_run_jobs(
     * Each quote send produces one PDF for its revision.
 
     A journey that ended before its order or quote send response has no
-    order ID or revision in the journal. check_outcomes.py reads those from
-    the backend and records them in ``outcomes`` (outcomes.json) as
-    ``unrecorded_orders`` and ``unrecorded_quote_sends``. They become jobs
-    like any other.
+    order ID, approval IDs or revision in the journal. check_outcomes.py
+    reads those from the backend and records them in ``outcomes``
+    (outcomes.json) as ``unrecorded_orders``, ``unrecorded_approval_requests``
+    and ``unrecorded_quote_sends``. They become jobs like any other.
 
     Return the jobs and the counts of effects that remain unnamed: without
     the outcome check, the orders of unfinished checkouts and the unfinished
-    quote sends, and in any case quote sends without a revision number.
+    approval requests and quote sends, and in any case quote sends without a
+    revision number.
     """
     jobs: list[Job] = []
-    unnamed = {"orders": 0, "quote_sends": 0}
+    unnamed = {"orders": 0, "approval_requests": 0, "quote_sends": 0}
     checked = outcomes is not None
     outcomes = outcomes or {}
     found = {o["cart"]: o for o in outcomes.get("unrecorded_orders") or [] if o.get("cart")}
+    for request in outcomes.get("unrecorded_approval_requests") or []:
+        approver = fixtures["slots"][request["slot"]]["gated"]["approver"].get("customer_id")
+        jobs.append(approval_job(request["approval"], approver))
     for send in outcomes.get("unrecorded_quote_sends") or []:
         jobs.append(
             Job(
@@ -736,19 +752,10 @@ def load_run_jobs(
                 unnamed["orders"] += 1
         approver = slot["gated"]["approver"].get("customer_id")
         for approval_id in filter(None, (ids.get("approval_requests") or "").split(",")):
-            business = approval_event(approval_id)
-            jobs.append(
-                Job(
-                    kind="notification",
-                    case="load_approval",
-                    key=send_key(business, approver),
-                    state=OUTSTANDING,
-                    ids={
-                        "approval_id": approval_id,
-                        "event_id": recipient_event(business, approver),
-                    },
-                )
-            )
+            jobs.append(approval_job(approval_id, approver))
+        if "requesting_approval" in ids and "approval_requests" not in ids and not checked:
+            # Without the outcome check the request may have committed, unchecked.
+            unnamed["approval_requests"] += 1
         if "sending_quote" in ids and "quote_revision" not in ids and not checked:
             # Without the outcome check the send may have committed, unchecked.
             unnamed["quote_sends"] += 1
@@ -819,6 +826,11 @@ def load_run_report(jobs: list[Job], checks: dict[str, dict], unnamed: dict) -> 
             f"{unnamed['orders']} unfinished checkouts may have placed orders whose "
             "notifications are unchecked. Run check_outcomes.py first, so that "
             "outcomes.json names those orders."
+        )
+    if unnamed.get("approval_requests"):
+        problems.append(
+            f"{unnamed['approval_requests']} approval requests have no known approvals, so "
+            "their notifications are unchecked. Run check_outcomes.py first."
         )
     if unnamed.get("quote_sends"):
         problems.append(

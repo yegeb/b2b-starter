@@ -35,6 +35,7 @@ class FakeBackend:
         self.approvals = approvals or {}
         self.quotes = quotes or {}
         self.revisions = revisions or {}  # quote ID -> committed revision numbers
+        self.cart_approvals: dict[str, list[str]] = {}  # cart ID -> committed approval IDs
 
     def call(self, method, path, body=None, token=None):
         if path.startswith("/auth/"):
@@ -62,6 +63,10 @@ class FakeBackend:
                     {"approvals": [{"id": i, "status": s} for i, s in self.approvals.items()]}
                 ]
             }
+        if path.startswith("/store/carts/") and "fields=id,*approvals" in path:
+            cart_id = path.split("/")[3].split("?")[0]
+            approvals = [{"id": a} for a in self.cart_approvals.get(cart_id, [])]
+            return {"cart": {"id": cart_id, "approvals": approvals}}
         if path.startswith("/admin/quotes/") and "fields=id,revisions" in path:
             quote_id = path.split("/")[3].split("?")[0]
             numbers = self.revisions.get(quote_id, [])
@@ -110,7 +115,15 @@ GOOD_ORDERS = {"o1": ("cus_open", "c1"), "o2": ("cus_gated", "c2"), "o3": ("cus_
 
 class OutcomeCheckTest(unittest.TestCase):
     def run_check(
-        self, entries, orders, *, exit_code=0, users=None, summary_counts=None, revisions=None
+        self,
+        entries,
+        orders,
+        *,
+        exit_code=0,
+        users=None,
+        summary_counts=None,
+        revisions=None,
+        cart_approvals=None,
     ):
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp) / "run-1"
@@ -133,6 +146,7 @@ class OutcomeCheckTest(unittest.TestCase):
                 quotes={"q1": "cus_open"},
                 revisions=revisions,
             )
+            backend.cart_approvals = cart_approvals or {}
             return check_outcomes.evaluate(run_dir, FIXTURES, backend)
 
     def test_a_complete_run_passes_and_reports_side_effects(self):
@@ -179,6 +193,14 @@ class OutcomeCheckTest(unittest.TestCase):
         self.assertEqual(
             report["unrecorded_quote_sends"],
             [{"quote": "q7", "revision": "qrev_1", "revision_number": 1}],
+        )
+
+    def test_an_approval_request_with_a_lost_response_names_its_approvals(self):
+        lost = entry("approval", ok=False, error="x", cart="c7", requesting_approval="c7")
+        report = self.run_check([*GOOD, lost], GOOD_ORDERS, cart_approvals={"c7": ["ap7"]})
+        self.assertEqual(
+            report["unrecorded_approval_requests"],
+            [{"approval": "ap7", "cart": "c7", "slot": 0}],
         )
 
     def test_journal_counts_that_differ_from_the_summary_fail(self):

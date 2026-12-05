@@ -197,6 +197,10 @@ def parse_args(argv: list[str] | None):
         if given:
             parser.error(f"--scenario sets {', '.join(given)}. Leave them out.")
         scenario = scenarios.get(args.scenario)
+        if args.mode not in scenario.modes:
+            parser.error(
+                f"The {scenario.name} scenario runs only in {' or '.join(scenario.modes)} mode."
+            )
         args.mix = scenario.mix
         args.wait_min, args.wait_max = scenario.wait
     elif args.capacity is not None:

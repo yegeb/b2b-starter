@@ -197,6 +197,9 @@ class Journeys:
             if approvals:
                 out.ids["approval_requests"] = ",".join(approvals)
 
+        # The request can commit although its response is lost. Mark the
+        # attempt, so the outcome check reads the cart's approvals.
+        out.ids["requesting_approval"] = cart_id
         self.api.call(
             "POST",
             "/store/carts/{cart}/approvals",

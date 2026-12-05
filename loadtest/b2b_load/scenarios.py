@@ -56,7 +56,8 @@ class Scenario:
     profile: Callable[[int], StagedProfile | SegmentProfile]
     mix: str = DEFAULT_MIX
     wait: tuple[float, float] = REALISTIC_WAIT
-    mode: str = "hpa"
+    # The scaling modes that the scenario can run in.
+    modes: tuple[str, ...] = ("hpa", "fixed")
     async_triggers: str = "paused"
     checks: tuple[str, ...] = ()
     # The limits that end the step sequence: a key of b2b_load.slo.STEP_LIMITS.
@@ -75,8 +76,11 @@ class Scenario:
         unknown = set(self.checks) - set(CHECKS)
         if unknown:
             raise PlanError(f"{self.name}: unknown checks {sorted(unknown)}.")
-        if self.mode not in ("hpa", "fixed"):
-            raise PlanError(f"{self.name}: the mode must be hpa or fixed.")
+        if not self.modes or set(self.modes) - {"hpa", "fixed"}:
+            raise PlanError(f"{self.name}: the modes must be hpa or fixed.")
+        if "scale_down" in self.checks and "fixed" in self.modes:
+            # The scale-down criterion measures the return to the HPA minimum.
+            raise PlanError(f"{self.name}: the scale_down check needs the HPA mode.")
         if self.async_triggers not in ("paused", "active"):
             raise PlanError(f"{self.name}: the triggers must be paused or active.")
         if self.step_limits not in STEP_LIMITS:
@@ -292,6 +296,7 @@ CATALOGUE: dict[str, Scenario] = {
             "the load and keep sampling for 30 minutes. The HPA and the cluster autoscaler "
             "must return to the baseline without failed requests.",
             _scale_down,
+            modes=("hpa",),
             checks=("scale_down",),
             drop_order=3,
             cold_start=True,
