@@ -10,7 +10,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 from matplotlib import pyplot as plt  # noqa: E402
-from matplotlib.ticker import FuncFormatter, MaxNLocator  # noqa: E402
+from matplotlib.ticker import FuncFormatter, MaxNLocator, NullLocator  # noqa: E402
 from runs import BIN_S, Run, request_bins  # noqa: E402
 
 # Okabe-Ito colors, readable for color-blind viewers and on a projector.
@@ -18,6 +18,7 @@ COLORS = ("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#00
 MARKERS = ("o", "s", "D", "^", "v", "P", "X")
 SLIDE = (13.33, 7.5)
 LB_TIMEOUT_MS = 30000
+NO_TELEMETRY = "No cluster telemetry in this run"
 STYLE = {
     "font.size": 15,
     "axes.titlesize": 17,
@@ -137,6 +138,31 @@ def telemetry_xy(run: Run, series: str):
     return [at - run.start for at, _ in values], [value for _, value in values]
 
 
+def telemetry_steps(axis, run: Run, series, unit_s: float = 1) -> bool:
+    """Step each telemetry series that has a value; state the gap when none has one.
+
+    ``series`` holds (name, label, color) tuples. A run without cluster telemetry, such
+    as a local run, gets a note in the panel instead of empty lines in the legend.
+    """
+    drawn = False
+    for name, label, color in series:
+        x, y = telemetry_xy(run, name)
+        if any(not math.isnan(value) for value in y):
+            axis.step([value / unit_s for value in x], y, where="post", color=color, label=label)
+            drawn = True
+    if not drawn:
+        axis.text(
+            0.5,
+            0.5,
+            NO_TELEMETRY,
+            transform=axis.transAxes,
+            ha="center",
+            va="center",
+            color="#555555",
+        )
+    return drawn
+
+
 def shade(axis, run: Run, unit_s: float = 1):
     """Shade each measured window; ``unit_s`` is the length of one x unit in seconds."""
     for window in run.windows:
@@ -174,7 +200,12 @@ def scaling(run: Run, output: Path, events) -> list[Path]:
         3, 1, figsize=SLIDE, sharex=True, gridspec_kw={"height_ratios": (1, 1.3, 1)}
     )
     x, y = telemetry_xy(run, "locust_users")
-    axes[0].plot(x, y, color=COLORS[6], label="Users")
+    if x:
+        axes[0].plot(x, y, color=COLORS[6], label="Users")
+        axes[0].set_ylabel("users")
+    else:
+        # Without the users series the panel shows the request rate only.
+        axes[0].yaxis.set_major_locator(NullLocator())
     bins = request_bins(run)
     twin = axes[0].twinx()
     twin.plot(
@@ -187,21 +218,20 @@ def scaling(run: Run, output: Path, events) -> list[Path]:
     twin.set_ylabel("requests/s", color=COLORS[2])
     twin.set_ylim(bottom=0)
     twin.spines["right"].set_visible(True)
-    axes[0].set_ylabel("users")
     axes[0].set_title("Load", loc="left")
-    for series, label, color in (
+    pods = (
         ("api_hpa_desired_replicas", "API pods desired", COLORS[4]),
         ("api_replicas_ready", "API pods ready", COLORS[0]),
         ("cluster_nodes", "Nodes", COLORS[1]),
         ("api_pods_unschedulable", "API pods unschedulable", COLORS[3]),
-    ):
-        x, y = telemetry_xy(run, series)
-        if x and any(value for value in y if not math.isnan(value)):
-            axes[1].step(x, y, where="post", color=color, label=label)
+    )
+    if telemetry_steps(axes[1], run, pods):
+        axes[1].yaxis.set_major_locator(MaxNLocator(integer=True))
+        axes[1].legend(loc="upper left", bbox_to_anchor=(1.01, 1), frameon=False)
+    else:
+        axes[1].yaxis.set_major_locator(NullLocator())
     axes[1].set_ylabel("count")
-    axes[1].yaxis.set_major_locator(MaxNLocator(integer=True))
     axes[1].set_title("API pods and nodes", loc="left")
-    axes[1].legend(loc="upper left", bbox_to_anchor=(1.01, 1), frameon=False)
     axes[2].bar(
         [b[0] - BIN_S / 2 for b in bins],
         [100 * b[2] / b[1] if b[1] else 0 for b in bins],
@@ -230,26 +260,34 @@ def scaling_overview(runs: list[Run], output: Path) -> list[Path]:
     columns = min(3, len(runs))
     rows = math.ceil(len(runs) / columns)
     figure, axes = plt.subplots(rows, columns, figsize=SLIDE, sharey=True, squeeze=False)
+    # The panels share one y axis, so one locator: integer counts when any run has telemetry.
+    locator = NullLocator()
     for axis, run in zip(axes.flat, runs, strict=False):
-        for series, label, color in (
+        series = (
             ("api_replicas_ready", "API pods ready", COLORS[0]),
             ("cluster_nodes", "Nodes", COLORS[1]),
-        ):
-            x, y = telemetry_xy(run, series)
-            axis.step([value / 60 for value in x], y, where="post", color=color, label=label)
+        )
+        if telemetry_steps(axis, run, series, 60):
+            locator = MaxNLocator(integer=True)
         shade(axis, run, 60)
         axis.set_title(f"{run.users} users, {run.mode}\n{run.scenario_name}", fontsize=13)
-        axis.yaxis.set_major_locator(MaxNLocator(integer=True))
-        axis.set_ylim(bottom=0)
         axis.grid(alpha=0.3)
+    # Fix the shared limits only after every run is drawn: set_ylim stops autoscaling,
+    # so an earlier call would clip a later run with more pods or nodes.
+    axes[0][0].set_ylim(bottom=0)
+    axes[0][0].yaxis.set_major_locator(locator)
     for axis in list(axes.flat)[len(runs) :]:
         axis.set_visible(False)
     for axis in axes[-1]:
         axis.set_xlabel("minutes")
-    handles, labels = axes[0][0].get_legend_handles_labels()
-    figure.legend(handles, labels, loc="lower center", ncol=2, frameon=False)
+    legend = {}
+    for axis in axes.flat:
+        for handle, label in zip(*axis.get_legend_handles_labels(), strict=True):
+            legend.setdefault(label, handle)
+    if legend:
+        figure.legend(legend.values(), legend.keys(), loc="lower center", ncol=2, frameon=False)
     figure.suptitle("API pods and nodes against time (grey: measurement window)")
-    figure.tight_layout(rect=(0, 0.06, 1, 1))
+    figure.tight_layout(rect=(0, 0.06 if legend else 0, 1, 1))
     return save(figure, output, "scaling_overview")
 
 
@@ -279,12 +317,15 @@ def disruptions(run: Run, output: Path, events, table) -> list[Path]:
                 linewidth=0,
             )
     event_lines(axes[0], run, events, labels=True)
-    x, y = telemetry_xy(run, "api_replicas_ready")
-    axes[1].step(x, y, where="post", color=COLORS[0], label="API pods ready")
-    x, y = telemetry_xy(run, "cluster_nodes")
-    axes[1].step(x, y, where="post", color=COLORS[1], label="Nodes")
-    axes[1].yaxis.set_major_locator(MaxNLocator(integer=True))
-    axes[1].legend(loc="upper left", bbox_to_anchor=(1.01, 1), frameon=False)
+    series = (
+        ("api_replicas_ready", "API pods ready", COLORS[0]),
+        ("cluster_nodes", "Nodes", COLORS[1]),
+    )
+    if telemetry_steps(axes[1], run, series):
+        axes[1].yaxis.set_major_locator(MaxNLocator(integer=True))
+        axes[1].legend(loc="upper left", bbox_to_anchor=(1.01, 1), frameon=False)
+    else:
+        axes[1].yaxis.set_major_locator(NullLocator())
     axes[1].set_xlabel("Seconds since the run started (shaded red: until the last error)")
     for axis in axes:
         event_lines(axis, run, events)

@@ -6,10 +6,12 @@ import gzip
 import io
 import json
 import math
+import shutil
 import sys
 import tempfile
 import textwrap
 import unittest
+import warnings
 from pathlib import Path
 from unittest import mock
 
@@ -17,6 +19,7 @@ ANALYSIS = Path(__file__).resolve().parents[1] / "analysis"
 sys.path.insert(0, str(ANALYSIS))
 
 import criteria  # noqa: E402
+import figures  # noqa: E402
 import projection  # noqa: E402
 import runs  # noqa: E402
 import session_report  # noqa: E402
@@ -730,6 +733,85 @@ class SessionReportTest(unittest.TestCase):
                 ["report", "--session", str(runs_dir / "session.json"), "--output", str(output)]
             )
         self.assertEqual(first, (output / "capacity_vs_users.svg").read_bytes())
+
+    def report_figures(self, *run_dirs):
+        """Run the report and return its figures by name, with every warning it raised."""
+        drawn = {}
+        save = figures.save
+
+        def keep(figure, output, slug):
+            drawn[slug] = figure
+            return save(figure, output, slug)
+
+        with (
+            warnings.catch_warnings(record=True) as raised,
+            mock.patch.object(figures, "save", side_effect=keep),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            warnings.simplefilter("always")
+            session_report.main(
+                ["report", *map(str, run_dirs), "--output", str(self.root / "report")]
+            )
+        return drawn, [str(warning.message) for warning in raised]
+
+    def test_figures_of_a_run_without_telemetry(self):
+        local = write_run(
+            self.root,
+            "abc-local-hpa-u30-r1",
+            users=30,
+            phases=[
+                {
+                    "phase": name,
+                    "start": utc(start),
+                    "end": utc(start + 60),
+                    "measured_start": utc(start + 10),
+                    "measured": True,
+                    "step": True,
+                    "users": users,
+                }
+                for name, start, users in (("step-1", 0, 15), ("step-2", 60, 30))
+            ],
+        )
+        shutil.rmtree(local / "telemetry")
+        cluster = write_run(self.root, "abc-b1-hpa-u10-r1")
+        for run_dirs in ((local,), (local, cluster)):
+            with self.subTest(runs=len(run_dirs)):
+                drawn, raised = self.report_figures(*run_dirs)
+                self.assertEqual(raised, [])
+                # Other figures use empty lines on purpose, as legend keys of line styles.
+                for slug, figure in drawn.items():
+                    if not slug.startswith(("scaling", "disruptions")):
+                        continue
+                    plotted = {
+                        line.get_label()
+                        for axis in figure.axes
+                        for line in axis.get_lines()
+                        if len(line.get_xdata())
+                    }
+                    for legend in [*figure.legends, *(a.get_legend() for a in figure.axes)]:
+                        for text in legend.get_texts() if legend else ():
+                            self.assertIn(text.get_text(), plotted, slug)
+                panels = [
+                    (drawn["scaling_abc-local-hpa-u30-r1"].axes[1], "API pods and nodes"),
+                    (drawn["disruptions_abc-local-hpa-u30-r1"].axes[1], "API pods ready"),
+                    (drawn["scaling_overview"].axes[0], "API pods ready"),
+                ]
+                for axis, series in panels:
+                    self.assertIn(
+                        figures.NO_TELEMETRY, [text.get_text() for text in axis.texts], series
+                    )
+                    self.assertIsNone(axis.get_legend(), series)
+                    if len(run_dirs) == 1:
+                        self.assertEqual(list(axis.get_yticks()), [], series)
+                self.assertEqual(
+                    list(drawn["scaling_abc-local-hpa-u30-r1"].axes[0].get_yticks()), []
+                )
+                if len(run_dirs) == 2:
+                    # The run with telemetry keeps its count ticks, and the shared axis
+                    # reaches its two pods and nodes after the empty panel before it.
+                    overview = drawn["scaling_overview"].axes[1]
+                    self.assertTrue(len(overview.get_yticks()))
+                    self.assertGreaterEqual(overview.get_ylim()[1], 2)
 
 
 if __name__ == "__main__":
