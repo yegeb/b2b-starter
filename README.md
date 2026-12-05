@@ -361,6 +361,13 @@ The functions stay between sessions.
 To pause and resume the Pub/Sub consumers for a measurement run, use [`function-triggers.sh`](infra/scripts/function-triggers.sh).
 See [Cloud functions](infra/terraform/functions/README.md) for the instance caps, the trigger pause and the cloud checks.
 
+The deployed P3 run checked the image result reconciliation (I4) with real object generations.
+Each published image had one result object and two derivatives, and the two rejected images had no derivative.
+In the replacement pair, the older upload became `superseded` and the worker did not publish its result, and the newer upload published.
+The older result arrived before the newer one, so this run did not deliver a late older result.
+The late older result, the worker restart and the storefront thumbnail were checked locally only ([I4 evidence](docs/project/implementation-plan/06-images.md)).
+See [P3 reconciliation evidence](loadtest/results/README.md#reconciliation-of-the-full-run).
+
 ### 10. Health checks
 
 Run the checks in a running session:
@@ -449,7 +456,6 @@ See [Each cloud session](infra/README.md#each-cloud-session) and [Session teardo
 ### Known gaps
 
 - **Single-zone data (G5, [#62](https://github.com/yegeb/b2b-starter/issues/62)):** the schedule `b2b-data-snapshots` snapshots both data disks every 4 hours and keeps the snapshots for 3 days, so a restore can lose about 4 hours of writes: 4 hours plus the start delay of the schedule, at most 5 hours, which the teardown checks. The snapshots hold the PostgreSQL role password verifiers, so keep snapshot access with the project owners. The PostgreSQL TLS key stays on the boot disk ([#214](https://github.com/yegeb/b2b-starter/issues/214)). Recovery into the production role is manual. See [G5](docs/project/implementation-plan/07-foundation.md#g5--backup-and-isolated-restore) for the restore time, cost and limits.
-- **Image result reconciliation (I4, [#57](https://github.com/yegeb/b2b-starter/issues/57)):** the worker logic exists and passed its local tests. Its check with real object generations in the deployed system is not done.
 
 ## Project Structure
 
