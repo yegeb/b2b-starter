@@ -186,7 +186,8 @@ resource "google_container_node_pool" "main" {
 
   initial_node_count = var.initial_node_count
 
-  # One node for normal use, at most two (PDF section 3.1, K2).
+  # One node for normal use. At most four for the HPA peak of eight API pods
+  # (#69); the PDF section 3.1 estimate plans two.
   autoscaling {
     min_node_count = 1
     max_node_count = var.max_node_count

@@ -74,9 +74,11 @@ if ! ruby -ryaml -e '
   fail "gateway.yaml: missing HSTS or TLS policy"
 fi
 
-# API scaling (K5): the Deployment leaves the replica count to the HPA or the
-# fixed mode, the HPA stays within the K2 bounds and the budget never blocks a
-# drain of one replica.
+# API scaling (K5, #69): the Deployment leaves the replica count to the HPA or
+# the fixed mode, the HPA scales from one to eight pods, the budget never
+# blocks a drain of one replica, and a rollout keeps every pod below four
+# replicas but may stop one old pod from four on, so it cannot wait forever
+# for room on a full node.
 if ! ruby -ryaml -e '
   api = YAML.load_stream(File.read(ARGV[0])).compact
   dep = api.find { |d| d["kind"] == "Deployment" }
@@ -84,9 +86,27 @@ if ! ruby -ryaml -e '
   hpa = YAML.load_stream(File.read(ARGV[1])).compact.find { |d| d["kind"] == "HorizontalPodAutoscaler" }
   abort "replicas set" if dep["spec"].key?("replicas")
   abort "budget" unless pdb && pdb["spec"] == {"maxUnavailable" => 1, "selector" => {"matchLabels" => dep["spec"]["selector"]["matchLabels"]}}
-  abort "bounds" unless hpa["spec"]["minReplicas"] == 1 && hpa["spec"]["maxReplicas"] == 4 && hpa["spec"]["scaleTargetRef"]["name"] == "api"' \
+  abort "bounds" unless hpa["spec"]["minReplicas"] == 1 && hpa["spec"]["maxReplicas"] == 8 && hpa["spec"]["scaleTargetRef"]["name"] == "api"
+  abort "rollout" unless dep["spec"]["strategy"] == {"type" => "RollingUpdate", "rollingUpdate" => {"maxSurge" => 1, "maxUnavailable" => "25%"}}' \
   "$WORK/api.yaml" "$WORK/api-autoscaling.yaml"; then
   fail "api.yaml or api-autoscaling.yaml: wrong API scaling"
+fi
+
+# Node cap (#69): the session node pool holds the HPA maximum with two API
+# pods on each e2-standard-2 node, and the variable default stays within its
+# own validation.
+if ! ruby -ryaml -e '
+  hpa = YAML.load_stream(File.read(ARGV[0])).compact.find { |d| d["kind"] == "HorizontalPodAutoscaler" }
+  tf = File.read(ARGV[1])
+  block = lambda { |name| tf[/variable "#{name}" \{.*?\n\}/m] or abort "no variable #{name}" }
+  nodes = block.call("max_node_count")[/default\s*=\s*(\d+)/, 1].to_i
+  limit = block.call("max_node_count")[/max_node_count <= (\d+)/, 1].to_i
+  type = block.call("node_machine_type")[/default\s*=\s*"([^"]+)"/, 1]
+  per_node = {"e2-standard-2" => 2, "e2-standard-4" => 4}.fetch(type) { abort "unknown machine type #{type}" }
+  abort "default #{nodes} above the validation #{limit}" if nodes > limit
+  abort "#{nodes} x #{type} hold #{nodes * per_node} API pods, the HPA wants #{hpa["spec"]["maxReplicas"]}" if nodes * per_node < hpa["spec"]["maxReplicas"]' \
+  "$WORK/api-autoscaling.yaml" "$INFRA_DIR/terraform/session/variables.tf"; then
+  fail "session/variables.tf: the node pool cannot hold the HPA maximum"
 fi
 
 # Node spread (#69): the scheduler never puts two API pods more on one node

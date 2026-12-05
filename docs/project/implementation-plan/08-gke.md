@@ -188,7 +188,7 @@ It then checks that both images run as `node`, that `node` can write `.next/cach
 
 The session root (`infra/terraform/session/`) creates the zonal Standard cluster `b2b-gke` in `us-central1-a` with GKE 1.36.4-gke.2377000 on the Regular channel.
 It has private nodes, Workload Identity, Dataplane V2, the Gateway API, the Secret Manager add-on and system and workload logging without managed Prometheus.
-The node pool `b2b-pool` has e2-standard-2 nodes with a 50 GiB balanced boot disk, autoscaling from one to two nodes and surge upgrades with `maxSurge 1`, `maxUnavailable 0`.
+The node pool `b2b-pool` has e2-standard-2 nodes with a 50 GiB balanced boot disk, autoscaling from one to four nodes (two until #69) and surge upgrades with `maxSurge 1`, `maxUnavailable 0`.
 GKE creates no default node pool. The Filestore CSI driver is off, because no workload uses it and its node agent took node capacity.
 
 | Measurement on one node | CPU | Memory |
@@ -490,6 +490,26 @@ It is not turned on.
 It needs the `caching` feature flag, and it caches the variant data that the add-to-cart inventory check reads.
 A stock change is then visible to that check only after the event of the change clears the cache.
 The remaining cost belongs to the Medusa core workflows, so the capacity for 25 users comes from the CPU of the API pods and the node spread above.
+
+**Capacity, 5 December 2026 ([#69](https://github.com/yegeb/b2b-starter/issues/69)).** The P2 runs of that day used all the CPU of two e2-standard-2 nodes.
+The API used 2.1 to 2.9 CPU cores in every run, and the busiest node ran at 98 to 106 % of its allocatable CPU.
+Throughput stayed at 9 to 12 requests per second from 25 to 100 users. The added users only waited, and requests passed the 30 s load balancer timeout:
+
+| Run | Journeys ok | Load balancer 504 | Request p95 |
+| --- | --- | --- | --- |
+| Four fixed API pods, 25 users | 849 of 849 | 0 | 7.8 s |
+| HPA, 25 users | 517 of 537 | 20, during the scale-up | 12.7 s |
+| HPA, 50 users | 626 of 897 | 269 | 30.0 s |
+| HPA, 100 users | 553 of 1468 | 911 | 30.0 s |
+
+The data VMs were not the limit: PostgreSQL (e2-medium) used 27 to 43 % CPU and Redis (e2-small) 10 to 15 %.
+The generator used less than 15 % CPU.
+The HPA now scales the API from one to eight pods, and the node pool from one to four nodes.
+The spread rule puts two API pods on each node.
+The CPU target (70 % of the 300m request) does not change.
+A rollout keeps every pod below four replicas (`maxUnavailable: 25%` rounds down) and may stop one old pod from four replicas on.
+With `maxUnavailable: 0` and the spread rule, a rollout of four pods on two full nodes waited forever for room for its surge pod: the cluster autoscaler could not add a node at the two-node cap.
+PDF section 3.1 plans at most two nodes. Four nodes cost more per hour only while the load needs them: the baseline stays one node.
 
 **Consolidation after a scale-out, 3 December 2026 ([#211](https://github.com/yegeb/b2b-starter/issues/211)).** With the default `BALANCED` autoscaling profile the cluster twice kept a second node long after the API was back at one pod: node `-xgsw` for 32 minutes, and node `-6tck` from about 12:35Z to 13:41:15Z, 66 minutes.
 The cluster autoscaler visibility log shows several blockers, each in its own interval:

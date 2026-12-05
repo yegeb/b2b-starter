@@ -19,13 +19,17 @@ spec:
     matchLabels:
       app.kubernetes.io/part-of: b2b-starter
       app.kubernetes.io/component: api
-  # One extra pod during a rollout and no unavailable pod. The K2 capacity
-  # check scheduled this surge on one node.
+  # One extra pod during a rollout. maxUnavailable 25 % rounds down: no pod
+  # is unavailable below four replicas, so a release of the one-pod baseline
+  # keeps serving. From four replicas one old pod may stop before its new pod
+  # is ready, which frees room on a full node: with the spread rule below and
+  # no room for the surge pod, a rollout with maxUnavailable 0 waited for a
+  # node forever (#69). The PodDisruptionBudget also allows one.
   strategy:
     type: RollingUpdate
     rollingUpdate:
       maxSurge: 1
-      maxUnavailable: 0
+      maxUnavailable: 25%
   template:
     metadata:
       labels:

@@ -380,7 +380,7 @@ The checks that sign in make their own synthetic users with generated passwords 
 
 ### 11. Autoscaling
 
-The API scales with a HorizontalPodAutoscaler, [`api-autoscaling.yaml`](infra/kubernetes/api-autoscaling.yaml): one to four pods at 70 % of the CPU request.
+The API scales with a HorizontalPodAutoscaler, [`api-autoscaling.yaml`](infra/kubernetes/api-autoscaling.yaml): one to eight pods at 70 % of the CPU request, on one to four nodes.
 The storefront and the worker keep one pod each.
 A PodDisruptionBudget in [`api.yaml`](infra/kubernetes/api.yaml) allows one unavailable API pod in both modes.
 
