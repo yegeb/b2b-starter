@@ -16,17 +16,19 @@ from dataclasses import dataclass, field
 from .http import Api, Refused, Retry
 
 # A completion that waits too long for a busy inventory lock answers 409
-# invalid_state_error, and the failed completion reserves nothing (#257).
-# A buyer retries it after a short pause, at most this many attempts.
-COMPLETE_ATTEMPTS = 3
+# with type "conflict" (#257), and the failed completion reserves nothing.
+# Medusa gives every conflict the same message, which asks to retry: a
+# completion of the same cart by another request answers it too, and a
+# retry of that returns the order. A buyer retries after a short pause, at
+# most this many attempts, as the backend's stock-contention test does.
+COMPLETE_ATTEMPTS = 5
 RETRY_PAUSE_S = (1.0, 2.0)
-LOCK_TIMEOUT = "Timed-out acquiring lock."
 
 
 def lock_conflict(status: int, body: dict) -> str | None:
-    """A 409 of a busy inventory lock, which the client can retry."""
-    if status == 409 and body.get("message") == LOCK_TIMEOUT:
-        return "the inventory lock was busy"
+    """A 409 conflict, such as a busy inventory lock, which the client can retry."""
+    if status == 409 and body.get("type") == "conflict":
+        return "the request conflicted, for example on a busy inventory lock"
     return None
 
 

@@ -172,11 +172,16 @@ The product gets the shipping profile of that location's shipping options, so th
 The `stock` journey records a refusal for missing stock (HTTP 400 `insufficient_inventory` on the line, or a completion with an inventory error) as the expected outcome, not as an error.
 `check_outcomes.py` then compares the units sold with the stock and the reservations.
 
-In the local container preview on 5 December 2026, the shop sold exactly 50 units, reserved 50 and refused 548 orders cleanly as sold out.
-But 79 of 2759 requests failed with HTTP 500 on the cart completion.
-Medusa reserves the inventory under a lock on the inventory item, and the lock waits at most 5 seconds by default.
-When many completions wait for the same item, the later ones time out.
-So `stock` fails `request_errors` until the backend handles that wait, which is a separate change.
+Medusa reserves the inventory under a lock on the inventory item.
+Since #257 a completion waits up to 15 seconds for that lock and then answers HTTP 409 with type `conflict`, and the failed completion reserves nothing.
+The journeys retry a 409 conflict of the cart completion after a pause of 1 to 2 seconds, at most 5 attempts.
+A retried attempt counts as a success under the name `POST /store/carts/{cart}/complete [409 retry]`, and the evaluator reports their number as `retried_requests` (INFO).
+The last attempt and any other 409 still fail.
+The buyers wait for one lock on purpose, so `stock` reports its p95 latency as INFO instead of judging it.
+
+In the local container preview on 5 December 2026 with #257, the shop sold exactly 50 units, reserved 50 and refused 1385 orders cleanly as sold out.
+No request failed, 35 completions were retried after a 409, and the write p95 was 11.6 seconds.
+Before #257, 79 of 2759 requests failed with HTTP 500 after the 5-second default lock wait.
 
 ### `scale-down`
 

@@ -59,6 +59,15 @@ class FakeClient:
         return response
 
 
+# The body of a busy inventory lock since #257: Medusa answers every
+# conflict with this body.
+CONFLICT = {
+    "code": "invalid_state_error",
+    "type": "conflict",
+    "message": "The request conflicted with another request. You may retry the request "
+    "with the provided Idempotency-Key.",
+}
+
 FIXTURES = {
     "country": "dk",
     "region_id": "reg_1",
@@ -183,7 +192,7 @@ class CheckoutJourneyTest(unittest.TestCase):
             "type": "order",
             "order": {"id": "order_1", "total": 128, "items": [{"quantity": quantity}]},
         }
-        busy = (409, {"type": "invalid_state_error", "message": "Timed-out acquiring lock."})
+        busy = (409, CONFLICT)
         routes = checkout_routes(quantity, complete)
         routes[("POST", "/store/carts/{cart}/complete")] = [busy, (200, complete)]
         client = FakeClient(routes)
@@ -207,7 +216,7 @@ class CheckoutJourneyTest(unittest.TestCase):
 
     def test_a_lock_that_stays_busy_fails_on_the_last_attempt(self):
         quantity = self.quantity(1)
-        busy = (409, {"type": "invalid_state_error", "message": "Timed-out acquiring lock."})
+        busy = (409, CONFLICT)
         routes = checkout_routes(quantity, {})
         routes[("POST", "/store/carts/{cart}/complete")] = [busy]
         client = FakeClient(routes)
@@ -225,7 +234,8 @@ class CheckoutJourneyTest(unittest.TestCase):
     def test_another_conflict_is_not_retried(self):
         quantity = self.quantity(1)
         routes = checkout_routes(quantity, {})
-        routes[("POST", "/store/carts/{cart}/complete")] = (409, {"message": "other"})
+        other = {"code": "invalid_request_error", "type": "not_allowed", "message": "other"}
+        routes[("POST", "/store/carts/{cart}/complete")] = (409, other)
         client = FakeClient(routes)
         with self.assertRaisesRegex(JourneyFailure, "HTTP 409"):
             journeys(client).cart(Outcome())
