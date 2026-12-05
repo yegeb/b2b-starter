@@ -552,6 +552,11 @@ The session root now sets the GKE autoscaling profile `OPTIMIZE_UTILIZATION` (`c
 - Expect the one-node baseline about 5 minutes after the HPA reaches its minimum. `k5-ramp.sh` and the preflight still check it before every run.
 - `verify-release.sh` started its port-forward through the `k` shell function, so its cleanup stopped a subshell and left `kubectl` forwarding the port. A run at 13:16Z left one, and the next run failed its `/health` check on the taken port. The script now starts `kubectl` itself in the background, and a run leaves no port-forward.
 
+**kube-dns budget, 5 December 2026 ([#69](https://github.com/yegeb/b2b-starter/issues/69)).** With the trial-max node pool the cluster stayed on two nodes for more than 20 minutes after a scale-out.
+The cluster autoscaler reported `no.scale.down.node.pod.kube.system.unmovable` for a `kube-dns` replica on each node: the kube-dns autoscaler runs two replicas on two or more nodes, and GKE creates no disruption budget for them, so no node could drain.
+The release now applies [`kube-dns-pdb.yaml`](../../../infra/kubernetes/kube-dns-pdb.yaml), a budget of one unavailable `kube-dns` pod, as GKE documents for this case.
+The autoscaler then moves one replica at a time, and the other keeps answering.
+
 **Release of 4 December 2026.** Backend and storefront `6e8cea8168e2`, built from commit `6e8cea8` (backend `sha256:2d349e76…`, release `2d349e769e92`; storefront `sha256:6d66f4ae…`).
 It ships the Admin address display fix ([#197](https://github.com/yegeb/b2b-starter/issues/197)) and the store form field fix ([#210](https://github.com/yegeb/b2b-starter/issues/210)).
 The previous release `2d56f5497b2e` stays in Artifact Registry and in the git history of `release.env`.
