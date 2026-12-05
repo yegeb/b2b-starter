@@ -237,6 +237,36 @@ def measured_windows(summary: dict) -> list[tuple[str, float, float]]:
     return windows
 
 
+def measurement_criterion(summary: dict) -> Criterion:
+    """The run measured every window that it planned, to its end.
+
+    A run that Locust stopped during its warm-up has no measured window,
+    and one stopped during a measured phase measured only part of it.
+    Neither is a measurement. The phases of a stepped run that stopped at
+    a failed step hold only the segments that ran.
+    """
+    stop = parse_utc(summary["test_stop_utc"]) if summary.get("test_stop_utc") else math.inf
+    planned = [
+        phase
+        for phase in summary.get("phases_utc") or []
+        if phase.get("measured") or ("measured" not in phase and phase["phase"] == "measure")
+    ]
+    cut = [phase["phase"] for phase in planned if parse_utc(phase["end"]) > stop]
+    if not planned:
+        return Criterion("measurement_complete", FAIL, 0, None, "the run has no measured phase")
+    if cut:
+        return Criterion(
+            "measurement_complete",
+            FAIL,
+            len(planned) - len(cut),
+            len(planned),
+            f"the run stopped before the end of {', '.join(cut)}",
+        )
+    return Criterion(
+        "measurement_complete", PASS, len(planned), len(planned), "every measured phase ended"
+    )
+
+
 def in_windows(samples: Iterable[Sample], windows: list[tuple[str, float, float]]):
     return [s for s in samples if any(start <= s.ts < end for _n, start, end in windows)]
 
@@ -629,6 +659,7 @@ def evaluate(run_dir: Path, limits: Thresholds | None = None) -> Report:
     )
     windows = measured_windows(summary)
     latency = judge_window(in_windows(samples, windows), limits)[2:]
+    report.criteria.append(measurement_criterion(summary))
     if stepped:
         # A stepped run is meant to pass its limit, so its whole-run figures
         # are reported, and the steps are judged one by one.

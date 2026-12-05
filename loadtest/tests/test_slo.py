@@ -257,6 +257,27 @@ class CoreCriteriaTest(unittest.TestCase):
                 self.assertEqual(criterion.status, FAIL)
                 self.assertNotIn("Locust exited with 1.", criterion.detail)
 
+    def test_a_run_stopped_before_its_measurement_ended_fails(self):
+        run = RunDir(self)
+        self.assertEqual(by_name(evaluate(run.path))["measurement_complete"].status, PASS)
+        for stop, detail in (
+            (T0 + 50, "the run stopped before the end of measure"),
+            (T0 + 250, "the run stopped before the end of measure"),
+        ):
+            with self.subTest(stop=stop):
+                run.summary(staged_phases(), stop=stop)
+                report = evaluate(run.path)
+                criterion = by_name(report)["measurement_complete"]
+                self.assertEqual(criterion.status, FAIL)
+                self.assertEqual(criterion.detail, detail)
+                self.assertEqual(report.result, FAIL)
+
+    def test_a_run_without_a_measured_phase_fails(self):
+        run = RunDir(self, phases=[p for p in staged_phases() if p["phase"] != "measure"])
+        criterion = by_name(evaluate(run.path))["measurement_complete"]
+        self.assertEqual(criterion.status, FAIL)
+        self.assertEqual(criterion.detail, "the run has no measured phase")
+
     def test_a_run_without_request_samples_fails(self):
         run = RunDir(self, samples=[])
         report = evaluate(run.path)
