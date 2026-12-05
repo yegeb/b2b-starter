@@ -1,0 +1,1214 @@
+{
+  "run_id": "b9d678a-b1205fix4-fixed-u25-r1",
+  "window_utc": [
+    "2026-12-05T10:34:04.628Z",
+    "2026-12-05T10:43:29.249Z"
+  ],
+  "interval_s": 1,
+  "grid_points": 566,
+  "exported_utc": "2026-12-05T11:09:50.480Z",
+  "export_revision": "cfbaa2bf7ca1d09a5448ada5d31de9c11d22aefd",
+  "sources": {
+    "locust_history": "locust_stats_history.csv",
+    "generator_cpu": "generator_cpu.csv",
+    "cluster_samples": {
+      "file": "~/firstmate/data/cmpe48a-p2-runs/fixed4-1205/b9d678a-b1205fix4-fixed-u25-r1/cluster_samples.jsonl",
+      "samples": 114,
+      "interval_s": 5.0,
+      "valid_for_s": 10.0,
+      "failed_requests": {},
+      "first_sample_utc": "2026-12-05T10:34:03.213Z",
+      "last_sample_utc": "2026-12-05T10:43:28.213Z",
+      "stop_record": true,
+      "file_bytes": 105776
+    },
+    "cloud_monitoring": {
+      "project": "b2b-starter-48a",
+      "alignment_period_s": 60,
+      "replayed_from": null
+    }
+  },
+  "volume": {
+    "monitoring_reads": {
+      "api_calls": 29,
+      "response_bytes": 135870,
+      "time_series": 39,
+      "points": 548
+    },
+    "ingested_bytes": {
+      "window_utc": [
+        "2026-12-05T10:34:04.628Z",
+        "2026-12-05T10:43:29.249Z"
+      ],
+      "requested_utc": [
+        "2026-12-05T09:34:04.628Z",
+        "2026-12-05T12:00:00.000Z"
+      ],
+      "allocation_period_s": 3600,
+      "by_resource_type": {
+        "logging_bytes_ingested": {
+          "audited_resource": 12013,
+          "cloud_run_revision": 1645,
+          "gce_instance": 496871,
+          "http_load_balancer": 1329544,
+          "k8s_cluster": 65710,
+          "k8s_container": 3772516,
+          "k8s_node": 1404894,
+          "k8s_pod": 146522,
+          "networking.googleapis.com/Location": 113,
+          "project": 93,
+          "service_account": 4953
+        },
+        "monitoring_bytes_ingested": {
+          "gce_instance": 100835
+        }
+      },
+      "note": "Estimate. Cloud Logging reports ingestion in hourly batches, so each hour adds its bytes in proportion to its overlap with the window. The billing metrics can lag by hours, so export again later. The hourly totals in the recorded responses are the measured figures."
+    },
+    "export_csv_bytes": 3497159
+  },
+  "warnings": [],
+  "alignment": {
+    "history_rows": 560,
+    "history_first_utc": "2026-12-05T10:34:04.000Z",
+    "history_last_utc": "2026-12-05T10:43:28.000Z",
+    "max_offset_s": 0,
+    "start_offset_s": 0,
+    "end_offset_s": -1,
+    "longest_history_step_s": 2,
+    "passed": true,
+    "series_outside_resolution": []
+  },
+  "series": [
+    {
+      "series": "locust_users",
+      "unit": "count",
+      "source": "locust_stats_history.csv",
+      "resolution_s": 1,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        0,
+        1
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "locust_requests_per_s",
+      "unit": "1/s",
+      "source": "locust_stats_history.csv",
+      "resolution_s": 1,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        0,
+        1
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "locust_failures_per_s",
+      "unit": "1/s",
+      "source": "locust_stats_history.csv",
+      "resolution_s": 1,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        0,
+        1
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "generator_process_cpu_percent",
+      "unit": "percent",
+      "source": "generator_cpu.csv",
+      "resolution_s": 5.0,
+      "samples": 560,
+      "grid_points": 566,
+      "coverage_percent": 98.9,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": false,
+      "covers_window_end": false,
+      "gap_seconds": 6,
+      "gaps": [
+        {
+          "start_utc": "2026-12-05T10:34:04.000Z",
+          "end_utc": "2026-12-05T10:34:04.000Z",
+          "seconds": 1
+        },
+        {
+          "start_utc": "2026-12-05T10:43:25.000Z",
+          "end_utc": "2026-12-05T10:43:29.000Z",
+          "seconds": 5
+        }
+      ],
+      "lag_s": [
+        -4.0,
+        0.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "generator_host_cpu_percent",
+      "unit": "percent",
+      "source": "generator_cpu.csv",
+      "resolution_s": 5.0,
+      "samples": 560,
+      "grid_points": 566,
+      "coverage_percent": 98.9,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": false,
+      "covers_window_end": false,
+      "gap_seconds": 6,
+      "gaps": [
+        {
+          "start_utc": "2026-12-05T10:34:04.000Z",
+          "end_utc": "2026-12-05T10:34:04.000Z",
+          "seconds": 1
+        },
+        {
+          "start_utc": "2026-12-05T10:43:25.000Z",
+          "end_utc": "2026-12-05T10:43:29.000Z",
+          "seconds": 5
+        }
+      ],
+      "lag_s": [
+        -4.0,
+        0.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "api_hpa_desired_replicas",
+      "unit": "count",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 10.0,
+      "samples": 0,
+      "grid_points": 566,
+      "coverage_percent": 0.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": false,
+      "covers_window_end": false,
+      "gap_seconds": 566,
+      "gaps": [
+        {
+          "start_utc": "2026-12-05T10:34:04.000Z",
+          "end_utc": "2026-12-05T10:43:29.000Z",
+          "seconds": 566
+        }
+      ],
+      "lag_s": null,
+      "lag_within_resolution": true
+    },
+    {
+      "series": "api_hpa_current_replicas",
+      "unit": "count",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 10.0,
+      "samples": 0,
+      "grid_points": 566,
+      "coverage_percent": 0.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": false,
+      "covers_window_end": false,
+      "gap_seconds": 566,
+      "gaps": [
+        {
+          "start_utc": "2026-12-05T10:34:04.000Z",
+          "end_utc": "2026-12-05T10:43:29.000Z",
+          "seconds": 566
+        }
+      ],
+      "lag_s": null,
+      "lag_within_resolution": true
+    },
+    {
+      "series": "api_hpa_cpu_utilization_percent",
+      "unit": "percent",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 10.0,
+      "samples": 0,
+      "grid_points": 566,
+      "coverage_percent": 0.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": false,
+      "covers_window_end": false,
+      "gap_seconds": 566,
+      "gaps": [
+        {
+          "start_utc": "2026-12-05T10:34:04.000Z",
+          "end_utc": "2026-12-05T10:43:29.000Z",
+          "seconds": 566
+        }
+      ],
+      "lag_s": null,
+      "lag_within_resolution": true
+    },
+    {
+      "series": "cluster_nodes",
+      "unit": "count",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 10.000000953674316,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        0.786,
+        4.787
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "cluster_nodes_ready",
+      "unit": "count",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 10.000000953674316,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        0.786,
+        4.787
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "pending_pods",
+      "unit": "count",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 10.000000953674316,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        0.786,
+        4.787
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "pending_pods_unschedulable",
+      "unit": "count",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 10.000000953674316,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        0.786,
+        4.787
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "pending_pods_starting",
+      "unit": "count",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 10.000000953674316,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        0.786,
+        4.787
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "api_replicas_spec",
+      "unit": "count",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 10.000000953674316,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        0.786,
+        4.787
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "api_replicas_ready",
+      "unit": "count",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 10.000000953674316,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        0.786,
+        4.787
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "api_pods_pending",
+      "unit": "count",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 10.000000953674316,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        0.786,
+        4.787
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "api_pods_unschedulable",
+      "unit": "count",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 10.000000953674316,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        0.786,
+        4.787
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "api_cpu_cores_metrics_api",
+      "unit": "cores",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 54.062000036239624,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        -44.0,
+        7.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "api_memory_bytes_metrics_api",
+      "unit": "bytes",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 54.062000036239624,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        -44.0,
+        7.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "worker_replicas_spec",
+      "unit": "count",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 10.000000953674316,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        0.786,
+        4.787
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "worker_replicas_ready",
+      "unit": "count",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 10.000000953674316,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        0.786,
+        4.787
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "worker_pods_pending",
+      "unit": "count",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 10.000000953674316,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        0.786,
+        4.787
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "worker_pods_unschedulable",
+      "unit": "count",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 10.000000953674316,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        0.786,
+        4.787
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "worker_cpu_cores_metrics_api",
+      "unit": "cores",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 52.36999988555908,
+      "samples": 565,
+      "grid_points": 566,
+      "coverage_percent": 99.8,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": false,
+      "gap_seconds": 1,
+      "gaps": [
+        {
+          "start_utc": "2026-12-05T10:43:29.000Z",
+          "end_utc": "2026-12-05T10:43:29.000Z",
+          "seconds": 1
+        }
+      ],
+      "lag_s": [
+        -42.0,
+        10.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "worker_memory_bytes_metrics_api",
+      "unit": "bytes",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 52.36999988555908,
+      "samples": 565,
+      "grid_points": 566,
+      "coverage_percent": 99.8,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": false,
+      "gap_seconds": 1,
+      "gaps": [
+        {
+          "start_utc": "2026-12-05T10:43:29.000Z",
+          "end_utc": "2026-12-05T10:43:29.000Z",
+          "seconds": 1
+        }
+      ],
+      "lag_s": [
+        -42.0,
+        10.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "storefront_replicas_spec",
+      "unit": "count",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 10.000000953674316,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        0.786,
+        4.787
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "storefront_replicas_ready",
+      "unit": "count",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 10.000000953674316,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        0.786,
+        4.787
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "storefront_pods_pending",
+      "unit": "count",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 10.000000953674316,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        0.786,
+        4.787
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "storefront_pods_unschedulable",
+      "unit": "count",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 10.000000953674316,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        0.786,
+        4.787
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "storefront_cpu_cores_metrics_api",
+      "unit": "cores",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 54.01300001144409,
+      "samples": 560,
+      "grid_points": 566,
+      "coverage_percent": 98.9,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": false,
+      "gap_seconds": 6,
+      "gaps": [
+        {
+          "start_utc": "2026-12-05T10:43:24.000Z",
+          "end_utc": "2026-12-05T10:43:29.000Z",
+          "seconds": 6
+        }
+      ],
+      "lag_s": [
+        -44.0,
+        10.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "storefront_memory_bytes_metrics_api",
+      "unit": "bytes",
+      "source": "cluster_samples.jsonl",
+      "resolution_s": 54.01300001144409,
+      "samples": 560,
+      "grid_points": 566,
+      "coverage_percent": 98.9,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": false,
+      "gap_seconds": 6,
+      "gaps": [
+        {
+          "start_utc": "2026-12-05T10:43:24.000Z",
+          "end_utc": "2026-12-05T10:43:29.000Z",
+          "seconds": 6
+        }
+      ],
+      "lag_s": [
+        -44.0,
+        10.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "node_count",
+      "unit": "count",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        -59.0,
+        0.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "node_cpu_cores",
+      "unit": "cores",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        -59.0,
+        0.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "node_cpu_allocatable_percent_max",
+      "unit": "percent",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        -59.0,
+        0.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "node_memory_bytes",
+      "unit": "bytes",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        -59.0,
+        0.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "node_memory_allocatable_percent_max",
+      "unit": "percent",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        -59.0,
+        0.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "api_cpu_cores",
+      "unit": "cores",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        -59.0,
+        0.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "api_memory_bytes",
+      "unit": "bytes",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        -59.0,
+        0.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "worker_cpu_cores",
+      "unit": "cores",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        -59.0,
+        0.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "worker_memory_bytes",
+      "unit": "bytes",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        -59.0,
+        0.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "storefront_cpu_cores",
+      "unit": "cores",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        -59.0,
+        0.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "storefront_memory_bytes",
+      "unit": "bytes",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        -59.0,
+        0.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "postgres_vm_cpu_percent",
+      "unit": "percent",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        -59.0,
+        0.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "postgres_vm_memory_percent",
+      "unit": "percent",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        -59.0,
+        0.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "postgres_vm_memory_bytes",
+      "unit": "bytes",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        -59.0,
+        0.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "redis_vm_cpu_percent",
+      "unit": "percent",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        -59.0,
+        0.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "redis_vm_memory_percent",
+      "unit": "percent",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        -59.0,
+        0.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "redis_vm_memory_bytes",
+      "unit": "bytes",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        -59.0,
+        0.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "generator_vm_cpu_percent",
+      "unit": "percent",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 566,
+      "grid_points": 566,
+      "coverage_percent": 100.0,
+      "no_point_zero_seconds": 0,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": [
+        -59.0,
+        0.0
+      ],
+      "lag_within_resolution": true
+    },
+    {
+      "series": "notification_function_instances_active",
+      "unit": "count",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 0,
+      "grid_points": 566,
+      "coverage_percent": 0.0,
+      "no_point_zero_seconds": 566,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": null,
+      "lag_within_resolution": true
+    },
+    {
+      "series": "notification_function_instances_idle",
+      "unit": "count",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 0,
+      "grid_points": 566,
+      "coverage_percent": 0.0,
+      "no_point_zero_seconds": 566,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": null,
+      "lag_within_resolution": true
+    },
+    {
+      "series": "notification_function_billable_instance_s_per_s",
+      "unit": "s/s",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 0,
+      "grid_points": 566,
+      "coverage_percent": 0.0,
+      "no_point_zero_seconds": 566,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": null,
+      "lag_within_resolution": true
+    },
+    {
+      "series": "quote_document_function_instances_active",
+      "unit": "count",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 0,
+      "grid_points": 566,
+      "coverage_percent": 0.0,
+      "no_point_zero_seconds": 566,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": null,
+      "lag_within_resolution": true
+    },
+    {
+      "series": "quote_document_function_instances_idle",
+      "unit": "count",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 0,
+      "grid_points": 566,
+      "coverage_percent": 0.0,
+      "no_point_zero_seconds": 566,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": null,
+      "lag_within_resolution": true
+    },
+    {
+      "series": "quote_document_function_billable_instance_s_per_s",
+      "unit": "s/s",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 0,
+      "grid_points": 566,
+      "coverage_percent": 0.0,
+      "no_point_zero_seconds": 566,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": null,
+      "lag_within_resolution": true
+    },
+    {
+      "series": "image_function_instances_active",
+      "unit": "count",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 0,
+      "grid_points": 566,
+      "coverage_percent": 0.0,
+      "no_point_zero_seconds": 566,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": null,
+      "lag_within_resolution": true
+    },
+    {
+      "series": "image_function_instances_idle",
+      "unit": "count",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 0,
+      "grid_points": 566,
+      "coverage_percent": 0.0,
+      "no_point_zero_seconds": 566,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": null,
+      "lag_within_resolution": true
+    },
+    {
+      "series": "image_function_billable_instance_s_per_s",
+      "unit": "s/s",
+      "source": "cloud_monitoring",
+      "resolution_s": 60,
+      "samples": 0,
+      "grid_points": 566,
+      "coverage_percent": 0.0,
+      "no_point_zero_seconds": 566,
+      "covers_window_start": true,
+      "covers_window_end": true,
+      "gap_seconds": 0,
+      "gaps": [],
+      "lag_s": null,
+      "lag_within_resolution": true
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "run_id": "d7c4c9c-b1205hpa2-hpa-u25-r1",
+  "fixture_batch": "b1205hpa2",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 25,
+    "started": 25,
+    "failed_to_start": 0,
+    "stopped": 25
+  },
+  "journeys": 537,
+  "successful_journeys": 517,
+  "checked_records": {
+    "order": 241,
+    "approval": 64,
+    "quote": 49
+  },
+  "backend_orders": 241,
+  "journal_orders": 241,
+  "orders_of_unfinished_journeys": 0,
+  "side_effects": {
+    "orders": 241,
+    "quote_sends": 49
+  },
+  "problems": [
+    "Locust exited with 1."
+  ],
+  "result": "fail"
+}

@@ -1,0 +1,29 @@
+{
+  "run_id": "b9d678a-b1205fix4-fixed-u25-r1",
+  "fixture_batch": "b1205fix4",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 25,
+    "started": 25,
+    "failed_to_start": 0,
+    "stopped": 25
+  },
+  "journeys": 680,
+  "successful_journeys": 675,
+  "checked_records": {
+    "order": 323,
+    "approval": 89,
+    "quote": 63
+  },
+  "backend_orders": 325,
+  "journal_orders": 323,
+  "orders_of_unfinished_journeys": 2,
+  "side_effects": {
+    "orders": 325,
+    "quote_sends": 63
+  },
+  "problems": [
+    "Locust exited with 1."
+  ],
+  "result": "fail"
+}

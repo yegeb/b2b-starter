@@ -1,0 +1,80 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+JOURNEY,cart,JourneyFailure('GET /store/shipping-options: HTTP 504: upstream request timeout'),7,2026-12-05T14:03:34Z,2026-12-05T14:08:28Z
+JOURNEY,approval,JourneyFailure('POST /store/carts/{cart}/approvals: HTTP 504: upstream request timeout'),9,2026-12-05T14:03:17Z,2026-12-05T14:08:31Z
+GET,/store/quotes/{quote}/preview,"CatchResponseError('HTTP 504, expected 200: upstream request timeout')",1,2026-12-05T14:08:09Z,2026-12-05T14:08:09Z
+POST,/store/quotes,"CatchResponseError('HTTP 504, expected 200: stream timeout')",4,2026-12-05T14:04:45Z,2026-12-05T14:06:24Z
+POST,/store/carts/{cart}/complete,"CatchResponseError('HTTP 504, expected 200: stream timeout')",4,2026-12-05T14:04:19Z,2026-12-05T14:08:37Z
+JOURNEY,cart,JourneyFailure('GET /{country}/cart: HTTP 504'),65,2026-12-05T14:02:52Z,2026-12-05T14:08:18Z
+JOURNEY,quote,JourneyFailure('GET /store/quotes/{quote}/preview: HTTP 504: upstream request timeout'),1,2026-12-05T14:08:09Z,2026-12-05T14:08:09Z
+JOURNEY,quote,JourneyFailure('POST /admin/quotes/{quote}/send: HTTP 504: stream timeout'),1,2026-12-05T14:08:12Z,2026-12-05T14:08:12Z
+POST,/store/approvals/{approval},"CatchResponseError('HTTP 504, expected 200: upstream request timeout')",3,2026-12-05T14:05:16Z,2026-12-05T14:07:38Z
+JOURNEY,approval,JourneyFailure('POST /store/carts/{cart}/line-items: HTTP 504: upstream request timeout'),41,2026-12-05T13:58:46Z,2026-12-05T14:08:20Z
+GET,/store/shipping-options,"CatchResponseError('HTTP 504, expected 200: stream timeout')",8,2026-12-05T14:03:20Z,2026-12-05T14:08:26Z
+JOURNEY,quote,JourneyFailure('POST /store/carts/{cart}/line-items: HTTP 504: upstream request timeout'),17,2026-12-05T14:01:14Z,2026-12-05T14:07:50Z
+GET,/store/approvals,"CatchResponseError('HTTP 504, expected 200: upstream request timeout')",12,2026-12-05T14:03:11Z,2026-12-05T14:08:16Z
+JOURNEY,cart,JourneyFailure('GET /store/shipping-options: HTTP 504: stream timeout'),6,2026-12-05T14:03:20Z,2026-12-05T14:07:49Z
+JOURNEY,approval,JourneyFailure('POST /store/payment-collections: HTTP 504: stream timeout'),3,2026-12-05T14:03:44Z,2026-12-05T14:07:52Z
+POST,/store/payment-collections,"CatchResponseError('HTTP 504, expected 200: stream timeout')",11,2026-12-05T14:03:44Z,2026-12-05T14:07:52Z
+JOURNEY,approval,JourneyFailure('POST /store/carts: HTTP 504: stream timeout'),33,2026-12-05T13:59:43Z,2026-12-05T14:08:29Z
+JOURNEY,cart,JourneyFailure('POST /store/carts/{cart}/complete: HTTP 504: stream timeout'),3,2026-12-05T14:04:19Z,2026-12-05T14:08:37Z
+POST,/store/quotes,"CatchResponseError('HTTP 504, expected 200: upstream request timeout')",5,2026-12-05T14:03:09Z,2026-12-05T14:05:12Z
+POST,/admin/order-edits/{order}/items/item/{item},"CatchResponseError('HTTP 504, expected 200: upstream request timeout')",7,2026-12-05T14:03:51Z,2026-12-05T14:08:21Z
+JOURNEY,approval,JourneyFailure('POST /store/carts/{cart}/shipping-methods: HTTP 504: upstream request timeout'),8,2026-12-05T14:03:33Z,2026-12-05T14:07:27Z
+JOURNEY,cart,JourneyFailure('POST /store/carts/{cart}/complete: HTTP 504: upstream request timeout'),2,2026-12-05T14:03:46Z,2026-12-05T14:07:13Z
+JOURNEY,approval,JourneyFailure('GET /store/approvals: HTTP 504: stream timeout'),5,2026-12-05T14:04:31Z,2026-12-05T14:06:51Z
+JOURNEY,cart,JourneyFailure('POST /store/payment-collections/{collection}/payment-sessions: HTTP 504: upstream request timeout'),3,2026-12-05T14:04:02Z,2026-12-05T14:06:55Z
+JOURNEY,approval,JourneyFailure('POST /store/payment-collections/{collection}/payment-sessions: HTTP 504: stream timeout'),2,2026-12-05T14:03:31Z,2026-12-05T14:07:39Z
+JOURNEY,quote,JourneyFailure('POST /admin/order-edits/{order}/items/item/{item}: HTTP 504: upstream request timeout'),7,2026-12-05T14:03:51Z,2026-12-05T14:08:21Z
+POST,/store/payment-collections/{collection}/payment-sessions,"CatchResponseError('HTTP 504, expected 200: stream timeout')",4,2026-12-05T14:03:31Z,2026-12-05T14:07:39Z
+POST,/store/carts/{cart}/line-items,"CatchResponseError('HTTP 504, expected 200: upstream request timeout')",119,2026-12-05T13:58:46Z,2026-12-05T14:08:23Z
+POST,/store/carts/{cart}/shipping-methods,"CatchResponseError('HTTP 504, expected 200: stream timeout')",21,2026-12-05T14:03:10Z,2026-12-05T14:07:37Z
+POST,/store/approvals/{approval},"CatchResponseError('HTTP 504, expected 200: stream timeout')",3,2026-12-05T14:05:38Z,2026-12-05T14:06:25Z
+JOURNEY,approval,JourneyFailure('GET /store/shipping-options: HTTP 504: upstream request timeout'),4,2026-12-05T14:07:04Z,2026-12-05T14:08:18Z
+POST,/admin/quotes/{quote}/send,"CatchResponseError('HTTP 504, expected 200: stream timeout')",1,2026-12-05T14:08:12Z,2026-12-05T14:08:12Z
+POST,/store/carts/{cart}/complete,"CatchResponseError('HTTP 504, expected 200: upstream request timeout')",3,2026-12-05T14:03:46Z,2026-12-05T14:07:13Z
+JOURNEY,cart,JourneyFailure('POST /store/payment-collections: HTTP 504: upstream request timeout'),3,2026-12-05T14:04:18Z,2026-12-05T14:07:46Z
+JOURNEY,approval,JourneyFailure('POST /store/carts/{cart}/line-items: HTTP 504: stream timeout'),17,2026-12-05T14:01:24Z,2026-12-05T14:08:35Z
+JOURNEY,approval,JourneyFailure('POST /store/carts/{cart}/approvals: HTTP 504: stream timeout'),5,2026-12-05T14:03:52Z,2026-12-05T14:07:04Z
+POST,/store/carts/{cart}/approvals,"CatchResponseError('HTTP 504, expected 200: stream timeout')",5,2026-12-05T14:03:52Z,2026-12-05T14:07:04Z
+JOURNEY,browse,JourneyFailure('GET /{country}/search?q={term}: HTTP 504'),211,2026-12-05T13:59:17Z,2026-12-05T14:08:20Z
+POST,/store/carts,"CatchResponseError('HTTP 504, expected 200: upstream request timeout')",174,2026-12-05T13:58:56Z,2026-12-05T14:08:25Z
+POST,/admin/order-edits/{order}/items/item/{item},"CatchResponseError('HTTP 504, expected 200: stream timeout')",6,2026-12-05T14:03:36Z,2026-12-05T14:07:55Z
+JOURNEY,cart,JourneyFailure('POST /store/carts/{cart}/shipping-methods: HTTP 504: upstream request timeout'),11,2026-12-05T14:03:15Z,2026-12-05T14:08:34Z
+JOURNEY,quote,JourneyFailure('POST /admin/order-edits/{order}/items/item/{item}: HTTP 504: stream timeout'),6,2026-12-05T14:03:36Z,2026-12-05T14:07:55Z
+JOURNEY,quote,JourneyFailure('POST /store/quotes/{quote}/accept: HTTP 504: upstream request timeout'),5,2026-12-05T14:04:40Z,2026-12-05T14:07:21Z
+JOURNEY,cart,JourneyFailure('POST /store/carts: HTTP 504: stream timeout'),56,2026-12-05T13:59:08Z,2026-12-05T14:08:26Z
+JOURNEY,cart,JourneyFailure('POST /store/carts/{cart}/line-items: HTTP 504: upstream request timeout'),61,2026-12-05T14:01:07Z,2026-12-05T14:08:23Z
+GET,/store/shipping-options,"CatchResponseError('HTTP 504, expected 200: upstream request timeout')",11,2026-12-05T14:03:34Z,2026-12-05T14:08:28Z
+JOURNEY,cart,JourneyFailure('POST /store/carts/{cart}/line-items: HTTP 504: stream timeout'),37,2026-12-05T13:59:27Z,2026-12-05T14:08:30Z
+JOURNEY,quote,JourneyFailure('GET /store/quotes/{quote}/preview: HTTP 504: stream timeout'),1,2026-12-05T14:08:09Z,2026-12-05T14:08:09Z
+POST,/store/carts/{cart}/approvals,"CatchResponseError('HTTP 504, expected 200: upstream request timeout')",9,2026-12-05T14:03:17Z,2026-12-05T14:08:31Z
+GET,/{country}/cart,CatchResponseError('HTTP 504'),65,2026-12-05T14:02:52Z,2026-12-05T14:08:18Z
+JOURNEY,quote,JourneyFailure('POST /store/quotes: HTTP 504: stream timeout'),4,2026-12-05T14:04:45Z,2026-12-05T14:06:24Z
+JOURNEY,approval,JourneyFailure('POST /store/carts/{cart}/complete: HTTP 504: stream timeout'),1,2026-12-05T14:07:18Z,2026-12-05T14:07:18Z
+JOURNEY,quote,JourneyFailure('POST /store/carts/{cart}/line-items: HTTP 504: stream timeout'),14,2026-12-05T14:01:17Z,2026-12-05T14:08:32Z
+POST,/store/payment-collections,"CatchResponseError('HTTP 504, expected 200: upstream request timeout')",5,2026-12-05T14:04:18Z,2026-12-05T14:07:46Z
+JOURNEY,approval,JourneyFailure('POST /store/carts/{cart}/shipping-methods: HTTP 504: stream timeout'),6,2026-12-05T14:03:40Z,2026-12-05T14:06:31Z
+JOURNEY,approval,JourneyFailure('POST /store/payment-collections/{collection}/payment-sessions: HTTP 504: upstream request timeout'),4,2026-12-05T14:04:20Z,2026-12-05T14:07:46Z
+GET,/store/approvals,"CatchResponseError('HTTP 504, expected 200: stream timeout')",5,2026-12-05T14:04:31Z,2026-12-05T14:06:51Z
+JOURNEY,quote,JourneyFailure('POST /store/quotes: HTTP 504: upstream request timeout'),5,2026-12-05T14:03:09Z,2026-12-05T14:05:12Z
+JOURNEY,approval,JourneyFailure('POST /store/approvals/{approval}: HTTP 504: stream timeout'),3,2026-12-05T14:05:38Z,2026-12-05T14:06:25Z
+POST,/store/payment-collections/{collection}/payment-sessions,"CatchResponseError('HTTP 504, expected 200: upstream request timeout')",7,2026-12-05T14:04:02Z,2026-12-05T14:07:46Z
+JOURNEY,cart,JourneyFailure('POST /store/carts/{cart}/shipping-methods: HTTP 504: stream timeout'),15,2026-12-05T14:03:10Z,2026-12-05T14:07:37Z
+POST,/store/carts/{cart}/shipping-methods,"CatchResponseError('HTTP 504, expected 200: upstream request timeout')",19,2026-12-05T14:03:15Z,2026-12-05T14:08:34Z
+POST,/store/carts,"CatchResponseError('HTTP 504, expected 200: stream timeout')",114,2026-12-05T13:59:08Z,2026-12-05T14:08:31Z
+JOURNEY,approval,JourneyFailure('POST /store/payment-collections: HTTP 504: upstream request timeout'),2,2026-12-05T14:05:05Z,2026-12-05T14:07:07Z
+JOURNEY,approval,JourneyFailure('POST /store/carts/{cart}/complete: HTTP 504: upstream request timeout'),1,2026-12-05T14:03:53Z,2026-12-05T14:03:53Z
+GET,/{country}/search?q={term},CatchResponseError('HTTP 504'),211,2026-12-05T13:59:17Z,2026-12-05T14:08:20Z
+JOURNEY,quote,JourneyFailure('POST /store/carts: HTTP 504: stream timeout'),25,2026-12-05T13:59:11Z,2026-12-05T14:08:31Z
+POST,/store/carts/{cart}/line-items,"CatchResponseError('HTTP 504, expected 200: stream timeout')",68,2026-12-05T13:59:27Z,2026-12-05T14:08:35Z
+POST,/store/quotes/{quote}/accept,"CatchResponseError('HTTP 504, expected 200: upstream request timeout')",5,2026-12-05T14:04:40Z,2026-12-05T14:07:21Z
+JOURNEY,approval,JourneyFailure('GET /store/shipping-options: HTTP 504: stream timeout'),2,2026-12-05T14:06:20Z,2026-12-05T14:08:26Z
+GET,/store/quotes/{quote}/preview,"CatchResponseError('HTTP 504, expected 200: stream timeout')",1,2026-12-05T14:08:09Z,2026-12-05T14:08:09Z
+JOURNEY,cart,JourneyFailure('POST /store/payment-collections: HTTP 504: stream timeout'),8,2026-12-05T14:04:22Z,2026-12-05T14:07:51Z
+JOURNEY,approval,JourneyFailure('POST /store/carts: HTTP 504: upstream request timeout'),54,2026-12-05T13:59:04Z,2026-12-05T14:08:12Z
+JOURNEY,cart,JourneyFailure('POST /store/payment-collections/{collection}/payment-sessions: HTTP 504: stream timeout'),2,2026-12-05T14:07:36Z,2026-12-05T14:07:39Z
+JOURNEY,cart,JourneyFailure('unexpected: error: Error -5 while decompressing data: incomplete or truncated stream'),3,2026-12-05T14:03:40Z,2026-12-05T14:06:27Z
+JOURNEY,quote,JourneyFailure('POST /store/carts: HTTP 504: upstream request timeout'),31,2026-12-05T13:59:04Z,2026-12-05T14:08:13Z
+JOURNEY,approval,JourneyFailure('GET /store/approvals: HTTP 504: upstream request timeout'),12,2026-12-05T14:03:11Z,2026-12-05T14:08:16Z
+JOURNEY,cart,JourneyFailure('POST /store/carts: HTTP 504: upstream request timeout'),89,2026-12-05T13:58:56Z,2026-12-05T14:08:25Z
+JOURNEY,approval,JourneyFailure('POST /store/approvals/{approval}: HTTP 504: upstream request timeout'),3,2026-12-05T14:05:16Z,2026-12-05T14:07:38Z
