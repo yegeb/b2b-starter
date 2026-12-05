@@ -127,7 +127,7 @@ Seed a batch with 505 slots.
 A baseline of a quarter of the capacity for 4 minutes, then a jump to the full capacity at 50 new users per second, held for 8 minutes.
 The first 2 minutes of the spike are its settle time: the latency criteria start after them, but the error criteria count the whole run.
 Then 6 minutes back at the baseline (`recovery`) and a cooldown of 2 minutes.
-The `autoscaler_reaction` line gives the reaction time of the HPA (one pod a minute) and of the cluster autoscaler.
+The `autoscaler_reaction` line gives the reaction time of the HPA (eight pods a minute in the trial-max profile) and of the cluster autoscaler.
 
 ### `soak`
 
@@ -193,7 +193,7 @@ Before #257, 79 of 2759 requests failed with HTTP 500 after the 5-second default
 ### `scale-down`
 
 The capacity for 7 minutes, then 75, 50, 25 and 10 % of it for 3 minutes each, then 30 minutes without users while the sampler runs.
-The HPA waits 5 minutes and then removes one pod a minute, so 16 pods need about 20 minutes, and the cluster autoscaler then removes the empty nodes.
+The HPA waits 5 minutes and then removes up to eight pods a minute in the trial-max profile, and the cluster autoscaler then removes the empty nodes. On 5 December the cluster was back at its one-node baseline 20 to 30 minutes after a run.
 The scenario runs only in the `hpa` mode, because it measures the return to the HPA minimum.
 Every request of the taper must pass, and the cluster must reach the baseline before the run ends.
 
