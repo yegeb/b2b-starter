@@ -243,12 +243,13 @@ Switch back after the run: the trial-max idle cost is more than twice the defaul
 2. Check the quota:
 
    ```sh
-   gcloud compute project-info describe --project=b2b-starter-48a --flatten=quotas \
-     --filter='quotas.metric=CPUS_ALL_REGIONS' --format='table(quotas.metric,quotas.limit,quotas.usage)'
-   gcloud compute regions describe us-central1 --project=b2b-starter-48a --flatten=quotas \
-     --filter='quotas.metric:(CPUS E2_CPUS INSTANCES SSD_TOTAL_GB)' --format='table(quotas.metric,quotas.limit,quotas.usage)'
+   gcloud compute project-info describe --project=b2b-starter-48a --format=json |
+     jq -r '.quotas[] | select(.metric == "CPUS_ALL_REGIONS") | "\(.metric) \(.limit) \(.usage)"'
+   gcloud compute regions describe us-central1 --project=b2b-starter-48a --format=json |
+     jq -r '.quotas[] | select(.metric | IN("CPUS", "E2_CPUS", "INSTANCES", "SSD_TOTAL_GB")) | "\(.metric) \(.limit) \(.usage)"'
    ```
 
+   The `describe` commands accept no `--filter`, so `jq` selects the quotas.
    The usage must leave 26 vCPU free in `CPUS_ALL_REGIONS` before the session starts: 32 minus the 6 of the default idle state.
 3. End the running session, if any, with `infra/scripts/session-teardown.sh`. The data VMs then stop.
 4. Apply the persistent profile while the data VMs are stopped:
