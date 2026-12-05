@@ -469,6 +469,28 @@ One node still runs all pods of the baseline, and an API pod that no node with r
 The rule counts only the pods of the current ReplicaSet (`matchLabelKeys: [pod-template-hash]`) and skips nodes with a taint that the pod does not tolerate (`nodeTaintsPolicy: Honor`), such as a node that the autoscaler is removing.
 The CPU request stays at 300 millicores, so the HPA target and the earlier P2 runs stay comparable.
 
+**Cart write cost, 5 December 2026 ([#69](https://github.com/yegeb/b2b-starter/issues/69)).** The P2 runs showed slow cart writes: `POST /store/carts/{id}/shipping-methods` had a median of 3.8 s at 25 users, and the API process CPU was the limit.
+A local profile replayed the `cart` journey of the load test against one API process in server mode, with PostgreSQL, Redis and a worker.
+The cost is in the Medusa 2.22.7 cart workflows, not in the B2B code:
+
+- One `shipping-methods` call sends about 165 queries and loads the full cart 7 times, because `addShippingMethodToCartWorkflow` runs the core refresh workflows for items, prices, taxes, promotions, shipping methods and the payment collection.
+  That route has no B2B hook.
+- MikroORM and the query builders take about 40 % of the CPU samples, Medusa Query and its utilities about 16 %, the workflow orchestration and checkpoints about 15 %, and garbage collection about 5 %.
+  The functions of the B2B code take less than 0.1 % of the samples.
+- With the three B2B cart validation hooks removed, the queries of `line-items` and `complete` dropped by 2 and 12, and the CPU did not change.
+
+The API now starts Node.js with `--max-semi-space-size=64`.
+The cart writes allocate many short-lived objects, and the larger young generation makes fewer collections.
+In the local benchmark the API CPU per cart journey went down by about 6 %.
+The pull request has the measurements.
+An API pod uses about 320 MiB of its 1536 MiB limit, and the young generation can use up to 192 MiB more.
+
+The Medusa Caching Module with a Redis provider removed about another 7 % of the CPU and about 8 % of the queries in the same benchmark.
+It is not turned on.
+It needs the `caching` feature flag, and it caches the variant data that the add-to-cart inventory check reads.
+A stock change is then visible to that check only after the event of the change clears the cache.
+The remaining cost belongs to the Medusa core workflows, so the capacity for 25 users comes from the CPU of the API pods and the node spread above.
+
 **Consolidation after a scale-out, 3 December 2026 ([#211](https://github.com/yegeb/b2b-starter/issues/211)).** With the default `BALANCED` autoscaling profile the cluster twice kept a second node long after the API was back at one pod: node `-xgsw` for 32 minutes, and node `-6tck` from about 12:35Z to 13:41:15Z, 66 minutes.
 The cluster autoscaler visibility log shows several blockers, each in its own interval:
 

@@ -103,11 +103,12 @@ fi
 
 # Keep-alive (#196): the API preloads the timeout module, which the backend
 # build compiles from apps/backend/src to /app/src, and the storefront keeps
-# idle connections longer than the load balancer's 600 s.
+# idle connections longer than the load balancer's 600 s. The API also sets
+# the 64 MiB semi-space that reduces the garbage collection CPU (#69).
 if ! ruby -ryaml -e '
   env = lambda { |file, kind| YAML.load_stream(File.read(file)).compact.find { |d| d["kind"] == kind }["spec"]["template"]["spec"]["containers"][0]["env"].to_h { |e| [e["name"], e["value"]] } }
   api = env.call(ARGV[0], "Deployment")
-  abort "api" unless api["NODE_OPTIONS"] == "--require=/app/src/preload/http-keep-alive.js" && File.file?(ARGV[2])
+  abort "api" unless api["NODE_OPTIONS"] == "--require=/app/src/preload/http-keep-alive.js --max-semi-space-size=64" && File.file?(ARGV[2])
   store = env.call(ARGV[1], "Deployment")
   abort "storefront" unless store["KEEP_ALIVE_TIMEOUT"].to_i > 600_000' \
   "$WORK/api.yaml" "$WORK/storefront.yaml" "$INFRA_DIR/../apps/backend/src/preload/http-keep-alive.ts"; then
