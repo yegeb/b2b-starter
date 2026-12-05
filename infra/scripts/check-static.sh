@@ -15,6 +15,7 @@
 # - the Terraform variable validations of each sizing profile
 # - the plan scope test of function-triggers.sh and the function archive test
 # - the acknowledgement deadline test of function-ack-deadlines.sh
+# - that every log read with a label selector sets --tail (#241)
 set -euo pipefail
 
 INFRA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -52,6 +53,14 @@ shellcheck -x "$INFRA_DIR"/scripts/*.sh "$WORK"/rendered/*.sh "$INFRA_DIR"/terra
 for script in "$WORK"/rendered/*.sh; do
   bash -n "$script"
 done
+# kubectl logs with a label selector prints only the last 10 lines of each pod
+# unless --tail says otherwise (#241). The check reads one line at a time, so
+# keep the selector and --tail on the line of the logs command.
+if grep -nE '(^|[[:space:]])logs[[:space:]].*(-l[[:space:]=]|--selector)' "$INFRA_DIR"/scripts/*.sh |
+  grep -v -- '--tail' | grep -v '/check-static.sh:'; then
+  echo "A log read with a label selector must set --tail, for example --tail=-1." >&2
+  exit 1
+fi
 "$INFRA_DIR/scripts/test-startup-fail-closed.sh"
 "$INFRA_DIR/scripts/test-seed-secrets-fail-closed.sh"
 "$INFRA_DIR/scripts/test-bootstrap-project-guard.sh"
