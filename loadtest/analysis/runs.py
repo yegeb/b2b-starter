@@ -238,8 +238,10 @@ def read_run(directory: Path) -> Run:
         )
     telemetry = defaultdict(list)
     for row in read_rows(directory / "telemetry", "telemetry.csv"):
-        if row["status"] != "gap":
-            telemetry[row["series"]].append((float(row["timestamp"]), number(row["value"])))
+        # A gap stays as NaN, so a figure breaks its line there instead of
+        # drawing the previous value across the missing samples.
+        value = math.nan if row["status"] == "gap" else number(row["value"])
+        telemetry[row["series"]].append((float(row["timestamp"]), value))
     for values in telemetry.values():
         values.sort()
     return Run(
@@ -252,6 +254,31 @@ def read_run(directory: Path) -> Run:
         dict(telemetry),
         read_rows(directory, "locust_failures.csv"),
         read_rows(directory / "workstation", "pods.csv"),
+    )
+
+
+# The problem that check_outcomes.py reports for Locust exit code 1. The
+# error criteria judge the failed requests, so it alone does not fail the
+# reconciliation, as in #239.
+LOCUST_FAILURES = "Locust exited with 1."
+
+
+def reconciliation_problems(outcomes: dict | None) -> list[str]:
+    """The problems that check_outcomes.py found, without the Locust exit code 1."""
+    return [p for p in (outcomes or {}).get("problems") or [] if p != LOCUST_FAILURES]
+
+
+def reconciled(outcomes: dict | None) -> bool | None:
+    """Whether check_outcomes.py matched every journal record with the backend.
+
+    None when the run has no outcomes.json. A backend order of a journey
+    that did not finish, for example after a 504, is not a problem.
+    """
+    if not outcomes:
+        return None
+    reported = outcomes.get("problems") or []
+    return outcomes.get("result") == "pass" or (
+        bool(reported) and not reconciliation_problems(outcomes)
     )
 
 
@@ -425,6 +452,7 @@ def run_metrics(
             round(100 * (len(journeys) - len(ok_journeys)) / len(journeys), 3) if journeys else None
         ),
         "failed_requests": overall["failures"],
+        "failed_journeys": len(journeys) - len(ok_journeys),
         "timeouts_whole_run": timeouts(run),
         "api_pods_mean": mean_or_none(pods),
         "api_pods_max": max_or_none(pods),
@@ -458,6 +486,8 @@ def run_metrics(
         ),
         "backend_orders": outcomes.get("backend_orders"),
         "journal_orders": outcomes.get("journal_orders"),
+        "orders_reconciled": reconciled(run.outcomes),
+        "reconciliation_problems": "; ".join(reconciliation_problems(run.outcomes)),
         "journey_seconds_mean": (
             round(fmean(journey.end - journey.start for journey in ok_journeys), 2)
             if ok_journeys
@@ -511,7 +541,8 @@ def recovery(
     The span of the event runs to ``until`` (the next event) or to the end
     of the run. The recovery time runs from the event to the last failed
     request in that span. The run recovered when ``quiet_s`` seconds without
-    a failure follow that request inside the span.
+    a failure follow that request, or the event when no request failed after
+    it, inside the span. A shorter span does not confirm a recovery.
     """
     end = min(until, run.stop) if until else run.stop
     failures = [request.end for request in run.requests if not request.ok]
@@ -527,5 +558,5 @@ def recovery(
         "failures_before": before,
         "failures_after": len(after),
         "recovery_s": round(last - event.at, 1) if last is not None else 0.0,
-        "recovered": last is None or last + quiet_s <= end,
+        "recovered": (event.at if last is None else last) + quiet_s <= end,
     }

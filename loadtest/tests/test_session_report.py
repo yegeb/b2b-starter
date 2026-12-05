@@ -5,6 +5,7 @@ import csv
 import gzip
 import io
 import json
+import math
 import sys
 import tempfile
 import textwrap
@@ -113,7 +114,9 @@ def write_run(
         ),
         "telemetry/telemetry.csv": "timestamp,utc,phase,series,unit,value,status,source_utc\n"
         + "".join(
-            f"{START + at},{utc(at)},run,{series},count,{value},ok,{utc(at)}\n"
+            # A value of None is a gap of the sampler.
+            f"{START + at},{utc(at)},run,{series},count,"
+            f"{'' if value is None else value},{'gap' if value is None else 'ok'},{utc(at)}\n"
             for series, values in telemetry.items()
             for at, value in values
         ),
@@ -306,6 +309,29 @@ class RunMetricsTest(unittest.TestCase):
         self.assertEqual(bounded["recovery_s"], 26)
         self.assertFalse(bounded["recovered"])
 
+    def test_recovery_needs_the_quiet_interval_without_failures(self):
+        run = runs.read_run(write_run(self.root))
+        # No request fails after 100 s, but the run stops at 130 s: 30 s
+        # without a failure do not confirm a recovery.
+        late = runs.recovery(run, runs.Event(START + 100, "pod deleted"), quiet_s=60)
+        self.assertEqual(late["failures_after"], 0)
+        self.assertFalse(late["recovered"])
+        early = runs.recovery(run, runs.Event(START + 20, "pod deleted"), quiet_s=60)
+        self.assertTrue(early["recovered"])
+
+    def test_telemetry_gaps_stay_as_breaks(self):
+        telemetry = {"api_replicas_ready": [(0, 1), (30, None), (60, 2), (90, 2)]}
+        run = runs.read_run(write_run(self.root, telemetry=telemetry))
+        import figures
+
+        _x, y = figures.telemetry_xy(run, "api_replicas_ready")
+        self.assertEqual(len(y), 4)
+        self.assertTrue(math.isnan(y[1]))
+        self.assertEqual(run.window_values("api_replicas_ready", START, START + 100), [1, 2, 2])
+        self.assertEqual(
+            [event.label for event in runs.scaling_events(run)], ["API pods ready 1 to 2"]
+        )
+
     def test_scaling_events(self):
         run = runs.read_run(write_run(self.root))
         labels = [event.label for event in runs.scaling_events(run)]
@@ -323,12 +349,16 @@ class RunMetricsTest(unittest.TestCase):
 class CriteriaTest(unittest.TestCase):
     def row(self, **changes):
         row = {
-            "request_error_percent": 0.0,
-            "journey_error_percent": 0.05,
+            "requests": 2000,
+            "failed_requests": 0,
+            "journeys": 2000,
+            "failed_journeys": 1,
             "read_p95_ms": 1999,
             "write_p95_ms": 4999,
             "backend_orders": 10,
             "journal_orders": 10,
+            "orders_reconciled": True,
+            "reconciliation_problems": "",
         }
         row.update(changes)
         return row
@@ -336,17 +366,53 @@ class CriteriaTest(unittest.TestCase):
     def test_builtin_pass_and_fail(self):
         results = criteria.builtin(self.row())
         self.assertEqual(criteria.verdict(results), "PASS")
+        self.assertEqual(results[0]["observed"], 0.05)
         failing = criteria.builtin(
-            self.row(journey_error_percent=0.2, read_p95_ms=2000, backend_orders=11)
+            self.row(
+                failed_journeys=4,
+                read_p95_ms=2000,
+                orders_reconciled=False,
+                reconciliation_problems="The journal records 1 orders that the backend lacks.",
+            )
         )
         failed = [result["criterion"] for result in failing if not result["passed"]]
         self.assertEqual(failed, ["error rate", "read p95", "orders reconciled"])
+        self.assertIn("backend lacks", failing[3]["detail"])
         self.assertEqual(criteria.verdict(failing), "FAIL")
 
+    def test_error_limit_uses_the_exact_share(self):
+        # 1 in 999 is 0.1001 %, which rounds to the 0.1 % limit but exceeds it.
+        results = criteria.builtin(self.row(requests=999, failed_requests=1, failed_journeys=0))
+        self.assertEqual(results[0]["observed"], 0.1)
+        self.assertFalse(results[0]["passed"])
+        results = criteria.builtin(self.row(requests=1000, failed_requests=1, failed_journeys=0))
+        self.assertTrue(results[0]["passed"])
+
     def test_missing_data_fails(self):
-        results = criteria.builtin(self.row(write_p95_ms=None, backend_orders=None))
+        results = criteria.builtin(
+            self.row(write_p95_ms=None, orders_reconciled=None, requests=0, journeys=None)
+        )
         failed = [result["criterion"] for result in results if not result["passed"]]
-        self.assertEqual(failed, ["write p95", "orders reconciled"])
+        self.assertEqual(failed, ["error rate", "write p95", "orders reconciled"])
+        self.assertEqual(results[3]["detail"], "no data")
+
+    def test_reconciliation_follows_check_outcomes(self):
+        explained = {"result": "fail", "problems": ["Locust exited with 1."]}
+        self.assertTrue(runs.reconciled(explained))
+        lost = {
+            "result": "fail",
+            "problems": [
+                "Locust exited with 1.",
+                "The journal records 1 orders that the backend lacks.",
+            ],
+        }
+        self.assertFalse(runs.reconciled(lost))
+        self.assertEqual(
+            runs.reconciliation_problems(lost),
+            ["The journal records 1 orders that the backend lacks."],
+        )
+        self.assertTrue(runs.reconciled({"result": "pass", "problems": []}))
+        self.assertIsNone(runs.reconciled(None))
 
     def test_external_evaluator_adapter(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -375,6 +441,7 @@ class CriteriaTest(unittest.TestCase):
                     "observed": 1,
                     "threshold": 2,
                     "passed": True,
+                    "detail": "",
                 }
             ],
         )
@@ -510,12 +577,20 @@ class SessionReportTest(unittest.TestCase):
         run = write_run(self.root, "abc-b1-hpa-u10-r1")
         output = self.root / "report"
         arguments = ["report", str(run), "--output", str(output)]
+        old = write_run(self.root, "abc-b0-hpa-u10-r1")
         with contextlib.redirect_stdout(io.StringIO()):
+            session_report.main(["report", str(old), str(run), "--output", str(output)])
+            self.assertTrue((output / "scaling_abc-b0-hpa-u10-r1.png").exists())
             session_report.main(arguments)
-            (output / "scaling_old-run.png").write_bytes(b"stale")
+        self.assertFalse((output / "scaling_abc-b0-hpa-u10-r1.png").exists())
+        self.assertNotIn("abc-b0", (output / "README.md").read_text())
+        self.assertNotIn("abc-b0", (output / "report_files.txt").read_text())
+        # A file that no report wrote, even with a report's extension, stops a rerun.
+        (output / "notes.csv").write_text("keep")
+        with self.assertRaises(SystemExit):
             session_report.main(arguments)
-        self.assertFalse((output / "scaling_old-run.png").exists())
-        self.assertNotIn("old-run", (output / "README.md").read_text())
+        self.assertEqual((output / "notes.csv").read_text(), "keep")
+        self.assertTrue((output / "README.md").exists())
         other = self.root / "other"
         other.mkdir()
         (other / "notes.txt").write_text("keep")
@@ -561,7 +636,7 @@ class SessionReportTest(unittest.TestCase):
                 {"start": 20, "duration_ms": 2000, "journey": "cart", "ok": True, "order": "o1"},
                 {"start": 30, "duration_ms": 1000, "journey": "browse", "ok": True},
             ],
-            outcomes={"backend_orders": 1, "journal_orders": 1},
+            outcomes={"backend_orders": 1, "journal_orders": 1, "result": "pass"},
         )
         failing = [(10 + i, "GET", "/store", 100, i != 50) for i in range(100)]
         write_run(runs_dir, "abc-b2-hpa-u20-r1", users=20, requests=failing)

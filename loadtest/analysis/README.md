@@ -76,7 +76,7 @@ python loadtest/analysis/session_report.py report \
 The command writes these files to the output directory:
 
 - `README.md` with every table, its definitions and the figures.
-- `capacity.csv`: one row per run with users, pace, journeys per second, orders per minute, p50, p95 and p99 latency, error rates, API pods, nodes, CPU and the session cost per hour.
+- `capacity.csv`: one row per measured window with users, pace, journeys per second, orders per minute, p50, p95 and p99 latency, error rates, API pods, nodes, CPU and the session cost per hour.
 - `criteria.csv`: pass or fail for each criterion of each run.
 - `components.csv`: the peak utilization of each component and the first limit.
 - `events.csv`: the failures around each disruption and the recovery time.
@@ -85,8 +85,9 @@ The command writes these files to the output directory:
 - PNG and SVG figures at slide size (13.33 by 7.5 inches): `capacity_vs_users`, `scaling_overview`, `scaling_<run>`, `disruptions_<run>`, `defect_<id>`, `defect_<id>_placement` and `projection`.
 
 A rerun on the same input writes the same bytes.
-A rerun into the same directory first deletes the files of the earlier report.
-The command refuses a directory that holds other files.
+`report_files.txt` lists the files that the report wrote.
+A rerun into the same directory first deletes the files of that list.
+The command refuses a directory that holds any other file.
 
 ### Session file
 
@@ -112,10 +113,10 @@ Without a session file, pass the run directories on the command line.
 By default the report uses the evaluator of #239, `b2b_load.slo:evaluate`, when it exists.
 Without it, the report uses the built-in criteria of #239 in `criteria.py`:
 
-- The error rate is at most 0.1 %, for requests and for journeys.
+- The error rate is at most 0.1 %, for requests and for journeys. The limit is judged on the exact share, not on the rounded percentage of the table.
 - The p95 latency of read requests (GET, and `POST /store/search`) is below 2 s.
 - The p95 latency of write requests is below 5 s.
-- The backend has as many orders as the journey journal.
+- `check_outcomes.py` found every journal record in the backend: `outcomes.json` passed, or its only problem is the Locust exit code 1, which the error rate judges.
 
 `--evaluator module:function` or the `evaluator` key names another evaluator, and `builtin` forces the built-in criteria.
 The function gets the run directory as a `Path`.
@@ -134,7 +135,8 @@ A measured segment of a stepped run uses the criteria of its step, and the other
 - A readiness drop is a fall of the ready API pods while the Deployment keeps its pod count.
 - The session cost per hour uses the list prices in `pricing.json` at the mean node count of the measurement phase. It does not include the load generator.
 - A run without a listed event but with failed requests gets one overload event at its first failed request.
-- The recovery time runs from an event to the last failed request before the next event. A run recovered when 60 s without a failed request follow.
+- The recovery time runs from an event to the last failed request before the next event. A run recovered when 60 s without a failed request follow that request, or the event when nothing failed after it, before the next event or the end of the run.
+- A sampler gap in the telemetry stays a gap: the figures break their lines there.
 
 ### Projection
 

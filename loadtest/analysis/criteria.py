@@ -2,7 +2,7 @@
 
 The built-in criteria follow issue #239: an error rate of at most 0.1 %,
 p95 latency below 2 s for read requests and below 5 s for writes, and
-every order reconciled between the journey journal and the backend.
+every journal record reconciled with the backend by check_outcomes.py.
 
 An external evaluator replaces them. By default the report uses the #239
 evaluator ``b2b_load.slo:evaluate`` when it exists. ``--evaluator
@@ -35,7 +35,7 @@ MAX_WRITE_P95_MS = 5000
 def builtin(metrics: dict) -> list[dict]:
     """Evaluate the run metrics of ``runs.run_metrics`` against the #239 criteria."""
 
-    def check(criterion, observed, threshold, passed):
+    def check(criterion, observed, threshold, passed, detail=""):
         passed = bool(passed) if observed is not None else False
         return {
             "criterion": criterion,
@@ -43,23 +43,31 @@ def builtin(metrics: dict) -> list[dict]:
             "observed": observed,
             "threshold": threshold,
             "passed": passed,
+            "detail": detail if observed is not None else "no data",
         }
 
-    request_errors = metrics.get("request_error_percent")
-    journey_errors = metrics.get("journey_error_percent")
-    errors = max(
-        (value for value in (request_errors, journey_errors) if value is not None),
-        default=None,
-    )
+    # The limit is judged on the exact share: the rounded percentages of the
+    # capacity table would let 1 failure in 999 requests (0.1001 %) pass.
+    shares = [
+        failed / total
+        for failed, total in (
+            (metrics.get("failed_requests"), metrics.get("requests")),
+            (metrics.get("failed_journeys"), metrics.get("journeys")),
+        )
+        if failed is not None and total
+    ]
+    share = max(shares, default=None)
+    errors = None if share is None else round(100 * share, 3)
     backend, journal = metrics.get("backend_orders"), metrics.get("journal_orders")
-    reconciled = None if backend is None or journal is None else f"{journal} of {backend}"
+    matched = metrics.get("orders_reconciled")
+    orders = None if matched is None else f"{journal} journal / {backend} backend"
     read_p95, write_p95 = metrics.get("read_p95_ms"), metrics.get("write_p95_ms")
     return [
         check(
             "error rate",
             errors,
             f"<= {MAX_ERROR_PERCENT} %",
-            errors is not None and errors <= MAX_ERROR_PERCENT,
+            share is not None and share <= MAX_ERROR_PERCENT / 100,
         ),
         check(
             "read p95",
@@ -73,7 +81,13 @@ def builtin(metrics: dict) -> list[dict]:
             f"< {MAX_WRITE_P95_MS} ms",
             write_p95 is not None and write_p95 < MAX_WRITE_P95_MS,
         ),
-        check("orders reconciled", reconciled, "all", reconciled and backend == journal),
+        check(
+            "orders reconciled",
+            orders,
+            "every journal record in the backend",
+            matched,
+            metrics.get("reconciliation_problems") or "",
+        ),
     ]
 
 
@@ -141,6 +155,7 @@ def entry(item) -> dict:
         "observed": item.get("observed", item.get("value")),
         "threshold": item.get("threshold", item.get("limit")),
         "passed": status != "FAIL",
+        "detail": item.get("detail") or "",
     }
 
 
