@@ -12,6 +12,7 @@
 # - the TLS outcome test of verify-public.sh
 # - the render and entrypoint test of the Kubernetes manifests
 # - the plan scope test of function-triggers.sh and the function archive test
+# - the acknowledgement deadline test of function-ack-deadlines.sh
 set -euo pipefail
 
 INFRA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -58,5 +59,6 @@ done
 "$INFRA_DIR/scripts/test-tls-outcome.sh"
 "$INFRA_DIR/scripts/test-manifests.sh"
 "$INFRA_DIR/scripts/test-function-triggers.sh"
+"$INFRA_DIR/scripts/test-function-ack-deadlines.sh"
 python3 "$INFRA_DIR/scripts/test-package-functions.py"
 echo "infrastructure static checks passed"

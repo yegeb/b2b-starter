@@ -345,8 +345,10 @@ terraform -chdir=infra/terraform/functions plan \
   -var source_archive=/tmp/b2b-functions.zip -var pubsub_triggers_enabled=true \
   -out=/tmp/b2b-functions.plan
 terraform -chdir=infra/terraform/functions apply /tmp/b2b-functions.plan
+infra/scripts/function-ack-deadlines.sh
 ```
 
+After every apply of this root, [`function-ack-deadlines.sh`](infra/scripts/function-ack-deadlines.sh) sets the push acknowledgement deadlines of the trigger subscriptions above the function timeouts ([Retries](infra/terraform/functions/README.md#retries)).
 The functions stay between sessions.
 To pause and resume the Pub/Sub consumers for a measurement run, use [`function-triggers.sh`](infra/scripts/function-triggers.sh).
 See [Cloud functions](infra/terraform/functions/README.md) for the instance caps, the trigger pause and the cloud checks.
