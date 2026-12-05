@@ -12,6 +12,7 @@
 # - the TLS outcome test of verify-public.sh
 # - the render and entrypoint test of the Kubernetes manifests and the
 #   capacity test of each sizing profile
+# - the Terraform variable validations of each sizing profile
 # - the plan scope test of function-triggers.sh and the function archive test
 # - the acknowledgement deadline test of function-ack-deadlines.sh
 set -euo pipefail
@@ -60,6 +61,7 @@ done
 "$INFRA_DIR/scripts/test-locust-plan.sh"
 "$INFRA_DIR/scripts/test-tls-outcome.sh"
 "$INFRA_DIR/scripts/test-manifests.sh"
+"$INFRA_DIR/scripts/test-sizing-validation.sh"
 "$INFRA_DIR/scripts/test-function-triggers.sh"
 "$INFRA_DIR/scripts/test-function-ack-deadlines.sh"
 python3 "$INFRA_DIR/scripts/test-package-functions.py"
