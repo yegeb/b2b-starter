@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import signal
 import sys
 import tempfile
 import unittest
@@ -73,10 +74,11 @@ READY = {
 class FakeKubectl:
     """Answer the read requests of the driver and record every command."""
 
-    def __init__(self, current=CONTEXT, nodes=NODES, fail=()):
+    def __init__(self, current=CONTEXT, nodes=NODES, fail=(), stop_on=None):
         self.current = current
         self.nodes = nodes
         self.fail = fail
+        self.stop_on = stop_on
         self.calls: list[list[str]] = []
 
     def __call__(self, command: list[str], timeout: float):
@@ -84,6 +86,10 @@ class FakeKubectl:
         if command[:3] == ["kubectl", "config", "current-context"]:
             return 0, f"{self.current}\n", ""
         args = [part for part in command[1:] if not part.startswith("--context=")]
+        if self.stop_on in args:
+            # SIGINT or SIGTERM while kubectl runs.
+            self.stop_on = None
+            raise disrupt.Stop()
         if any(word in args for word in self.fail):
             return 1, "", "error: cannot evict pod as it would violate the pod's disruption budget"
         if "get" in args:
@@ -285,6 +291,26 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(action["result"], "error")
         self.assertIn("disruption budget", action["error"])
         self.assertIn(["uncordon", "gke-b2b-gke-pool-b"], [c[2:] for c in fake.mutating()])
+
+    def test_a_stop_during_a_drain_uncordons_and_keeps_the_action_record(self):
+        fake = FakeKubectl(stop_on="drain")
+        code, _, err = self.drive(fake, schedule="delete-pod@0,drain-node@0,rollout@0")
+        self.assertEqual(code, 130)
+        self.assertIn("Stopped.", err)
+        guard, deleted, drained, stopped = self.records()
+        self.assertEqual(deleted["result"], "ok")
+        self.assertEqual(drained["result"], "stopped")
+        self.assertEqual(drained["target"], "gke-b2b-gke-pool-b")
+        self.assertIn("end_ts", drained)
+        self.assertEqual(stopped["kind"], "stopped")
+        self.assertEqual(fake.mutating()[-1][2:], ["uncordon", "gke-b2b-gke-pool-b"])
+        # The rollout after the stop did not run.
+        self.assertNotIn("restart", [word for c in fake.calls for word in c])
+
+    def test_the_driver_restores_the_signal_handlers(self):
+        before = signal.getsignal(signal.SIGTERM)
+        self.drive(FakeKubectl(), "--dry-run")
+        self.assertIs(signal.getsignal(signal.SIGTERM), before)
 
 
 if __name__ == "__main__":

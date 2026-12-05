@@ -91,19 +91,25 @@ def guard(args, targets: dict, kubectl: Kubectl, runner) -> dict:
     return record
 
 
-def run_action(action: str, args, targets: dict, kubectl: Kubectl) -> dict:
-    """Run one action and return its record. The record holds the error of a failed action."""
+def run_action(action: str, args, targets: dict, kubectl: Kubectl, record: dict) -> dict:
+    """Run one action and fill in its record. The record holds the error of a failed action.
+
+    The caller owns the record, so a stop during the action still leaves
+    its start, its commands and its end. A drain uncordons the node also then.
+    """
     namespace = targets["cluster"]["namespace"]
     api = targets["deployments"]["api"]
     kubectl.commands = []
     started = time.time()
-    record: dict = {
-        "kind": "action",
-        "action": action,
-        "start_ts": round(started, 3),
-        "start_utc": format_utc(started),
-        "dry_run": args.dry_run,
-    }
+    record.update(
+        {
+            "kind": "action",
+            "action": action,
+            "start_ts": round(started, 3),
+            "start_utc": format_utc(started),
+            "dry_run": args.dry_run,
+        }
+    )
     cordoned = None
     try:
         if action == "delete-pod":
@@ -149,9 +155,16 @@ def run_action(action: str, args, targets: dict, kubectl: Kubectl) -> dict:
         record["result"] = "error"
         record["error"] = str(error)
     finally:
+        stopped = None
         if cordoned is not None:
             try:
-                kubectl.act(["uncordon", cordoned])
+                try:
+                    kubectl.act(["uncordon", cordoned])
+                except Stop as stop:
+                    # The stop came during the uncordon: the main loop ignores
+                    # further signals, so run it again to completion.
+                    stopped = stop
+                    kubectl.act(["uncordon", cordoned])
             except DisruptionError as error:
                 record["result"] = "error"
                 record["error"] = f"{record.get('error', '')} uncordon failed: {error}".strip()
@@ -159,6 +172,8 @@ def run_action(action: str, args, targets: dict, kubectl: Kubectl) -> dict:
         record["end_ts"] = round(ended, 3)
         record["end_utc"] = format_utc(ended)
         record["commands"] = kubectl.commands
+        if stopped is not None:
+            raise stopped
     return record
 
 
@@ -213,34 +228,52 @@ def main(argv: list[str] | None = None, runner=run_command, sleep=time.sleep) ->
     print(f"{mode}: guard passed for {args.context} ({len(check['nodes'])} nodes)", flush=True)
 
     def stop(*_):
+        # Stop once. Ignore later signals, so the uncordon and the records finish.
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(signum, signal.SIG_IGN)
         raise Stop()
 
-    for signum in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(signum, stop)
+    previous = {signum: signal.signal(signum, stop) for signum in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        return run_schedule(args, targets, kubectl, write, sleep)
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
+def run_schedule(args, targets: dict, kubectl: Kubectl, write, sleep) -> int:
+    """Run the actions at their offsets. Return the exit code."""
     started = time.time()
     failed = 0
+    record: dict = {}
     try:
         for step in args.steps:
             wait = started + step.at_s - time.time()
             if wait > 0 and not args.dry_run:
                 sleep(wait)
-            record = run_action(step.action, args, targets, kubectl)
-            record["planned_at_s"] = step.at_s
+            record = {"planned_at_s": step.at_s}
+            run_action(step.action, args, targets, kubectl, record)
             record["late_s"] = round(record["start_ts"] - started - step.at_s, 1)
             write(record)
-            failed += record["result"] != "ok"
+            done, record = record, {}
+            failed += done["result"] != "ok"
             print(
-                f"{record['start_utc']} {step.action} {record.get('target')}: {record['result']}"
-                + (f" ({record['error']})" if record.get("error") else "")
-                + f", API ready {record.get('api_ready_utc')}",
+                f"{done['start_utc']} {step.action} {done.get('target')}: {done['result']}"
+                + (f" ({done['error']})" if done.get("error") else "")
+                + f", API ready {done.get('api_ready_utc')}",
                 flush=True,
             )
-            for entry in record["commands"]:
+            for entry in done["commands"]:
                 prefix = "would run" if entry["dry_run"] else "ran"
                 print(f"  {prefix}: {' '.join(entry['command'])}", flush=True)
     except Stop:
+        if "start_ts" in record:
+            # Stopped during an action: keep what it did.
+            record["result"] = "stopped"
+            record.setdefault("commands", kubectl.commands)
+            write(record)
         write({"kind": "stopped", "ts": round(time.time(), 3), "utc": format_utc(time.time())})
-        print("Stopped before the next action.", file=sys.stderr)
+        print("Stopped.", file=sys.stderr)
         return 130
     return 1 if failed else 0
 

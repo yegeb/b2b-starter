@@ -373,7 +373,10 @@ def disruption_recovery(
         end = action.get("end_ts")
         entry: dict = {"action": action["action"], "target": action.get("target")}
         if end is None or action.get("result") != "ok":
-            entry.update(passed=False, reason=f"the action did not finish: {action.get('error')}")
+            entry.update(
+                passed=False,
+                reason=f"the action did not finish ({action.get('result')}): {action.get('error')}",
+            )
             result.append(entry)
             continue
         if following - end <= deadline_s:

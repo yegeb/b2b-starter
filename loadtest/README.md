@@ -460,7 +460,8 @@ python3 loadtest/disrupt.py --context gke_b2b-starter-48a_us-central1-a_b2b-gke 
 
 Start the driver and `run_load.py` at the same time.
 The driver appends one JSON line for each action to the record file: the action, the target, each command, the UTC start and end, the time when the API was ready again and the result.
-It exits with 1 when an action fails, and writes a `stopped` line when it gets SIGINT or SIGTERM.
+It exits with 1 when an action fails.
+On SIGINT or SIGTERM it stops: it records the running action with the result `stopped`, uncordons a drained node, writes a `stopped` line and exits with 130.
 
 `analyze_stress.py` reads `disruptions.jsonl` from the run directory.
 For each action, it counts the requests and the failed requests from the action start to 60 s after its end (`--grace`).
