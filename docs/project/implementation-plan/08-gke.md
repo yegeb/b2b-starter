@@ -516,7 +516,20 @@ The HPA target is 47 % of 450m (about 212m), the same trigger as the earlier 70 
 A rollout keeps every pod below four replicas (`maxUnavailable: 25%` rounds down) and may stop one old pod from four replicas on.
 At the one-pod baseline the surge pod does not fit next to the old one, so a release adds a second node for some minutes, and the cluster autoscaler removes it afterwards.
 With `maxUnavailable: 0` and the spread rule, a rollout of four pods on two full nodes waited forever for room for its surge pod: the cluster autoscaler could not add a node at the two-node cap.
-PDF section 3.1 plans at most two nodes. Four nodes cost more per hour only while the load needs them: the baseline stays one node.
+**Exception to the two-node budget of PDF section 3.1.** PDF section 3.1 plans at most two nodes.
+The runs above show that two nodes do not serve 25 users without errors under the HPA, and 50 or 100 users at all, while the data VMs and the generator had spare capacity.
+The cap of four nodes is an exception to that budget, accepted for P2 on 5 December 2026.
+The baseline stays one node, so the cost rises only while the load needs the nodes.
+Compute list prices in `us-central1`, with a 50 GiB balanced disk per node:
+
+| Node pool | One node (baseline) | All nodes |
+| --- | --- | --- |
+| One or two e2-standard-2 (before) | USD 0.074 per hour | USD 0.148 per hour |
+| One to four e2-standard-2 (now) | USD 0.074 per hour | USD 0.296 per hour |
+| One or two e2-standard-4 (not chosen) | USD 0.141 per hour | USD 0.282 per hour |
+
+Two e2-standard-4 nodes cost about the same at the peak, but double the cost of the baseline.
+The quota holds the new peak: four nodes, the two data VMs and the Locust VM need 14 vCPU, against `CPUS_ALL_REGIONS` 32 and `us-central1` `CPUS` 200 and `E2_CPUS` 24 (6, 6 and 0 in use before the runs), and 4 of the 24 `us-central1` `INSTANCES` and 90 of the 500 GB `SSD_TOTAL_GB` were in use.
 
 **Consolidation after a scale-out, 3 December 2026 ([#211](https://github.com/yegeb/b2b-starter/issues/211)).** With the default `BALANCED` autoscaling profile the cluster twice kept a second node long after the API was back at one pod: node `-xgsw` for 32 minutes, and node `-6tck` from about 12:35Z to 13:41:15Z, 66 minutes.
 The cluster autoscaler visibility log shows several blockers, each in its own interval:
