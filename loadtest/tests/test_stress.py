@@ -47,6 +47,13 @@ class RuleTest(unittest.TestCase):
         self.assertIsNone(stress.onset(rule, rows(api_restarts=[2, 2, 2])))
         self.assertEqual(stress.onset(rule, rows(api_restarts=[2, 2, 3]))["onset_ts"], T0 + 2)
 
+    def test_a_restart_after_pods_are_replaced_still_counts(self):
+        rule = stress.Rule("api", "api_restarts", "increase", 0, 1, "failure", "restarts")
+        # A rollout removes the pod with 2 restarts; a new container restarts.
+        found = stress.onset(rule, rows(api_restarts=[2, 0, None, 1, 1]))
+        self.assertEqual((found["onset_ts"], found["value"]), (T0 + 3, 1))
+        self.assertIsNone(stress.onset(rule, rows(api_restarts=[2, 0, 0, None, 0])))
+
     def test_a_ratio_needs_its_denominator(self):
         rule = stress.Rule(
             "nat", "used", "ratio_ge", 0.9, 1, "saturation", "ports", denominator="allocated"
@@ -534,6 +541,56 @@ class AnalysisTest(unittest.TestCase):
         self.assertFalse(report["criteria"]["disruption_recovery_rollout"]["passed"])
         self.assertTrue(report["criteria"]["disruption_recovery_rollout_2"]["passed"])
         self.assertFalse(report["passed"])
+
+    def guard(self, actions, **changes):
+        return {
+            "kind": "guard",
+            "passed": True,
+            "problems": [],
+            "dry_run": False,
+            "schedule": [{"action": a, "at_s": 60 * i} for i, a in enumerate(actions)],
+            **changes,
+        }
+
+    def write_records(self, *records):
+        (self.run / "disruptions.jsonl").write_text(
+            "".join(json.dumps(record) + "\n" for record in records)
+        )
+
+    def test_a_failures_run_must_show_that_the_driver_ran_its_schedule(self):
+        manifest = json.loads((self.run / "manifest.json").read_text())
+        manifest["scenario"]["name"] = "failures-under-load"
+        (self.run / "manifest.json").write_text(json.dumps(manifest))
+        # No record file: no failure was injected.
+        code, _, report = self.analyze()
+        self.assertEqual(code, 1)
+        self.assertIn("no driver record", report["criteria"]["disruption_schedule"]["reason"])
+        action = {
+            "kind": "action",
+            "action": "delete-pod",
+            "target": "api-1",
+            "start_ts": T0 + 300,
+            "end_ts": T0 + 301,
+            "result": "ok",
+        }
+        dry = self.guard(["delete-pod"], dry_run=True)
+        for records, problem in (
+            ((self.guard(["delete-pod"], passed=False, problems=["wrong context"]),), "refused"),
+            ((dry, {**action, "dry_run": True}), "dry run"),
+            ((self.guard(["delete-pod", "rollout"]), action), "1 of 2 scheduled"),
+            ((self.guard(["delete-pod", "rollout"]), action, {"kind": "stopped"}), "stopped"),
+        ):
+            self.write_records(*records)
+            _, _, report = self.analyze()
+            coverage = report["criteria"]["disruption_schedule"]
+            self.assertFalse(coverage["passed"], problem)
+            self.assertIn(problem, " ".join(coverage["problems"]))
+        # A dry run first, then the real run in the same file: the real run counts.
+        self.write_records(dry, {**action, "dry_run": True}, self.guard(["delete-pod"]), action)
+        code, printed, report = self.analyze("--recovery-deadline", "60")
+        self.assertTrue(report["criteria"]["disruption_schedule"]["passed"], printed)
+        self.assertEqual(len(report["disruptions"]), 1)
+        self.assertEqual(code, 0, printed)
 
     def test_without_the_telemetry_export_it_stops(self):
         shutil.rmtree(self.run / "telemetry")

@@ -33,7 +33,8 @@ class Rule:
     """One signal of a component in the telemetry export.
 
     ``op`` is ``ge`` or ``gt`` against ``threshold``, ``increase`` for a
-    counter that rises above its first value in the window, or ``ratio_ge``
+    counter that rises in the window, also after a fall when pods are
+    replaced, or ``ratio_ge``
     for ``series / denominator >= threshold``. The signal starts when the
     condition holds for ``sustain_s`` seconds of grid timestamps in a row.
     ``kind`` is ``saturation`` (a limit is reached, requests still pass)
@@ -212,7 +213,27 @@ def read_telemetry(path: Path) -> dict[str, list[tuple[int, float | None]]]:
     return series
 
 
-def _condition(rule: Rule, rows, denominators, baseline):
+def _increases(rows):
+    """Turn a counter into its increase since the first value.
+
+    The sum of the counters of a Deployment falls when a pod with past
+    restarts goes away (a rollout, a deletion, a scale-down). A fall starts
+    a new base, so a restart after it still counts: 2, 0, 1 is an increase
+    of 1. A gap keeps its place and does not break the sum.
+    """
+    total, previous, result = 0.0, None, []
+    for ts, value in rows:
+        if value is None:
+            result.append((ts, None))
+            continue
+        if previous is not None and value > previous:
+            total += value - previous
+        previous = value
+        result.append((ts, total))
+    return result
+
+
+def _condition(rule: Rule, denominators):
     """Return a function that tells whether the rule holds at a timestamp."""
 
     def holds(ts: int, value: float | None) -> bool:
@@ -223,7 +244,8 @@ def _condition(rule: Rule, rows, denominators, baseline):
         if rule.op == "gt":
             return value > rule.threshold
         if rule.op == "increase":
-            return baseline is not None and value > baseline + rule.threshold
+            # The rows are the increase since the start (_increases).
+            return value > rule.threshold
         if rule.op == "ratio_ge":
             denominator = denominators.get(ts)
             return bool(denominator) and value / denominator >= rule.threshold
@@ -245,9 +267,9 @@ def onset(rule: Rule, telemetry: dict, interval: int = 1) -> dict | None:
     denominators = {}
     if rule.denominator:
         denominators = {ts: v for ts, v in telemetry.get(rule.denominator, []) if v is not None}
-    first_values = [v for _, v in rows if v is not None]
-    baseline = first_values[0] if first_values else None
-    holds = _condition(rule, rows, denominators, baseline)
+    if rule.op == "increase":
+        rows = _increases(rows)
+    holds = _condition(rule, denominators)
     run_start = None
     first = None
     held = 0
