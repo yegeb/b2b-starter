@@ -37,11 +37,18 @@ check_sizing() {
 }
 
 # sizing_var_file <root directory>: print the -var-file argument of the
-# profile for a Terraform root, or nothing for the default profile or a root
-# without a file for the profile.
+# profile for the session or persistent root, or nothing for the default
+# profile. Return 1 when the file of another profile is missing, so a
+# profile never runs with the default node pool or database.
 sizing_var_file() {
   local file="$1/sizing/$SIZING.tfvars"
-  [ "$SIZING" = default ] || [ ! -f "$file" ] || echo "-var-file=$file"
+  check_sizing || return 1
+  [ "$SIZING" != default ] || return 0
+  if [ ! -f "$file" ]; then
+    echo "sizing_var_file: $file is missing" >&2
+    return 1
+  fi
+  echo "-var-file=$file"
 }
 
 # load_sizing: export the manifest values of the profile (SIZING_VARS).

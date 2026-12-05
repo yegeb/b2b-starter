@@ -78,11 +78,11 @@ say "checking that a repeat plan of both roots shows no changes"
 problems=0
 for root in "$PERSISTENT_ROOT" "$SESSION_ROOT"; do
   tf "$root" init -input=false >/dev/null
-  set +e
   vars=()
   [ "$root" = "$SESSION_ROOT" ] && vars=(-var enable_locust="$LOCUST")
   sizing="$(sizing_var_file "$root")"
   [ -z "$sizing" ] || vars+=("$sizing")
+  set +e
   tf "$root" plan -input=false -no-color -detailed-exitcode ${vars[@]+"${vars[@]}"} > "$RECORD/replan-$(basename "$root").txt"
   code=$?
   set -e

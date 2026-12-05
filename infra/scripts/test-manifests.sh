@@ -185,6 +185,23 @@ abort "#{ports} NAT ports for #{peak_users} users" if ports < 2 * peak_users
 puts "#{profile}: #{nodes} x #{type}, #{total_vcpu} vCPU at the peak, #{per_node} API pods a node, #{held} on #{nodes} nodes for #{max}, #{connections} connections"
 RUBY
 }
+# Each profile other than default has a variable file for the session and
+# the persistent root, and a missing file stops the scripts instead of
+# planning the default sizing.
+for profile in "${SIZING_PROFILES[@]}"; do
+  for root in "$SESSION_ROOT" "$PERSISTENT_ROOT"; do
+    arg="$(SIZING="$profile" sizing_var_file "$root")" || fail "sizing profile $profile: no file for $(basename "$root")"
+    [ "$profile" = default ] || [ "$arg" = "-var-file=$root/sizing/$profile.tfvars" ] || fail "sizing profile $profile: $arg"
+  done
+done
+mkdir -p "$WORK/root"
+if (SIZING=trial-max sizing_var_file "$WORK/root" >/dev/null 2>&1); then
+  fail "sizing_var_file accepted a missing profile file"
+fi
+if (SIZING=nope sizing_var_file "$SESSION_ROOT" >/dev/null 2>&1); then
+  fail "sizing_var_file accepted an unknown profile"
+fi
+
 for profile in "${SIZING_PROFILES[@]}"; do
   capacity "$profile" || fail "sizing profile $profile: API request, HPA, node pool, vCPU quota, connections or NAT ports"
 done
