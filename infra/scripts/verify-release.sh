@@ -108,8 +108,19 @@ k get job "migrate-$RELEASE_ID" -o jsonpath='{.status.startTime} {.status.comple
 
 echo "== Workloads"
 k get deployments,pods,services -o wide | tee "$RECORD/workloads.txt"
+# The HPA and the cluster autoscaler can still move API pods after a load
+# run: a pod that a node scale-down evicted is not ready for about a minute,
+# and the release of 5 December 22:47Z failed "api ready replicas 11/12" on
+# that (#69). So wait up to READY_WAIT_SECONDS for every replica to be ready
+# and updated, and judge the last reading.
+READY_WAIT_SECONDS="${READY_WAIT_SECONDS:-300}"
 for workload in api worker; do
-  ready="$(k get deployment "$workload" -o jsonpath='{.status.readyReplicas}/{.spec.replicas} {.status.updatedReplicas}')"
+  waited=0
+  while :; do
+    ready="$(k get deployment "$workload" -o jsonpath='{.status.readyReplicas}/{.spec.replicas} {.status.updatedReplicas}')"
+    ready_ok "$ready" || [ "$waited" -ge "$READY_WAIT_SECONDS" ] || { sleep 5; waited=$((waited + 5)); continue; }
+    break
+  done
   expect "$workload ready replicas $ready" ready_ok "$ready"
   expect "$workload runs the release image" \
     test "$(k get deployment "$workload" -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$IMAGE"

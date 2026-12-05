@@ -12,6 +12,8 @@
 #   consumption checks.
 # - A kube-system pod without a budget, or with two, fails the budget check.
 #   DaemonSet and static pods need none.
+# - An API pod that is not ready yet, as after a node scale-down, passes when
+#   it becomes ready within the wait, and fails when it stays not ready.
 set -euo pipefail
 
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,6 +31,8 @@ mkdir -p "$BIN"
 # - removed: the check users are removed, so the sign-in fails.
 # - unbudgeted: the kube-system budgets miss metrics-server and select
 #   kube-dns twice.
+# - settling: the API has 1 of 2 pods ready for the first 3 readings.
+# - stuck: the API has 1 of 2 pods ready at every reading.
 cat > "$BIN/kubectl" <<'EOF'
 #!/bin/bash
 [ "$1 $2" = "-n b2b" ] && shift 2
@@ -47,6 +51,12 @@ case "$ARGS" in
   "get deployment api -o jsonpath={.metadata.labels.b2b-starter/release}") echo r1 ;;
   "get deployment "*" -o jsonpath={.spec.template.spec.containers[0].image}") echo backend@sha256:1 ;;
   "get deployment "*" -o jsonpath={.spec.template.spec.serviceAccountName}") echo "$3" ;;
+  "get deployment api -o jsonpath={.status.readyReplicas}/"*)
+    if [ -e "$STATE/stuck" ]; then echo "1/2 2"
+    elif [ -e "$STATE/settling" ]; then
+      echo x >> "$STATE/readings"
+      if [ "$(wc -l < "$STATE/readings")" -le 3 ]; then echo "1/2 2"; else echo "2/2 2"; fi
+    else echo "2/2 2"; fi ;;
   "get deployment "*" -o jsonpath={.status.readyReplicas}/"*) echo "2/2 2" ;;
   "get deployment worker -o jsonpath={.spec.replicas}") echo 2 ;;
   "get job migrate-r1 -o jsonpath={.status.succeeded}") echo 1 ;;
@@ -158,6 +168,26 @@ if [ "$status" != 0 ] && grep -qxF "FAIL $check" "$out" && grep -qx 'failures=1'
 else
   fail "a kube-system pod without one budget fails the budget check (status $status)"
   grep 'kube-system pod' "$out" || tail -n 20 "$out"
+fi
+
+mkdir -p "$WORK/settling"
+touch "$WORK/settling/settling"
+run settling
+if [ "$status" = 0 ] && grep -q '^PASS api ready replicas 2/2 2$' "$out" && [ "$(wc -l < "$WORK/settling/readings" | tr -d " ")" = 4 ]; then
+  pass "an API pod that becomes ready within the wait passes"
+else
+  fail "an API pod that becomes ready within the wait passes (status $status)"
+  grep 'ready replicas' "$out" || tail -n 20 "$out"
+fi
+
+mkdir -p "$WORK/stuck"
+touch "$WORK/stuck/stuck"
+run stuck
+if [ "$status" != 0 ] && grep -q '^FAIL api ready replicas 1/2 2$' "$out"; then
+  pass "an API pod that stays not ready fails after the wait"
+else
+  fail "an API pod that stays not ready fails after the wait (status $status)"
+  grep 'ready replicas' "$out" || tail -n 20 "$out"
 fi
 
 echo "failures=$failures"
