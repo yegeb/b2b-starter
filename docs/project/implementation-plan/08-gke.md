@@ -440,7 +440,7 @@ The ramp records are `k5-ramp-20261203T084831Z` (HPA) and `k5-ramp-20261203T0926
 - HPA, 2 clients for 120 s (`k5-ramp-20261203T104759Z`): after the switch from four fixed pods, the gate waited until the API was at one pod on one node. At the load start one pod was ready. The HPA went to two pods at 10:49Z and three at 10:50Z, and the third pod waited for a second node. After the load the HPA was back at one pod at 10:58Z, and the second node was removed at 11:13:40Z. The largest gap between samples was 21 s, and no request failed.
 
 **Keep-alive fix, 3 December 2026 ([#196](https://github.com/yegeb/b2b-starter/issues/196)).** The global external Application Load Balancer reuses an idle backend connection for up to 600 s, and Node.js closes one after 5 s.
-The API containers set `NODE_OPTIONS=--require=/app/src/preload/http-keep-alive.js`. The module, `apps/backend/src/preload/http-keep-alive.ts`, makes every HTTP server of the process set `keepAliveTimeout` to 620 s and `headersTimeout` to 621 s before it listens, because Medusa has no setting for them.
+The API containers load `--require=/app/src/preload/http-keep-alive.js` through `NODE_OPTIONS`, which the entrypoint sets from `B2B_SERVER_NODE_OPTIONS` for `medusa start` only. The module, `apps/backend/src/preload/http-keep-alive.ts`, makes every HTTP server of the process set `keepAliveTimeout` to 620 s and `headersTimeout` to 621 s before it listens, because Medusa has no setting for them.
 The storefront sets `KEEP_ALIVE_TIMEOUT=620000`, which the Next.js standalone server reads.
 In Node.js 22 the `headersTimeout` timer starts at the first byte of a request, so idle time does not count against it; it is raised above the keep-alive timeout only as Google recommends.
 
@@ -556,6 +556,12 @@ The session root now sets the GKE autoscaling profile `OPTIMIZE_UTILIZATION` (`c
 The cluster autoscaler reported `no.scale.down.node.pod.kube.system.unmovable` for a `kube-dns` replica on each node: the kube-dns autoscaler runs two replicas on two or more nodes, and GKE creates no disruption budget for them, so no node could drain.
 The release now applies [`kube-dns-pdb.yaml`](../../../infra/kubernetes/kube-dns-pdb.yaml), a budget of one unavailable `kube-dns` pod, as GKE documents for this case.
 The autoscaler then moves one replica at a time, and the other keeps answering.
+
+**Server preloads, 5 December 2026 ([#248](https://github.com/yegeb/b2b-starter/issues/248)).** The release of `243bf7c` failed one check of `verify-release.sh`: `worker acts as Google service account`.
+`kubectl exec` runs a command with the environment of the container, so with `NODE_OPTIONS` in the container spec every `kubectl exec ... node` also loaded the probes preload of #254.
+That copy failed on the taken port 9001 and printed `Probe server stopped: listen EADDRINUSE` into the output that the check compared.
+In a container whose server had stopped, it would also have answered the probes in its place.
+The containers now set the server flags in `B2B_SERVER_NODE_OPTIONS`, and the entrypoint exports them as `NODE_OPTIONS` only for `medusa start`.
 
 **Release of 4 December 2026.** Backend and storefront `6e8cea8168e2`, built from commit `6e8cea8` (backend `sha256:2d349e76…`, release `2d349e769e92`; storefront `sha256:6d66f4ae…`).
 It ships the Admin address display fix ([#197](https://github.com/yegeb/b2b-starter/issues/197)) and the store form field fix ([#210](https://github.com/yegeb/b2b-starter/issues/210)).

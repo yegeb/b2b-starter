@@ -101,7 +101,13 @@ spec:
             # memory, and an API pod uses about 320 MiB of its 1536 MiB limit.
             # The probes preload answers the probes on port 9001 from a
             # worker thread (#248, see the probes below).
-            - name: NODE_OPTIONS
+            # The entrypoint sets these as NODE_OPTIONS for `medusa start`
+            # only. A NODE_OPTIONS here would also reach every
+            # `kubectl exec ... node` in the container: its probes preload
+            # then fails on the taken port 9001 and prints the error into the
+            # output of the command, or answers the probes in place of a
+            # stopped server.
+            - name: B2B_SERVER_NODE_OPTIONS
               value: --require=/app/src/preload/http-keep-alive.js --require=/app/src/preload/probes.js --max-semi-space-size=64
             - name: B2B_SECRETS
               value: database-url=DATABASE_URL redis-url=REDIS_URL jwt-secret=JWT_SECRET cookie-secret=COOKIE_SECRET

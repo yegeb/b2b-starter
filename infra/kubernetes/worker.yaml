@@ -62,8 +62,9 @@ spec:
               value: worker
             # Readiness and liveness from a worker thread on port 9001, as
             # for the API (#248): a worker that is busy with jobs is not
-            # restarted.
-            - name: NODE_OPTIONS
+            # restarted. The entrypoint sets it as NODE_OPTIONS for
+            # `medusa start` only, as for the API.
+            - name: B2B_SERVER_NODE_OPTIONS
               value: --require=/app/src/preload/probes.js
             - name: B2B_SECRETS
               value: database-url=DATABASE_URL redis-url=REDIS_URL jwt-secret=JWT_SECRET cookie-secret=COOKIE_SECRET
