@@ -156,7 +156,9 @@ python3 loadtest/async_check.py reconcile-load --run-dir ~/load/runs/<run id> \
 
 `reconcile-load` derives the expected notifications and PDFs from the journal, reads their receipts, messages, statuses and PDFs in the buckets and writes `async_reconciliation.json`.
 A quote's order has no cart, so it sends no `order.placed` notification.
-An order whose journey ended before its response has no ID in the journal, so the report counts it under `unnamed`.
+An order whose journey ended before its response has no ID in the journal.
+`check_outcomes.py` finds such orders by their cart and lists them in `outcomes.json`, so run it first: `reconcile-load` then checks their notifications too.
+Without `outcomes.json`, the report counts those checkouts under `unnamed` and fails, because their notifications are unchecked.
 Run `reconcile-load` again when a job is still missing a few minutes after the run, because Pub/Sub retries a refused push with backoff.
 
 ### `stock`

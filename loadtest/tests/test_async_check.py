@@ -859,9 +859,13 @@ class LoadRunJobsTest(unittest.TestCase):
                 quote_revision_number=1,
                 order="order_draft",
             ),
+            # Locust stopped these journeys before the order response.
             line("cart", completing_cart="c9"),
-            line("quote", quote="quo_2", quote_revision="rev_2"),
+            line("cart", completing_cart="c10"),
         ]
+
+    # check_outcomes.py found the order of cart c9. Cart c10 placed none.
+    UNRECORDED = [{"order": "order_9", "cart": "c9", "customer_id": "cus_open"}]
 
     def test_orders_from_carts_approvals_and_quote_sends_make_jobs(self):
         jobs, unnamed = aj.load_run_jobs(self.entries(), self.FIXTURES)
@@ -880,10 +884,36 @@ class LoadRunJobsTest(unittest.TestCase):
             },
         )
         # A quote's order has no cart, so it sends no order notification.
-        self.assertEqual(unnamed, {"orders": 1, "quote_sends": 1})
+        # Without the outcome check, the unfinished checkouts are unnamed.
+        self.assertEqual(unnamed, {"orders": 2, "quote_sends": 0})
 
-    def settle(self, receipt_state="accepted", pdf_state="ready", duplicate=False):
-        jobs, unnamed = aj.load_run_jobs(self.entries(), self.FIXTURES)
+    def test_the_outcome_check_names_the_orders_of_unfinished_checkouts(self):
+        jobs, unnamed = aj.load_run_jobs(self.entries(), self.FIXTURES, self.UNRECORDED)
+        self.assertIn(aj.send_key(aj.order_event("order_9"), "cus_open"), {job.key for job in jobs})
+        self.assertEqual(unnamed, {"orders": 0, "quote_sends": 0})
+
+    def test_unnamed_effects_fail_the_reconciliation(self):
+        report = self.settle(unrecorded=None)
+        self.assertEqual(report["result"], "fail")
+        self.assertIn("2 unfinished checkouts may have placed orders", report["problems"][0])
+        entries = [
+            *self.entries(),
+            {
+                "slot": 0,
+                "journey": "quote",
+                "ok": True,
+                "ids": {"quote": "quo_2", "quote_revision": "rev_2"},
+            },
+        ]
+        jobs, unnamed = aj.load_run_jobs(entries, self.FIXTURES, self.UNRECORDED)
+        self.assertEqual(unnamed["quote_sends"], 1)
+        report = aj.load_run_report([], {}, unnamed)
+        self.assertIn("1 quote sends have no revision number", " ".join(report["problems"]))
+
+    def settle(self, receipt_state="accepted", pdf_state="ready", duplicate=False, unrecorded=()):
+        if unrecorded == ():
+            unrecorded = self.UNRECORDED
+        jobs, unnamed = aj.load_run_jobs(self.entries(), self.FIXTURES, unrecorded)
         checks = {}
         for job in jobs:
             if job.kind == "notification":
@@ -917,18 +947,18 @@ class LoadRunJobsTest(unittest.TestCase):
     def test_one_effect_for_each_job_passes(self):
         report = self.settle()
         self.assertEqual(report["result"], "pass", report["problems"])
-        self.assertEqual(report["totals"]["notification"]["verified"], 3)
+        self.assertEqual(report["totals"]["notification"]["verified"], 4)
         self.assertEqual(report["totals"]["pdf"]["verified"], 1)
 
     def test_a_lost_notification_fails(self):
         report = self.settle(receipt_state=None)
         self.assertEqual(report["result"], "fail")
-        self.assertEqual(report["totals"]["notification"]["lost"], 3)
+        self.assertEqual(report["totals"]["notification"]["lost"], 4)
 
     def test_a_duplicate_message_fails(self):
         report = self.settle(duplicate=True)
         self.assertEqual(report["result"], "fail")
-        self.assertEqual(report["totals"]["notification"]["duplicates"], 3)
+        self.assertEqual(report["totals"]["notification"]["duplicates"], 4)
 
     def test_a_failed_pdf_fails(self):
         report = self.settle(pdf_state="failed")

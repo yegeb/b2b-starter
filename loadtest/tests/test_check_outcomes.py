@@ -190,6 +190,10 @@ class OutcomeCheckTest(unittest.TestCase):
         report = self.run_check([*GOOD, interrupted], {**GOOD_ORDERS, "o9": ("cus_open", "c9")})
         self.assertEqual(report["problems"], [])
         self.assertEqual(report["orders_of_unfinished_journeys"], 1)
+        # reconcile-load checks the notification of that order.
+        self.assertEqual(
+            report["unrecorded_orders"], [{"order": "o9", "cart": "c9", "customer_id": "cus_open"}]
+        )
 
     def test_an_order_of_a_lost_quote_acceptance_is_accounted_for_by_its_id(self):
         lost = entry(

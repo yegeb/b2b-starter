@@ -654,7 +654,9 @@ def totals(jobs: list[Job], checks: dict[str, dict]) -> dict:
 # journal holds their IDs, so the expected side effects follow from it.
 
 
-def load_run_jobs(entries: list[dict], fixtures: dict) -> tuple[list[Job], dict]:
+def load_run_jobs(
+    entries: list[dict], fixtures: dict, unrecorded_orders: list[dict] | None = None
+) -> tuple[list[Job], dict]:
     """The notification and PDF jobs that the journal of a Locust run implies.
 
     * An order placed from a cart (cart, approval and stock journeys) sends
@@ -664,12 +666,18 @@ def load_run_jobs(entries: list[dict], fixtures: dict) -> tuple[list[Job], dict]
       The gated company of a slot has one admin, the slot's approver.
     * Each quote send produces one PDF for its revision.
 
-    Return the jobs and the counts of effects that the journal cannot name:
-    orders of journeys that ended before their response, and quote sends
+    A journey that ended before its order response has no order ID in the
+    journal. check_outcomes.py finds such orders in the backend by their
+    cart and records them in outcomes.json as ``unrecorded_orders``. An
+    order from a cart that it lists becomes a job like any other.
+
+    Return the jobs and the counts of effects that remain unnamed: orders
+    of journeys whose cart no unrecorded order completed, and quote sends
     without a revision number.
     """
     jobs: list[Job] = []
     unnamed = {"orders": 0, "quote_sends": 0}
+    found = {o["cart"]: o for o in unrecorded_orders or [] if o.get("cart")}
     for entry in entries:
         ids = entry.get("ids") or {}
         slot = fixtures["slots"][entry["slot"]]
@@ -690,7 +698,24 @@ def load_run_jobs(entries: list[dict], fixtures: dict) -> tuple[list[Job], dict]
                         },
                     )
                 )
-            elif "completing_cart" in ids:
+            elif ids.get("completing_cart") in found:
+                order = found[ids["completing_cart"]]
+                business = order_event(order["order"])
+                jobs.append(
+                    Job(
+                        kind="notification",
+                        case="load_order",
+                        key=send_key(business, order["customer_id"]),
+                        state=OUTSTANDING,
+                        ids={
+                            "order_id": order["order"],
+                            "event_id": recipient_event(business, order["customer_id"]),
+                        },
+                    )
+                )
+            elif "completing_cart" in ids and unrecorded_orders is None:
+                # Without the outcome check the order may exist, unchecked.
+                # With it, a cart that it does not list placed no order.
                 unnamed["orders"] += 1
         approver = slot["gated"]["approver"].get("customer_id")
         for approval_id in filter(None, (ids.get("approval_requests") or "").split(",")):
@@ -768,6 +793,18 @@ def load_run_report(jobs: list[Job], checks: dict[str, dict], unnamed: dict) -> 
             entry["verified"] += 1
     if not jobs:
         problems.append("The journal names no order, approval request or quote send.")
+    # An effect that no job names is unchecked, so it cannot pass.
+    if unnamed.get("orders"):
+        problems.append(
+            f"{unnamed['orders']} unfinished checkouts may have placed orders whose "
+            "notifications are unchecked. Run check_outcomes.py first, so that "
+            "outcomes.json names those orders."
+        )
+    if unnamed.get("quote_sends"):
+        problems.append(
+            f"{unnamed['quote_sends']} quote sends have no revision number, so their PDFs "
+            "are unchecked."
+        )
     return {
         "totals": totals,
         "unnamed": unnamed,

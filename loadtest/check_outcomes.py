@@ -263,9 +263,13 @@ def evaluate(run_dir: Path, fixtures: dict, client) -> dict:
     if len(recorded) != len(set(recorded)):
         problems.append("The journal records one order more than once.")
     backend: dict[str, str | None] = {}
+    buyers: dict[str, str] = {}
     for slot in slots:
         for kind in ("open", "gated"):
-            backend.update(orders_of(client, merchant, slot[kind]["buyer"]["customer_id"]))
+            customer = slot[kind]["buyer"]["customer_id"]
+            orders = orders_of(client, merchant, customer)
+            backend.update(orders)
+            buyers.update(dict.fromkeys(orders, customer))
     missing = set(recorded) - set(backend)
     if missing:
         problems.append(f"The journal records {len(missing)} orders that the backend lacks.")
@@ -306,6 +310,12 @@ def evaluate(run_dir: Path, fixtures: dict, client) -> dict:
         "backend_orders": len(backend),
         "journal_orders": len(set(recorded)),
         "orders_of_unfinished_journeys": len(unrecorded),
+        # The orders that the journal cannot name, for async_check.py
+        # reconcile-load: an order from a cart sends a notification.
+        "unrecorded_orders": [
+            {"order": order, "cart": cart, "customer_id": buyers.get(order)}
+            for order, cart in sorted(unrecorded.items())
+        ],
         "side_effects": {"orders": len(backend), "quote_sends": quote_sends},
         "stock": stock,
         "problems": problems,
