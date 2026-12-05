@@ -1,0 +1,114 @@
+# Disruption budgets of the GKE system Deployments (#211, #69). GKE creates
+# none, and the cluster autoscaler does not evict a kube-system pod without
+# one (no.scale.down.node.pod.kube.system.unmovable). After a scale-out these
+# pods often sit on different nodes, and then no node can drain: the cluster
+# stays above its one-node baseline. On 5 December the trial-max cluster
+# stayed on two nodes, first for kube-dns and then for the single pods of
+# event-exporter, kube-dns-autoscaler, metrics-server, l7-default-backend and
+# the antrea-controller autoscaler. With these budgets the autoscaler moves
+# one pod of each at a time, as GKE documents for this case. A single-pod
+# Deployment is then away for the restart of its pod, about a minute: the
+# HPA keeps its last decision while metrics-server restarts.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: kube-dns
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      k8s-app: kube-dns
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: kube-dns-autoscaler
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      k8s-app: kube-dns-autoscaler
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: konnectivity-agent
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      k8s-app: konnectivity-agent
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: konnectivity-agent-autoscaler
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      k8s-app: konnectivity-agent-autoscaler
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: metrics-server
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      k8s-app: metrics-server
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: event-exporter
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      k8s-app: event-exporter
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: l7-default-backend
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      k8s-app: glbc
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: antrea-controller-autoscaler
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      k8s-app: antrea-controller-autoscaler
