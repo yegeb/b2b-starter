@@ -1,7 +1,10 @@
 name: Apply PR tracking metadata
 
+# GitHub blocks pull_request_target in public repositories by default.
+# The pull_request event gives the GITHUB_TOKEN the permissions below only
+# for pull requests from branches in this repository, so the jobs skip forks.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, ready_for_review]
 
 permissions:
@@ -13,6 +16,7 @@ concurrency:
 
 jobs:
   update-tracking:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
