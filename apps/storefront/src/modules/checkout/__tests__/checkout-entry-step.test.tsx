@@ -1,6 +1,6 @@
 import Checkout from "@/app/[countryCode]/(checkout)/checkout/page"
-import { retrieveCart } from "@/lib/data/cart"
-import { retrieveCustomer } from "@/lib/data/customer"
+import { retrieveCartOrThrow } from "@/lib/data/cart"
+import { retrieveCustomerOrThrow } from "@/lib/data/customer"
 import { getCheckoutStep, isCheckoutStep } from "@/lib/util/get-checkout-step"
 import ShippingAddress from "@/modules/checkout/components/shipping-address"
 import { ApprovalStatusType, B2BCart, B2BCustomer } from "@/types"
@@ -18,10 +18,10 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams({ step: navigation.step }),
 }))
 vi.mock("@/lib/data/cart", () => ({
-  retrieveCart: vi.fn(),
+  retrieveCartOrThrow: vi.fn(),
   setShippingAddress: vi.fn(),
 }))
-vi.mock("@/lib/data/customer", () => ({ retrieveCustomer: vi.fn() }))
+vi.mock("@/lib/data/customer", () => ({ retrieveCustomerOrThrow: vi.fn() }))
 vi.mock("@/modules/checkout/components/payment-wrapper", () => ({
   default: ({ children }: { children: React.ReactNode }) => children,
 }))
@@ -111,7 +111,7 @@ describe("checkout page", () => {
     })
 
   beforeEach(() => {
-    vi.mocked(retrieveCustomer).mockResolvedValue(null)
+    vi.mocked(retrieveCustomerOrThrow).mockResolvedValue(null)
   })
 
   it.each([
@@ -121,7 +121,7 @@ describe("checkout page", () => {
   ])(
     "opens the first incomplete step when the URL has no step",
     async (cart, step) => {
-      vi.mocked(retrieveCart).mockResolvedValue(cartWith(cart))
+      vi.mocked(retrieveCartOrThrow).mockResolvedValue(cartWith(cart))
 
       await open({})
 
@@ -130,7 +130,7 @@ describe("checkout page", () => {
   )
 
   it("replaces an unknown step and keeps the rest of the query", async () => {
-    vi.mocked(retrieveCart).mockResolvedValue(cartWith(newCart))
+    vi.mocked(retrieveCartOrThrow).mockResolvedValue(cartWith(newCart))
 
     await open({ cartId: "cart_1", step: "contact-information" })
 
@@ -140,7 +140,7 @@ describe("checkout page", () => {
   })
 
   it("opens the step that the URL names", async () => {
-    vi.mocked(retrieveCart).mockResolvedValue(cartWith(newCart))
+    vi.mocked(retrieveCartOrThrow).mockResolvedValue(cartWith(newCart))
 
     await open({ step: "delivery" })
 

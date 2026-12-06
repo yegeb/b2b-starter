@@ -4,11 +4,13 @@ import {
   addToCartBulk,
   placeOrder,
   retrieveCart,
+  retrieveCartOrThrow,
   setContactDetails,
+  setShippingAddress,
   setShippingMethod,
 } from "@/lib/data/cart"
-import { setCartId } from "@/lib/data/cookies"
-import { retrieveCustomerOrThrow } from "@/lib/data/customer"
+import { getCartId, setCartId } from "@/lib/data/cookies"
+import { retrieveCustomer, retrieveCustomerOrThrow } from "@/lib/data/customer"
 import { getRegion } from "@/lib/data/regions"
 import { BUSY_MESSAGE, GENERIC_MESSAGE } from "@/lib/util/checkout-error"
 import { addLineItemsBulk } from "@/lib/util/server-cart"
@@ -239,7 +241,9 @@ describe.each(actions)("$name when the API is busy", ({ add, request }) => {
   it("creates a new cart for the company when the old one is gone", async () => {
     vi.mocked(sdk.client.fetch)
       .mockRejectedValueOnce(new FetchError("Cart not found", "Not Found", 404))
-      .mockResolvedValue({ cart: { id: "cart_2", region_id: "reg_1" } } as never)
+      .mockResolvedValue({
+        cart: { id: "cart_2", region_id: "reg_1" },
+      } as never)
     vi.mocked(retrieveCustomerOrThrow).mockResolvedValue({
       employee: { company_id: "comp_1" },
     } as never)
@@ -263,5 +267,85 @@ describe("retrieveCart", () => {
     vi.mocked(sdk.client.fetch).mockRejectedValue(busy())
 
     await expect(retrieveCart()).resolves.toBeNull()
+  })
+})
+
+// The checkout page tells a missing cart from a failed read (#279).
+describe("retrieveCartOrThrow", () => {
+  it("throws a failed read, because the cart may still exist", async () => {
+    vi.mocked(sdk.client.fetch).mockRejectedValue(busy())
+
+    await expect(retrieveCartOrThrow()).rejects.toThrowError(
+      "The server is busy"
+    )
+  })
+
+  it("returns no cart when the API does not find it", async () => {
+    vi.mocked(sdk.client.fetch).mockRejectedValue(
+      new FetchError("Cart not found", "Not Found", 404)
+    )
+
+    await expect(retrieveCartOrThrow()).resolves.toBeNull()
+  })
+
+  it("returns no cart without reading when the shopper has none", async () => {
+    vi.mocked(getCartId).mockResolvedValueOnce(undefined)
+
+    await expect(retrieveCartOrThrow()).resolves.toBeNull()
+    expect(sdk.client.fetch).not.toHaveBeenCalled()
+  })
+
+  it("reads the cart of the checkout link before the cookie", async () => {
+    vi.mocked(sdk.client.fetch).mockResolvedValue({
+      cart: { id: "cart_2" },
+    } as never)
+
+    await expect(retrieveCartOrThrow("cart_2")).resolves.toEqual({
+      id: "cart_2",
+    })
+    expect(sdk.client.fetch).toHaveBeenCalledWith(
+      "/store/carts/cart_2",
+      expect.objectContaining({
+        // The delivery step shows the method of the cart by name when the
+        // shipping options cannot be read.
+        query: {
+          fields: expect.stringContaining("+shipping_methods.name"),
+        },
+      })
+    )
+  })
+})
+
+describe("setShippingAddress", () => {
+  const addressForm = () => {
+    const form = new FormData()
+    form.set("shipping_address.first_name", "Ada")
+    form.set("shipping_address.country_code", "dk")
+    return form
+  }
+
+  it("keeps the e-mail address of the cart when the customer read fails", async () => {
+    // retrieveCustomer returns null for a failed read.
+    vi.mocked(retrieveCustomer).mockResolvedValue(null)
+    vi.mocked(sdk.store.cart.update).mockResolvedValue({} as never)
+
+    await expect(setShippingAddress(addressForm())).resolves.toEqual({})
+
+    const body = vi.mocked(sdk.store.cart.update).mock.calls[0][1]
+    expect(body).not.toHaveProperty("email")
+    expect(body.shipping_address).toMatchObject({ first_name: "Ada" })
+  })
+
+  it("sets the e-mail address of the customer", async () => {
+    vi.mocked(retrieveCustomer).mockResolvedValue({
+      email: "ada@company-a.test",
+    } as never)
+    vi.mocked(sdk.store.cart.update).mockResolvedValue({} as never)
+
+    await setShippingAddress(addressForm())
+
+    expect(vi.mocked(sdk.store.cart.update).mock.calls[0][1]).toMatchObject({
+      email: "ada@company-a.test",
+    })
   })
 })
