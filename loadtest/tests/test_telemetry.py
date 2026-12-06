@@ -667,10 +667,29 @@ class SamplerTest(unittest.TestCase):
         self.assertEqual(records[-1]["samples"], len(samples))
 
     def test_a_sampler_that_cannot_read_the_cluster_stops_the_run_before_load(self):
-        with mock.patch.dict(os.environ, {**self.env, "FAKE_KUBECTL_FAIL": "1"}):
+        with (
+            mock.patch.dict(os.environ, {**self.env, "FAKE_KUBECTL_FAIL": "1"}),
+            mock.patch.object(run_load, "SAMPLER_START_TIMEOUT_S", 2),
+        ):
             process, error = run_load.start_sampler(self.args, self.dir)
         self.assertIsNone(process)
         self.assertIn("Unauthorized", error)
+        self.assertIn("no sample without errors in 2 s", error)
+
+    def test_a_first_sample_with_errors_is_retried(self):
+        # The metrics API answers badly once, as while metrics-server moves.
+        marker = self.dir / "bad-answer-sent"
+        with mock.patch.dict(os.environ, {**self.env, "FAKE_KUBECTL_BAD_ONCE": str(marker)}):
+            process, error = run_load.start_sampler(self.args, self.dir)
+            self.assertIsNone(error)
+            self.assertEqual(run_load.stop_sampler(process), 0)
+        self.assertTrue(marker.exists())
+        samples = [
+            r
+            for r in run_load.read_records(self.dir / "cluster_samples.jsonl")
+            if r["kind"] == "sample"
+        ]
+        self.assertIn("usage", samples[0]["errors"])
 
     def test_an_unexpected_answer_is_recorded_and_sampling_goes_on(self):
         marker = self.dir / "bad-answer-sent"
