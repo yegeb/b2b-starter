@@ -16,6 +16,7 @@ export type Fixtures = {
   otherBuyer: Credentials
   shopper: Credentials
   lateApprovalBuyer: Credentials
+  deliveryBuyer: Credentials
   laptop: {
     handle: string
     title: string
@@ -26,6 +27,7 @@ export type Fixtures = {
     colleague: string
     otherCompany: string
     lateApproval: string
+    delivery: string
   }
   quote: { id: string; draftOrderId: string }
   sendQuote: { id: string; draftOrderId: string; itemId: string }
