@@ -265,6 +265,84 @@ class ParseTest(unittest.TestCase):
         self.assertIn("error", data_probe.parse_line("postgres", "1796487598.1\t[1, 2]"))
 
 
+class ClientTest(unittest.TestCase):
+    def test_the_postgres_probe_counts_the_connections_of_each_client_address(self):
+        sql = data_probe.POSTGRES_SQL
+        self.assertIn("'clients'", sql)
+        self.assertIn("group by client_addr", sql)
+        # The probe's own connection is not a client.
+        self.assertEqual(sql.count("pid <> pg_backend_pid()"), 2)
+
+    def test_a_line_keeps_the_clients_with_their_numeric_values(self):
+        line = (
+            '1796487598.1\t{"connections": 7, "clients": [{"addr": "10.20.4.20", '
+            '"connections": 5, "active": 2, "idle_in_transaction": 1, "x": "text"}, '
+            '{"connections": 1}, "garbage", {"addr": "local", "connections": 2, '
+            '"active": 0, "idle_in_transaction": 0}]}'
+        )
+        record = data_probe.parse_line("postgres", line)
+        self.assertEqual(record["values"], {"connections": 7.0})
+        self.assertEqual(
+            record["clients"],
+            [
+                {
+                    "addr": "10.20.4.20",
+                    "connections": 5.0,
+                    "active": 2.0,
+                    "idle_in_transaction": 1.0,
+                },
+                {"addr": "local", "connections": 2.0, "active": 0.0, "idle_in_transaction": 0.0},
+            ],
+        )
+        self.assertNotIn("clients", data_probe.parse_line("redis", '1.0\t{"ping_ms": 1}'))
+
+    def test_each_client_becomes_series_named_by_its_pod(self):
+        def record(ts, active, busy_pod=True):
+            clients = [
+                {
+                    "addr": "10.20.4.20",
+                    "connections": 5.0,
+                    "active": active,
+                    "idle_in_transaction": 1.0,
+                }
+            ]
+            if busy_pod:
+                clients.append(
+                    {
+                        "addr": "10.20.9.9",
+                        "connections": 5.0,
+                        "active": 0.0,
+                        "idle_in_transaction": 0.0,
+                    }
+                )
+            return {
+                "kind": "sample",
+                "source": "postgres",
+                "ts": ts,
+                "values": {},
+                "clients": clients,
+            }
+
+        def resolve(addr, ts):
+            if addr == "10.20.4.20":
+                return "api-7d9f8c6b5-k2m8p", {"deployment": "api", "node": "n1"}
+            return addr, {}
+
+        samples = [record(100.0, 2.0), record(105.0, 4.0, busy_pod=False)]
+        series = data_probe.client_series(samples, max_age=10, resolve=resolve)
+        by_key = {(s.name, s.entity): s for s in series}
+        busy = by_key[("postgres_client_busy", "api-7d9f8c6b5-k2m8p")]
+        # Busy connections: the active ones and the ones idle in a transaction.
+        self.assertEqual([o.value for o in busy.observations], [3.0, 5.0])
+        self.assertEqual(busy.attributes, {"addr": "10.20.4.20", "deployment": "api", "node": "n1"})
+        # An unknown address names itself, and a sample without it gives no value.
+        unknown = by_key[("postgres_client_connections", "10.20.9.9")]
+        self.assertEqual(len(unknown.observations), 1)
+        self.assertEqual(
+            {s.name for s in series}, {name for name, _, _ in data_probe.CLIENT_SERIES}
+        )
+
+
 class SeriesTest(unittest.TestCase):
     def test_ratios_and_the_redis_cpu_rate(self):
         postgres = data_probe.derived_values(

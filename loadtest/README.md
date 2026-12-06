@@ -13,10 +13,10 @@ They send the same HTTPS requests that the storefront server and the browser sen
 | `b2b_load/` | Journeys, request helpers and run parameters |
 | `run_load.py` | Runs one calibration or measurement and records its parameters |
 | `check_outcomes.py` | Compares the journeys of a run with the records in the backend |
-| `evaluate_run.py` | Judges a run against the pass criteria and writes `slo.json` (see [Scenarios](SCENARIOS.md)) |
+| `evaluate_run.py` | Judges a run against the pass criteria and writes `slo.json` (see [Scenarios](SCENARIOS.md)), and reports the balance of the resources in `balance.json` and `balance.md` (see [Balance report](#balance-report)) |
 | `list_scenarios.py` | Prints the scenario catalogue with the duration and cost of each scenario |
 | `SCENARIOS.md` | The pass criteria, the scenario catalogue and the run order of the final session |
-| `sample_cluster.py` | Samples the HPA, Deployment, pod and node status during a run (P6) |
+| `sample_cluster.py` | Samples the HPA, Deployment, pod and node status during a run (P6), and starts `sample_data.py` beside it |
 | `export_telemetry.py` | Writes the VM and cluster telemetry of a run as CSV series (P6) |
 | `sample_data.py` | Samples PostgreSQL and Redis on their VMs during a run, through IAP SSH (P8) |
 | `disrupt.py` | Deletes an API pod, drains a node or rolls out the API during a run, behind a cluster guard (P8) |
@@ -25,7 +25,7 @@ They send the same HTTPS requests that the storefront server and the browser sen
 | `telemetry_targets.json` | The project, cluster, Deployment, VM and function names that the telemetry reads |
 | `local/path-routing.nginx.conf` | A local stand-in for the one-hostname HTTPS entry point |
 | `results/` | The calibrated smoke results of P1 and the async check results of P3 |
-| `tests/` | Unit tests of the run parameters, the request helpers, the journey assertions, the telemetry export, the pass criteria, the scenarios, the data probes, the failure driver and the stress analysis |
+| `tests/` | Unit tests of the run parameters, the request helpers, the journey assertions, the telemetry export, the pass criteria, the balance report, the scenarios, the data probes, the failure driver and the stress analysis |
 
 ## Install
 
@@ -231,18 +231,20 @@ The export writes one CSV file of series on the grid of the Locust history, so t
 
 | Source | Series | Resolution |
 | --- | --- | --- |
-| Cluster API, through `sample_cluster.py` | Desired and current API replicas, the HPA CPU utilization, the specified and ready replicas of each Deployment, the pending pods of the cluster and of each Deployment in the namespace, split into unschedulable pods and pods that are starting, the nodes and the ready nodes, the CPU and memory of each Deployment from the metrics API, and for each Deployment its pods, the pods whose readiness probe fails, the pods in a crash loop, the container restarts and the containers killed out of memory since the first sample (counted for each pod, so a restart counts also when another pod goes away), and the sum of the memory limits and CPU requests | One sample every 5 s. A status value stays valid for 10 s. A metrics API value covers its measurement window, about 15 s, and 10 s after it. |
-| Cloud Monitoring, GKE system metrics | CPU and memory of each Deployment, node count, node CPU and memory, and the highest CPU and memory use of a node as a percentage of its allocatable capacity | 60 s |
-| Cloud Monitoring, Compute Engine and the G4 Ops Agent | CPU of the PostgreSQL, Redis and generator VMs, and the memory of the PostgreSQL and Redis VMs | 60 s |
+| Cluster API, through `sample_cluster.py` | Desired and current API replicas, the HPA CPU utilization, the specified and ready replicas of each Deployment, the pending pods of the cluster and of each Deployment in the namespace, split into unschedulable pods and pods that are starting, the nodes and the ready nodes, the CPU and memory of each Deployment from the metrics API, and for each Deployment its pods, the pods whose readiness probe fails, the pods in a crash loop, the container restarts and the containers killed out of memory since the first sample (counted for each pod, so a restart counts also when another pod goes away), and the sum of the memory limits and CPU requests. Each sample also records the machine type, allocatable CPU and memory of each node, and the node and address of each pod of the namespace (`placement`). | One sample every 5 s. A status value stays valid for 10 s. A metrics API value covers its measurement window, about 15 s, and 10 s after it. |
+| Cloud Monitoring, GKE system metrics | CPU and memory of each Deployment, node count, node CPU and memory, and the highest CPU and memory use of a node as a percentage of its allocatable capacity. In `telemetry_entities.csv`: the CPU, allocatable CPU and memory of each node, and the CPU of each pod with its node. | 60 s |
+| Cloud Monitoring, Cloud Logging entry counts | In `telemetry_entities.csv`: the requests of each API pod, from the access log lines of the pod (see [Requests of each API pod](#requests-of-each-api-pod)) | 60 s |
+| Cloud Monitoring, Compute Engine and the G4 Ops Agent | CPU of the PostgreSQL, Redis and generator VMs, and the memory of the PostgreSQL and Redis VMs. In `telemetry_report.json` (`machines`): the machine type and the reserved vCPU of each VM and node during the window. | 60 s |
 | Cloud Monitoring, Cloud Run | Active instances, idle instances and billable instance time of each function, and the responses of each function that are not 2xx | 60 s |
 | Cloud Monitoring, load balancer | Requests, 5xx responses, 504 responses (backend timeouts) and the p95 total latency of the API and the storefront backend services | 60 s |
 | Cloud Monitoring, Pub/Sub | Undelivered messages, the age of the oldest unacknowledged message and the push responses that are not acknowledgements, for the Eventarc subscription of each function | 60 s |
 | Cloud Monitoring, Cloud NAT | The highest port use of a VM, the allocated ports and the connections dropped for lack of ports | 60 s |
-| `data_samples.jsonl` of the run, through `sample_data.py` | PostgreSQL: connections and their percentage of `max_connections`, active and idle-in-transaction sessions, lock waits, ungranted locks, queries that run longer than 1 s, the longest query, deadlocks, commits and rollbacks. Redis: PING time, memory and its percentage of `maxmemory`, CPU, clients, blocked clients, rejected connections, operations per second, evictions and the slow log length | One sample every 5 s, valid for 10 s |
+| `data_samples.jsonl` of the run, through `sample_data.py` | PostgreSQL: connections and their percentage of `max_connections`, active and idle-in-transaction sessions, lock waits, ungranted locks, queries that run longer than 1 s, the longest query, deadlocks, commits and rollbacks. In `telemetry_entities.csv`: the connections, active, idle-in-transaction and busy connections of each client process. Redis: PING time, memory and its percentage of `maxmemory`, CPU, clients, blocked clients, rejected connections, operations per second, evictions and the slow log length | One sample every 5 s, valid for 10 s |
 | `generator_cpu.csv` of the run | CPU of the Locust process and of the generator host | 5 s |
 | `locust_stats_history.csv` of the run | User count, requests per second and failures per second | 1 s |
 
 The cluster API keeps no history, so the sampler must run during the run.
+The GKE system metrics keep about six weeks of history, so an export of an older run can read its nodes and pods later.
 Compute Engine does not report the memory of a VM without an agent, so the VM memory series need the Ops Agent of task G4.
 The generator VM has no Ops Agent, so its memory is not in the export.
 The export only reads.
@@ -280,6 +282,12 @@ python loadtest/run_load.py hpa --users 25 --repeat 1 --async-triggers paused --
   --out-dir ~/load/runs
 ```
 
+`sample_cluster.py` also starts `sample_data.py` (see [Sample PostgreSQL and Redis](#sample-postgresql-and-redis)) and stops it at its own end.
+So a run that samples the cluster also samples the data VMs.
+The data sampler writes `data_samples.jsonl` and `data_sampler.log` beside the cluster samples, and the first and the last line of `cluster_samples.jsonl` record it.
+`--data-out` names another file, `--data-interval` changes the 5 s interval, and `--no-data-samples` leaves the data sampler out.
+`run_load.py --sample-cluster` passes `--no-data-samples`: the generator VM has no IAP SSH access to the data VMs, and `run_load.py --sample-data` starts the data sampler itself.
+
 The sampler uses the current kubectl context.
 In `fixed` and `hpa` runs, the preflight sets it before the sampler starts.
 Otherwise get it with `gcloud container clusters get-credentials b2b-gke --zone us-central1-a --project b2b-starter-48a --dns-endpoint`.
@@ -292,7 +300,9 @@ python3 loadtest/sample_cluster.py --out ~/load/runs/<run id>/cluster_samples.js
 ```
 
 Start it before `run_load.py` and stop it with Ctrl-C after the run.
+It samples PostgreSQL and Redis too, with the operator account of the workstation.
 Then give the file to the export with `--cluster-samples` if it is not in the run directory.
+The export then also reads `data_samples.jsonl` beside it.
 
 ### Export
 
@@ -310,8 +320,9 @@ It writes these files to `<run dir>/telemetry/`:
 | File | Content |
 | --- | --- |
 | `telemetry.csv` | One row for each grid timestamp and series: Unix timestamp, UTC time, run phase, series, unit, value, status and the UTC time of the source value |
-| `telemetry_report.json` | The window, the sources, the coverage and gaps of each series, the alignment check, the volume figures and the warnings |
-| `monitoring/*.json` | The recorded Cloud Monitoring responses, one file for each series |
+| `telemetry_entities.csv` | The per-entity series: one row for each grid timestamp in the life of a node, a pod or a database client, with the columns of `telemetry.csv` and the entity after the series |
+| `telemetry_report.json` | The window, the sources, the coverage and gaps of each series and of each per-entity series (`entity_series`, with the node of each pod), the machine types (`machines`), the alignment check, the volume figures and the warnings |
+| `monitoring/*.json` | The recorded Cloud Monitoring responses, one file for each query. A per-entity query records as `<series>_by_<label>.json`. |
 
 The grid starts at the whole second of the Locust test start and steps at the Locust sampling interval, which `manifest.json` records as 1 s.
 `--start`, `--end` and `--interval` change the window and the step.
@@ -341,6 +352,35 @@ A Monitoring value has a lag from -60 s to 0 s, because its point ends its perio
 The check fails when a value sits farther from its source time than the time that one value covers.
 The export exits with 1 when the check fails.
 `--replay <run dir>/telemetry/monitoring` exports again from the recorded responses without Google Cloud, and `--no-monitoring` exports a local run.
+A recording from before the per-entity queries has no response for them, so a replay of it gives a warning and no per-entity series.
+Export the run again without `--replay` to read them.
+
+A per-entity series covers the life of its entity: its rows start at the first grid timestamp that a value covers and end at the last.
+Inside that time, a missing value is a gap, as in `telemetry.csv`.
+The series of `telemetry_entities.csv` are:
+
+| Series | Entity | Source |
+| --- | --- | --- |
+| `node_cpu_cores`, `node_cpu_allocatable_cores`, `node_cpu_allocatable_percent`, `node_memory_bytes`, `node_memory_allocatable_percent` | Node | GKE system metrics, grouped by node, with no reduction across nodes |
+| `pod_cpu_cores` | Pod of the namespace, with its node | GKE system metrics, grouped by pod and by the node in the metadata of the container |
+| `api_pod_requests_per_s` | API pod, with its node | Cloud Logging entry counts of the pod |
+| `postgres_client_connections`, `postgres_client_active`, `postgres_client_idle_in_transaction`, `postgres_client_busy` | Pod of a PostgreSQL client address, or the address when no cluster sample names it | `data_samples.jsonl` and the pod addresses of the cluster samples |
+
+`machines` in `telemetry_report.json` has the machine type and the reserved vCPU of each VM and node during the window (`instances`), from `compute.googleapis.com/instance/cpu/reserved_cores` and the machine type in the metadata of that series.
+A shared-core e2-small reserves 0.5 vCPU, and the CPU utilization of such a VM is a share of the reserved part.
+`machines` also has the nodes of the cluster samples with their machine type and allocatable CPU and memory (`cluster_nodes`), and the generator machine type that `run_load.py` read from the metadata server (`generator_from_manifest`).
+
+#### Requests of each API pod
+
+The API (Medusa) writes one JSON access log line for each request, except the health checks.
+Cloud Logging counts the log entries of each pod in the Cloud Monitoring metric `logging.googleapis.com/log_entry_count`.
+So the entry rate of an API pod is its request rate, and the export reads it without a download of the log entries.
+Under load, all lines of an API pod are access lines.
+In the f-cap plateau of 6 December, a 10 s sample had 1,076 lines and a 60 s sample had 6,744 lines, all of them access lines.
+For each of the 20 API pods, the metric gave the same count as the access lines of that minute.
+A minute without a line inside the life of a pod counts as a minute without a request.
+The count includes the requests from the load balancer and from the storefront through the ClusterIP Service.
+The metric does not split them.
 
 ### Metric and log volume for P4
 
@@ -349,12 +389,13 @@ The GKE system metrics and the Compute Engine metrics are not chargeable.
 The Ops Agent metrics and logs of the two VMs are chargeable, and so are other logs that the project ingests.
 So the report records two kinds of volume for the P4 ledger:
 
-- `volume.monitoring_reads`: the API calls, response bytes, time series and points of the export. A P2 run of about 10 minutes needs one call for each of the 52 queries. Each series has about 12 points, and a function series up to 370 points, because it also reads the 6 hours before the window.
+- `volume.monitoring_reads`: the API calls, response bytes, time series and points of the export. A P2 run of about 10 minutes needs one call for each of the 60 queries. Each series has about 12 points, and a function series up to 370 points, because it also reads the 6 hours before the window.
 - `volume.ingested_bytes`: the chargeable log and metric bytes that the project ingested during the window, by monitored resource type, from `logging.googleapis.com/billing/bytes_ingested` and `monitoring.googleapis.com/billing/bytes_ingested`. Cloud Logging reports this usage in hourly batches, so these queries align to 1 hour, and each hour adds its bytes in proportion to its overlap with the window. The run's share is therefore an estimate that assumes even use within the hour. The recorded hourly totals are the measured figures. These billing metrics can lag by hours, so export the run again before P4 records the final figure.
 
 The cluster sampler file of a 10-minute run holds about 120 samples of about 2 KB each.
 The data sampler file holds about 240 samples of about 0.4 KB each.
 `telemetry.csv` holds about 600 rows for each of the 121 series, about 6 MB for a 10-minute run.
+`telemetry_entities.csv` holds one row each second for each series of each entity during its life: 23 MB for the 38 minutes of the f-cap run, with 6 nodes, 31 pods and no data samples.
 The deployed calibration run gives the first measured figures.
 
 ## Stress analysis (P8)
@@ -368,7 +409,7 @@ The PostgreSQL and Redis VMs report only their CPU and memory to Cloud Monitorin
 `sample_data.py` reads the database and the cache from inside their VMs.
 It opens one IAP SSH session to each VM and runs a read-only probe loop there every 5 s:
 
-- PostgreSQL: one query of `pg_stat_activity`, `pg_locks` and `pg_stat_database` as the `postgres` operating system user, through the local socket.
+- PostgreSQL: one query of `pg_stat_activity`, `pg_locks` and `pg_stat_database` as the `postgres` operating system user, through the local socket. The query also counts the connections of each client address: all, active and idle in a transaction.
 - Redis: `PING`, `INFO` and `SLOWLOG LEN` through TLS. The probe reads the password from the VM configuration, so the password does not leave the VM.
 
 The probe sends its script in the SSH command, not in a file on the VM.
@@ -386,7 +427,15 @@ python3 loadtest/sample_data.py --out ~/load/runs/<run id>/data_samples.jsonl
 python3 loadtest/sample_data.py --dry-run
 ```
 
-`export_telemetry.py` reads `data_samples.jsonl` from the run directory, or from `--data-samples`.
+`export_telemetry.py` reads `data_samples.jsonl` from `--data-samples`, the run directory or the directory of the cluster samples.
+
+Each API or worker pod runs one Node.js process with its own Knex connection pool, so a client address of PostgreSQL is one process.
+The export names each address by the pod that had it in the cluster samples.
+`postgres_client_busy` counts the connections of a process that are active or idle in a transaction.
+It is a lower bound of the connections that the process took from its pool: a connection taken between two queries outside a transaction looks idle.
+The time that a request waits for a free connection of the pool (the Knex acquire wait) is not available.
+Knex reports it only inside the application, and this change does not change the application.
+A process whose busy connections stay at its open connections (the pool size) has requests that wait for the pool.
 
 ### Analyze a run
 
@@ -435,6 +484,52 @@ A stress run fails its error and latency limits on purpose, so the analysis judg
 The analysis writes `stress_analysis.json` to the run directory.
 It exits with 0 when every criterion passes, 1 when one fails and 2 when an input is missing: `telemetry/telemetry.csv`, or for a run without `summary.json` (a function burst) `reconciliation.json`.
 The onsets use the grid step of the export, from `telemetry/telemetry_report.json`.
+
+## Balance report
+
+`evaluate_run.py` reports the balance of the resources of a run when the run has a telemetry export.
+It prints a short section for each measured window and writes `balance.json` and `balance.md` beside `slo.json`.
+A measured window is a step of a stepped run after its settle time, the recovery segment, or the measurement phase of a staged run.
+The balance is reported, not judged: it does not change the result or the exit code of the evaluator.
+
+For each window, the report gives:
+
+- the CPU of each node as a percentage of its allocatable CPU, and its spread over the nodes: minimum, mean, maximum, coefficient of variation and maximum over mean;
+- the pool mean: the CPU of all nodes over their allocatable CPU;
+- the memory of each node and its spread;
+- the requests of each API pod, its share of the API requests, its CPU and its CPU time for each request, and the spread of the requests over the pods;
+- the API pods, the placeholders and the other pods of each node, and the CPU of the pods of each node;
+- the PostgreSQL VM CPU, the connections, the active sessions and the busy connections of each process;
+- the Redis VM CPU (a share of its reserved vCPU) and the CPU of the Redis process;
+- the generator VM CPU and the Locust process CPU;
+- the CPU of each machine (nodes and VMs), the busiest and the idlest machine, and the busiest memory;
+- the machine types of the nodes, the PostgreSQL VM, the Redis VM and the generator.
+
+A node or a pod that is present for less than 90 % of the window is listed, but it is not part of the spread.
+The window is even when the busiest node and the busiest API pod are at most 1.2 times the mean of their kind.
+At a pool mean of 75 %, this keeps the busiest node below 90 %.
+The report names each input that the run does not have, for example the data samples.
+
+```sh
+python3 loadtest/evaluate_run.py ~/load/runs/<run id>
+# A run in a read-only directory, with its export elsewhere:
+python3 loadtest/evaluate_run.py <run dir> --telemetry-dir <export dir> --out-dir <report dir>
+```
+
+The f-cap run of 6 December, exported again with the per-entity queries, gives this section for its plateau step:
+
+```text
+balance step-300 at 300 users: UNEVEN
+  busiest node km9k 99.8 % CPU, idlest generator VM 20.0 % CPU
+  nodes (6) CPU min 37.5 %, mean 72.5 %, max 99.8 %, CV 0.271, max/mean 1.377; pool 72.5 %
+  API pods (20 whole window) requests/s min 4.2, mean 5.4, max 6.58, CV 0.105, max/mean 1.217; share max 6.1 % (even 5.0 %)
+  API pods per node: 5vfm 3, 75k5 4, km9k 4, ph8l 3, pt5c 4, s2bn 2
+  PostgreSQL VM CPU 47.4 %
+  Redis VM CPU 34.5 % of its reserved vCPU, generator VM CPU 20.0 %, Locust 15.6 % of one core
+```
+
+The f-cap run had no data samples, so its section has no PostgreSQL connections and no Redis process CPU.
+The f-brk run of the same release had them: at its 300-user step, 105 connections, a mean of 1.2 active sessions, and the Redis process at 7.6 % of one core.
 
 ## Failures under load (P8)
 

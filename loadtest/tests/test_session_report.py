@@ -636,11 +636,19 @@ class SessionReportTest(unittest.TestCase):
         source = write_run(self.root / "raw", outcomes={"backend_orders": 1})
         (source / "async_reconciliation.json").write_text('{"result": "pass"}')
         (source / "cluster_samples.jsonl").write_text('{"kind": "sample"}\n')
+        # The balance inputs and report: the data samples, the per-entity series.
+        (source / "data_samples.jsonl").write_text('{"kind": "start"}\n')
+        (source / "telemetry").mkdir(exist_ok=True)
+        (source / "telemetry" / "telemetry_entities.csv").write_text("timestamp,entity\n")
+        (source / "balance.json").write_text('{"windows": []}')
         dest = self.root / "results"
         with contextlib.redirect_stdout(io.StringIO()):
             session_report.main(["import", str(source), "--dest", str(dest)])
         target = dest / "abc-batch-hpa-u10-r1"
         self.assertEqual((target / "async_reconciliation.json").read_text(), '{"result": "pass"}')
+        self.assertEqual((target / "balance.json").read_text(), '{"windows": []}')
+        self.assertTrue((target / "data_samples.jsonl.gz").exists())
+        self.assertTrue((target / "telemetry" / "telemetry_entities.csv.gz").exists())
         with gzip.open(target / "cluster_samples.jsonl.gz", "rt") as samples:
             self.assertEqual(samples.read(), '{"kind": "sample"}\n')
         with criteria.readable(target) as readable:

@@ -46,7 +46,15 @@ select json_build_object(
   'locks_not_granted', (select count(*) from pg_locks where not granted),
   'deadlocks_total', (select sum(deadlocks) from pg_stat_database),
   'rollbacks_total', (select sum(xact_rollback) from pg_stat_database),
-  'commits_total', (select sum(xact_commit) from pg_stat_database)
+  'commits_total', (select sum(xact_commit) from pg_stat_database),
+  'clients', (select coalesce(json_agg(c order by c.addr), '[]') from (
+    select coalesce(host(client_addr), 'local') as addr,
+      count(*) as connections,
+      count(*) filter (where state = 'active') as active,
+      count(*) filter (where state like 'idle in transaction%') as idle_in_transaction
+    from pg_stat_activity
+    where backend_type = 'client backend' and pid <> pg_backend_pid()
+    group by client_addr) c)
 ) from pg_stat_activity where pid <> pg_backend_pid()
 """.strip()
 
@@ -185,7 +193,20 @@ def parse_line(source: str, line: str, received: float | None = None) -> dict:
         return {**record, "values": {}, "error": payload[:300]}
     if not isinstance(values, dict):
         return {**record, "values": {}, "error": f"not an object: {payload[:200]}"}
-    record["values"] = {}
+    record["values"] = _numbers(values)
+    clients = values.get("clients")
+    if isinstance(clients, list):
+        record["clients"] = [
+            {"addr": item["addr"], **_numbers(item)}
+            for item in clients
+            if isinstance(item, dict) and isinstance(item.get("addr"), str)
+        ]
+    return record
+
+
+def _numbers(values: dict) -> dict[str, float]:
+    """The finite numeric values of a probe object. Other values are dropped."""
+    result = {}
     for key, value in values.items():
         if not isinstance(value, int | float) or isinstance(value, bool):
             continue
@@ -194,8 +215,8 @@ def parse_line(source: str, line: str, received: float | None = None) -> dict:
         except OverflowError:
             continue
         if math.isfinite(number):
-            record["values"][key] = number
-    return record
+            result[key] = number
+    return result
 
 
 def derived_values(source: str, values: dict, previous: dict | None) -> dict:
@@ -276,3 +297,52 @@ def data_series(samples: list[dict], max_age: float) -> list[Series]:
         ]
         result.append(series)
     return result
+
+
+# The per-client series of the export: (series, unit, value key). A client
+# is one address that holds PostgreSQL connections: the pod of one API or
+# worker process, since each pod runs one process with its own pool.
+CLIENT_SERIES = (
+    ("postgres_client_connections", "count", "connections"),
+    ("postgres_client_active", "count", "active"),
+    ("postgres_client_idle_in_transaction", "count", "idle_in_transaction"),
+    # Connections that the process holds for a query or a transaction. It is
+    # a lower bound of the connections taken from the pool: a connection
+    # taken between two queries outside a transaction looks idle.
+    ("postgres_client_busy", "count", "busy"),
+)
+
+
+def client_series(samples: list[dict], max_age: float, resolve) -> list[Series]:
+    """Per-client series from the ``clients`` of the PostgreSQL samples.
+
+    ``resolve(addr, ts)`` names the client of an address at a time and
+    gives its attributes, for example ``("api-6777d9f79-cnbql", {"node":
+    ...})``. A sample in which a client has no connection gives that
+    client no value, so its series has a gap there.
+    """
+    by_entity: dict[str, Series] = {}
+    for record in sorted(
+        (r for r in samples if r.get("source") == "postgres" and "clients" in r),
+        key=lambda r: r["ts"],
+    ):
+        for client in record["clients"]:
+            entity, attributes = resolve(client["addr"], record["ts"])
+            values = dict(client)
+            values["busy"] = values.get("active", 0.0) + values.get("idle_in_transaction", 0.0)
+            for name, unit, key in CLIENT_SERIES:
+                if key not in values:
+                    continue
+                series = by_entity.setdefault(
+                    f"{name}\0{entity}",
+                    Series(
+                        name,
+                        unit,
+                        "data_samples.jsonl",
+                        resolution_s=max_age,
+                        entity=entity,
+                        attributes={"addr": client["addr"], **attributes},
+                    ),
+                )
+                series.observations.append(instant_observation(record["ts"], max_age, values[key]))
+    return [by_entity[key] for key in sorted(by_entity)]

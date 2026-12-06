@@ -1,5 +1,6 @@
 import { listCartShippingMethods } from "@/lib/data/fulfillment"
 import { listCartPaymentMethods } from "@/lib/data/payment"
+import { readForCheckout } from "@/lib/util/checkout-read"
 import { showsPaymentStep } from "@/lib/util/get-checkout-step"
 import ApprovalStatusBanner from "@/modules/cart/components/approval-status-banner"
 import SignInPrompt from "@/modules/cart/components/sign-in-prompt"
@@ -25,12 +26,14 @@ export default async function CheckoutForm({
     return null
   }
 
-  const shippingMethods = await listCartShippingMethods(cart.id)
-  const paymentMethods = await listCartPaymentMethods(cart.region?.id ?? "")
-
-  if (!shippingMethods || !paymentMethods) {
-    return null
-  }
+  // A failed read shows its error in its own step, so the rest of the form
+  // stays usable (#279).
+  const shippingMethods = await readForCheckout("listCartShippingMethods", () =>
+    listCartShippingMethods(cart.id)
+  )
+  const paymentMethods = await readForCheckout("listCartPaymentMethods", () =>
+    listCartPaymentMethods(cart.region?.id ?? "")
+  )
 
   return (
     <div>
@@ -58,12 +61,24 @@ export default async function CheckoutForm({
 
         <BillingAddress cart={cart} />
 
-        <Shipping cart={cart} availableShippingMethods={shippingMethods} />
+        <Shipping
+          cart={cart}
+          availableShippingMethods={
+            shippingMethods.ok ? shippingMethods.data : null
+          }
+          methodsError={shippingMethods.ok ? undefined : shippingMethods.error}
+        />
 
         <ContactDetails cart={cart} customer={customer} />
 
         {showsPaymentStep(cart, customer) ? (
-          <Payment cart={cart} availablePaymentMethods={paymentMethods} />
+          <Payment
+            cart={cart}
+            availablePaymentMethods={
+              paymentMethods.ok ? paymentMethods.data : []
+            }
+            methodsError={paymentMethods.ok ? undefined : paymentMethods.error}
+          />
         ) : null}
       </div>
     </div>

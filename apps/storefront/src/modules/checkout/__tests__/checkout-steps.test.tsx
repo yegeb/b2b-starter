@@ -38,9 +38,12 @@ vi.mock("@/lib/data/cart", () => ({
   setShippingMethod: vi.fn(),
 }))
 vi.mock("@stripe/react-stripe-js", () => ({ CardElement: () => null }))
-vi.mock("@/modules/checkout/components/payment-button/adyen-payment-button", () => ({
-  default: () => null,
-}))
+vi.mock(
+  "@/modules/checkout/components/payment-button/adyen-payment-button",
+  () => ({
+    default: () => null,
+  })
+)
 
 const address = (first_name: string) => ({
   first_name,
@@ -139,6 +142,18 @@ describe("checkout address forms", () => {
     )
     expect(named("email")).toBe("grace@company-a.test")
     expect(named("cost_center")).toBe("CC-2")
+  })
+
+  it("fills the e-mail address of the customer for a cart without one", () => {
+    // The cart has no e-mail address when the customer read failed while the
+    // shipping address was saved (#279).
+    render(
+      <ContactDetailsForm
+        customer={{ email: "ada@company-a.test" } as never}
+        cart={cartWith({ email: "" } as unknown as B2BCart)}
+      />
+    )
+    expect(named("email")).toBe("ada@company-a.test")
   })
 })
 

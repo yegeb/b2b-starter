@@ -89,7 +89,7 @@ The Admin uploads product images to the public catalog bucket and keeps product 
 The emulator keeps the files in its container, so preserve `b2b-preview-storage` while you need them.
 
 Check `http://localhost:19000/health` before building the storefront.
-The backend must be reachable while Next.js builds the product pages.
+The storefront build does not read the API: the storefront renders product pages on their first request.
 
 4. Read the generated publishable key and build the storefront.
 

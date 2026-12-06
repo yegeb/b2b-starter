@@ -1,10 +1,16 @@
 // Storefront build regression check.
 //
-// The check builds the storefront two times:
+// The check builds the storefront three times:
 //   1. With the Medusa API unavailable. The build must still succeed.
-//   2. With a migrated and seeded API. The build must succeed and prerender
-//      the seeded product pages.
-// Both builds set NEXT_PUBLIC_BASE_URL, as deployments do. Next.js then
+//   2. With an API that answers every request with HTTP 503 and Retry-After,
+//      as the Store admission gate does under load. The build must succeed and
+//      send no request to that API: a release build must not depend on the
+//      capacity or the data of the API it is built against.
+//   3. With a migrated and seeded API. The build must succeed and must not
+//      prerender product pages. The check then starts that build against the
+//      API and requests a seeded product page two times: the first request
+//      must render it on demand and the second must get it from the cache.
+// All builds set NEXT_PUBLIC_BASE_URL, as deployments do. Next.js then
 // prerenders more routes during the build than without it.
 //
 // Requirements:
@@ -30,6 +36,7 @@ import { spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { createWriteStream } from "node:fs"
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { createServer as createHttpServer } from "node:http"
 import { createRequire } from "node:module"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
@@ -244,6 +251,102 @@ async function buildStorefront(name, env) {
   }
 }
 
+// Start an HTTP server that answers every request as the Store admission gate
+// does when it is full, and records the requests it gets.
+async function startRefusingApi() {
+  const requests = []
+  const server = createHttpServer((request, response) => {
+    requests.push(`${request.method} ${request.url}`)
+    response.writeHead(503, { "content-type": "application/json", "retry-after": "1" })
+    response.end(
+      JSON.stringify({ type: "not_allowed", message: "The server is busy. Try again in a moment." })
+    )
+  })
+  await new Promise((done, fail) => {
+    server.once("error", fail)
+    server.listen(0, "127.0.0.1", done)
+  })
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    requests,
+    close: () => new Promise((done) => server.close(() => done())),
+  }
+}
+
+// Escape text as React does in HTML.
+function escapeHtml(text) {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#x27;")
+}
+
+// Start the last storefront build with `next start`, request a product page
+// two times and return the result of each response.
+async function checkProductPage(env, path, title) {
+  const port = await freePort()
+  const url = `http://127.0.0.1:${port}`
+  const log = createWriteStream(join(outputDir, "storefront-start.log"))
+  const server = start(
+    join(storefrontDir, "node_modules/.bin/next"),
+    ["start", "-p", String(port)],
+    {
+      cwd: storefrontDir,
+      env: {
+        ...inherited,
+        NEXT_TELEMETRY_DISABLED: "1",
+        MEDUSA_BACKEND_URL: env.NEXT_PUBLIC_MEDUSA_BACKEND_URL,
+        ...env,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    }
+  )
+  server.stdout.pipe(log)
+  server.stderr.pipe(log)
+  try {
+    let ready = false
+    for (let attempt = 0; attempt < 120 && !ready; attempt++) {
+      if (server.exitCode !== null) {
+        throw new Error(`The storefront exited with status ${server.exitCode} before it started.`)
+      }
+      try {
+        await fetch(url)
+        ready = true
+      } catch {
+        await delay(500)
+      }
+    }
+    if (!ready) throw new Error("The storefront did not start within 60 seconds.")
+    const responses = []
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const started = performance.now()
+      const response = await fetch(`${url}${path}`)
+      const html = await response.text()
+      responses.push({
+        status: response.status,
+        cache: response.headers.get("x-nextjs-cache"),
+        hasTitle: html.includes(escapeHtml(title)),
+        milliseconds: Math.round(performance.now() - started),
+      })
+    }
+    return { path, responses }
+  } finally {
+    await stop(server)
+  }
+}
+
+async function seededProduct(url, key) {
+  const response = await fetch(`${url}/store/products?fields=handle,title&limit=1`, {
+    headers: { "x-publishable-api-key": key },
+  })
+  if (!response.ok) throw new Error(`Listing products failed with HTTP ${response.status}.`)
+  const { products } = await response.json()
+  if (!products?.length) throw new Error("The seed did not create a product.")
+  return products[0]
+}
+
 async function waitForHealth(url, api) {
   for (let attempt = 0; attempt < 240; attempt++) {
     if (api.exitCode !== null) {
@@ -300,6 +403,8 @@ function stop(child) {
 
 const results = []
 const errors = []
+let refusedRequests = null
+let productPage = null
 let databaseCreation = null
 let cleanup
 
@@ -359,7 +464,23 @@ try {
     })
   )
 
-  // 2. Seeded API available.
+  // 2. API refuses every request with HTTP 503, as a busy production API does.
+  const refusingApi = await startRefusingApi()
+  try {
+    results.push(
+      await buildStorefront("storefront-api-refusing", {
+        NEXT_PUBLIC_MEDUSA_BACKEND_URL: refusingApi.url,
+        NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: "pk_refusing_api_check",
+        NEXT_PUBLIC_DEFAULT_REGION: region,
+        NEXT_PUBLIC_BASE_URL: baseUrl,
+      })
+    )
+  } finally {
+    await refusingApi.close()
+  }
+  refusedRequests = refusingApi.requests
+
+  // 3. Seeded API available.
   ensureNotInterrupted()
   databaseCreation = withDatabaseServer((client) =>
     client.query(`CREATE DATABASE "${databaseName}"`)
@@ -391,14 +512,22 @@ try {
   api.stderr.pipe(apiLog)
   await Promise.race([waitForHealth(apiUrl, api), apiFailed])
 
-  results.push(
-    await buildStorefront("storefront-api-available", {
-      NEXT_PUBLIC_MEDUSA_BACKEND_URL: apiUrl,
-      NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: await publishableKey(apiUrl, email, password),
-      NEXT_PUBLIC_DEFAULT_REGION: region,
-      NEXT_PUBLIC_BASE_URL: baseUrl,
-    })
-  )
+  const availableEnv = {
+    NEXT_PUBLIC_MEDUSA_BACKEND_URL: apiUrl,
+    NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: await publishableKey(apiUrl, email, password),
+    NEXT_PUBLIC_DEFAULT_REGION: region,
+    NEXT_PUBLIC_BASE_URL: baseUrl,
+  }
+  const available = await buildStorefront("storefront-api-available", availableEnv)
+  results.push(available)
+  if (available.status === 0) {
+    const product = await seededProduct(apiUrl, availableEnv.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY)
+    productPage = await checkProductPage(
+      availableEnv,
+      `/${region}/products/${product.handle}`,
+      product.title
+    )
+  }
 } catch (error) {
   errors.push(error instanceof Error ? error.message : String(error))
 } finally {
@@ -413,9 +542,34 @@ for (const result of results) {
     )
   }
 }
-const available = results.find((result) => result.name === "storefront-api-available")
-if (available?.status === 0 && available.productPages === 0) {
-  errors.push("storefront-api-available did not prerender any seeded product page.")
+if (refusedRequests?.length) {
+  errors.push(
+    `storefront-api-refusing sent ${refusedRequests.length} requests to the API during the build, ` +
+      `for example ${refusedRequests[0]}. The build must not read the API.`
+  )
+}
+for (const result of results) {
+  if (result.status === 0 && result.productPages > 0) {
+    errors.push(
+      `${result.name} prerendered ${result.productPages} product pages. ` +
+        "Product pages must render on demand, not from the API at build time."
+    )
+  }
+}
+if (productPage) {
+  const [first, second] = productPage.responses
+  if (first.status !== 200 || !first.hasTitle) {
+    errors.push(
+      `${productPage.path} answered HTTP ${first.status} to the first request` +
+        `${first.hasTitle ? "" : " without the product title"}.`
+    )
+  }
+  if (second.status !== 200 || second.cache !== "HIT") {
+    errors.push(
+      `${productPage.path} answered HTTP ${second.status} with x-nextjs-cache ` +
+        `${second.cache ?? "missing"} to the second request. It must come from the cache.`
+    )
+  }
 }
 
 console.log("Storefront build regression check")
@@ -430,12 +584,25 @@ for (const result of results) {
 }
 await writeFile(
   join(outputDir, "summary.json"),
-  `${JSON.stringify({ region, results, errors }, null, 2)}\n`
+  `${JSON.stringify({ region, results, refusedRequests, productPage, errors }, null, 2)}\n`
 )
+if (refusedRequests) {
+  console.log(`- requests to the refusing API during its build: ${refusedRequests.length}`)
+}
+if (productPage) {
+  for (const [index, response] of productPage.responses.entries()) {
+    console.log(
+      `- ${productPage.path} request ${index + 1}: HTTP ${response.status}, ` +
+        `x-nextjs-cache ${response.cache ?? "missing"}, ${response.milliseconds} ms`
+    )
+  }
+}
 console.log(`Summary: ${join(outputDir, "summary.json")}`)
 
 if (errors.length) {
   for (const error of errors) console.error(`FAIL: ${error}`)
   process.exit(1)
 }
-console.log("PASS: both storefront builds succeeded.")
+console.log(
+  "PASS: the storefront builds succeeded without reading the API, and product pages render on demand."
+)
