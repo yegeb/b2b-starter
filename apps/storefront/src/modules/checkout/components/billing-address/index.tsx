@@ -1,6 +1,7 @@
 "use client"
 
-import { setBillingAddress, updateCart } from "@/lib/data/cart"
+import { saveBillingAddress, setBillingAddress } from "@/lib/data/cart"
+import { GENERIC_MESSAGE } from "@/lib/util/checkout-error"
 import compareAddresses from "@/lib/util/compare-addresses"
 import BillingAddressForm from "@/modules/checkout/components/billing-address-form"
 import ErrorMessage from "@/modules/checkout/components/error-message"
@@ -10,6 +11,7 @@ import Divider from "@/modules/common/components/divider"
 import { B2BCart } from "@/types"
 import { ApprovalStatusType } from "@/types/approval"
 import { CheckCircleSolid } from "@medusajs/icons"
+import { HttpTypes } from "@medusajs/types"
 import { clx, Container, Heading, Text, useToggleState } from "@medusajs/ui"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useState } from "react"
@@ -25,7 +27,11 @@ const BillingAddress = ({ cart }: { cart: B2BCart | null }) => {
 
   const cartApprovalStatus = cart?.approval_status?.status
 
-  const { state: sameAsBilling, toggle: toggleSameAsBilling } = useToggleState(
+  const {
+    state: sameAsBilling,
+    toggle: toggleSameAsBilling,
+    close: clearSameAsBilling,
+  } = useToggleState(
     cart?.shipping_address && cart?.billing_address
       ? compareAddresses(cart?.shipping_address, cart?.billing_address)
       : false
@@ -47,21 +53,42 @@ const BillingAddress = ({ cart }: { cart: B2BCart | null }) => {
   }
 
   const handleToggleSameAsBilling = async () => {
+    setError(null)
     toggleSameAsBilling()
     sameAsBilling && handleEdit()
 
     if (!sameAsBilling && cart?.shipping_address) {
       const { id, ...billing_address } = cart.shipping_address
-      await updateCart({ billing_address })
+      const result = await saveBillingAddress(
+        billing_address as HttpTypes.StoreAddAddress
+      ).catch(() => ({ error: GENERIC_MESSAGE }))
+
+      if (result.error) {
+        // Show the billing address form with the error, so the buyer can
+        // retry or enter another address.
+        clearSameAsBilling()
+        setError(result.error)
+        if (!isOpen) {
+          handleEdit()
+        }
+        return
+      }
+
       router.push(pathname + "?step=delivery", { scroll: false })
     }
   }
 
   const handleSubmit = async (formData: FormData) => {
-    await setBillingAddress(formData).catch((e) => {
-      setError(e.message)
+    setError(null)
+
+    const result = await setBillingAddress(formData).catch(() => ({
+      error: GENERIC_MESSAGE,
+    }))
+
+    if (result.error) {
+      setError(result.error)
       return
-    })
+    }
 
     router.push(pathname + "?step=delivery", { scroll: false })
   }

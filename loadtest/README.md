@@ -263,12 +263,15 @@ Kubernetes builds the hash and the suffix without vowels, so the pod of a Job su
 
 `run_load.py --sample-cluster` starts the sampler before Locust and stops it after Locust.
 The sampler writes `cluster_samples.jsonl` and `cluster_sampler.log` in the run directory.
-If the first sample fails, `run_load.py` records the error in `manifest.json` and starts no load.
+If no sample without errors arrives within 60 s, `run_load.py` records the errors of the last sample in `manifest.json` and starts no load.
+A first sample with errors alone does not stop the run: the metrics API is away for about a minute while the cluster autoscaler moves `metrics-server` (#69).
 A failed request or an answer in an unexpected form during the run costs only the fields of that source in that sample. The sampler records the reason in the sample and continues.
 After Locust, `manifest.json` records the samples, the samples with errors, the last sample time and whether the sampler stopped before Locust ended. `run_load.py` prints a warning in those cases.
 
 A pending pod is unschedulable when its `PodScheduled` condition is `False`: no node has room for it, so the cluster autoscaler must add a node or the node pool is at its limit.
 Other pending pods have a node and are pulling their image or creating their containers.
+Pending pods with a negative priority are the `api-headroom` placeholders, which give their room to new API pods and wait without a node when the node pool is at its limit (#69).
+They are counted apart, in `pending_placeholder_pods`, and not as unschedulable pods.
 The export gives both counts, so the report can separate a capacity limit from the start time of new replicas.
 
 ```sh
@@ -445,6 +448,7 @@ The onsets use the grid step of the export, from `telemetry/telemetry_report.jso
 
 The drain honours the PodDisruptionBudget of the API.
 The driver uncordons the node also when the drain fails.
+The cluster autoscaler can remove a drained node before the uncordon, because no pod keeps it. The driver then records `node_removed` and counts the action as finished, since a node that does not exist needs no uncordon.
 It refuses to drain the only ready node unless `--allow-single-node` is given.
 An action ends when the API Deployment has all its replicas updated and ready.
 

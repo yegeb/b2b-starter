@@ -407,6 +407,12 @@ def start_sampler(args, run_dir: Path) -> tuple[subprocess.Popen | None, str | N
     The cluster API keeps no history, so the sampler must run during the
     whole Locust run. Return the sampler process, or None and the reason
     when the sampler cannot read the cluster.
+
+    A sample with errors is not yet a refusal: the metrics API is away for
+    about a minute while the cluster autoscaler moves metrics-server, and a
+    rehearsal run of 6 December started no load on that (#69). The run
+    starts on the first sample without errors within SAMPLER_START_TIMEOUT_S,
+    and is refused with the errors of the last sample otherwise.
     """
     samples = run_dir / "cluster_samples.jsonl"
     with (run_dir / "cluster_sampler.log").open("w") as log:
@@ -423,15 +429,20 @@ def start_sampler(args, run_dir: Path) -> tuple[subprocess.Popen | None, str | N
             stderr=subprocess.STDOUT,
         )
     deadline = time.monotonic() + SAMPLER_START_TIMEOUT_S
+    last_errors = None
     while time.monotonic() < deadline and process.poll() is None:
         for record in read_records(samples):
             if record.get("kind") == "sample":
                 if not record.get("errors"):
                     return process, None
-                stop_sampler(process)
-                return None, f"the first sample failed: {record['errors']}"
+                last_errors = record["errors"]
         time.sleep(0.5)
     stop_sampler(process)
+    if last_errors is not None:
+        return (
+            None,
+            f"no sample without errors in {SAMPLER_START_TIMEOUT_S} s, the last: {last_errors}",
+        )
     return None, "the sampler wrote no sample (see cluster_sampler.log)"
 
 

@@ -50,6 +50,26 @@
           }
         ]
       }
+    },
+    {
+      "metadata": {
+        "name": "api-headroom-5b8c9d7f6-p4k2s",
+        "namespace": "b2b"
+      },
+      "spec": {
+        "priority": -1,
+        "priorityClassName": "b2b-api-headroom"
+      },
+      "status": {
+        "phase": "Pending",
+        "conditions": [
+          {
+            "type": "PodScheduled",
+            "status": "False",
+            "reason": "Unschedulable"
+          }
+        ]
+      }
     }
   ]
 }
