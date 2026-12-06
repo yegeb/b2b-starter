@@ -178,10 +178,14 @@ export const createFixtures = async ({ backendUrl, admin, runId }) => {
     companyB
   )
 
+  // Owns a cart with addresses and one item, for the delivery step test.
+  const deliveryBuyer = await createEmployee("delivery-buyer", companyB)
+
   const buyerCartId = await requestApproval(buyer)
   const colleagueCartId = await requestApproval(colleague)
   const otherCompanyCartId = await requestApproval(otherBuyer)
   const lateApprovalCartId = await createCart(lateApprovalBuyer)
+  const deliveryCartId = await createCart(deliveryBuyer)
 
   const quoteCartId = await createCart(buyer)
   const { quote } = await call("/store/quotes", {
@@ -235,6 +239,7 @@ export const createFixtures = async ({ backendUrl, admin, runId }) => {
     otherBuyer: credentials(otherBuyer),
     shopper: credentials(shopper),
     lateApprovalBuyer: credentials(lateApprovalBuyer),
+    deliveryBuyer: credentials(deliveryBuyer),
     laptop: {
       handle: laptop.handle,
       title: laptop.title,
@@ -245,6 +250,7 @@ export const createFixtures = async ({ backendUrl, admin, runId }) => {
       colleague: colleagueCartId,
       otherCompany: otherCompanyCartId,
       lateApproval: lateApprovalCartId,
+      delivery: deliveryCartId,
     },
     quote: { id: quote.id, draftOrderId: quote.draft_order_id },
     sendQuote: {
