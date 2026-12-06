@@ -62,7 +62,8 @@ The script stops a release that would be wrong:
 | Next.js could not generate the static pages from the API during the build | Exit 1. No push. | `RELEASE_ALLOW_STATIC_PATH_FAILURES=1` |
 
 **Build-time public values.** The deployment uses one hostname, `https://b2b-starter-48a.site`, with path routing.
-The storefront build reaches the API to prerender the catalog, so build it after the API is seeded and reachable at that hostname.
+The storefront build does not read the API: catalog pages render on their first request and then come from the cache.
+The live API load or state therefore cannot fail the build.
 
 | Value | Meaning | K4 value |
 | --- | --- | --- |

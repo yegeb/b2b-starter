@@ -319,7 +319,8 @@ Then it deploys the release that [`infra/kubernetes/release.env`](infra/kubernet
 
 ### 8. Storefront image
 
-The storefront image holds the public URL and the publishable key, and its build prerenders the catalog from the public API.
+The storefront image holds the public URL and the publishable key.
+Its build does not read the API: the storefront renders each catalog page on its first request and then serves it from its cache.
 Build it after step 7.
 
 1. Sign in to the Admin at `https://b2b-starter-48a.site/app` and copy the publishable key from **Settings > Publishable API Keys**. The key is a browser value, not a secret.
