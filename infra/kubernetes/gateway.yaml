@@ -95,6 +95,32 @@ spec:
         - name: storefront
           port: 8000
 ---
+# Endpoint choice of the load balancer (#294): of two random healthy pods,
+# the one with fewer requests in progress (LEAST_REQUEST), instead of the
+# default round robin. Round robin gives each pod the same share however
+# busy its node is, so in the f-cap run of 6 December the pods on the node
+# at 100 % CPU queued while pods on a node with 1.26 cores of work waited.
+# A pod that answers slower keeps more requests open and gets fewer new
+# ones, also when its work comes from the storefront's calls that pass by
+# the load balancer.
+apiVersion: networking.gke.io/v1
+kind: GCPTrafficDistributionPolicy
+metadata:
+  name: b2b
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: api
+    - group: ""
+      kind: Service
+      name: storefront
+  default:
+    localityLbAlgorithm: LEAST_REQUEST
+---
 # The storefront Service exists from the first release, so the route always
 # resolves its backend. Before the storefront Deployment exists, the shop
 # paths answer an error and the API paths work, which the storefront build needs.

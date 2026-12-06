@@ -1,0 +1,46 @@
+# Storefront autoscaling (#294). deploy-release.sh applies this file when
+# the sizing profile allows more storefront pods than its minimum
+# (STOREFRONT_MAX_REPLICAS above STOREFRONT_MIN_REPLICAS, trial-max), and
+# otherwise removes it and runs the minimum as a fixed count.
+#
+# The target is in percent of the CPU request and may exceed 100 %: the
+# storefront has no CPU limit. trial-max scales from two to three pods when
+# the two use about 0.8 cores each, near the about 1.1 cores that one Next.js
+# process can use (stress-storefront run of 6 December). In the mixed runs
+# each pod used 0.41 to 0.57 cores and the storefront kept two pods.
+# Scale-up adds one pod a minute; scale-down waits five minutes of lower use.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: storefront
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+    app.kubernetes.io/component: storefront
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: storefront
+  minReplicas: ${STOREFRONT_MIN_REPLICAS}
+  maxReplicas: ${STOREFRONT_MAX_REPLICAS}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: ${STOREFRONT_CPU_TARGET}
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60
