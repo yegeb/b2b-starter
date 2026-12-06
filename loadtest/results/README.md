@@ -279,7 +279,7 @@ The import replaced the home directory paths with `~` and removed email addresse
 
 | Run ID | Window (UTC) | Journeys ok / all | Orders journal / backend | Result |
 | --- | --- | --- | --- | --- |
-| [`94a8c5e-fcap-hpa-capacity-u500-r1`](p2-20261206/94a8c5e-fcap-hpa-capacity-u500-r1) | 09:10-09:48 | 14,578 / 14,578 | pending: the order check is running | Capacity 250 users. Steps 50 to 250 pass; step 300 fails on read p95 only. |
+| [`94a8c5e-fcap-hpa-capacity-u500-r1`](p2-20261206/94a8c5e-fcap-hpa-capacity-u500-r1) | 09:10-09:48 | 14,578 / 14,578 | 7,324 / 7,324 | Capacity 250 users. Steps 50 to 250 pass; step 300 fails on read p95 only. |
 | [`94a8c5e-fstk-hpa-stock-u100-r2`](p2-20261206/94a8c5e-fstk-hpa-stock-u100-r2) | 10:00-10:04 | 2,922 / 2,929 | 50 / 50 | Fail: 7 HTTP 5xx. It started on 3 API pods, so 100 buyers in 2 s are a burst test, not stock contention. No oversell. |
 | [`94a8c5e-fbrk-hpa-breakpoint-u500-r1`](p2-20261206/94a8c5e-fbrk-hpa-breakpoint-u500-r1) | 10:09-10:37 | 12,090 / 12,090 | 6,051 / 6,051 | Pass. Last passing step 250 users, break at 300 on read p95; recovery with 0 failed requests. |
 | [`94a8c5e-fful-hpa-failures-under-load-u120-r1`](p2-20261206/94a8c5e-fful-hpa-failures-under-load-u120-r1) | 10:41-11:12 | 9,475 / 9,479 | 4,743 / 4,743 | Pass on the criteria of #239. Pod delete and rollout: 0 failures after 120 s. The drain took 6 min 51 s, so its recovery window was too short to judge. |
