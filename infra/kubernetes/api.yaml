@@ -104,8 +104,9 @@ spec:
             # The store admission preload runs at most 16 Store API requests
             # at once and drops a waiting one when its client, such as the
             # load balancer after 30 s, closes the connection, or answers it
-            # with 503 after 10 s. An overloaded pod then spends its CPU only
-            # on requests that someone still waits for (#275).
+            # with 503 after 10 s, or after 1 s while requests have waited
+            # without a break for over 1 s. An overloaded pod then spends its
+            # CPU only on requests that someone still waits for (#275).
             # STORE_REQUEST_CONCURRENCY and STORE_REQUEST_QUEUE_TIMEOUT_MS
             # override the two limits.
             # The entrypoint sets these as NODE_OPTIONS for `medusa start`

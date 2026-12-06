@@ -20,13 +20,21 @@ import http from "node:http"
  * arrival order, and a waiting request
  *
  * - is dropped without any work when its client closes the connection, as the
- *   load balancer does at 30 s, and
+ *   load balancer does at 30 s,
  * - gets HTTP 503 with `Retry-After` when it has waited `queueTimeoutMs`. It
- *   would then have too little of the 30 s left to be worth starting.
+ *   would then have too little of the 30 s left to be worth starting, and
+ * - gets HTTP 503 when its turn comes after a wait of more than
+ *   `overloadWaitMs` while requests have waited without a break for more than
+ *   `overloadIntervalMs`. The long wait above absorbs a short burst. Under
+ *   steady overload the queue never empties, and without this rule every
+ *   request that starts would have waited the full `queueTimeoutMs` (the
+ *   CoDel idea). The storefront never closes its connection to the API, so a
+ *   page that makes several API calls would pass the load balancer's 30 s.
  *
  * A request that has started always runs to its end, so the gate never cuts a
  * cart or checkout write short. A request that never starts writes nothing.
- * Other paths, such as `/health`, `/admin` and `/auth`, pass straight through.
+ * Other paths, such as `/health`, `/admin` and `/auth`, and CORS preflight
+ * requests pass straight through.
  */
 
 /** Store API requests that run at once in one process. */
@@ -38,14 +46,35 @@ export const DEFAULT_CONCURRENCY = 16
  */
 export const DEFAULT_QUEUE_TIMEOUT_MS = 10_000
 
-/** Paths that the gate controls. */
-export const STORE_PATH = /^\/store(?:[/?]|$)/
+/** Largest `STORE_REQUEST_QUEUE_TIMEOUT_MS`: 10 s below the load balancer's 30 s. */
+export const MAX_QUEUE_TIMEOUT_MS = 20_000
+
+/** Longest wait of a request that starts under steady overload. */
+export const DEFAULT_OVERLOAD_WAIT_MS = 1_000
+
+/** Time that requests wait without a break before the gate counts it as overload. */
+export const DEFAULT_OVERLOAD_INTERVAL_MS = 1_000
+
+/**
+ * Time after which a started request frees its place even though its handler
+ * has not ended the response. A handler that hangs would otherwise hold its
+ * place for good. Four times the load balancer's 30 s, so no request that
+ * someone still waits for is affected.
+ */
+export const HELD_LIMIT_MS = 120_000
+
+/** Paths that the gate controls, tested on the lower-case path. */
+export const STORE_PATH = /^\/store(?:\/|$)/
 
 type Handler = (request: http.IncomingMessage, response: http.ServerResponse) => void
 
 export type StoreAdmissionOptions = {
   concurrency?: number
   queueTimeoutMs?: number
+  overloadWaitMs?: number
+  overloadIntervalMs?: number
+  heldLimitMs?: number
+  log?: (message: string) => void
 }
 
 /** What the gate did since it started. */
@@ -58,22 +87,30 @@ export type StoreAdmissionStats = {
   abandoned: number
   /** Waiting requests that got HTTP 503 after `queueTimeoutMs`. */
   timedOut: number
+  /** Waiting requests that got HTTP 503 under steady overload. */
+  shed: number
+  /** Started requests that held their place for `heldLimitMs`. */
+  held: number
 }
 
-/** Starts a waiting request. */
-type Waiting = () => void
+type Waiting = {
+  since: number
+  start: () => void
+  refuse: () => void
+}
 
 type Env = Record<string, string | undefined>
 
-function readPositiveInteger(env: Env, name: string, fallback: number): number {
+function readPositiveInteger(env: Env, name: string, fallback: number, max = Infinity): number {
   const raw = env[name]?.trim()
   if (!raw) {
     return fallback
   }
-  if (!/^[1-9][0-9]*$/.test(raw)) {
+  if (!/^[1-9][0-9]*$/.test(raw) || Number(raw) > max) {
+    const limit = max === Infinity ? "" : ` up to ${max}`
     // The preload runs before Medusa and its MedusaError exist.
     // eslint-disable-next-line @medusajs/use-medusa-error-not-generic-error
-    throw new Error(`${name} must be a positive whole number. Got: ${raw}`)
+    throw new Error(`${name} must be a positive whole number${limit}. Got: ${raw}`)
   }
   return Number(raw)
 }
@@ -82,14 +119,43 @@ function readPositiveInteger(env: Env, name: string, fallback: number): number {
  * Reads `STORE_REQUEST_CONCURRENCY` and `STORE_REQUEST_QUEUE_TIMEOUT_MS`.
  * Unset or blank, each keeps its default.
  */
-export function readStoreAdmissionOptions(env: Env = process.env): Required<StoreAdmissionOptions> {
+export function readStoreAdmissionOptions(
+  env: Env = process.env
+): Required<Pick<StoreAdmissionOptions, "concurrency" | "queueTimeoutMs">> {
   return {
     concurrency: readPositiveInteger(env, "STORE_REQUEST_CONCURRENCY", DEFAULT_CONCURRENCY),
-    queueTimeoutMs: readPositiveInteger(env, "STORE_REQUEST_QUEUE_TIMEOUT_MS", DEFAULT_QUEUE_TIMEOUT_MS),
+    queueTimeoutMs: readPositiveInteger(
+      env,
+      "STORE_REQUEST_QUEUE_TIMEOUT_MS",
+      DEFAULT_QUEUE_TIMEOUT_MS,
+      MAX_QUEUE_TIMEOUT_MS
+    ),
   }
 }
 
-/** Answers a request that waited too long. Medusa's error body shape. */
+/**
+ * Whether the gate controls a request. Express matches routes without regard
+ * to case and also routes an absolute-form target such as
+ * `http://host/store/carts`, so the test uses the lower-case path of the
+ * target. CORS preflight requests do no work and pass.
+ */
+export function isStoreRequest(request: http.IncomingMessage): boolean {
+  if (request.method === "OPTIONS") {
+    return false
+  }
+  let target = request.url ?? "/"
+  if (!target.startsWith("/")) {
+    try {
+      target = new URL(target).pathname
+    } catch {
+      // Express cannot route a target that is not a URL either.
+      return false
+    }
+  }
+  return STORE_PATH.test(target.split(/[?#]/, 1)[0].toLowerCase())
+}
+
+/** Answers a request that the gate refuses. Medusa's error body shape. */
 function sendBusy(response: http.ServerResponse): void {
   const body = JSON.stringify({
     type: "unexpected_state",
@@ -103,57 +169,88 @@ function sendBusy(response: http.ServerResponse): void {
   response.end(body)
 }
 
-/**
- * Calls `release` once, when the handler has ended its response. A response
- * whose client has gone still ends when the handler finishes its work, and
- * only then is its place free for the next request.
- */
-function onResponseEnd(response: http.ServerResponse, release: () => void): void {
-  let released = false
-  const once = () => {
-    if (!released) {
-      released = true
-      release()
-    }
-  }
-  const end = response.end
-  response.end = function (this: http.ServerResponse, ...args: unknown[]) {
-    once()
-    return end.apply(this, args as Parameters<typeof end>)
-  } as typeof end
-  response.once("finish", once)
-}
-
 /** Wraps a request handler with the gate. */
 export function createStoreAdmission(handler: Handler, options: StoreAdmissionOptions = {}) {
   const concurrency = options.concurrency ?? DEFAULT_CONCURRENCY
   const queueTimeoutMs = options.queueTimeoutMs ?? DEFAULT_QUEUE_TIMEOUT_MS
+  const overloadWaitMs = options.overloadWaitMs ?? DEFAULT_OVERLOAD_WAIT_MS
+  const overloadIntervalMs = options.overloadIntervalMs ?? DEFAULT_OVERLOAD_INTERVAL_MS
+  const heldLimitMs = options.heldLimitMs ?? HELD_LIMIT_MS
+  const log = options.log ?? ((message: string) => console.warn(message))
   const queue: Waiting[] = []
-  const stats: StoreAdmissionStats = { running: 0, waiting: 0, started: 0, abandoned: 0, timedOut: 0 }
+  // Since when requests have waited without a break, or undefined.
+  let busySince: number | undefined
+  const stats: StoreAdmissionStats = {
+    running: 0,
+    waiting: 0,
+    started: 0,
+    abandoned: 0,
+    timedOut: 0,
+    shed: 0,
+    held: 0,
+  }
+
+  const remove = (entry: Waiting) => {
+    const index = queue.indexOf(entry)
+    if (index >= 0) {
+      queue.splice(index, 1)
+    }
+    if (queue.length === 0) {
+      busySince = undefined
+    }
+  }
 
   // Starts waiting requests while places are free. It runs from
   // `setImmediate`, not inside the `end` call of the response that freed the
   // place, so one handler never runs inside another one's call stack.
   const startWaiting = () => {
     while (stats.running < concurrency && queue.length > 0) {
-      queue.shift()!()
+      const now = Date.now()
+      const overloaded = busySince !== undefined && now - busySince > overloadIntervalMs
+      const entry = queue[0]
+      remove(entry)
+      if (overloaded && now - entry.since > overloadWaitMs) {
+        entry.refuse()
+      } else {
+        entry.start()
+      }
     }
-  }
-
-  const release = () => {
-    stats.running--
-    setImmediate(startWaiting)
   }
 
   const run = (request: http.IncomingMessage, response: http.ServerResponse) => {
     stats.running++
     stats.started++
-    onResponseEnd(response, release)
+    let released = false
+    const release = () => {
+      if (!released) {
+        released = true
+        clearTimeout(heldTimer)
+        stats.running--
+        setImmediate(startWaiting)
+      }
+    }
+    const heldTimer = setTimeout(() => {
+      stats.held++
+      log(
+        `store admission: ${request.method} ${request.url} held its place for ${heldLimitMs} ms ` +
+          `without ending its response; the place is free again`
+      )
+      release()
+    }, heldLimitMs)
+    heldTimer.unref()
+    // A response whose client has gone still ends when the handler finishes
+    // its work, and only then is its place free for the next request.
+    const end = response.end
+    response.end = function (this: http.ServerResponse, ...args: unknown[]) {
+      release()
+      return end.apply(this, args as Parameters<typeof end>)
+    } as typeof end
+    response.once("finish", release)
     handler(request, response)
   }
 
   const gated: Handler = (request, response) => {
-    if (!STORE_PATH.test(request.url ?? "")) {
+    if (!isStoreRequest(request)) {
       handler(request, response)
       return
     }
@@ -168,31 +265,37 @@ export function createStoreAdmission(handler: Handler, options: StoreAdmissionOp
       response.off("close", onClose)
       stats.waiting--
     }
-    const leaveQueue = () => {
-      leave()
-      const index = queue.indexOf(start)
-      if (index >= 0) {
-        queue.splice(index, 1)
-      }
-    }
     // `close` before the response has started: the client closed the
     // connection, as the load balancer does after 30 s.
     const onClose = () => {
-      leaveQueue()
+      leave()
+      remove(entry)
       stats.abandoned++
     }
     const timer = setTimeout(() => {
-      leaveQueue()
+      leave()
+      remove(entry)
       stats.timedOut++
       sendBusy(response)
     }, queueTimeoutMs)
-    // `startWaiting` already took this entry from the queue.
-    const start: Waiting = () => {
-      leave()
-      run(request, response)
+    // `startWaiting` already took the entry from the queue.
+    const entry: Waiting = {
+      since: Date.now(),
+      start: () => {
+        leave()
+        run(request, response)
+      },
+      refuse: () => {
+        leave()
+        stats.shed++
+        sendBusy(response)
+      },
     }
     response.once("close", onClose)
-    queue.push(start)
+    if (queue.length === 0) {
+      busySince = entry.since
+    }
+    queue.push(entry)
     stats.waiting++
   }
 
@@ -206,34 +309,41 @@ const installed = Symbol.for("b2b.storeAdmission")
  * the gate. Medusa creates its server in `medusa start` with
  * `http.createServer(handler)` and has no setting for this, so the preload
  * module `src/preload/store-admission.ts` calls this before Medusa loads.
- * Once a minute in which the gate turned requests away, it logs its counts.
- * Calling it more than once has no further effect.
+ * Once a minute in which the gate turned requests away, it logs its counts
+ * and the requests that run and wait. Calling it more than once has no
+ * further effect.
  */
 export function installStoreAdmission(
   httpModule: typeof http = http,
-  options: Required<StoreAdmissionOptions> = readStoreAdmissionOptions(),
+  options: StoreAdmissionOptions = readStoreAdmissionOptions(),
   log: (message: string) => void = (message) => console.warn(message)
 ): void {
   const target = httpModule as typeof http & { [installed]?: true }
   if (target[installed]) {
     return
   }
+  const concurrency = options.concurrency ?? DEFAULT_CONCURRENCY
+  const queueTimeoutMs = options.queueTimeoutMs ?? DEFAULT_QUEUE_TIMEOUT_MS
+  const heldLimitMs = options.heldLimitMs ?? HELD_LIMIT_MS
   const createServer = httpModule.createServer
   httpModule.createServer = function (...args: unknown[]) {
     const index = args.findIndex((arg) => typeof arg === "function")
     if (index >= 0) {
-      const gate = createStoreAdmission(args[index] as Handler, options)
+      const gate = createStoreAdmission(args[index] as Handler, { log, ...options })
       args[index] = gate.handler
-      let reported = { abandoned: 0, timedOut: 0 }
+      const counts = () => [gate.stats.abandoned, gate.stats.timedOut, gate.stats.shed, gate.stats.held]
+      let reported = counts()
       setInterval(() => {
-        const { abandoned, timedOut } = gate.stats
-        if (abandoned !== reported.abandoned || timedOut !== reported.timedOut) {
+        const now = counts()
+        if (now.some((count, i) => count !== reported[i])) {
+          const [abandoned, timedOut, shed, held] = now.map((count, i) => count - reported[i])
           log(
-            `store admission: ${abandoned - reported.abandoned} waiting requests abandoned by their client and ` +
-              `${timedOut - reported.timedOut} answered 503 in the last minute ` +
-              `(limit ${options.concurrency} running, ${options.queueTimeoutMs} ms wait)`
+            `store admission in the last minute: ${abandoned} waiting requests abandoned by their client, ` +
+              `${timedOut} answered 503 after ${queueTimeoutMs} ms, ${shed} answered 503 under overload, ` +
+              `${held} freed after ${heldLimitMs} ms; now ${gate.stats.running} running ` +
+              `(limit ${concurrency}) and ${gate.stats.waiting} waiting`
           )
-          reported = { abandoned, timedOut }
+          reported = now
         }
       }, 60_000).unref()
     }

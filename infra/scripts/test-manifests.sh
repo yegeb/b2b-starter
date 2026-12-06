@@ -290,14 +290,18 @@ fi
 # Store admission (#275): the API preloads the module that runs a bounded
 # number of Store API requests at once and drops the waiting ones that their
 # client abandoned. A waiting request gets 503 well before the load
-# balancer's 30 s. The worker serves no Store API and does not preload it.
+# balancer's 30 s, also when the manifest overrides the wait. The worker serves no Store API and does not preload it.
 if ! ruby -ryaml -e '
-  options = lambda { |file| YAML.load_stream(File.read(file)).compact.find { |d| d["kind"] == "Deployment" }["spec"]["template"]["spec"]["containers"][0]["env"].find { |e| e["name"] == "B2B_SERVER_NODE_OPTIONS" }["value"].split }
+  env = lambda { |file| YAML.load_stream(File.read(file)).compact.find { |d| d["kind"] == "Deployment" }["spec"]["template"]["spec"]["containers"][0]["env"].to_h { |e| [e["name"], e["value"]] } }
+  api, worker = env.call(ARGV[0]), env.call(ARGV[1])
   preload = "--require=/app/src/preload/store-admission.js"
-  abort "api" unless options.call(ARGV[0]).include?(preload) && File.file?(ARGV[2])
-  abort "worker" if options.call(ARGV[1]).include?(preload)
-  wait = (File.read(ARGV[3])[/export const DEFAULT_QUEUE_TIMEOUT_MS = ([\d_]+)/, 1] or abort "no DEFAULT_QUEUE_TIMEOUT_MS").delete("_").to_i
-  abort "queue timeout #{wait} ms" unless wait > 0 && wait <= 20_000' \
+  abort "api" unless api["B2B_SERVER_NODE_OPTIONS"].split.include?(preload) && File.file?(ARGV[2])
+  abort "worker" if worker["B2B_SERVER_NODE_OPTIONS"].split.include?(preload)
+  code = File.read(ARGV[3])
+  const = lambda { |name| (code[/export const #{name} = ([\d_]+)/, 1] or abort "no #{name}").delete("_").to_i }
+  waits = [const.call("DEFAULT_QUEUE_TIMEOUT_MS"), const.call("MAX_QUEUE_TIMEOUT_MS")]
+  waits << Integer(api["STORE_REQUEST_QUEUE_TIMEOUT_MS"], 10) if api.key?("STORE_REQUEST_QUEUE_TIMEOUT_MS")
+  abort "queue timeout #{waits} ms" unless waits.all? { |wait| wait > 0 && wait <= 20_000 }' \
   "$WORK/api.yaml" "$WORK/worker.yaml" "$INFRA_DIR/../apps/backend/src/preload/store-admission.ts" \
   "$INFRA_DIR/../apps/backend/src/utils/store-admission.ts"; then
   fail "api.yaml or worker.yaml: store admission"

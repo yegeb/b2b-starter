@@ -3,6 +3,7 @@ import net from "node:net"
 import {
   DEFAULT_CONCURRENCY,
   DEFAULT_QUEUE_TIMEOUT_MS,
+  MAX_QUEUE_TIMEOUT_MS,
   createStoreAdmission,
   installStoreAdmission,
   readStoreAdmissionOptions,
@@ -46,7 +47,7 @@ async function until(check: () => boolean, timeoutMs = 2_000): Promise<void> {
 }
 
 /** Sends one request on its own connection and collects the raw answer. */
-function send(port: number, path: string, body = "") {
+function send(port: number, path: string, body = "", method?: string) {
   const socket = net.connect(port, "127.0.0.1")
   sockets.push(socket)
   const answer = { text: "", closed: false }
@@ -55,7 +56,7 @@ function send(port: number, path: string, body = "") {
   socket.on("error", () => undefined)
   const head = body
     ? `POST ${path} HTTP/1.1\r\nHost: test\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n`
-    : `GET ${path} HTTP/1.1\r\nHost: test\r\n\r\n`
+    : `${method ?? "GET"} ${path} HTTP/1.1\r\nHost: test\r\n\r\n`
   socket.write(head + body)
   return { socket, answer }
 }
@@ -97,7 +98,12 @@ describe("store admission options", () => {
   })
 
   it("leaves time for the request within the load balancer's 30 s", () => {
-    expect(DEFAULT_QUEUE_TIMEOUT_MS).toBeLessThan(30_000)
+    expect(DEFAULT_QUEUE_TIMEOUT_MS).toBeLessThanOrEqual(MAX_QUEUE_TIMEOUT_MS)
+    expect(MAX_QUEUE_TIMEOUT_MS).toBeLessThanOrEqual(20_000)
+    expect(readStoreAdmissionOptions({ STORE_REQUEST_QUEUE_TIMEOUT_MS: "20000" }).queueTimeoutMs).toBe(20_000)
+    expect(() => readStoreAdmissionOptions({ STORE_REQUEST_QUEUE_TIMEOUT_MS: "30000" })).toThrow(
+      "STORE_REQUEST_QUEUE_TIMEOUT_MS must be a positive whole number up to 20000"
+    )
   })
 })
 
@@ -139,16 +145,25 @@ describe("store admission", () => {
     expect(gate.stats.waiting).toBe(1)
   })
 
-  it("matches the Store API paths", async () => {
+  it("matches the Store API paths in any case and in absolute form", async () => {
     const { held, handler } = heldHandler()
     const gate = createStoreAdmission(handler, { concurrency: 1, queueTimeoutMs: 5_000 })
     const port = await listen(http.createServer(gate.handler))
 
     send(port, "/store/carts")
-    send(port, "/store")
-    send(port, "/store?limit=1")
-    await until(() => gate.stats.waiting === 2)
-    expect(held).toHaveLength(1)
+    await until(() => held.length === 1)
+    // Express routes all of these to the Store API.
+    for (const path of ["/store", "/store?limit=1", "/STORE/products", "/Store/products", "http://x/store/products"]) {
+      send(port, path)
+    }
+    await until(() => gate.stats.waiting === 5)
+    // Not the Store API, and a CORS preflight that does no work.
+    send(port, "/storefront")
+    send(port, "/admin/store")
+    send(port, "/store/carts", "", "OPTIONS")
+    await until(() => held.length === 4)
+    expect(held.slice(1).map((h) => h.url)).toEqual(["/storefront", "/admin/store", "/store/carts"])
+    expect(gate.stats.waiting).toBe(5)
   })
 
   it("drops a waiting request without running it when its client closes the connection", async () => {
@@ -234,6 +249,106 @@ describe("store admission", () => {
     const port = await listen(http.createServer(gate.handler))
     const answers = [send(port, "/store/a").answer, send(port, "/store/b").answer]
     await until(() => answers.every((answer) => answer.text.includes("HTTP/1.1 200")))
+    expect(gate.stats.running).toBe(0)
+  })
+})
+
+describe("store admission under steady overload", () => {
+  // Without the overload rule every request that starts under steady
+  // overload has waited about the full queue timeout, because the queue never
+  // empties and the oldest request is always next.
+  it("starts only requests that waited a short time once the queue stays full", async () => {
+    const waits: number[] = []
+    const gate = createStoreAdmission(
+      (request, response) => {
+        waits.push(Date.now() - Number(request.headers["x-sent-at"]))
+        setTimeout(() => response.end("ok"), 25)
+      },
+      { concurrency: 2, queueTimeoutMs: 5_000, overloadWaitMs: 200, overloadIntervalMs: 200 }
+    )
+    const port = await listen(http.createServer(gate.handler))
+    const agent = new http.Agent({ keepAlive: true, maxSockets: Infinity })
+
+    // Two places at 25 ms each serve 80 requests per second. Send 120 per
+    // second for 2.5 s: 1.5 times what the gate can serve.
+    const statuses: number[] = []
+    const sent: Promise<void>[] = []
+    const end = Date.now() + 2_500
+    while (Date.now() < end) {
+      for (let i = 0; i < 3; i++) {
+        sent.push(
+          new Promise<void>((resolve) => {
+            const request = http.request(
+              { port, host: "127.0.0.1", path: "/store/carts", agent, headers: { "x-sent-at": String(Date.now()) } },
+              (response) => {
+                statuses.push(response.statusCode ?? 0)
+                response.resume()
+                response.on("end", () => resolve())
+              }
+            )
+            request.on("error", () => resolve())
+            request.end()
+          })
+        )
+      }
+      await wait(25)
+    }
+    await Promise.all(sent)
+    agent.destroy()
+
+    // Skip the first second, in which the burst limit still applies.
+    const steady = waits.slice(Math.floor(waits.length / 3)).sort((a, b) => a - b)
+    const p95 = steady[Math.floor(steady.length * 0.95)]
+    expect(p95).toBeLessThan(600)
+    expect(gate.stats.shed).toBeGreaterThan(0)
+    expect(statuses.filter((status) => status === 200)).toHaveLength(waits.length)
+  }, 15_000)
+
+  it("keeps the burst limit for a short burst", async () => {
+    const { held, handler } = heldHandler()
+    const gate = createStoreAdmission(handler, {
+      concurrency: 1,
+      queueTimeoutMs: 5_000,
+      overloadWaitMs: 100,
+      overloadIntervalMs: 500,
+    })
+    const port = await listen(http.createServer(gate.handler))
+    send(port, "/store/a")
+    const second = send(port, "/store/b").answer
+    await until(() => gate.stats.waiting === 1)
+    // The request waits longer than the overload wait, but requests have
+    // waited for less than the overload interval: a burst, so it starts.
+    await wait(300)
+    held[0].response.end("a")
+    await until(() => held.length === 2)
+    held[1].response.end("b")
+    await until(() => second.text.includes("HTTP/1.1 200"))
+    expect(gate.stats.shed).toBe(0)
+  })
+})
+
+describe("store admission of a request that never ends", () => {
+  it("frees the place after the limit and logs the request", async () => {
+    const logged: string[] = []
+    const { held, handler } = heldHandler()
+    const gate = createStoreAdmission(handler, {
+      concurrency: 1,
+      queueTimeoutMs: 5_000,
+      heldLimitMs: 100,
+      log: (message) => logged.push(message),
+    })
+    const port = await listen(http.createServer(gate.handler))
+    send(port, "/store/hangs")
+    send(port, "/store/next")
+    await until(() => held.length === 2, 1_000)
+    expect(gate.stats).toMatchObject({ held: 1, running: 1, waiting: 0 })
+    expect(logged[0]).toMatch(/GET \/store\/hangs held its place for 100 ms/)
+
+    // A late end of the hung response does not free a place twice.
+    held[0].response.end("late")
+    held[1].response.end("next")
+    await until(() => gate.stats.running === 0)
+    await wait(20)
     expect(gate.stats.running).toBe(0)
   })
 })

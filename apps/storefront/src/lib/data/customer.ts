@@ -3,6 +3,7 @@
 import { sdk } from "@/lib/config"
 import medusaError from "@/lib/util/medusa-error"
 import { B2BCustomer } from "@/types/global"
+import { FetchError } from "@medusajs/js-sdk"
 import { HttpTypes } from "@medusajs/types"
 import { track } from "@vercel/analytics/server"
 import { revalidateTag } from "next/cache"
@@ -19,7 +20,13 @@ import {
   setAuthToken,
 } from "./cookies"
 
-export const retrieveCustomer = async (): Promise<B2BCustomer | null> => {
+/**
+ * The signed-in customer, or null when nobody is signed in or the session has
+ * expired (HTTP 401). Any other failure, such as the API's 503 when it is
+ * busy (#275), is thrown, so a caller that acts on "no customer" does not act
+ * on a failed read.
+ */
+export const retrieveCustomerOrThrow = async (): Promise<B2BCustomer | null> => {
   const authHeaders = await getAuthHeaders()
 
   if (!("authorization" in authHeaders)) return null
@@ -42,8 +49,17 @@ export const retrieveCustomer = async (): Promise<B2BCustomer | null> => {
       next,
     })
     .then(({ customer }) => customer as B2BCustomer)
-    .catch(() => null)
+    .catch((error) => {
+      if (error instanceof FetchError && error.status === 401) {
+        return null
+      }
+      throw error
+    })
 }
+
+/** The signed-in customer, or null when there is none or the read failed. */
+export const retrieveCustomer = async (): Promise<B2BCustomer | null> =>
+  retrieveCustomerOrThrow().catch(() => null)
 
 export const updateCustomer = async (body: HttpTypes.StoreUpdateCustomer) => {
   const headers = {
