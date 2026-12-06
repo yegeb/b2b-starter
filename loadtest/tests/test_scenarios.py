@@ -212,9 +212,13 @@ class CatalogueTest(unittest.TestCase):
         )
         self.assertLess(scenario.stock_units, scenario.build(240).users)
 
-    def test_the_scale_down_tapers_and_then_idles_long_enough_for_the_hpa(self):
+    def test_the_scale_down_warms_up_tapers_and_then_idles_long_enough_for_the_hpa(self):
         segments = scenarios.get("scale-down").build(240).segments
-        users = [s.users for s in segments]
+        # A quarter of the capacity before the capacity, then the taper.
+        self.assertEqual(
+            [(s.name, s.users) for s in segments[:2]], [("warm-up", 60), ("load", 240)]
+        )
+        users = [s.users for s in segments[1:]]
         self.assertEqual(users, sorted(users, reverse=True))
         # 16 pods at one a minute after the 5-minute window.
         self.assertGreaterEqual(segments[-1].duration_s, 300 + 16 * 60)

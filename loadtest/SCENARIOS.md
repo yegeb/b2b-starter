@@ -112,8 +112,8 @@ A `warm` start needs only the HPA and a finished rollout, at any replica and nod
 | `stress-database` | #240 | warm | 600 | 10-30 | paused | 28.0 | 33.0 | 0.66 | 2 |
 | `stress-storefront` | #240 | warm | 600 | 10-30 | paused | 28.0 | 33.0 | 0.66 | 2 |
 | `failures-under-load` | #240 | warm | 144 | 10-30 | paused | 30.5 | 35.5 | 0.71 | 2 |
-| `scale-down` | #239 | baseline | 240 | 10-30 | paused | 49.0 | 54.0 | 1.08 | 3 |
-| All | | | | | | 334.7 | 404.7 | 8.08 | |
+| `scale-down` | #239 | baseline | 240 | 10-30 | paused | 53.0 | 58.0 | 1.16 | 3 |
+| All | | | | | | 338.7 | 408.7 | 8.16 | |
 
 ### `capacity`
 
@@ -192,7 +192,9 @@ Before #257, 79 of 2759 requests failed with HTTP 500 after the 5-second default
 
 ### `scale-down`
 
-The capacity for 7 minutes, then 75, 50, 25 and 10 % of it for 3 minutes each, then 30 minutes without users while the sampler runs.
+A quarter of the capacity for 4 minutes, then the capacity for 7 minutes, then 75, 50, 25 and 10 % of it for 3 minutes each, then 30 minutes without users while the sampler runs.
+The quarter warms up the API, as in `spike`, so the HPA scales out before the full load arrives.
+A jump from the baseline straight to the capacity is a known limit: in the trial-max rehearsal of 6 December, 200 users within 40 s failed 143 of 5475 journeys with 504 answers during the 3.5 minutes that 17 new API pods took to start (#69).
 The HPA waits 5 minutes and then removes one pod a minute in the default profile and up to eight in the trial-max profile, and the cluster autoscaler then removes the empty nodes.
 The HPA is back at its minimum at most 12 minutes after the load ends in the default profile (8 to 1 pod) and 8 minutes in the trial-max profile (20 to 3 pods), so the 30 idle minutes leave time for the cluster autoscaler.
 The scenario runs only in the `hpa` mode, because it measures the return to the HPA minimum.
@@ -309,17 +311,17 @@ Recompute them with the measured capacity after the first run.
 | 6 | `mix-quote-heavy` | warm | 16.6 | 128.4 | 0.33 |
 | 7 | `soak` | warm | 40.6 | 169.0 | 0.81 |
 | 8 | Wait for the HPA baseline | - | 25.0 | 194.0 | 0.50 |
-| 9 | `scale-down` | baseline | 54.0 | 248.0 | 1.08 |
-| 10 | `spike` | baseline | 25.0 | 273.0 | 0.50 |
-| 11 | `breakpoint` | warm | 41.0 | 314.0 | 0.82 |
-| 12 | `stress-database` | warm | 33.0 | 347.0 | 0.66 |
-| 13 | `stress-storefront` | warm | 33.0 | 380.0 | 0.66 |
-| 14 | `failures-under-load` | warm | 35.5 | 415.5 | 0.71 |
-| 15 | Resume the function triggers | - | 10.0 | 425.5 | 0.20 |
-| 16 | `async-active` | warm | 14.2 | 439.7 | 0.28 |
-| 17 | Function burst | - | 20.0 | 459.7 | 0.40 |
+| 9 | `scale-down` | baseline | 58.0 | 252.0 | 1.16 |
+| 10 | `spike` | baseline | 25.0 | 277.0 | 0.50 |
+| 11 | `breakpoint` | warm | 41.0 | 318.0 | 0.82 |
+| 12 | `stress-database` | warm | 33.0 | 351.0 | 0.66 |
+| 13 | `stress-storefront` | warm | 33.0 | 384.0 | 0.66 |
+| 14 | `failures-under-load` | warm | 35.5 | 419.5 | 0.71 |
+| 15 | Resume the function triggers | - | 10.0 | 429.5 | 0.20 |
+| 16 | `async-active` | warm | 14.2 | 443.7 | 0.28 |
+| 17 | Function burst | - | 20.0 | 463.7 | 0.40 |
 
-The full order takes about 460 minutes (7.7 hours) of trial-maximum sizing and costs about USD 9.19.
+The full order takes about 464 minutes (7.7 hours) of trial-maximum sizing and costs about USD 9.27.
 The scale-up of the stack before the session and its scale-down after it are not included.
 The stress scenarios of [#240](https://github.com/yegeb/b2b-starter/issues/240) follow the SLO scenarios, because they overload the system on purpose.
 A stepped stress scenario that breaks early is shorter than the table shows.
@@ -327,7 +329,7 @@ A stepped stress scenario that breaks early is shorter than the table shows.
 If time runs short, drop scenarios in this order, highest drop order first:
 
 1. Drop order 4: `mix-read-heavy`, `mix-approval-heavy` and `mix-quote-heavy` (saves about 50 minutes).
-2. Drop order 3: `soak`, `mix-write-heavy` and `scale-down` (saves about 86 minutes). Without `scale-down`, keep the wait for the baseline before `spike`.
+2. Drop order 3: `soak`, `mix-write-heavy` and `scale-down` (saves about 90 minutes). Without `scale-down`, keep the wait for the baseline before `spike`.
 3. Drop order 2: `spike`, `stress-database`, `stress-storefront` and `failures-under-load` (saves about 127 minutes).
 
 Do not drop `capacity`, `stock`, `async-active` or `breakpoint`: the other scenarios need the capacity, only these runs test oversell and the async side effects under load, and `breakpoint` finds the first component to fail.
