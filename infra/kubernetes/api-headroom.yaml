@@ -11,7 +11,9 @@
 # on their node. The evicted placeholders are then pending, and the cluster
 # autoscaler adds a node for them, the room for the next API pods.
 # API_HEADROOM_PODS of the sizing profile sets their count: none by default,
-# and in trial-max one node's worth of API pods. Each placeholder only
+# and in trial-max the three API slots of the second baseline node. At the
+# HPA maximum the API pods take every slot, so the placeholders then wait
+# without a node and keep no CPU from the peak (#294). Each placeholder only
 # sleeps: it mounts no secret and gets no service account token, and the
 # default-deny network policies of the namespace apply to it.
 apiVersion: scheduling.k8s.io/v1
