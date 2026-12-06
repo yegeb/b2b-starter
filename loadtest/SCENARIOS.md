@@ -207,7 +207,7 @@ Steps of 0.5, 0.75, 1, 1.25, 1.5, 2 and 2.5 times the capacity, 4 minutes each a
 The steps use the `breaking` limits of `b2b_load/slo.py`, not the SLO: a step breaks when more than 1 % of its requests fail, or its read p95 passes 5 s or its write p95 passes 10 s.
 The SLO already fails at the capacity, so these limits find where the system breaks, not where it stops meeting the SLO.
 The first broken step ends the steps, and a recovery of 6 minutes at half the capacity and a cooldown of 2 minutes follow.
-Seed a batch with 2.5 times the capacity plus 5 slots, and run it with `--sample-cluster --sample-data`, so the analysis sees every component.
+Seed a batch with 2.5 times the capacity plus 5 slots, and run it with `--sample-cluster` and the data sampler on the workstation (see [Steps that need the operator account](#steps-that-need-the-operator-account)), so the analysis sees every component.
 
 After the run, export the telemetry and run the stress analysis:
 
@@ -230,7 +230,7 @@ The same steps and limits as `breakpoint` from 0.5 to 2.5 times the capacity (0.
 | `stress-database` | 0 | 60 | 25 | 15 | PostgreSQL and Redis: every journey writes carts, line items, orders, approvals or quotes |
 | `stress-storefront` | 100 | 0 | 0 | 0 | The storefront: server-rendered pages, the listing search and product pages |
 
-Run `stress-database` with `--sample-data`, so the analysis has the PostgreSQL connections, locks and slow queries.
+Run `stress-database` with the data sampler on the workstation (see [Steps that need the operator account](#steps-that-need-the-operator-account)), so the analysis has the PostgreSQL connections, locks and slow queries.
 
 ### `failures-under-load`
 
@@ -288,10 +288,20 @@ The preflight still refuses the run when the release runs another count.
 
 1. Seed a fresh batch: `seed_fixtures.py --slots <peak users + 5>`, with `--stock-units 50` for `stock`.
 2. Run the scenario on the generator VM in `tmux`, with `--sample-cluster`.
-3. Run `check_outcomes.py`, and for `async-active` also `async_check.py reconcile-load`.
+3. Run `check_outcomes.py`, and for `async-active` also `async_check.py reconcile-load` with the operator account (see [Steps that need the operator account](#steps-that-need-the-operator-account)).
 4. Copy the run directory to the workstation and run `export_telemetry.py` at least 5 minutes after the run.
 5. Run `evaluate_run.py` on the run directory. Keep its `slo.json` with the run.
 6. Report the session with `analysis/session_report.py`. It gives a row for each measured window, also for each step and segment of a segmented scenario, with the verdict of the evaluator. `analysis/compare_runs.py` compares staged runs by user level and writes the `pass_criteria` table of every run, but its measurement tables leave out segmented runs.
+
+### Steps that need the operator account
+
+The generator VM runs Locust with its own service account, which has no access to the data VMs or the function buckets, and it keeps that least privilege.
+Run these steps on the workstation with the operator account instead:
+
+- `sample_data.py`, which opens IAP SSH sessions to the PostgreSQL and Redis VMs. `run_load.py --sample-data` on the generator VM starts no load, because the data sampler gets no sample there. Start the sampler on the workstation before the run, stop it after the run, and copy `data_samples.jsonl` into the run directory, or pass it to `export_telemetry.py --data-samples`.
+- `async_check.py reconcile-load`, `reconcile` and `run`, which read the notification and PDF buckets. Run them on the copied run directory with the fixture file of the batch.
+
+In the trial-max rehearsal of 6 December, both failed on the generator VM with a permission error (#69).
 
 ## Run order of the final session
 
