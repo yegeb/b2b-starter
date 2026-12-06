@@ -419,6 +419,8 @@ Check scripts that make their own namespace, such as `verify-data-services.sh`, 
 The private Cloud DNS zone `googleapis.com` of the edge root resolves every Google API name in `b2b-vpc` to `private.googleapis.com`, which Private Google Access serves. The API and the worker therefore reach the Google APIs and no other public address ([#185](https://github.com/yegeb/b2b-starter/issues/185)).
 
 `verify-release.sh` checks the release.
+The API and the worker must have every replica ready and updated, with no pod of an older revision.
+The HPA and the cluster autoscaler can still move API pods after a load run, so the script waits up to `READY_WAIT_SECONDS` (default 300) for both workloads together before it fails this check.
 It signs in to the Admin with a new user, `k3-check-<time>@b2b-starter.invalid`, and a random password that it sends to the API pod on stdin.
 Medusa does not let a user delete itself, so at the end, also after a failure, the script removes every `k3-check` user from the database through the API pod and checks that the sign-in fails.
 
