@@ -18,8 +18,9 @@
 //      HttpOnly session cookie, and the cookie alone must read the Admin user.
 //      A request straight to the API port, without the proxy, must not get
 //      the cookie: this is why the guide puts the proxy in front of the API.
-//   4. Build the release storefront image with `--network host` against the
-//      loopback proxy URL, as the documentation tells Linux users to do.
+//   4. Build the release storefront image with the public values of the
+//      preview. The release script probes the API through the loopback proxy
+//      URL before the build.
 //   5. Confirm that the image contains no prerendered product page: the
 //      storefront build must not read the API, so the load or the data of the
 //      API cannot change or fail the build.
@@ -558,8 +559,8 @@ try {
   const proxyPort = await freePort()
   const workerPort = await freePort()
   const storefrontPort = await freePort()
-  // The browser and the storefront build reach the API through the proxy, as
-  // in the guide.
+  // The browser and the API probe of the release script reach the API through
+  // the proxy, as in the guide.
   const browserApiUrl = `http://localhost:${proxyPort}`
   const storefrontUrl = `http://localhost:${storefrontPort}`
   const cors = [
@@ -683,12 +684,9 @@ try {
     throw new Error("The API set the Secure session cookie for a plain HTTP request.")
   }
 
-  // 4. Release storefront image built on the host network against the
-  // loopback proxy URL.
+  // 4. Release storefront image with the public values of the preview.
   created.images.push(names.storefrontImage)
   const storefrontImage = await releaseImage("storefront", {
-    RELEASE_BUILD_NETWORK: "host",
-    MEDUSA_BACKEND_URL: proxyUrl,
     NEXT_PUBLIC_MEDUSA_BACKEND_URL: browserApiUrl,
     NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: key,
     NEXT_PUBLIC_DEFAULT_REGION: region,
@@ -700,20 +698,9 @@ try {
   record("storefront-image", storefrontImage)
 
   // 5. The build must not have prerendered product pages from the API.
-  const { staticPathFailures } = storefrontImage
   const routes = await prerenderedRoutes()
   const productRoutes = routes.filter((route) => /\/products\/[^/]+$/.test(route))
-  record("storefront-prerender", {
-    network: "host",
-    buildBackend: proxyUrl,
-    staticPathFailures,
-    prerenderedProductPages: productRoutes.length,
-  })
-  if (staticPathFailures.length) {
-    throw new Error(
-      `The storefront build could not reach the API for: ${staticPathFailures.join(", ")}.`
-    )
-  }
+  record("storefront-prerender", { prerenderedProductPages: productRoutes.length })
   if (productRoutes.length) {
     throw new Error(
       `The storefront image holds ${productRoutes.length} prerendered product pages. ` +
@@ -844,8 +831,8 @@ if (summary.errors.length) {
 console.log(
   "PASS: the release backend image migrated the database and ran the API and the " +
     "worker. The Admin kept a Secure session cookie through the local proxy. The " +
-    "release storefront image built with --network host against the loopback proxy " +
-    "URL, served a seeded product page and sitemap, and passed the catalog " +
+    "release storefront image built without prerendered product pages, rendered a " +
+    "seeded product page, served the sitemap, and passed the catalog " +
     "browser check. Both images run as node, node can write the storefront cache, " +
     "and the API and the worker stopped cleanly."
 )
