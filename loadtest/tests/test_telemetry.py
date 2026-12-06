@@ -227,14 +227,16 @@ class ClusterSummaryTest(unittest.TestCase):
             summary["deployments"]["api"], {"spec": 3, "ready": 2, "available": 2, "updated": 3}
         )
         self.assertEqual(summary["deployments"]["storefront"]["ready"], 0)
-        # The cluster has three Pending pods. Only one is an API pod of the namespace.
-        # That pod has no node. The other two have a node and are starting.
+        # The cluster has three Pending pods and an evicted placeholder. Only one
+        # is an API pod of the namespace. That pod has no node. The other two have
+        # a node and are starting. The placeholder is counted apart.
         self.assertEqual(
             summary["pending"],
             {
                 "total": 3,
                 "unschedulable": 1,
                 "starting": 2,
+                "placeholders": 1,
                 "by_deployment": {"api": 1, "worker": 0, "storefront": 0},
                 "unschedulable_by_deployment": {"api": 1, "worker": 0, "storefront": 0},
             },
