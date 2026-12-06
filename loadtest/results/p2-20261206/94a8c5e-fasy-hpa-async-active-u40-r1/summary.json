@@ -1,0 +1,356 @@
+{
+  "fixture_batch": "fasy",
+  "mode": "mix",
+  "seed": 48,
+  "mix_weights": {
+    "browse": 50,
+    "cart": 25,
+    "approval": 15,
+    "quote": 10
+  },
+  "wait_s": [
+    10.0,
+    30.0
+  ],
+  "test_start_utc": "2026-12-06T11:16:28.799Z",
+  "test_stop_utc": "2026-12-06T11:25:36.957Z",
+  "users": {
+    "planned": 40,
+    "started": 40,
+    "failed_to_start": 0,
+    "stopped": 40
+  },
+  "journeys": {
+    "browse": {
+      "ok": 416,
+      "failed": 0,
+      "interrupted": 0
+    },
+    "cart": {
+      "ok": 207,
+      "failed": 0,
+      "interrupted": 0
+    },
+    "approval": {
+      "ok": 125,
+      "failed": 0,
+      "interrupted": 0
+    },
+    "quote": {
+      "ok": 72,
+      "failed": 0,
+      "interrupted": 0
+    }
+  },
+  "journey_failures": {},
+  "actual_mix_percent": {
+    "browse": 50.7,
+    "cart": 25.2,
+    "approval": 15.2,
+    "quote": 8.8
+  },
+  "side_effects": {
+    "orders": 404,
+    "quote_sends": 72
+  },
+  "generator_process_cpu_percent": {
+    "samples": 109,
+    "interval_s": 5,
+    "mean": 3.4,
+    "max": 31.8
+  },
+  "measure_stats": [
+    {
+      "type": "GET",
+      "name": "/admin/quotes/{quote}/preview",
+      "count": 102,
+      "failures": 0,
+      "median_ms": 66.1,
+      "p95_ms": 117.3,
+      "p99_ms": 150.9,
+      "max_ms": 150.9
+    },
+    {
+      "type": "GET",
+      "name": "/store/approvals",
+      "count": 88,
+      "failures": 0,
+      "median_ms": 113.2,
+      "p95_ms": 160.2,
+      "p99_ms": 261.5,
+      "max_ms": 261.5
+    },
+    {
+      "type": "GET",
+      "name": "/store/quotes/{quote}",
+      "count": 51,
+      "failures": 0,
+      "median_ms": 63.7,
+      "p95_ms": 90.5,
+      "p99_ms": 309.4,
+      "max_ms": 309.4
+    },
+    {
+      "type": "GET",
+      "name": "/store/quotes/{quote}/preview",
+      "count": 51,
+      "failures": 0,
+      "median_ms": 93.4,
+      "p95_ms": 146.4,
+      "p99_ms": 159.5,
+      "max_ms": 159.5
+    },
+    {
+      "type": "GET",
+      "name": "/store/shipping-options",
+      "count": 231,
+      "failures": 0,
+      "median_ms": 122.0,
+      "p95_ms": 199.0,
+      "p99_ms": 288.4,
+      "max_ms": 360.6
+    },
+    {
+      "type": "GET",
+      "name": "/{country}",
+      "count": 273,
+      "failures": 0,
+      "median_ms": 16.6,
+      "p95_ms": 27.4,
+      "p99_ms": 41.2,
+      "max_ms": 47.3
+    },
+    {
+      "type": "GET",
+      "name": "/{country}/cart",
+      "count": 143,
+      "failures": 0,
+      "median_ms": 285.1,
+      "p95_ms": 426.2,
+      "p99_ms": 477.8,
+      "max_ms": 480.4
+    },
+    {
+      "type": "GET",
+      "name": "/{country}/products/{handle}",
+      "count": 274,
+      "failures": 0,
+      "median_ms": 18.4,
+      "p95_ms": 34.9,
+      "p99_ms": 57.3,
+      "max_ms": 91.6
+    },
+    {
+      "type": "GET",
+      "name": "/{country}/search?q={term}",
+      "count": 273,
+      "failures": 0,
+      "median_ms": 115.6,
+      "p95_ms": 187.4,
+      "p99_ms": 262.9,
+      "max_ms": 329.1
+    },
+    {
+      "type": "GET",
+      "name": "/{country}/store",
+      "count": 273,
+      "failures": 0,
+      "median_ms": 61.3,
+      "p95_ms": 103.9,
+      "p99_ms": 137.3,
+      "max_ms": 156.0
+    },
+    {
+      "type": "JOURNEY",
+      "name": "approval",
+      "count": 88,
+      "failures": 0,
+      "median_ms": 2403.4,
+      "p95_ms": 2822.1,
+      "p99_ms": 3209.0,
+      "max_ms": 3209.0
+    },
+    {
+      "type": "JOURNEY",
+      "name": "browse",
+      "count": 274,
+      "failures": 0,
+      "median_ms": 250.7,
+      "p95_ms": 334.8,
+      "p99_ms": 421.6,
+      "max_ms": 475.2
+    },
+    {
+      "type": "JOURNEY",
+      "name": "cart",
+      "count": 142,
+      "failures": 0,
+      "median_ms": 2361.4,
+      "p95_ms": 2874.0,
+      "p99_ms": 3257.8,
+      "max_ms": 3398.8
+    },
+    {
+      "type": "JOURNEY",
+      "name": "quote",
+      "count": 51,
+      "failures": 0,
+      "median_ms": 2002.5,
+      "p95_ms": 2397.1,
+      "p99_ms": 2424.5,
+      "max_ms": 2424.5
+    },
+    {
+      "type": "POST",
+      "name": "/admin/order-edits/{order}/items/item/{item}",
+      "count": 51,
+      "failures": 0,
+      "median_ms": 163.6,
+      "p95_ms": 290.3,
+      "p99_ms": 320.0,
+      "max_ms": 320.0
+    },
+    {
+      "type": "POST",
+      "name": "/admin/quotes/{quote}/send",
+      "count": 51,
+      "failures": 0,
+      "median_ms": 109.6,
+      "p95_ms": 227.6,
+      "p99_ms": 238.6,
+      "max_ms": 238.6
+    },
+    {
+      "type": "POST",
+      "name": "/store/approvals/{approval}",
+      "count": 88,
+      "failures": 0,
+      "median_ms": 98.8,
+      "p95_ms": 144.2,
+      "p99_ms": 175.9,
+      "max_ms": 175.9
+    },
+    {
+      "type": "POST",
+      "name": "/store/carts",
+      "count": 281,
+      "failures": 0,
+      "median_ms": 230.3,
+      "p95_ms": 394.0,
+      "p99_ms": 479.2,
+      "max_ms": 702.9
+    },
+    {
+      "type": "POST",
+      "name": "/store/carts/{cart}/approvals",
+      "count": 88,
+      "failures": 0,
+      "median_ms": 133.0,
+      "p95_ms": 203.6,
+      "p99_ms": 282.0,
+      "max_ms": 282.0
+    },
+    {
+      "type": "POST",
+      "name": "/store/carts/{cart}/complete",
+      "count": 230,
+      "failures": 0,
+      "median_ms": 481.1,
+      "p95_ms": 738.4,
+      "p99_ms": 868.3,
+      "max_ms": 918.5
+    },
+    {
+      "type": "POST",
+      "name": "/store/carts/{cart}/line-items",
+      "count": 282,
+      "failures": 0,
+      "median_ms": 332.5,
+      "p95_ms": 538.1,
+      "p99_ms": 665.1,
+      "max_ms": 700.3
+    },
+    {
+      "type": "POST",
+      "name": "/store/carts/{cart}/shipping-methods",
+      "count": 230,
+      "failures": 0,
+      "median_ms": 618.9,
+      "p95_ms": 919.9,
+      "p99_ms": 1089.0,
+      "max_ms": 1266.0
+    },
+    {
+      "type": "POST",
+      "name": "/store/payment-collections",
+      "count": 229,
+      "failures": 0,
+      "median_ms": 80.4,
+      "p95_ms": 146.6,
+      "p99_ms": 229.0,
+      "max_ms": 267.0
+    },
+    {
+      "type": "POST",
+      "name": "/store/payment-collections/{collection}/payment-sessions",
+      "count": 229,
+      "failures": 0,
+      "median_ms": 94.3,
+      "p95_ms": 161.0,
+      "p99_ms": 205.1,
+      "max_ms": 320.1
+    },
+    {
+      "type": "POST",
+      "name": "/store/quotes",
+      "count": 51,
+      "failures": 0,
+      "median_ms": 323.3,
+      "p95_ms": 417.5,
+      "p99_ms": 520.9,
+      "max_ms": 520.9
+    },
+    {
+      "type": "POST",
+      "name": "/store/quotes/{quote}/accept",
+      "count": 51,
+      "failures": 0,
+      "median_ms": 425.8,
+      "p95_ms": 568.8,
+      "p99_ms": 704.3,
+      "max_ms": 704.3
+    },
+    {
+      "type": "POST",
+      "name": "/store/search",
+      "count": 273,
+      "failures": 0,
+      "median_ms": 23.9,
+      "p95_ms": 44.1,
+      "p99_ms": 76.7,
+      "max_ms": 116.9
+    }
+  ],
+  "phases_utc": [
+    {
+      "phase": "ramp",
+      "start": "2026-12-06T11:16:28.799Z",
+      "end": "2026-12-06T11:16:36.799Z"
+    },
+    {
+      "phase": "warmup",
+      "start": "2026-12-06T11:16:36.799Z",
+      "end": "2026-12-06T11:18:36.799Z"
+    },
+    {
+      "phase": "measure",
+      "start": "2026-12-06T11:18:36.799Z",
+      "end": "2026-12-06T11:23:36.799Z"
+    },
+    {
+      "phase": "cooldown",
+      "start": "2026-12-06T11:23:36.799Z",
+      "end": "2026-12-06T11:25:36.799Z"
+    }
+  ]
+}

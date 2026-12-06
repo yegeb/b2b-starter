@@ -1,0 +1,72 @@
+{
+  "run_id": "f3706f7-rstk-hpa-stock-u100-r1",
+  "scenario": "stock",
+  "result": "FAIL",
+  "capacity_users": null,
+  "criteria": [
+    {
+      "name": "users_started",
+      "status": "PASS",
+      "value": 100,
+      "limit": 100,
+      "detail": "0 failed to start"
+    },
+    {
+      "name": "measurement_complete",
+      "status": "PASS",
+      "value": 1,
+      "limit": 1,
+      "detail": "every measured phase ended"
+    },
+    {
+      "name": "request_errors",
+      "status": "FAIL",
+      "value": 0.003382,
+      "limit": 0.001,
+      "detail": "48 of 14193, http_5xx 48, timeout 0, connection 0, business 0"
+    },
+    {
+      "name": "journey_failures",
+      "status": "FAIL",
+      "value": 0.00728,
+      "limit": 0.001,
+      "detail": "48 of 6593, 0 interrupted at the stop"
+    },
+    {
+      "name": "p95_read_ms",
+      "status": "INFO",
+      "value": 2957.6,
+      "limit": 2000.0,
+      "detail": "130 samples, contention scenario: reported, not judged"
+    },
+    {
+      "name": "p95_write_ms",
+      "status": "INFO",
+      "value": 3301.9,
+      "limit": 5000.0,
+      "detail": "13638 samples, contention scenario: reported, not judged"
+    },
+    {
+      "name": "orders_reconciled",
+      "status": "PASS",
+      "value": "50 journal / 50 backend",
+      "limit": null,
+      "detail": ""
+    },
+    {
+      "name": "orders_not_duplicated",
+      "status": "PASS",
+      "value": 0,
+      "limit": 0,
+      "detail": ""
+    },
+    {
+      "name": "stock_no_oversell",
+      "status": "PASS",
+      "value": "50 sold of 50",
+      "limit": null,
+      "detail": "6495 refused as sold out"
+    }
+  ],
+  "steps": []
+}

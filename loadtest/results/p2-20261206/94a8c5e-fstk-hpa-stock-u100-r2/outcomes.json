@@ -1,0 +1,42 @@
+{
+  "run_id": "94a8c5e-fstk-hpa-stock-u100-r2",
+  "fixture_batch": "fstk",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 100,
+    "started": 100,
+    "failed_to_start": 0,
+    "stopped": 100
+  },
+  "journeys": 2929,
+  "successful_journeys": 2922,
+  "checked_records": {
+    "order": 50,
+    "approval": 0,
+    "quote": 0
+  },
+  "backend_orders": 50,
+  "journal_orders": 50,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 50,
+    "quote_sends": 0
+  },
+  "stock": {
+    "initial_stock": 50,
+    "sold": 50,
+    "orders": 50,
+    "stocked_quantity": 50,
+    "reserved_quantity": 50,
+    "journeys_placed": 50,
+    "refused": 2872,
+    "problems": []
+  },
+  "problems": [
+    "Locust exited with 1."
+  ],
+  "result": "fail"
+}

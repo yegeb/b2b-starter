@@ -1,0 +1,59 @@
+{
+  "run_id": "e80c15c-xsdb-hpa-stress-database-u500-r1",
+  "fixture_batch": "xsdb",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 300,
+    "started": 300,
+    "failed_to_start": 0,
+    "stopped": 300
+  },
+  "journeys": 6275,
+  "successful_journeys": 6216,
+  "checked_records": {
+    "order": 6216,
+    "approval": 1579,
+    "quote": 929
+  },
+  "backend_orders": 6221,
+  "journal_orders": 6216,
+  "orders_of_unfinished_journeys": 5,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [
+    {
+      "order": "order_01M961CDSKMHZS99RB0VEF7YPZ",
+      "cart": "cart_01M961AGRBFZY09R8VFMTT1Z7Z",
+      "customer_id": "cus_01M960D856E4G4SNMF7EDWSGH2"
+    },
+    {
+      "order": "order_01M961CDXSBRVMZEE1RBF9ZX5E",
+      "cart": "cart_01M961BE18BBMXXS6KAKPWDGXP",
+      "customer_id": "cus_01M9606EQEXVDNV4K36PB5SH2C"
+    },
+    {
+      "order": "order_01M961CE392WJZZZRVKEP8NBPR",
+      "cart": "cart_01M961A91E39RM58C48HMZT5YJ",
+      "customer_id": "cus_01M960DVVZR6Z9GJH1CWDK90Y9"
+    },
+    {
+      "order": "order_01M961E2XNVQ6GQNFSRFBFVGCD",
+      "cart": "cart_01M961D51511T96FYSA6ZV0TXT",
+      "customer_id": "cus_01M960C1QR0D6ZQ5HZTBZEN54F"
+    },
+    {
+      "order": "order_01M961E60R1RSSZNVEBNZ140BJ",
+      "cart": "cart_01M961CSED64T2T90090YJS4JT",
+      "customer_id": "cus_01M960CCTND6KR725EB51W4TWG"
+    }
+  ],
+  "side_effects": {
+    "orders": 6221,
+    "quote_sends": 929
+  },
+  "stock": null,
+  "problems": [
+    "Locust exited with 1."
+  ],
+  "result": "fail"
+}
