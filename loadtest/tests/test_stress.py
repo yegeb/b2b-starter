@@ -869,6 +869,22 @@ class DataSamplerRunTest(unittest.TestCase):
         self.assertEqual(outcome["dropped_sessions"], 1)
         self.assertIn("1 failed samples and 1 dropped sessions", outcome["warning"])
 
+    def test_the_outcome_does_not_count_ssh_setup_notes_as_dropped_sessions(self):
+        records = [
+            {"kind": "note", "source": "postgres", "ts": 1, "note": "before the probe: x"},
+            {"kind": "note", "source": "redis", "ts": 1, "note": "before the probe: x"},
+            {"kind": "sample", "source": "postgres", "ts": 2, "values": {"connections": 1}},
+            {"kind": "sample", "source": "redis", "ts": 2, "values": {}},
+        ]
+        (self.dir / "data_samples.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+        process = mock.Mock()
+        process.poll.return_value = None
+        process.returncode = 0
+        outcome = run_load.data_sampler_outcome(process, self.dir)
+        self.assertEqual(outcome["samples"], 2)
+        self.assertEqual(outcome["dropped_sessions"], 0)
+        self.assertIsNone(outcome["warning"])
+
 
 if __name__ == "__main__":
     unittest.main()

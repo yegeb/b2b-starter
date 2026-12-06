@@ -77,6 +77,13 @@ def run_probe(source: str, command: list[str], writer: Writer, stop) -> None:
     so a dropped IAP tunnel costs only the samples of the pause. The
     standard input of the session stays open and empty: the probe loop on
     the VM ends when it closes.
+
+    Lines without a time before the first sample of a session are the
+    output of the SSH setup, not of the probe: on the first IAP SSH from a
+    VM, gcloud creates its key and prints "Generating public/private rsa
+    key pair." (#69). They are recorded as notes, not as failed samples or
+    dropped sessions, so a run does not refuse to start on them and its
+    manifest does not count them as gaps.
     """
     while not stop.is_set():
         started = time.time()
@@ -98,9 +105,23 @@ def run_probe(source: str, command: list[str], writer: Writer, stop) -> None:
             watcher = threading.Thread(target=_stop_on, args=(stop, process), daemon=True)
             watcher.start()
             try:
+                probing = False
                 for line in process.stdout:
-                    if line.strip():
-                        writer.write(parse_line(source, line))
+                    if not line.strip():
+                        continue
+                    record = parse_line(source, line)
+                    if not probing and record.get("error", "").startswith("no timestamp"):
+                        writer.write(
+                            {
+                                "kind": "note",
+                                "source": source,
+                                "ts": record["ts"],
+                                "note": f"before the probe: {line.strip()[:200]}",
+                            }
+                        )
+                        continue
+                    probing = True
+                    writer.write(record)
             except Exception as error:  # Any failure must leave a record.
                 # Record the failure and start a new session, so the thread
                 # does not end silently and the VM keeps its telemetry.
