@@ -198,6 +198,9 @@ async function probeApi() {
   const deadline = Date.now() + apiProbeTimeoutSeconds * 1000
   let lastProblem
   for (let attempt = 1; ; attempt++) {
+    // One attempt waits at most 15 s, and never past the time limit of the
+    // probe. The timeout covers the headers and the body.
+    const attemptMs = Math.max(1, Math.min(15_000, deadline - Date.now()))
     let response = null
     let body = null
     try {
@@ -205,7 +208,7 @@ async function probeApi() {
         headers: {
           "x-publishable-api-key": storefront.publicValues.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY,
         },
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(attemptMs),
       })
       // Read the body in the same attempt and under the same timeout: a
       // connection that drops during the body is tried again, as one that
@@ -239,7 +242,7 @@ async function probeApi() {
     const wait = retryDelaySeconds(response?.ok ? null : response, attempt)
     if (Date.now() + wait * 1000 > deadline) {
       throw new Error(
-        `The API probe ${lastProblem} after ${attempt} attempts in ` +
+        `The API probe ${lastProblem} after ${attempt} attempt${attempt === 1 ? "" : "s"} in ` +
           `${apiProbeTimeoutSeconds} s. Set RELEASE_SKIP_API_PROBE=1 to build without it.`
       )
     }

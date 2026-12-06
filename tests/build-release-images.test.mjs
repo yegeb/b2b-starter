@@ -108,7 +108,11 @@ async function probeServer(answers) {
   return {
     url: `http://127.0.0.1:${server.address().port}`,
     requests,
-    close: () => new Promise((done) => server.close(done)),
+    close: () =>
+      new Promise((done) => {
+        server.close(done)
+        server.closeAllConnections()
+      }),
   }
 }
 
@@ -195,6 +199,24 @@ test("an API that stays busy stops the probe after its time limit", async () => 
       /The API probe got HTTP 503 from .* after \d+ attempts in 2 s\. Set RELEASE_SKIP_API_PROBE=1/
     )
     assert.ok(server.requests.length >= 2)
+  } finally {
+    await server.close()
+  }
+})
+
+test("an API that never answers stops the probe at its time limit", async () => {
+  // The server accepts the request and never sends the headers.
+  const server = await probeServer([() => {}])
+  try {
+    const started = Date.now()
+    const result = await probe(server.url, { RELEASE_API_PROBE_TIMEOUT_SECONDS: "1" })
+    const seconds = (Date.now() - started) / 1000
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /The API probe could not reach .* after 1 attempt in 1 s\./)
+    assert.equal(server.requests.length, 1)
+    // The process start takes part of this time. The 15 s timeout of one
+    // attempt must not apply when the time limit is shorter.
+    assert.ok(seconds < 5, `The probe stopped after ${seconds} s.`)
   } finally {
     await server.close()
   }
