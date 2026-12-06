@@ -6,11 +6,10 @@ import ErrorMessage from "@/modules/checkout/components/error-message"
 import ShippingAddressForm from "@/modules/checkout/components/shipping-address-form"
 import { SubmitButton } from "@/modules/checkout/components/submit-button"
 import Divider from "@/modules/common/components/divider"
-import Spinner from "@/modules/common/icons/spinner"
 import { B2BCart, B2BCustomer } from "@/types"
 import { ApprovalStatusType } from "@/types/approval"
 import { CheckCircleSolid } from "@medusajs/icons"
-import { Container, Heading, Text } from "@medusajs/ui"
+import { clx, Container, Heading, Text } from "@medusajs/ui"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useState } from "react"
 
@@ -27,6 +26,7 @@ const ShippingAddress = ({
   const [error, setError] = useState<string | null>(null)
 
   const isOpen = searchParams.get("step") === "shipping-address"
+  const isCompleted = !!cart?.shipping_address?.address_1
 
   const cartApprovalStatus = cart?.approval_status?.status
 
@@ -69,14 +69,17 @@ const ShippingAddress = ({
         <div className="flex flex-row items-center justify-between w-full">
           <Heading
             level="h2"
-            className="flex flex-row text-xl gap-x-2 items-center"
+            className={clx("flex flex-row text-xl gap-x-2 items-center", {
+              "opacity-50 pointer-events-none select-none":
+                !isOpen && !isCompleted,
+            })}
           >
             Shipping Address
-            {!isOpen && <CheckCircleSolid />}
+            {!isOpen && isCompleted && <CheckCircleSolid />}
           </Heading>
 
           {!isOpen &&
-            cart?.shipping_address &&
+            isCompleted &&
             cartApprovalStatus !== ApprovalStatusType.PENDING && (
               <Text>
                 <button
@@ -89,7 +92,7 @@ const ShippingAddress = ({
               </Text>
             )}
         </div>
-        <Divider />
+        {(isOpen || isCompleted) && <Divider />}
         {isOpen ? (
           <form action={handleSubmit}>
             <div className="pb-8">
@@ -109,28 +112,23 @@ const ShippingAddress = ({
             </div>
           </form>
         ) : (
-          <div>
+          isCompleted &&
+          cart?.shipping_address && (
             <div className="text-small-regular">
-              {cart && cart.shipping_address ? (
-                <div className="flex items-start gap-x-8">
-                  <div className="flex" data-testid="shipping-address-summary">
-                    <Text className="txt-medium text-ui-fg-subtle">
-                      {cart.shipping_address.first_name}{" "}
-                      {cart.shipping_address.last_name},{" "}
-                      {cart.shipping_address.address_1},{" "}
-                      {cart.shipping_address.postal_code},{" "}
-                      {cart.shipping_address.city},{" "}
-                      {cart.shipping_address.country_code?.toUpperCase()}
-                    </Text>
-                  </div>
+              <div className="flex items-start gap-x-8">
+                <div className="flex" data-testid="shipping-address-summary">
+                  <Text className="txt-medium text-ui-fg-subtle">
+                    {cart.shipping_address.first_name}{" "}
+                    {cart.shipping_address.last_name},{" "}
+                    {cart.shipping_address.address_1},{" "}
+                    {cart.shipping_address.postal_code},{" "}
+                    {cart.shipping_address.city},{" "}
+                    {cart.shipping_address.country_code?.toUpperCase()}
+                  </Text>
                 </div>
-              ) : (
-                <div>
-                  <Spinner />
-                </div>
-              )}
+              </div>
             </div>
-          </div>
+          )
         )}
       </div>
     </Container>
