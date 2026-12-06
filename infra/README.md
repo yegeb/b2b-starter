@@ -152,13 +152,13 @@ The trial-max profile is in three files:
 
 | File | Values |
 | --- | --- |
-| `terraform/session/sizing/trial-max.tfvars` | Node pool of one to six e2-standard-4 nodes. Cloud NAT: 4096 ports for each VM and a 30 s TIME_WAIT |
+| `terraform/session/sizing/trial-max.tfvars` | Node pool of one to six t2d-standard-4 nodes (#294). Cloud NAT: 4096 ports for each VM and a 30 s TIME_WAIT |
 | `terraform/persistent/sizing/trial-max.tfvars` | PostgreSQL VM e2-standard-4 (4 vCPU, 16 GB), `shared_buffers` 4GB, `effective_cache_size` 12GB. `max_connections` stays 150 |
 | `kubernetes/sizing/trial-max.env` | Storefront HPA two to three pods at 160 % of a 500m request, API CPU request 800m, API HPA three to twenty-two pods at 26 %, eight pods every 15 s up and a minute down, three placeholder pods of API headroom, the node spread of the API pods as a preference, five PostgreSQL connections for each API and worker process |
 
 | Setting | default | trial-max |
 | --- | --- | --- |
-| Nodes | 1 to 4 e2-standard-2 | 1 to 6 e2-standard-4 |
+| Nodes | 1 to 4 e2-standard-2 | 1 to 6 t2d-standard-4 |
 | API pods (HPA) | 1 to 8 | 3 to 22 |
 | Storefront pods, CPU request | 1, 250m | 2 to 3 (HPA at 160 %, `storefront-autoscaling.yaml`), 500m |
 | API CPU request, HPA target | 450m, 47 % (212m) | 800m, 26 % (208m) |
@@ -172,7 +172,7 @@ The trial-max profile is in three files:
 
 ### Capacity arithmetic
 
-GKE reserves part of the CPU of each node: an e2-standard-2 node has 1930m allocatable (measured on 5 December 2026), and an e2-standard-4 node has 3920m by the same rule (measured on 6 December).
+GKE reserves part of the CPU of each node: an e2-standard-2 node has 1930m allocatable (measured on 5 December 2026), and an e2-standard-4 or a t2d-standard-4 node has 3920m by the same rule (both measured on 6 December, with the same 613m of system pods).
 The system pods on every node request 613m, and the cluster's single system pods request 206m on one node (with two or more nodes, the second kube-dns pod requests 110m on another).
 An API pod uses 500 to 700m under load on average, and a busy one 0.86 to 1.1 cores.
 One Node.js process uses at most about 1.1 cores.
@@ -181,7 +181,7 @@ The trial-max values balance the node pool ([#294](https://github.com/yegeb/b2b-
 In the capacity run `f-cap` of 6 December (release 94a8c5e, 300 realistic users, about 75 HTTP requests a second at the plateau), the busiest node ran at 100 % CPU while the six nodes averaged 72.5 % and the coolest had 1.26 cores of pod work.
 The HPA stayed at its maximum of 20 from 100 users on, the 700m request let one node take four API pods next to the storefront and the worker, and the four placeholders kept the slots of another node.
 
-- An e2-standard-4 node keeps 3920m - 613m = 3307m for workloads.
+- A t2d-standard-4 node keeps 3920m - 613m = 3307m for workloads, as an e2-standard-4 node does.
   Four 800m API pods (3200m) fill it: one Node.js process for each vCPU.
   Nothing else that the release runs fits in the 107m left: the storefront (500m), the worker (200m) and a kube-dns pod (110m) each leave that node with three API pods.
 - 800m is about the use of an API pod when every node is busy: about 19 cores for the API (95 % of the 23.5 allocatable cores, less about 1.8 cores of system use, 1.1 to 1.5 cores of storefront and 0.3 of the worker) over 22 pods is 0.86 cores a pod.
@@ -196,6 +196,12 @@ The HPA stayed at its maximum of 20 from 100 users on, the 700m request let one 
   A load step then starts on three warm pods, and the new pods of the scale-out start on other nodes, not next to the pods that serve.
   With a minimum of one, the 50-user step of 5 December failed 18 of 2492 journeys while two new pods started next to the one serving pod (#69).
   The migration Job (200m) fits next to the first.
+- The nodes are t2d-standard-4: the vCPU, memory and allocatable CPU of e2-standard-4, but every node is an AMD Milan machine with one physical core for each vCPU.
+  E2 places each VM on any CPU platform, and the API needs a different CPU time for each request on each: in the balanced e2 run `cf8cd38-bal2-hpa-u420-r1` it needed 107 to 121 ms on an AMD Rome node and 124 to 150 ms on the Intel Broadwell nodes, so equal request shares left the nodes between 77 % and 103 % busy.
+  On t2d-standard-4 the same requests needed 45 to 65 ms, and the nodes stayed within 1.12 times their mean.
+  The 800m request is a packing value: it places four API pods on a node, and at the HPA maximum each API pod then has the CPU of one vCPU.
+  The node pool uses the T2D quota of 24 vCPU, and the other machines stay E2, so the project still uses 32 vCPU.
+  A t2d-standard-4 node costs about USD 0.169 an hour, against about 0.134 for e2-standard-4.
 - The HPA scales at 26 % of 800m, 208m, the same CPU use as the default profile.
   A new pod serves about two minutes after the HPA asks for it: about 45 s for a new node, 30 s for the retried secret mount on that node, 20 s for the image pull and 20 s for Medusa to start.
   At four pods a minute, the 100-user ramp of 5 December (one user every 3 s) failed 17 of 9718 journeys while the ready pods lagged the load, and twenty pods served only six minutes after the start (#69).
@@ -304,11 +310,11 @@ Switch back after the run: the trial-max idle cost is more than twice the defaul
    B2B_SIZING=trial-max B2B_ENABLE_LOCUST=1 infra/scripts/session-recreate.sh
    ```
 
-   The recreate creates the node pool with e2-standard-4 nodes, starts the data VMs, checks that the repeat plans of both roots with the profile files show no changes and deploys the release with the trial-max API values.
+   The recreate creates the node pool with t2d-standard-4 nodes, starts the data VMs, checks that the repeat plans of both roots with the profile files show no changes and deploys the release with the trial-max API values.
    The startup script of the PostgreSQL VM writes the new settings at boot.
 
 If a session already runs with the default profile, step 5 changes the running node pool instead.
-Terraform updates the pool in place, and GKE replaces every node of it with an e2-standard-4 node, one at a time (surge upgrade, `maxSurge 1`, `maxUnavailable 0`).
+Terraform updates the pool in place, and GKE replaces every node of it with a t2d-standard-4 node, one at a time (surge upgrade, `maxSurge 1`, `maxUnavailable 0`).
 Expect about five to ten minutes for each node.
 GKE drains each old node, so its pods restart on the new node; the one API pod of the baseline is unavailable until its new pod is ready, about one minute.
 Run this switch only while no load test runs.
@@ -327,7 +333,7 @@ gcloud compute ssh b2b-postgres --tunnel-through-iap --zone us-central1-a --proj
 infra/scripts/verify-release.sh
 ```
 
-Expect two e2-standard-4 nodes with 3920m allocatable, three API pods, two storefront pods on different nodes and three placeholder pods, an HPA from 3 to 22 pods at 26 %, a storefront HPA from 2 to 3 pods at 160 %, an API request of 800m, a pool of 5 and PostgreSQL `150|4GB`.
+Expect two t2d-standard-4 nodes with 3920m allocatable, three API pods, two storefront pods on different nodes and three placeholder pods, an HPA from 3 to 22 pods at 26 %, a storefront HPA from 2 to 3 pods at 160 %, an API request of 800m, a pool of 5 and PostgreSQL `150|4GB`.
 If the node has another allocatable CPU, or its system pods request more than 613m, correct the arithmetic and `test-manifests.sh` before the run.
 If PostgreSQL still shows `150|1GB`, the VM booted before its new startup script: run `sudo google_metadata_script_runner startup` on it.
 
