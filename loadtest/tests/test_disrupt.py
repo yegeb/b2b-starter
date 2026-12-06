@@ -300,6 +300,38 @@ class DriverTest(unittest.TestCase):
         self.assertIn("disruption budget", action["error"])
         self.assertIn(["uncordon", "gke-b2b-gke-pool-b"], [c[2:] for c in fake.mutating()])
 
+    def test_a_drained_node_that_the_autoscaler_removed_needs_no_uncordon(self):
+        class Runner(FakeKubectl):
+            def __call__(self, command, timeout):
+                if "uncordon" in command:
+                    self.calls.append(command)
+                    node = command[-1]
+                    return 1, "", f'Error from server (NotFound): nodes "{node}" not found'
+                return super().__call__(command, timeout)
+
+        code, out, _ = self.drive(Runner(), schedule="drain-node@0")
+        self.assertEqual(code, 0, out)
+        drained = self.records()[-1]
+        self.assertEqual(drained["result"], "ok")
+        self.assertTrue(drained["node_removed"])
+        self.assertEqual(drained["uncordoned"], "gke-b2b-gke-pool-b")
+        self.assertNotIn("error", drained)
+
+    def test_another_failed_uncordon_fails_the_action(self):
+        class Runner(FakeKubectl):
+            def __call__(self, command, timeout):
+                if "uncordon" in command:
+                    self.calls.append(command)
+                    return 1, "", 'Error from server (NotFound): nodes "another-node" not found'
+                return super().__call__(command, timeout)
+
+        code, _, _ = self.drive(Runner(), schedule="drain-node@0")
+        self.assertEqual(code, 1)
+        drained = self.records()[-1]
+        self.assertEqual(drained["result"], "error")
+        self.assertIn("uncordon failed", drained["error"])
+        self.assertNotIn("uncordoned", drained)
+
     def test_a_stop_during_a_drain_uncordons_and_keeps_the_action_record(self):
         fake = FakeKubectl(stop_on="drain")
         code, _, err = self.drive(fake, schedule="delete-pod@0,drain-node@0,rollout@0")

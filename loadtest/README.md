@@ -445,6 +445,7 @@ The onsets use the grid step of the export, from `telemetry/telemetry_report.jso
 
 The drain honours the PodDisruptionBudget of the API.
 The driver uncordons the node also when the drain fails.
+The cluster autoscaler can remove a drained node before the uncordon, because no pod keeps it. The driver then records `node_removed` and counts the action as finished, since a node that does not exist needs no uncordon.
 It refuses to drain the only ready node unless `--allow-single-node` is given.
 An action ends when the API Deployment has all its replicas updated and ready.
 
