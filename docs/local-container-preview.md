@@ -93,22 +93,9 @@ The storefront build does not read the API: the storefront renders product pages
 
 4. Read the generated publishable key and build the storefront.
 
-For Docker Desktop, select the host gateway for the build.
+The build needs no network path to the API, so the same command works on Docker Desktop and on a Linux Docker engine.
 
-```sh
-preview_build_network=default
-preview_build_backend=http://host.docker.internal:19000
-```
-
-For a local Linux Docker engine, select the host network instead.
-This lets the build reach the API on host loopback without exposing the API externally.
-
-```sh
-preview_build_network=host
-preview_build_backend=http://127.0.0.1:19000
-```
-
-The `Linux container build networking check` job in the pull request checks runs steps 1 to 6 with the host network on a Linux engine, except the storage emulator in step 3.
+The `Linux container build networking check` job in the pull request checks runs steps 1 to 6 on a Linux engine, except the storage emulator in step 3.
 It also signs in to the Admin API through the proxy and checks that the session cookie alone reads the admin user.
 To run it on your own Linux engine, use `node scripts/check-linux-container-build.mjs`.
 It uses new names and free ports, and removes the containers, network, and images that it creates.
@@ -119,8 +106,7 @@ Then build the storefront.
 preview_key=$(docker exec b2b-preview-db psql -U demo -d medusa_demo -t -A \
   -c "SELECT token FROM api_key WHERE type = 'publishable' AND revoked_at IS NULL AND deleted_at IS NULL LIMIT 1")
 test -n "$preview_key"
-docker build --target storefront --network "$preview_build_network" \
-  --build-arg MEDUSA_BACKEND_URL="$preview_build_backend" \
+docker build --target storefront \
   --build-arg NEXT_PUBLIC_MEDUSA_BACKEND_URL=http://localhost:19000 \
   --build-arg NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY="$preview_key" \
   --build-arg NEXT_PUBLIC_DEFAULT_REGION=gb \

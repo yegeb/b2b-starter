@@ -59,7 +59,9 @@ The script stops a release that would be wrong:
 | --- | --- | --- |
 | `RELEASE_PUSH=1` from a checkout with uncommitted changes | Exit 2 before any build | `RELEASE_ALLOW_DIRTY=1` |
 | The public API URL does not answer `/store/regions` with the publishable key, or no region serves the default country | Exit 1 before the storefront build | `RELEASE_SKIP_API_PROBE=1` |
-| Next.js could not generate the static pages from the API during the build | Exit 1. No push. | `RELEASE_ALLOW_STATIC_PATH_FAILURES=1` |
+| The API stays busy (HTTP 429, 502, 503 or 504), or does not answer, for `RELEASE_API_PROBE_TIMEOUT_SECONDS` (default 180) | Exit 1 before the storefront build. Before that, the probe tries again and waits as `Retry-After` tells it to. | `RELEASE_SKIP_API_PROBE=1` |
+
+The script ignores `MEDUSA_BACKEND_URL`, `RELEASE_BUILD_NETWORK` and `RELEASE_ALLOW_STATIC_PATH_FAILURES` and prints a notice: the storefront build does not read the API.
 
 **Build-time public values.** The deployment uses one hostname, `https://b2b-starter-48a.site`, with path routing.
 The storefront build does not read the API: catalog pages render on their first request and then come from the cache.
@@ -71,7 +73,7 @@ The live API load or state therefore cannot fail the build.
 | `NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY` | Publishable key of the seeded sales channel. It is a browser value, not a secret. | Key from the release database |
 | `NEXT_PUBLIC_BASE_URL` | Public storefront URL for canonical URLs and the sitemap | `https://b2b-starter-48a.site` |
 | `NEXT_PUBLIC_DEFAULT_REGION` | Default country code, `gb` when unset | `gb` |
-| `MEDUSA_BACKEND_URL` | API address for the build. At run time, each Deployment sets it to the in-cluster API Service. | `https://b2b-starter-48a.site` for the build |
+| `MEDUSA_BACKEND_URL` | Run-time value only: each Deployment sets it to the in-cluster API Service. The build does not use it. | Not set for the build |
 
 The Gateway sends these path prefixes to the Medusa API Service and every other path to the storefront Service:
 
@@ -181,7 +183,7 @@ A preload hook recorded each package that the API, the worker, `medusa db:migrat
 | Process user and stop | The API and the worker run as `node`. `docker stop --time 10` ended each with exit 0 within 1 s. |
 
 **CI evidence.** The `Linux container build networking check` job builds both images with the build script on a Linux engine.
-It runs the release migration, the API and the worker with Redis, checks the role routes, builds the storefront against the loopback API and runs the catalog browser check.
+It runs the release migration, the API and the worker with Redis, checks the role routes, builds the storefront, checks that it holds no prerendered product page and runs the catalog browser check.
 It then checks that both images run as `node`, that `node` can write `.next/cache` in the storefront image, and that the API and the worker exit with status 0 within 10 s of `docker stop --time 10`.
 `summary.json` in its uploaded logs records the digest and size of both images.
 
