@@ -1,12 +1,12 @@
 {
   "currency": "USD",
   "region": "us-central1",
-  "note": "List prices before credits and discounts. Session rates and E2 unit prices are the Cloud Billing Catalog prices of 2 December 2026 in docs/project/implementation-plan/07-foundation.md and 09-evaluation.md. Cloud SQL prices are the published on-demand Enterprise edition prices for Iowa, read on 5 December 2026; confirm them before a purchase. Session node rate for e2-standard-4 (trial-max) from the E2 unit prices: 4 vCPU and 16 GiB.",
+  "note": "List prices before credits and discounts. Session rates and E2 unit prices are the Cloud Billing Catalog prices of 2 December 2026 in docs/project/implementation-plan/07-foundation.md and 09-evaluation.md. Cloud SQL prices are the published on-demand Enterprise edition prices for Iowa, read on 5 December 2026; confirm them before a purchase. Session rates of the GKE nodes and the PostgreSQL VM for e2-standard-4 (trial-max) from the E2 unit prices: 4 vCPU and 16 GiB.",
   "session": {
     "gke_management_per_hour": 0.1,
     "node_per_hour": 0.134,
     "node_machine_type": "e2-standard-4",
-    "postgres_vm_per_hour": 0.0335,
+    "postgres_vm_per_hour": 0.134,
     "redis_vm_per_hour": 0.0168,
     "nat_per_hour": 0.0092
   },

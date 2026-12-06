@@ -1,0 +1,205 @@
+{
+  "run_id": "e80c15c-xsdb-hpa-stress-database-u500-r1",
+  "scenario": "stress-database",
+  "result": "FAIL",
+  "capacity_users": 200,
+  "criteria": [
+    {
+      "name": "users_started",
+      "status": "PASS",
+      "value": 300,
+      "limit": 300,
+      "detail": "0 failed to start"
+    },
+    {
+      "name": "measurement_complete",
+      "status": "PASS",
+      "value": 4,
+      "limit": 4,
+      "detail": "every measured phase ended"
+    },
+    {
+      "name": "request_errors",
+      "status": "INFO",
+      "value": 0.001048,
+      "limit": 0.001,
+      "detail": "59 of 56272, http_5xx 59, timeout 0, connection 0, business 0"
+    },
+    {
+      "name": "journey_failures",
+      "status": "INFO",
+      "value": 0.009402,
+      "limit": 0.001,
+      "detail": "59 of 6275, 0 interrupted at the stop"
+    },
+    {
+      "name": "p95_read_ms",
+      "status": "INFO",
+      "value": 7589.3,
+      "limit": 2000.0,
+      "detail": "12277 samples"
+    },
+    {
+      "name": "p95_write_ms",
+      "status": "INFO",
+      "value": 8607.3,
+      "limit": 5000.0,
+      "detail": "34773 samples"
+    },
+    {
+      "name": "steps",
+      "status": "PASS",
+      "value": "2 passed, 1 failed",
+      "limit": null,
+      "detail": "capacity 200 users, first failed step step-300"
+    },
+    {
+      "name": "orders_reconciled",
+      "status": "PASS",
+      "value": "6216 journal / 6221 backend",
+      "limit": null,
+      "detail": ""
+    },
+    {
+      "name": "orders_not_duplicated",
+      "status": "PASS",
+      "value": 0,
+      "limit": 0,
+      "detail": ""
+    },
+    {
+      "name": "overload_recovery_errors",
+      "status": "PASS",
+      "value": 0,
+      "limit": 0,
+      "detail": "0 failed requests in the recovery phase"
+    },
+    {
+      "name": "overload_recovery_p95_read_ms",
+      "status": "FAIL",
+      "value": 5175.8,
+      "limit": 2000.0,
+      "detail": "3530 samples"
+    },
+    {
+      "name": "overload_recovery_p95_write_ms",
+      "status": "FAIL",
+      "value": 5647.9,
+      "limit": 5000.0,
+      "detail": "10001 samples"
+    }
+  ],
+  "steps": [
+    {
+      "step": "step-100",
+      "users": 100,
+      "requests_per_s": 37.22,
+      "result": "PASS",
+      "incomplete": false,
+      "criteria": [
+        {
+          "name": "request_errors",
+          "status": "PASS",
+          "value": 0.0,
+          "limit": 0.01,
+          "detail": "0 of 6699"
+        },
+        {
+          "name": "journey_failures",
+          "status": "PASS",
+          "value": 0.0,
+          "limit": 0.01,
+          "detail": "0 of 768"
+        },
+        {
+          "name": "p95_read_ms",
+          "status": "PASS",
+          "value": 598.8,
+          "limit": 5000.0,
+          "detail": "1746 samples"
+        },
+        {
+          "name": "p95_write_ms",
+          "status": "PASS",
+          "value": 1207.0,
+          "limit": 10000.0,
+          "detail": "4953 samples"
+        }
+      ]
+    },
+    {
+      "step": "step-200",
+      "users": 200,
+      "requests_per_s": 53.75,
+      "result": "PASS",
+      "incomplete": false,
+      "criteria": [
+        {
+          "name": "request_errors",
+          "status": "PASS",
+          "value": 0.0,
+          "limit": 0.01,
+          "detail": "0 of 9675"
+        },
+        {
+          "name": "journey_failures",
+          "status": "PASS",
+          "value": 0.0,
+          "limit": 0.01,
+          "detail": "0 of 1082"
+        },
+        {
+          "name": "p95_read_ms",
+          "status": "PASS",
+          "value": 4006.5,
+          "limit": 5000.0,
+          "detail": "2515 samples"
+        },
+        {
+          "name": "p95_write_ms",
+          "status": "PASS",
+          "value": 6515.4,
+          "limit": 10000.0,
+          "detail": "7160 samples"
+        }
+      ]
+    },
+    {
+      "step": "step-300",
+      "users": 300,
+      "requests_per_s": 55.33,
+      "result": "FAIL",
+      "incomplete": false,
+      "criteria": [
+        {
+          "name": "request_errors",
+          "status": "PASS",
+          "value": 0.005723,
+          "limit": 0.01,
+          "detail": "57 of 9960"
+        },
+        {
+          "name": "journey_failures",
+          "status": "FAIL",
+          "value": 0.049608,
+          "limit": 0.01,
+          "detail": "57 of 1149"
+        },
+        {
+          "name": "p95_read_ms",
+          "status": "FAIL",
+          "value": 13896.5,
+          "limit": 5000.0,
+          "detail": "2597 samples"
+        },
+        {
+          "name": "p95_write_ms",
+          "status": "FAIL",
+          "value": 16740.2,
+          "limit": 10000.0,
+          "detail": "7363 samples"
+        }
+      ]
+    }
+  ]
+}

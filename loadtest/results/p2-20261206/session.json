@@ -1,6 +1,6 @@
 {
   "title": "P2 final load test session, 6 December 2026",
-  "description": "Final session of #242 on https://b2b-starter-48a.site. trial-max: API 700m request, HPA 3-20 pods at 30 %, 1-6 e2-standard-4 nodes, 4 headroom placeholders. Releases: main 94a8c5e (backend image e91fac4c7333, storefront 94a8c5e5cc6d) until 11:31 UTC, then main f3706f7 with #277 (backend and storefront f3706f7bdfa0) for the reruns. Notification and quote document triggers paused, except for async-active. Seed 48, a new fixture batch for each run, Locust 2.47.0 on the b2b-locust VM. The 5 December runs are the before side.",
+  "description": "Final session of #242 on https://b2b-starter-48a.site. trial-max: API 700m request, HPA 3-20 pods at 30 %, 1-6 e2-standard-4 nodes, 4 headroom placeholders. Releases: main 94a8c5e (backend image e91fac4c7333, storefront 94a8c5e5cc6d) until 11:31 UTC, then main f3706f7 with #277 (backend and storefront f3706f7bdfa0) until 15:29 UTC, then main e80c15c with #288 (backend and storefront e80c15c89617). Notification and quote document triggers paused, except for async-active. Seed 48, a new fixture batch for each run, Locust 2.47.0 on the b2b-locust VM. The 5 December runs are the before side.",
   "realistic_think_time_s": [
     10,
     30
@@ -56,6 +56,15 @@
       "dir": "f3706f7-b1206sdb2-hpa-stress-database-u500-r1",
       "scenario": "stress-database (stepped) with overload recovery, f3706f7 (#277)",
       "series": "stress-database, f3706f7"
+    },
+    {
+      "dir": "e80c15c-xsdb-hpa-stress-database-u500-r1",
+      "scenario": "stress-database (stepped, warm) with overload recovery, e80c15c (#288)",
+      "series": "stress-database, e80c15c"
+    },
+    {
+      "dir": "e80c15c-xstk-hpa-stock-u100-r1",
+      "scenario": "stock warm (20 API pods), e80c15c (#288)"
     },
     {
       "dir": "../p2-20261205/b9d678a-b1205hpa-hpa-u25-r1",
@@ -289,8 +298,8 @@
     },
     {
       "id": "store_admission_burst",
-      "title": "Admission gate refuses a warm stock burst (#286, open)",
-      "description": "The gate of #277 sheds requests after 1 s once requests wait for more than 1 s. In the warm stock run on f3706f7 it answered 503 to 48 journeys that the API served before #277. Open defect, not fixed in this session.",
+      "title": "Admission gate refused a warm stock burst (#286, fixed by #288)",
+      "description": "The gate of #277 shed requests after 1 s once requests waited for more than 1 s. In the warm stock run on f3706f7 it answered 503 to 48 journeys that the API served before #277. #288 fixed it: the warm stock run on e80c15c had 0 failed journeys.",
       "metrics": [
         {
           "key": "journey_error_percent",
@@ -302,15 +311,12 @@
         }
       ],
       "before": {
-        "label": "stock, b8ae567 (rehearsal), warm: 0 failed journeys",
-        "values": {
-          "journey_error_percent": 0,
-          "timeouts_whole_run": 0
-        }
+        "label": "stock warm, f3706f7 (#277)",
+        "run": "f3706f7-rstk-hpa-stock-u100-r1"
       },
       "after": {
-        "label": "stock, f3706f7, warm",
-        "run": "f3706f7-rstk-hpa-stock-u100-r1"
+        "label": "stock warm, e80c15c (#288)",
+        "run": "e80c15c-xstk-hpa-stock-u100-r1"
       }
     }
   ],
