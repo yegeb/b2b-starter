@@ -177,6 +177,13 @@ def _staged(factor: float, measure_s: int, warmup_s: int = 120, cooldown_s: int 
 def _scale_down(capacity: int) -> SegmentProfile:
     return SegmentProfile(
         (
+            # A quarter of the capacity first, as in spike: the HPA scales out
+            # before the full load arrives. A jump from the baseline to the
+            # full capacity in 40 s failed 143 of 5475 journeys with 504
+            # answers in the 3.5 minutes that 17 new API pods took to start
+            # (trial-max rehearsal of 6 December, #69). That cold jump is a
+            # known limit, not what this scenario measures.
+            Segment("warm-up", share(capacity, 0.25), 240, 5.0, settle_s=60),
             Segment("load", capacity, 420, 5.0, settle_s=120),
             Segment("taper-75", share(capacity, 0.75), 180, 5.0, settle_s=30),
             Segment("taper-50", share(capacity, 0.5), 180, 5.0, settle_s=30),
