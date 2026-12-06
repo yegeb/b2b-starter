@@ -2,10 +2,17 @@
 # measurement session: B2B_SIZING=trial-max infra/scripts/session-recreate.sh
 # adds this file to the plan. See "Sizing profiles" in infra/README.md.
 #
-# Six e2-standard-4 nodes are 24 vCPU at the peak. With the PostgreSQL VM of
+# Six t2d-standard-4 nodes are 24 vCPU at the peak. With the PostgreSQL VM of
 # the persistent profile (4), the Redis VM (2) and the Locust VM (2), the
 # project uses 32 vCPU, the CPUS_ALL_REGIONS quota of the trial.
-node_machine_type = "e2-standard-4"
+#
+# t2d-standard-4 (#294): the vCPU and memory of e2-standard-4, but one
+# physical AMD Milan core for each vCPU on every node. E2 places each VM on
+# any CPU platform: in the balanced runs of 6 December the API needed 107 to
+# 121 ms of CPU per request on an AMD Rome node and 124 to 150 ms on the
+# Intel Broadwell nodes, so equal shares of the requests left the nodes
+# between 77 % and 103 % busy. It uses the T2D quota of 24 vCPU.
+node_machine_type = "t2d-standard-4"
 max_node_count    = 6
 
 # The Locust VM keeps two connections to the Gateway address for each user:
