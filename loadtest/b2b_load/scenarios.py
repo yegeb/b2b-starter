@@ -68,7 +68,7 @@ class Scenario:
     stock_units: int | None = None
     # The Sunday priority: scenarios with a higher number are dropped first.
     drop_order: int = 1
-    # The run starts from the HPA baseline (one API pod on one node). The
+    # The run starts from the HPA baseline (b2b_load.preflight). The
     # others start warm, at any replica count after a complete rollout.
     cold_start: bool = False
     # False for a contention scenario: its requests wait for one lock on

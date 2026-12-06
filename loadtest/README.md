@@ -210,7 +210,7 @@ It then reads the nodes, the HPA and the Deployments of the namespace with one r
 
 | Mode | Start state |
 | --- | --- |
-| `hpa` | The HPA `api` exists, scales the Deployment `api` and reads its CPU use (`ScalingActive=True`). The API runs the HPA minimum replica count, all updated and ready, on one node. This is the baseline that `infra/scripts/k5-ramp.sh` waits for. |
+| `hpa` | The HPA `api` exists, scales the Deployment `api` and reads its CPU use (`ScalingActive=True`). The API runs the HPA minimum replica count, all updated and ready, on one node. With API headroom (`api-headroom.yaml`, trial-max), all its placeholder pods are ready and the cluster has one more node. This is the baseline that `infra/scripts/k5-ramp.sh` waits for. |
 | `fixed` | No HPA `api` exists. The API runs the `--api-replicas` count, all updated and ready. The node count is only recorded: four fixed pods need two nodes. |
 
 In both modes no API pod may be terminating, and the Deployment status must be from its current generation.

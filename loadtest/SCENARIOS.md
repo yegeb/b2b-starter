@@ -274,7 +274,7 @@ Seed 100 slots for its quotes and orders.
 ## Warm start
 
 The `fixed` and `hpa` modes check the cluster before the load (see [Scaling mode preflight](README.md#scaling-mode-preflight)).
-The `capacity`, `spike` and `scale-down` scenarios measure the reaction from the baseline, so they need the baseline of the HPA minimum of API pods on one node.
+The `capacity`, `spike` and `scale-down` scenarios measure the reaction from the baseline, so they need the baseline of the HPA minimum of API pods on one node, and with API headroom its ready placeholder pods on a second node.
 The other scenarios start warm: the HPA must exist and compute a replica count, and the API rollout must be complete, at any replica and node count.
 So they need not wait the 20 to 30 minutes that the cluster takes to scale down after a run.
 `manifest.json` records the choice as `cluster_preflight.warm_start`.
