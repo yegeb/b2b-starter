@@ -1,6 +1,7 @@
 "use client"
 
 import { setShippingAddress } from "@/lib/data/cart"
+import { GENERIC_MESSAGE } from "@/lib/util/checkout-error"
 import ErrorMessage from "@/modules/checkout/components/error-message"
 import ShippingAddressForm from "@/modules/checkout/components/shipping-address-form"
 import { SubmitButton } from "@/modules/checkout/components/submit-button"
@@ -46,10 +47,16 @@ const ShippingAddress = ({
   }
 
   const handleSubmit = async (formData: FormData) => {
-    await setShippingAddress(formData).catch((e) => {
-      setError(e.message)
+    setError(null)
+
+    const result = await setShippingAddress(formData).catch(() => ({
+      error: GENERIC_MESSAGE,
+    }))
+
+    if (result.error) {
+      setError(result.error)
       return
-    })
+    }
 
     router.push(pathname + "?" + createQueryString("step", "billing-address"), {
       scroll: false,

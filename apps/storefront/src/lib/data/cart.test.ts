@@ -1,15 +1,30 @@
 import { sdk } from "@/lib/config"
-import { addToCart, addToCartBulk, setShippingMethod } from "@/lib/data/cart"
+import {
+  addToCart,
+  addToCartBulk,
+  placeOrder,
+  setContactDetails,
+  setShippingMethod,
+} from "@/lib/data/cart"
 import { getRegion } from "@/lib/data/regions"
+import { BUSY_MESSAGE, GENERIC_MESSAGE } from "@/lib/util/checkout-error"
 import { addLineItemsBulk } from "@/lib/util/server-cart"
 import { FetchError } from "@medusajs/js-sdk"
 import { revalidateTag } from "next/cache"
+import { redirect } from "next/navigation"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("@/lib/config", () => ({
   sdk: {
     client: { fetch: vi.fn() },
-    store: { cart: { createLineItem: vi.fn(), addShippingMethod: vi.fn() } },
+    store: {
+      cart: {
+        createLineItem: vi.fn(),
+        addShippingMethod: vi.fn(),
+        complete: vi.fn(),
+        update: vi.fn(),
+      },
+    },
   },
 }))
 vi.mock("@/lib/util/server-cart", () => ({ addLineItemsBulk: vi.fn() }))
@@ -107,13 +122,80 @@ describe("setShippingMethod", () => {
     expect(revalidateTag).toHaveBeenCalledWith("carts-tag", { expire: 0 })
   })
 
-  it("throws the refusal of the backend", async () => {
+  it("returns the refusal of the backend instead of throwing it", async () => {
     vi.mocked(sdk.store.cart.addShippingMethod).mockRejectedValue(
       new FetchError("No delivery", "Bad Request", 400)
     )
 
     await expect(
       setShippingMethod({ cartId: "cart_1", shippingMethodId: "so_1" })
-    ).rejects.toThrowError("No delivery")
+    ).resolves.toEqual({ error: "No delivery" })
+    expect(revalidateTag).not.toHaveBeenCalled()
+  })
+})
+
+// A production build hides the message of an error that a server action
+// throws, so the checkout actions return each failure as a value (#278).
+describe("checkout action failures", () => {
+  const overloaded = () =>
+    new FetchError("Service Unavailable", "Service Unavailable", 503)
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+  })
+
+  it("returns a busy message when the Store API refuses a delivery method", async () => {
+    vi.mocked(sdk.store.cart.addShippingMethod).mockRejectedValue(overloaded())
+
+    await expect(
+      setShippingMethod({ cartId: "cart_1", shippingMethodId: "so_1" })
+    ).resolves.toEqual({ error: BUSY_MESSAGE })
+  })
+
+  it("returns a busy message when the load balancer times out an order", async () => {
+    vi.mocked(sdk.store.cart.complete).mockRejectedValue(
+      new FetchError("Gateway Timeout", "Gateway Timeout", 504)
+    )
+
+    await expect(placeOrder("cart_1")).resolves.toEqual({
+      error: BUSY_MESSAGE,
+    })
+    expect(redirect).not.toHaveBeenCalled()
+  })
+
+  it("returns the reason of a cart that the backend did not complete", async () => {
+    vi.mocked(sdk.store.cart.complete).mockResolvedValue({
+      type: "cart",
+      cart: { id: "cart_1" },
+      error: { message: "Payment authorization failed", name: "", type: "" },
+    } as never)
+
+    await expect(placeOrder("cart_1")).resolves.toEqual({
+      error: "Payment authorization failed",
+    })
+  })
+
+  it("redirects to the confirmation of a placed order", async () => {
+    vi.mocked(sdk.store.cart.complete).mockResolvedValue({
+      type: "order",
+      order: { id: "order_1", shipping_address: { country_code: "DK" } },
+    } as never)
+
+    await placeOrder("cart_1")
+
+    expect(redirect).toHaveBeenCalledWith("/dk/order/confirmed/order_1")
+  })
+
+  it("does not show the buyer the error of a failed request", async () => {
+    vi.mocked(sdk.store.cart.update).mockRejectedValue(
+      new TypeError("fetch failed")
+    )
+
+    const form = new FormData()
+    form.set("email", "ada@company-a.test")
+
+    await expect(setContactDetails(form)).resolves.toEqual({
+      error: GENERIC_MESSAGE,
+    })
   })
 })

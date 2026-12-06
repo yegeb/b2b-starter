@@ -1,6 +1,7 @@
 "use client"
 
 import { setShippingMethod } from "@/lib/data/cart"
+import { GENERIC_MESSAGE } from "@/lib/util/checkout-error"
 import { convertToLocale } from "@/lib/util/money"
 import ErrorMessage from "@/modules/checkout/components/error-message"
 import Button from "@/modules/common/components/button"
@@ -50,13 +51,15 @@ const Shipping: React.FC<ShippingProps> = ({
 
   const set = async (id: string) => {
     setIsLoading(true)
-    await setShippingMethod({ cartId: cart.id, shippingMethodId: id })
-      .catch((err) => {
-        setError(err.message)
-      })
-      .finally(() => {
-        setIsLoading(false)
-      })
+    setError(null)
+
+    const result = await setShippingMethod({
+      cartId: cart.id,
+      shippingMethodId: id,
+    }).catch(() => ({ error: GENERIC_MESSAGE }))
+
+    setError(result.error ?? null)
+    setIsLoading(false)
   }
 
   // Clear the error when the step opens or closes.

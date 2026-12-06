@@ -2,6 +2,7 @@
 
 import { getPaymentInfo, isCardPayment, isStripeLike } from "@/lib/constants"
 import { initiatePaymentSession } from "@/lib/data/cart"
+import { GENERIC_MESSAGE } from "@/lib/util/checkout-error"
 import { getPaymentErrorMessage } from "@/lib/util/payment-error"
 import ErrorMessage from "@/modules/checkout/components/error-message"
 import PaymentContainer from "@/modules/checkout/components/payment-container"
@@ -87,6 +88,7 @@ const Payment = ({
 
   const handleSubmit = async () => {
     setIsLoading(true)
+    setError(null)
     try {
       const shouldInputCard =
         isStripeLike(selectedPaymentMethod) && !activeSession
@@ -95,9 +97,14 @@ const Payment = ({
         !activeSession ||
         activeSession.provider_id !== selectedPaymentMethod
       ) {
-        await initiatePaymentSession(cart, {
+        const result = await initiatePaymentSession(cart, {
           provider_id: selectedPaymentMethod,
         })
+
+        if (result.error) {
+          setError(result.error)
+          return
+        }
       }
 
       if (!shouldInputCard) {
@@ -108,8 +115,8 @@ const Payment = ({
           }
         )
       }
-    } catch (err: any) {
-      setError(err.message)
+    } catch {
+      setError(GENERIC_MESSAGE)
     } finally {
       setIsLoading(false)
     }

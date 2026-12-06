@@ -1,12 +1,13 @@
 "use client"
 
 import { setContactDetails } from "@/lib/data/cart"
+import { GENERIC_MESSAGE } from "@/lib/util/checkout-error"
 import Divider from "@/modules/common/components/divider"
 import { ApprovalStatusType, B2BCart, B2BCustomer } from "@/types"
 import { CheckCircleSolid } from "@medusajs/icons"
 import { clx, Container, Heading, Text } from "@medusajs/ui"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { useActionState, useCallback } from "react"
+import { useCallback, useState } from "react"
 import ContactDetailsForm from "../contact-details-form"
 import ErrorMessage from "../error-message"
 import { SubmitButton } from "../submit-button"
@@ -32,7 +33,7 @@ const ContactDetails = ({
     [searchParams]
   )
 
-  const [message, formAction] = useActionState(setContactDetails, null)
+  const [error, setError] = useState<string | null>(null)
 
   if (!cart) return null
 
@@ -58,8 +59,17 @@ const ContactDetails = ({
     })
   }
 
-  const handleSubmit = (formData: FormData) => {
-    formAction(formData)
+  const handleSubmit = async (formData: FormData) => {
+    setError(null)
+
+    const result = await setContactDetails(formData).catch(() => ({
+      error: GENERIC_MESSAGE,
+    }))
+
+    if (result.error) {
+      setError(result.error)
+      return
+    }
 
     const step =
       requiresApproval &&
@@ -121,7 +131,7 @@ const ContactDetails = ({
                     : "Next step"}
                 </SubmitButton>
                 <ErrorMessage
-                  error={message}
+                  error={error}
                   data-testid="address-error-message"
                 />
               </div>
