@@ -154,7 +154,7 @@ The trial-max profile is in three files:
 | --- | --- |
 | `terraform/session/sizing/trial-max.tfvars` | Node pool of one to six e2-standard-4 nodes. Cloud NAT: 4096 ports for each VM and a 30 s TIME_WAIT |
 | `terraform/persistent/sizing/trial-max.tfvars` | PostgreSQL VM e2-standard-4 (4 vCPU, 16 GB), `shared_buffers` 4GB, `effective_cache_size` 12GB. `max_connections` stays 150 |
-| `kubernetes/sizing/trial-max.env` | Two storefront pods, API CPU request 700m, HPA three to twenty pods at 30 %, eight pods every 15 s up and a minute down, four placeholder pods of API headroom, five PostgreSQL connections for each API and worker process |
+| `kubernetes/sizing/trial-max.env` | Two storefront pods, API CPU request 700m, HPA three to twenty pods at 30 %, eight pods every 15 s up and a minute down, four placeholder pods of API headroom, the node spread of the API pods as a preference, five PostgreSQL connections for each API and worker process |
 
 | Setting | default | trial-max |
 | --- | --- | --- |
@@ -164,6 +164,7 @@ The trial-max profile is in three files:
 | API CPU request, HPA target | 450m, 47 % (212m) | 700m, 30 % (210m) |
 | HPA step | 1 pod a minute | 8 pods every 15 s up, 8 a minute down |
 | API headroom (placeholder pods, `api-headroom.yaml`) | none | 4 (one node) |
+| API node spread (`API_NODE_SPREAD`, `api.yaml`) | hard (`DoNotSchedule`) | preference (`ScheduleAnyway`) |
 | PostgreSQL VM | e2-medium, `max_connections` 150, `shared_buffers` 1GB | e2-standard-4, `max_connections` 150, `shared_buffers` 4GB |
 | PostgreSQL pool of each API and worker process (`DATABASE_POOL_MAX`) | 10 | 5 |
 | Redis VM, Locust VM | e2-small, e2-standard-2 | unchanged |

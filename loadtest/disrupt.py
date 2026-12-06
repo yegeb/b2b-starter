@@ -92,6 +92,24 @@ def guard(args, targets: dict, kubectl: Kubectl, runner) -> dict:
     return record
 
 
+def uncordon(kubectl: Kubectl, node: str, record: dict) -> None:
+    """Uncordon a drained node and record it.
+
+    The cluster autoscaler can remove a drained node before the uncordon: it
+    runs no pod that keeps it, and in the failures-under-load rehearsal of
+    6 December it was gone 8 minutes after the drain started (#69). A node
+    that no longer exists needs no uncordon, so that is recorded as such and
+    is not an error.
+    """
+    try:
+        kubectl.act(["uncordon", node])
+    except DisruptionError as error:
+        if f'nodes "{node}" not found' not in str(error):
+            raise
+        record["node_removed"] = True
+    record["uncordoned"] = node
+
+
 def run_action(action: str, args, targets: dict, kubectl: Kubectl, record: dict) -> dict:
     """Run one action and fill in its record. The record holds the error of a failed action.
 
@@ -161,13 +179,12 @@ def run_action(action: str, args, targets: dict, kubectl: Kubectl, record: dict)
         if cordoned is not None:
             try:
                 try:
-                    kubectl.act(["uncordon", cordoned])
+                    uncordon(kubectl, cordoned, record)
                 except Stop as stop:
                     # The stop came during the uncordon: the main loop ignores
                     # further signals, so run it again to completion.
                     stopped = stop
-                    kubectl.act(["uncordon", cordoned])
-                record["uncordoned"] = cordoned
+                    uncordon(kubectl, cordoned, record)
             except DisruptionError as error:
                 record["result"] = "error"
                 record["error"] = f"{record.get('error', '')} uncordon failed: {error}".strip()
@@ -274,8 +291,7 @@ def run_schedule(args, targets: dict, kubectl: Kubectl, write, sleep) -> int:
         if target and record.get("uncordoned") != target:
             # The stop came before the uncordon of the action could start.
             try:
-                kubectl.act(["uncordon", target])
-                record["uncordoned"] = target
+                uncordon(kubectl, target, record)
             except DisruptionError as error:
                 record["error"] = f"{record.get('error', '')} uncordon failed: {error}".strip()
         if "start_ts" in record:

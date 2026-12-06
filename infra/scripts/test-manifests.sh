@@ -225,6 +225,11 @@ abort "headroom priority" unless pod["priorityClassName"] == prio["metadata"]["n
 abort "headroom pod" unless pod["automountServiceAccountToken"] == false && !pod.key?("volumes") && !pod.key?("serviceAccountName") &&
   pod["terminationGracePeriodSeconds"] == 0 && room["spec"]["template"]["metadata"]["labels"]["app.kubernetes.io/component"] == "api-headroom"
 abort "headroom strategy #{room["spec"]["strategy"].inspect}" unless room["spec"]["strategy"] == { "type" => "Recreate" }
+# Node spread (#69): a hard rule, or a preference only where the request
+# alone keeps a full node within its CPU at the peak use of 700m a pod.
+spread = load.call("api.yaml", "Deployment")[0]["spec"]["template"]["spec"]["topologySpreadConstraints"][0]["whenUnsatisfiable"]
+abort "API spread #{spread.inspect}" unless %w[DoNotSchedule ScheduleAnyway].include?(spread)
+abort "a soft API spread lets #{per_node} pods use #{per_node * 700}m of #{free}m" if spread == "ScheduleAnyway" && per_node * 700 > free
 abort "headroom image" unless pod["containers"][0]["image"] == load.call("api.yaml", "Deployment")[0]["spec"]["template"]["spec"]["containers"][0]["image"]
 config = load.call("config.yaml", "ConfigMap").find { |d| d["metadata"]["name"] == "backend-config" }
 pool = config["data"]["DATABASE_POOL_MAX"]
@@ -261,9 +266,9 @@ for profile in "${SIZING_PROFILES[@]}"; do
   capacity "$profile" || fail "sizing profile $profile: API request, HPA, node pool, vCPU quota, connections or NAT ports"
 done
 
-# Node spread (#69): the scheduler never puts two API pods more on one node
-# than on another, counts only the pods of one ReplicaSet and skips the nodes
-# that the pod cannot use because of a taint.
+# Node spread (#69): in the default profile the scheduler never puts two API
+# pods more on one node than on another, counts only the pods of one
+# ReplicaSet and skips the nodes that the pod cannot use because of a taint.
 if ! ruby -ryaml -e '
   dep = YAML.load_stream(File.read(ARGV[0])).compact.find { |d| d["kind"] == "Deployment" }
   want = [{"maxSkew" => 1, "topologyKey" => "kubernetes.io/hostname", "whenUnsatisfiable" => "DoNotSchedule",
@@ -285,6 +290,26 @@ if ! ruby -ryaml -e '
   abort "storefront" unless store["KEEP_ALIVE_TIMEOUT"].to_i > 600_000' \
   "$WORK/api.yaml" "$WORK/storefront.yaml" "$INFRA_DIR/../apps/backend/src/preload/http-keep-alive.ts"; then
   fail "api.yaml or storefront.yaml: keep-alive timeouts"
+fi
+
+# Store admission (#275): the API preloads the module that runs a bounded
+# number of Store API requests at once and drops the waiting ones that their
+# client abandoned. A waiting request gets 503 well before the load
+# balancer's 30 s, also when the manifest overrides the wait. The worker serves no Store API and does not preload it.
+if ! ruby -ryaml -e '
+  env = lambda { |file| YAML.load_stream(File.read(file)).compact.find { |d| d["kind"] == "Deployment" }["spec"]["template"]["spec"]["containers"][0]["env"].to_h { |e| [e["name"], e["value"]] } }
+  api, worker = env.call(ARGV[0]), env.call(ARGV[1])
+  preload = "--require=/app/src/preload/store-admission.js"
+  abort "api" unless api["B2B_SERVER_NODE_OPTIONS"].split.include?(preload) && File.file?(ARGV[2])
+  abort "worker" if worker["B2B_SERVER_NODE_OPTIONS"].split.include?(preload)
+  code = File.read(ARGV[3])
+  const = lambda { |name| (code[/export const #{name} = ([\d_]+)/, 1] or abort "no #{name}").delete("_").to_i }
+  waits = [const.call("DEFAULT_QUEUE_TIMEOUT_MS"), const.call("MAX_QUEUE_TIMEOUT_MS")]
+  waits << Integer(api["STORE_REQUEST_QUEUE_TIMEOUT_MS"], 10) if api.key?("STORE_REQUEST_QUEUE_TIMEOUT_MS")
+  abort "queue timeout #{waits} ms" unless waits.all? { |wait| wait > 0 && wait <= 20_000 }' \
+  "$WORK/api.yaml" "$WORK/worker.yaml" "$INFRA_DIR/../apps/backend/src/preload/store-admission.ts" \
+  "$INFRA_DIR/../apps/backend/src/utils/store-admission.ts"; then
+  fail "api.yaml or worker.yaml: store admission"
 fi
 
 # Probes (#248): readiness, liveness and the load balancer health check of the

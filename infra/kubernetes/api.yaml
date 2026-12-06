@@ -48,10 +48,15 @@ spec:
       # matchLabelKeys counts only the pods of the same ReplicaSet, so a
       # rollout spreads its new pods. Nodes with a taint that the pod does not
       # tolerate, such as a node that the autoscaler removes, do not count.
+      # API_NODE_SPREAD of the sizing profile makes the rule hard
+      # (DoNotSchedule) or a preference (ScheduleAnyway). At the node limit a
+      # hard rule can leave an API pod Pending although nodes have room: in
+      # the trial-max failures-under-load rehearsal of 6 December, a rollout
+      # at six nodes kept six new pods Pending for eight minutes (#69).
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: DoNotSchedule
+          whenUnsatisfiable: ${API_NODE_SPREAD}
           nodeTaintsPolicy: Honor
           labelSelector:
             matchLabels:
@@ -101,6 +106,14 @@ spec:
             # memory, and an API pod uses about 320 MiB of its 1536 MiB limit.
             # The probes preload answers the probes on port 9001 from a
             # worker thread (#248, see the probes below).
+            # The store admission preload runs at most 16 Store API requests
+            # at once and drops a waiting one when its client, such as the
+            # load balancer after 30 s, closes the connection, or answers it
+            # with 503 after 10 s, or after 1 s while requests have waited
+            # without a break for over 1 s. An overloaded pod then spends its
+            # CPU only on requests that someone still waits for (#275).
+            # STORE_REQUEST_CONCURRENCY and STORE_REQUEST_QUEUE_TIMEOUT_MS
+            # override the two limits.
             # The entrypoint sets these as NODE_OPTIONS for `medusa start`
             # only. A NODE_OPTIONS here would also reach every
             # `kubectl exec ... node` in the container: its probes preload
@@ -108,7 +121,7 @@ spec:
             # output of the command, or answers the probes in place of a
             # stopped server.
             - name: B2B_SERVER_NODE_OPTIONS
-              value: --require=/app/src/preload/http-keep-alive.js --require=/app/src/preload/probes.js --max-semi-space-size=64
+              value: --require=/app/src/preload/http-keep-alive.js --require=/app/src/preload/probes.js --require=/app/src/preload/store-admission.js --max-semi-space-size=64
             - name: B2B_SECRETS
               value: database-url=DATABASE_URL redis-url=REDIS_URL jwt-secret=JWT_SECRET cookie-secret=COOKIE_SECRET
           envFrom:

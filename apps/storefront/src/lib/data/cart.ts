@@ -1,6 +1,12 @@
 "use server"
 
 import { sdk } from "@/lib/config"
+import {
+  CheckoutActionResult,
+  checkoutFailure,
+  GENERIC_MESSAGE,
+  MISSING_CART_MESSAGE,
+} from "@/lib/util/checkout-error"
 import medusaError from "@/lib/util/medusa-error"
 import { addLineItemsBulk } from "@/lib/util/server-cart"
 import { StoreApprovalResponse } from "@/types/approval"
@@ -18,16 +24,15 @@ import {
   removeCartId,
   setCartId,
 } from "./cookies"
-import { retrieveCustomer } from "./customer"
+import { retrieveCustomer, retrieveCustomerOrThrow } from "./customer"
 import { getRegion } from "./regions"
 
-export async function retrieveCart(id?: string) {
-  const cartId = id || (await getCartId())
-
-  if (!cartId) {
-    return null
-  }
-
+/**
+ * Reads a cart. Returns null only when the API answers 404, so the cart is
+ * gone. Any other failure, such as the API's 503 when it is busy (#275), is
+ * thrown: the cart may still exist.
+ */
+async function fetchCart(cartId: string): Promise<B2BCart | null> {
   const headers = {
     ...(await getAuthHeaders()),
   }
@@ -50,15 +55,34 @@ export async function retrieveCart(id?: string) {
     .then(({ cart }) => {
       return cart as B2BCart
     })
-    .catch(() => {
-      return null
+    .catch((error) => {
+      if (error instanceof FetchError && error.status === 404) {
+        return null
+      }
+      throw error
     })
 }
 
+/** The cart to show, or null when there is none or the read failed. */
+export async function retrieveCart(id?: string) {
+  const cartId = id || (await getCartId())
+
+  if (!cartId) {
+    return null
+  }
+
+  return await fetchCart(cartId).catch(() => null)
+}
+
+/**
+ * The cart of the cookie, or a new one when there is none. A failed read of
+ * the cart or the customer is thrown, not taken for "no cart": a new cart
+ * would replace the cookie and lose the shopper's cart (#275).
+ */
 export async function getOrSetCart(countryCode: string) {
-  let cart = await retrieveCart()
+  const cartId = await getCartId()
+  let cart = cartId ? await fetchCart(cartId) : null
   const region = await getRegion(countryCode)
-  const customer = await retrieveCustomer()
 
   if (!region) {
     throw new Error(`Region not found for country code: ${countryCode}`)
@@ -69,6 +93,7 @@ export async function getOrSetCart(countryCode: string) {
   }
 
   if (!cart) {
+    const customer = await retrieveCustomerOrThrow()
     const body = {
       region_id: region.id,
       metadata: {
@@ -280,33 +305,62 @@ export async function emptyCart() {
   revalidateTag(cartCacheTag, { expire: 0 })
 }
 
+const revalidateCart = async () => {
+  const cartCacheTag = await getCacheTag("carts")
+  revalidateTag(cartCacheTag, { expire: 0 })
+}
+
+// The checkout actions below return a failure for the buyer instead of
+// throwing it, because a production build hides the message of a thrown
+// error (#278).
+
+/** Updates the cart of the checkout and revalidates its cache tags. */
+const updateCheckoutCart = async (
+  action: string,
+  data: HttpTypes.StoreUpdateCart
+): Promise<CheckoutActionResult> => {
+  const cartId = await getCartId()
+
+  if (!cartId) {
+    return { error: MISSING_CART_MESSAGE }
+  }
+
+  try {
+    await sdk.store.cart.update(cartId, data, {}, await getAuthHeaders())
+  } catch (error) {
+    return checkoutFailure(action, error)
+  }
+
+  await revalidateCartItems()
+
+  return {}
+}
+
 export async function setShippingMethod({
   cartId,
   shippingMethodId,
 }: {
   cartId: string
   shippingMethodId: string
-}) {
-  const headers = {
-    ...(await getAuthHeaders()),
-  }
-
-  // The checkout reads the cart again after the cache tag below is
-  // revalidated and does not use the response. Asking only for the cart ID
-  // lets the backend skip its full cart reload and totals after the
-  // workflow (#268).
-  return sdk.store.cart
-    .addShippingMethod(
+}): Promise<CheckoutActionResult> {
+  try {
+    // The checkout reads the cart again after the cache tag below is
+    // revalidated and does not use the response. Asking only for the cart ID
+    // lets the backend skip its full cart reload and totals after the
+    // workflow (#268).
+    await sdk.store.cart.addShippingMethod(
       cartId,
       { option_id: shippingMethodId },
       { fields: "id" },
-      headers
+      await getAuthHeaders()
     )
-    .then(async () => {
-      const cartCacheTag = await getCacheTag("carts")
-      revalidateTag(cartCacheTag, { expire: 0 })
-    })
-    .catch(medusaError)
+  } catch (error) {
+    return checkoutFailure("setShippingMethod", error)
+  }
+
+  await revalidateCart()
+
+  return {}
 }
 
 export async function initiatePaymentSession(
@@ -315,19 +369,21 @@ export async function initiatePaymentSession(
     provider_id: string
     context?: Record<string, unknown>
   }
-) {
-  const headers = {
-    ...(await getAuthHeaders()),
+): Promise<CheckoutActionResult> {
+  try {
+    await sdk.store.payment.initiatePaymentSession(
+      cart as StoreCart,
+      data,
+      {},
+      await getAuthHeaders()
+    )
+  } catch (error) {
+    return checkoutFailure("initiatePaymentSession", error)
   }
 
-  return sdk.store.payment
-    .initiatePaymentSession(cart as StoreCart, data, {}, headers)
-    .then(async (resp) => {
-      const cartCacheTag = await getCacheTag("carts")
-      revalidateTag(cartCacheTag, { expire: 0 })
-      return resp
-    })
-    .catch(medusaError)
+  await revalidateCart()
+
+  return {}
 }
 
 export async function applyPromotions(codes: string[]) {
@@ -401,118 +457,93 @@ export async function submitPromotionForm(
   }
 }
 
+const addressFromForm = (formData: FormData, prefix: string) => ({
+  first_name: formData.get(`${prefix}.first_name`),
+  last_name: formData.get(`${prefix}.last_name`),
+  address_1: formData.get(`${prefix}.address_1`),
+  address_2: "",
+  company: formData.get(`${prefix}.company`),
+  postal_code: formData.get(`${prefix}.postal_code`),
+  city: formData.get(`${prefix}.city`),
+  country_code: formData.get(`${prefix}.country_code`),
+  province: formData.get(`${prefix}.province`),
+  phone: formData.get(`${prefix}.phone`),
+})
+
 // TODO: Pass a POJO instead of a form entity here
-export async function setShippingAddress(formData: FormData) {
-  try {
-    if (!formData) {
-      throw new Error("No form data found when setting addresses")
-    }
+export async function setShippingAddress(
+  formData: FormData
+): Promise<CheckoutActionResult> {
+  const customer = await retrieveCustomer()
+  // Keep the e-mail address of the cart when neither is known, for example
+  // when the customer could not be read.
+  const email = customer?.email || formData.get("email")
 
-    const cartId = await getCartId()
-    const customer = await retrieveCustomer()
-
-    if (!cartId) {
-      throw new Error("No existing cart found when setting addresses")
-    }
-
-    const data = {
-      shipping_address: {
-        first_name: formData.get("shipping_address.first_name"),
-        last_name: formData.get("shipping_address.last_name"),
-        address_1: formData.get("shipping_address.address_1"),
-        address_2: "",
-        company: formData.get("shipping_address.company"),
-        postal_code: formData.get("shipping_address.postal_code"),
-        city: formData.get("shipping_address.city"),
-        country_code: formData.get("shipping_address.country_code"),
-        province: formData.get("shipping_address.province"),
-        phone: formData.get("shipping_address.phone"),
-      },
-      // customer_id: customer?.id,
-      email: customer?.email || formData.get("email"),
-    } as any
-    await updateCart(data)
-  } catch (e: any) {
-    throw new Error(e)
-  }
+  return updateCheckoutCart("setShippingAddress", {
+    shipping_address: addressFromForm(formData, "shipping_address"),
+    ...(email ? { email } : {}),
+  } as HttpTypes.StoreUpdateCart)
 }
 
-export async function setBillingAddress(formData: FormData) {
-  try {
-    const cartId = getCartId()
-    if (!cartId) {
-      throw new Error("No existing cart found when setting billing address")
-    }
+export async function setBillingAddress(
+  formData: FormData
+): Promise<CheckoutActionResult> {
+  return saveBillingAddress(
+    addressFromForm(formData, "billing_address") as HttpTypes.StoreAddAddress
+  )
+}
 
-    const data = {
-      billing_address: {
-        first_name: formData.get("billing_address.first_name"),
-        last_name: formData.get("billing_address.last_name"),
-        address_1: formData.get("billing_address.address_1"),
-        address_2: "",
-        company: formData.get("billing_address.company"),
-        postal_code: formData.get("billing_address.postal_code"),
-        city: formData.get("billing_address.city"),
-        country_code: formData.get("billing_address.country_code"),
-        province: formData.get("billing_address.province"),
-        phone: formData.get("billing_address.phone"),
-      },
-    } as any
-
-    await updateCart(data)
-  } catch (e: any) {
-    return e.message
-  }
+export async function saveBillingAddress(
+  billingAddress: HttpTypes.StoreAddAddress
+): Promise<CheckoutActionResult> {
+  return updateCheckoutCart("setBillingAddress", {
+    billing_address: billingAddress,
+  })
 }
 
 export async function setContactDetails(
-  currentState: unknown,
   formData: FormData
-) {
-  try {
-    const cartId = getCartId()
-    if (!cartId) {
-      throw new Error("No existing cart found when setting contact details")
-    }
-    const data = {
-      email: formData.get("email") as string,
-      metadata: {
-        invoice_recipient: formData.get("invoice_recipient"),
-        cost_center: formData.get("cost_center"),
-        requisition_number: formData.get("requisition_number"),
-        door_code: formData.get("door_code"),
-        notes: formData.get("notes"),
-      },
-    }
-    await updateCart(data)
-  } catch (e: any) {
-    return e.message
-  }
+): Promise<CheckoutActionResult> {
+  return updateCheckoutCart("setContactDetails", {
+    email: formData.get("email") as string,
+    metadata: {
+      invoice_recipient: formData.get("invoice_recipient"),
+      cost_center: formData.get("cost_center"),
+      requisition_number: formData.get("requisition_number"),
+      door_code: formData.get("door_code"),
+      notes: formData.get("notes"),
+    },
+  })
 }
 
+/**
+ * Completes the cart and redirects to the order confirmation. Returns the
+ * failure for the buyer when the cart is not completed.
+ */
 export async function placeOrder(
   cartId?: string
-): Promise<HttpTypes.StoreCompleteCartResponse> {
+): Promise<CheckoutActionResult> {
   const id = cartId || (await getCartId())
 
   if (!id) {
-    throw new Error("No existing cart found when placing an order")
-  }
-
-  const headers = {
-    ...(await getAuthHeaders()),
+    return { error: MISSING_CART_MESSAGE }
   }
 
   const cartsTag = await getCacheTag("carts")
   const ordersTag = await getCacheTag("orders")
   const approvalsTag = await getCacheTag("approvals")
 
-  const response = await sdk.store.cart
-    .complete(id, {}, headers)
-    .catch(medusaError)
+  let response: HttpTypes.StoreCompleteCartResponse
+
+  try {
+    response = await sdk.store.cart.complete(id, {}, await getAuthHeaders())
+  } catch (error) {
+    return checkoutFailure("placeOrder", error)
+  }
 
   if (response.type === "cart") {
-    return response
+    console.error("Checkout action placeOrder failed:", response.error)
+    return { error: response.error?.message || GENERIC_MESSAGE }
   }
 
   track("order_completed", {
@@ -560,32 +591,31 @@ export async function updateRegion(countryCode: string, currentPath: string) {
   redirect(`/${countryCode}${currentPath}`)
 }
 
-export async function createCartApproval(cartId: string, createdBy: string) {
+export async function createCartApproval(
+  cartId: string
+): Promise<CheckoutActionResult> {
   const headers = {
     "Content-Type": "application/json",
     ...(await getAuthHeaders()),
   }
 
-  const { approval } = await sdk.client
-    .fetch<StoreApprovalResponse>(`/store/carts/${cartId}/approvals`, {
-      method: "POST",
-      headers,
-      credentials: "include",
-    })
-    .catch((err) => {
-      if (err.response?.json) {
-        return err.response.json().then((body: any) => {
-          throw new Error(body.message || err.message)
-        })
+  try {
+    await sdk.client.fetch<StoreApprovalResponse>(
+      `/store/carts/${cartId}/approvals`,
+      {
+        method: "POST",
+        headers,
+        credentials: "include",
       }
-      throw err
-    })
+    )
+  } catch (error) {
+    return checkoutFailure("createCartApproval", error)
+  }
 
-  const cartCacheTag = await getCacheTag("carts")
-  revalidateTag(cartCacheTag, { expire: 0 })
+  await revalidateCart()
 
   const approvalsCacheTag = await getCacheTag("approvals")
   revalidateTag(approvalsCacheTag, { expire: 0 })
 
-  return approval
+  return {}
 }

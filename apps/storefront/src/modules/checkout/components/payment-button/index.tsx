@@ -2,6 +2,7 @@
 
 import { isAdyen, isManual, isPaypal, isStripeLike } from "@/lib/constants"
 import { createCartApproval, placeOrder } from "@/lib/data/cart"
+import { GENERIC_MESSAGE } from "@/lib/util/checkout-error"
 import { getPaymentErrorMessage } from "@/lib/util/payment-error"
 import ErrorMessage from "@/modules/checkout/components/error-message"
 import Button from "@/modules/common/components/button"
@@ -20,15 +21,22 @@ type PaymentButtonProps = {
   "data-testid": string
 }
 
-const completeCart = async (cart: B2BCart) => {
-  const response = await placeOrder(cart.id).catch((err) => {
-    if (!err.message.includes("NEXT_REDIRECT")) {
-      throw new Error(err)
+/**
+ * Places the order. On success the server action redirects to the order
+ * confirmation. Returns the message to show the buyer when it fails.
+ */
+const completeCart = async (cart: B2BCart): Promise<string | null> => {
+  try {
+    const result = await placeOrder(cart.id)
+    return result?.error ?? null
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("NEXT_REDIRECT")) {
+      return null
     }
-  })
 
-  if (response?.type === "cart") {
-    throw new Error(response.error.message)
+    // A production build hides the message of an error that a server action
+    // throws (#278).
+    return GENERIC_MESSAGE
   }
 }
 
@@ -123,9 +131,13 @@ const RequestApprovalButton = ({
   const createApproval = async () => {
     setSubmitting(true)
 
-    await createCartApproval(cart.id, cart.customer!.id).catch((err) => {
-      toast.error(err.message)
-    })
+    const result = await createCartApproval(cart.id).catch(() => ({
+      error: GENERIC_MESSAGE,
+    }))
+
+    if (result.error) {
+      toast.error(result.error)
+    }
 
     setSubmitting(false)
   }
@@ -158,7 +170,13 @@ const GiftCardPaymentButton = ({ cart }: { cart: B2BCart }) => {
 
   const handleOrder = async () => {
     setSubmitting(true)
-    await completeCart(cart)
+    const error = await completeCart(cart)
+
+    if (error) {
+      toast.error(error)
+    }
+
+    setSubmitting(false)
   }
 
   return (
@@ -185,13 +203,8 @@ const StripePaymentButton = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   const onPaymentCompleted = async () => {
-    await completeCart(cart)
-      .catch((err) => {
-        setErrorMessage(err.message)
-      })
-      .finally(() => {
-        setSubmitting(false)
-      })
+    setErrorMessage(await completeCart(cart))
+    setSubmitting(false)
   }
 
   const stripe = useStripe()
@@ -206,6 +219,7 @@ const StripePaymentButton = ({
 
   const handlePayment = async () => {
     setSubmitting(true)
+    setErrorMessage(null)
 
     if (!stripe || !elements || !card || !cart) {
       setSubmitting(false)
@@ -299,13 +313,8 @@ const PayPalPaymentButton = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   const onPaymentCompleted = async () => {
-    await completeCart(cart)
-      .catch((err) => {
-        setErrorMessage(err.message)
-      })
-      .finally(() => {
-        setSubmitting(false)
-      })
+    setErrorMessage(await completeCart(cart))
+    setSubmitting(false)
   }
 
   const session = cart.payment_collection?.payment_sessions?.find(
@@ -316,6 +325,7 @@ const PayPalPaymentButton = ({
     _data: OnApproveData,
     actions: OnApproveActions
   ) => {
+    setErrorMessage(null)
     actions?.order
       ?.authorize()
       .then((authorization) => {
@@ -367,17 +377,13 @@ const ManualTestPaymentButton = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   const onPaymentCompleted = async () => {
-    await completeCart(cart)
-      .catch((err) => {
-        setErrorMessage(err.message)
-      })
-      .finally(() => {
-        setSubmitting(false)
-      })
+    setErrorMessage(await completeCart(cart))
+    setSubmitting(false)
   }
 
   const handlePayment = () => {
     setSubmitting(true)
+    setErrorMessage(null)
 
     onPaymentCompleted()
   }
