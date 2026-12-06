@@ -199,6 +199,7 @@ async function probeApi() {
   let lastProblem
   for (let attempt = 1; ; attempt++) {
     let response = null
+    let body = null
     try {
       response = await fetch(url, {
         headers: {
@@ -206,25 +207,36 @@ async function probeApi() {
         },
         signal: AbortSignal.timeout(15_000),
       })
+      // Read the body in the same attempt and under the same timeout: a
+      // connection that drops during the body is tried again, as one that
+      // drops before the headers.
+      if (response.ok) body = await response.text()
     } catch (error) {
-      lastProblem = `could not reach ${url}: ${error.message}`
+      lastProblem = response
+        ? `could not read the response of ${url}: ${error.message}`
+        : `could not reach ${url}: ${error.message}`
     }
-    if (response?.ok) {
-      const { regions = [] } = await response.json()
+    if (body !== null) {
+      let regions
+      try {
+        regions = JSON.parse(body)?.regions ?? []
+      } catch {
+        throw new Error(`The API probe got a response from ${url} that is not JSON.`)
+      }
       const countries = regions.flatMap((r) => (r.countries ?? []).map((c) => c.iso_2))
       if (!countries.includes(region)) {
         throw new Error(`No region of ${url} serves the default region "${region}".`)
       }
       return { url, status: response.status, regions: regions.length, attempts: attempt }
     }
-    if (response) {
+    if (response && !response.ok) {
       if (!busyStatuses.has(response.status)) {
         throw new Error(`The API probe got HTTP ${response.status} from ${url}.`)
       }
       await response.body?.cancel()
       lastProblem = `got HTTP ${response.status} from ${url}`
     }
-    const wait = retryDelaySeconds(response, attempt)
+    const wait = retryDelaySeconds(response?.ok ? null : response, attempt)
     if (Date.now() + wait * 1000 > deadline) {
       throw new Error(
         `The API probe ${lastProblem} after ${attempt} attempts in ` +
