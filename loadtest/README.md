@@ -269,6 +269,8 @@ After Locust, `manifest.json` records the samples, the samples with errors, the 
 
 A pending pod is unschedulable when its `PodScheduled` condition is `False`: no node has room for it, so the cluster autoscaler must add a node or the node pool is at its limit.
 Other pending pods have a node and are pulling their image or creating their containers.
+Pending pods with a negative priority are the `api-headroom` placeholders, which give their room to new API pods and wait without a node when the node pool is at its limit (#69).
+They are counted apart, in `pending_placeholder_pods`, and not as unschedulable pods.
 The export gives both counts, so the report can separate a capacity limit from the start time of new replicas.
 
 ```sh

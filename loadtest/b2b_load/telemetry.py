@@ -418,12 +418,20 @@ def _summarize_pending(pending: dict, deployments: dict[str, str], namespace: st
     A pod is unschedulable when its ``PodScheduled`` condition is ``False``:
     no node has room for it. A Pending pod that has a node pulls its image or
     creates its containers.
+
+    A pod with a negative priority is a placeholder that keeps room for other
+    pods, as of ``api-headroom`` (#69). An API pod that needs the room evicts
+    it, and at the node limit it waits without a node for the whole run. It
+    is counted apart, so it is not taken for a workload that waits for a node.
     """
-    counts = {"total": 0, "unschedulable": 0, "starting": 0}
+    counts = {"total": 0, "unschedulable": 0, "starting": 0, "placeholders": 0}
     by_deployment = {key: 0 for key in deployments}
     unschedulable_by_deployment = {key: 0 for key in deployments}
     for pod in pending.get("items", []):
         if pod.get("status", {}).get("phase") != "Pending":
+            continue
+        if (pod.get("spec", {}).get("priority") or 0) < 0:
+            counts["placeholders"] += 1
             continue
         unschedulable = _condition(pod["status"].get("conditions"), "PodScheduled") == "False"
         counts["total"] += 1
@@ -648,6 +656,7 @@ def cluster_series(
         ("pending_pods", "count", ("pending", "total")),
         ("pending_pods_unschedulable", "count", ("pending", "unschedulable")),
         ("pending_pods_starting", "count", ("pending", "starting")),
+        ("pending_placeholder_pods", "count", ("pending", "placeholders")),
     ]
     for key in deployments:
         paths += [
