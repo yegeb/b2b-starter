@@ -42,6 +42,7 @@ from b2b_load.telemetry import (  # noqa: E402
     cluster_series,
     coverage,
     entity_coverage,
+    entity_lives,
     entity_rows,
     format_utc,
     generator_series,
@@ -353,7 +354,10 @@ def export(args) -> dict:
     phases = phase_lookup((summary or {}).get("phases_utc"))
     write_series_csv(temporary, ticks, sampled, phases)
     shutil.move(temporary, args.out / "telemetry.csv")
-    sampled_entities = [(s, rows) for s in entities if (rows := entity_rows(s, ticks))]
+    lives = entity_lives(entities, ticks)
+    sampled_entities = [
+        (s, rows) for s in entities if (rows := entity_rows(s, ticks, lives.get(s.entity)))
+    ]
     with tempfile.NamedTemporaryFile(dir=args.out, delete=False, suffix=".tmp") as handle:
         temporary = Path(handle.name)
     write_entity_csv(temporary, sampled_entities, phases)

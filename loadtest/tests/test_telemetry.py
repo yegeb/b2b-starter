@@ -36,6 +36,8 @@ from b2b_load.telemetry import (  # noqa: E402
     cluster_nodes,
     cluster_series,
     deployment_of,
+    entity_lives,
+    entity_rows,
     format_utc,
     gaps,
     grid,
@@ -135,6 +137,32 @@ class SampleTest(unittest.TestCase):
                 }
             ],
         )
+
+    def test_a_request_count_covers_the_whole_life_of_its_pod(self):
+        # The pod runs from 1000 to 1600, but writes access lines only in its
+        # last minute. The minutes without requests count as zero, not as
+        # outside the life of the pod.
+        cpu = Series("pod_cpu_cores", "cores", "cloud_monitoring", resolution_s=60)
+        cpu.entity = "api-1"
+        cpu.observations = [window_observation(t, 60, 0.5) for t in range(1060, 1601, 60)]
+        requests = Series("api_pod_requests_per_s", "1/s", "cloud_monitoring", resolution_s=60)
+        requests.entity = "api-1"
+        requests.absent_value = 0.0
+        requests.observations = [window_observation(1600, 60, 10.0)]
+        idle = Series("node_cpu_cores", "cores", "cloud_monitoring", resolution_s=60)
+        idle.entity = "node-a"
+        ticks = list(range(900, 1700, 10))
+        lives = entity_lives([cpu, requests, idle], ticks)
+        self.assertEqual(lives, {"api-1": (1010, 1600)})
+        rows = entity_rows(requests, ticks, lives["api-1"])
+        self.assertEqual((rows[0][0], rows[-1][0]), (1010, 1600))
+        self.assertEqual(sum(1 for _, value, _ in rows if value == 0.0), 54)
+        self.assertEqual(sum(value for _, value, _ in rows) / len(rows), 10.0 * 6 / 60)
+        # Without the life, the rows end where the observations end.
+        rows = entity_rows(requests, ticks)
+        self.assertEqual((rows[0][0], rows[-1][0]), (1550, 1600))
+        # A series that writes a point while its entity lives has gaps, not zeros.
+        self.assertEqual(entity_rows(cpu, ticks, (900, 1690))[0][0], 1010)
 
     def test_gaps_lists_each_run_of_missing_values(self):
         rows = [(10, None, None), (11, 1.0, 11), (12, None, None), (13, None, None), (14, 2.0, 14)]

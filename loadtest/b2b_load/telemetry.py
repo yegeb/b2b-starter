@@ -857,20 +857,48 @@ def write_series_csv(path: Path, ticks: list[int], sampled: list[tuple[Series, l
                 )
 
 
-def entity_rows(series: Series, ticks: list[int]) -> list[tuple[int, float | None, float | None]]:
+def entity_lives(series: list[Series], ticks: list[int]) -> dict[str, tuple[int, int]]:
+    """The first and the last grid timestamp that any series of an entity observes.
+
+    A pod has CPU points during all its life, but a request count has no
+    point in a minute without requests. The life of the entity is the span
+    of all its series together.
+    """
+    lives: dict[str, tuple[int, int]] = {}
+    for item in series:
+        if item.entity is None:
+            continue
+        present = [tick for tick, _value, source in sample(item, ticks) if source is not None]
+        if not present:
+            continue
+        first, last = lives.get(item.entity, (present[0], present[-1]))
+        lives[item.entity] = (min(first, present[0]), max(last, present[-1]))
+    return lives
+
+
+def entity_rows(
+    series: Series, ticks: list[int], life: tuple[int, int] | None = None
+) -> list[tuple[int, float | None, float | None]]:
     """The grid rows of a per-entity series during the life of its entity.
 
     A pod or a node exists only for a part of a run, so the rows start at
     the first grid timestamp that an observation covers and end at the
     last one. Inside that time, a timestamp without an observation is a gap,
-    or ``absent_value`` when the source writes no point for it. An entity
-    without any observation in the window has no rows.
+    or ``absent_value`` when the source writes no point for it. A series
+    with ``absent_value`` covers all of ``life``, the life of its entity
+    from ``entity_lives``: a pod that gets requests only in a part of its
+    life has zero requests in the rest. An entity without any observation
+    in the window has no rows.
     """
     rows = sample(series, ticks)
     present = [index for index, row in enumerate(rows) if row[2] is not None]
     if not present:
         return []
-    return rows[present[0] : present[-1] + 1]
+    first, last = present[0], present[-1]
+    if life is not None and series.absent_value is not None:
+        first = min(first, bisect.bisect_left(ticks, life[0]))
+        last = max(last, bisect.bisect_right(ticks, life[1]) - 1)
+    return rows[first : last + 1]
 
 
 def write_entity_csv(path: Path, sampled: list[tuple[Series, list]], phases) -> None:

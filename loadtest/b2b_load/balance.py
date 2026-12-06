@@ -127,6 +127,15 @@ class Telemetry:
                     result[entity] = values
         return result
 
+    def ticks(self, key: tuple[str, str], start: float, end: float) -> set[int]:
+        """The grid timestamps of one series of one entity that have a value in the window."""
+        track = self.entities.get(key)
+        if track is None:
+            return set()
+        lo = bisect.bisect_left(track.ts, start)
+        hi = bisect.bisect_left(track.ts, end)
+        return set(track.ts[lo:hi])
+
     def attributes(self, name: str) -> dict[str, dict]:
         return {
             item["entity"]: item.get("attributes") or {}
@@ -263,12 +272,18 @@ def _pods(telemetry: Telemetry, start: float, end: float, expected: int, api: st
     rows = []
     for pod in api_pods:
         rate = requests.get(pod)
-        seconds = len(rate) * telemetry.interval if rate else 0
-        present = max(len(cpu.get(pod, [])), len(rate or []))
+        # The pod's life in the window: every grid timestamp with a CPU or a
+        # request value. A request series can lack the minutes without
+        # requests, so the rate counts the rest of the life as zero requests.
+        present = len(
+            telemetry.ticks(("pod_cpu_cores", pod), start, end)
+            | telemetry.ticks(("api_pod_requests_per_s", pod), start, end)
+        )
+        seconds = present * telemetry.interval
         node = attributes.get(pod, {}).get("node_name") or request_attributes.get(pod, {}).get(
             "node_name"
         )
-        mean_rate = statistics.fmean(rate) if rate else 0.0
+        mean_rate = sum(rate) / present if rate else 0.0
         cores = statistics.fmean(cpu[pod]) if pod in cpu else None
         rows.append(
             {

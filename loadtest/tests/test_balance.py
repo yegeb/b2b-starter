@@ -155,6 +155,43 @@ def write_run(directory: Path, entities: bool = True, data: bool = True) -> None
     (telemetry / "telemetry_report.json").write_text(json.dumps(report))
 
 
+class PodLifeTest(unittest.TestCase):
+    def test_a_pod_without_requests_in_part_of_its_life_has_a_lower_rate(self):
+        # Both pods run for the whole 600 s window at 10 requests/s while they
+        # get requests: API_1 for 60 s, API_2 for 600 s. The request series of
+        # API_1 has rows only for its busy minute, as an export without the
+        # life of the pod writes it.
+        window = range(T0, T0 + 600)
+        busy = range(T0 + 540, T0 + 600)
+
+        def track(ticks, value):
+            return balance.Track("u", list(ticks), [value] * len(ticks))
+
+        telemetry = balance.Telemetry(
+            series={},
+            entities={
+                ("pod_cpu_cores", API_1): track(window, 0.5),
+                ("pod_cpu_cores", API_2): track(window, 0.5),
+                ("api_pod_requests_per_s", API_1): track(busy, 10.0),
+                ("api_pod_requests_per_s", API_2): track(window, 10.0),
+            },
+            report={},
+            interval=1,
+        )
+        api = balance._pods(telemetry, T0, T0 + 600, 600, "api")["api"]
+        rows = {row["pod"]: row for row in api["by_pod"]}
+        self.assertEqual(rows[API_1]["requests_per_s"], 1.0)
+        self.assertEqual(rows[API_1]["requests"], 600)
+        self.assertEqual(rows[API_2]["requests_per_s"], 10.0)
+        self.assertEqual(
+            (rows[API_1]["share_percent"], rows[API_2]["share_percent"]), (9.09, 90.91)
+        )
+        self.assertEqual(rows[API_1]["cpu_ms_per_request"], 500.0)
+        self.assertTrue(rows[API_1]["whole_window"])
+        self.assertEqual(api["requests_per_s_total"], 11.0)
+        self.assertEqual(api["requests_per_s"]["max_over_mean"], 1.818)
+
+
 class BalanceTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
