@@ -334,6 +334,7 @@ Build it after step 7.
    ```
 
    The script stops before the build when the public API does not answer with that key, or when no region serves the default country `gb`.
+   When the API is busy, the script tries again for up to 180 seconds (`RELEASE_API_PROBE_TIMEOUT_SECONDS`) before it stops.
 3. Write the image to [`release.env`](infra/kubernetes/release.env) as `STOREFRONT_IMAGE=<registry>/storefront:<tag>@sha256:<digest>`, commit `release.env` with both images and deploy again:
 
    ```sh

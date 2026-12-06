@@ -35,22 +35,28 @@
 //                       from a checkout with uncommitted changes unless
 //                       RELEASE_ALLOW_DIRTY=1.
 //
-// The storefront build reaches the API to prerender the catalog, so it needs
-// these public values (the publishable key is a browser value, not a secret):
+// The storefront build embeds these public values in the image (the
+// publishable key is a browser value, not a secret):
 //   NEXT_PUBLIC_MEDUSA_BACKEND_URL      public API URL used by the browser
 //   NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY  publishable key of the sales channel
 //   NEXT_PUBLIC_BASE_URL                public storefront URL
 //   NEXT_PUBLIC_DEFAULT_REGION          default gb
-//   MEDUSA_BACKEND_URL                  API address for the build, default the
-//                                       public API URL
-//   RELEASE_BUILD_NETWORK               build network, default `default`.
-//                                       Use `host` to reach an API on the
-//                                       loopback of a Linux Docker engine.
+// The storefront build does not read the API: catalog pages render on their
+// first request. So the build does not need a network path to the API.
+//
 // Before the storefront build, the script requests /store/regions from the
 // public API URL with the publishable key and stops unless a region serves
-// NEXT_PUBLIC_DEFAULT_REGION. RELEASE_SKIP_API_PROBE=1 skips that probe. After
-// the build, the script fails if Next.js could not generate the static pages
-// from the API, unless RELEASE_ALLOW_STATIC_PATH_FAILURES=1.
+// NEXT_PUBLIC_DEFAULT_REGION, so a wrong URL, key or region does not get into
+// an image. A busy API does not stop the release: the probe tries again after
+// HTTP 429, 502, 503 or 504, a network error or a timeout, and waits as
+// Retry-After tells it to. It stops trying after
+//   RELEASE_API_PROBE_TIMEOUT_SECONDS   default 180
+// RELEASE_SKIP_API_PROBE=1 skips the probe.
+//
+// No longer used: MEDUSA_BACKEND_URL (the API address for the build),
+// RELEASE_BUILD_NETWORK (the build network) and
+// RELEASE_ALLOW_STATIC_PATH_FAILURES. The script ignores them and prints a
+// notice, so a command line that still sets them works as before.
 // Do not pass a secret to this script. The images hold no secret: every
 // runtime secret comes from the container environment.
 
@@ -92,8 +98,16 @@ const registry =
 const tag = env.RELEASE_TAG || `${revision.slice(0, 12)}${dirty ? "-dirty" : ""}`
 const platform = env.RELEASE_PLATFORM || "linux/amd64"
 const push = env.RELEASE_PUSH === "1"
-const allowStaticPathFailures = env.RELEASE_ALLOW_STATIC_PATH_FAILURES === "1"
 const skipApiProbe = env.RELEASE_SKIP_API_PROBE === "1"
+const apiProbeTimeoutSeconds = Number(env.RELEASE_API_PROBE_TIMEOUT_SECONDS || 180)
+if (!Number.isFinite(apiProbeTimeoutSeconds) || apiProbeTimeoutSeconds <= 0) {
+  usage("RELEASE_API_PROBE_TIMEOUT_SECONDS must be a positive number of seconds.")
+}
+const retiredSettings = [
+  "MEDUSA_BACKEND_URL",
+  "RELEASE_BUILD_NETWORK",
+  "RELEASE_ALLOW_STATIC_PATH_FAILURES",
+].filter((name) => env[name] !== undefined)
 // A pushed image must come from a commit, so that its tag and revision label
 // name the source that built it.
 if (push && dirty && env.RELEASE_ALLOW_DIRTY !== "1") {
@@ -123,13 +137,14 @@ function storefrontBuild() {
   if (!/^pk_\w+$/.test(values.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY)) {
     usage("NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY must be a publishable key (pk_...).")
   }
-  return {
-    publicValues: values,
-    buildApiUrl: env.MEDUSA_BACKEND_URL || values.NEXT_PUBLIC_MEDUSA_BACKEND_URL,
-    network: env.RELEASE_BUILD_NETWORK || "default",
-  }
+  return { publicValues: values }
 }
 const storefront = targets.includes("storefront") ? storefrontBuild() : null
+if (storefront && retiredSettings.length) {
+  console.log(
+    `Ignoring ${retiredSettings.join(", ")}: the storefront build does not read the API.`
+  )
+}
 
 function run(command, args, log) {
   return new Promise((done, fail) => {
@@ -154,33 +169,86 @@ function run(command, args, log) {
   })
 }
 
+const delay = (ms) => new Promise((done) => setTimeout(done, ms))
+
+// HTTP statuses of a busy or restarting API. The probe tries again after them.
+const busyStatuses = new Set([429, 502, 503, 504])
+
+// Seconds to wait before the next attempt: the Retry-After header in seconds
+// or as a date, else a backoff of 1, 2, 4, 8 and then 10 seconds.
+function retryDelaySeconds(response, attempt) {
+  const header = response?.headers.get("retry-after")
+  if (header) {
+    const seconds = /^\d+$/.test(header.trim())
+      ? Number(header)
+      : (Date.parse(header) - Date.now()) / 1000
+    if (Number.isFinite(seconds)) return Math.min(Math.max(seconds, 1), 30)
+  }
+  return Math.min(2 ** (attempt - 1), 10)
+}
+
 // Check that the public API URL answers with the publishable key and serves
 // the default region, so a wrong URL, key or region stops the release before
-// the build embeds it in the client bundle.
+// the build embeds it in the client bundle. A busy API delays the probe, but
+// does not stop it.
 async function probeApi() {
   const { NEXT_PUBLIC_MEDUSA_BACKEND_URL: apiUrl, NEXT_PUBLIC_DEFAULT_REGION: region } =
     storefront.publicValues
   const url = `${apiUrl.replace(/\/$/, "")}/store/regions?limit=100`
-  let response
-  try {
-    response = await fetch(url, {
-      headers: {
-        "x-publishable-api-key": storefront.publicValues.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY,
-      },
-      signal: AbortSignal.timeout(15_000),
-    })
-  } catch (error) {
-    throw new Error(`The API probe could not reach ${url}: ${error.message}`)
+  const deadline = Date.now() + apiProbeTimeoutSeconds * 1000
+  let lastProblem
+  for (let attempt = 1; ; attempt++) {
+    // One attempt waits at most 15 s, and never past the time limit of the
+    // probe. The timeout covers the headers and the body.
+    const attemptMs = Math.max(1, Math.min(15_000, deadline - Date.now()))
+    let response = null
+    let body = null
+    try {
+      response = await fetch(url, {
+        headers: {
+          "x-publishable-api-key": storefront.publicValues.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY,
+        },
+        signal: AbortSignal.timeout(attemptMs),
+      })
+      // Read the body in the same attempt and under the same timeout: a
+      // connection that drops during the body is tried again, as one that
+      // drops before the headers.
+      if (response.ok) body = await response.text()
+    } catch (error) {
+      lastProblem = response
+        ? `could not read the response of ${url}: ${error.message}`
+        : `could not reach ${url}: ${error.message}`
+    }
+    if (body !== null) {
+      let regions
+      try {
+        regions = JSON.parse(body)?.regions ?? []
+      } catch {
+        throw new Error(`The API probe got a response from ${url} that is not JSON.`)
+      }
+      const countries = regions.flatMap((r) => (r.countries ?? []).map((c) => c.iso_2))
+      if (!countries.includes(region)) {
+        throw new Error(`No region of ${url} serves the default region "${region}".`)
+      }
+      return { url, status: response.status, regions: regions.length, attempts: attempt }
+    }
+    if (response && !response.ok) {
+      if (!busyStatuses.has(response.status)) {
+        throw new Error(`The API probe got HTTP ${response.status} from ${url}.`)
+      }
+      await response.body?.cancel()
+      lastProblem = `got HTTP ${response.status} from ${url}`
+    }
+    const wait = retryDelaySeconds(response?.ok ? null : response, attempt)
+    if (Date.now() + wait * 1000 > deadline) {
+      throw new Error(
+        `The API probe ${lastProblem} after ${attempt} attempt${attempt === 1 ? "" : "s"} in ` +
+          `${apiProbeTimeoutSeconds} s. Set RELEASE_SKIP_API_PROBE=1 to build without it.`
+      )
+    }
+    console.log(`API probe ${lastProblem}. Trying again in ${wait} s.`)
+    await delay(wait * 1000)
   }
-  if (!response.ok) {
-    throw new Error(`The API probe got HTTP ${response.status} from ${url}.`)
-  }
-  const { regions = [] } = await response.json()
-  const countries = regions.flatMap((r) => (r.countries ?? []).map((c) => c.iso_2))
-  if (!countries.includes(region)) {
-    throw new Error(`No region of ${url} serves the default region "${region}".`)
-  }
-  return { url, status: response.status, regions: regions.length }
 }
 
 function buildArgs(target, image, metadataFile, output) {
@@ -211,8 +279,6 @@ function buildArgs(target, image, metadataFile, output) {
     for (const [name, value] of Object.entries(storefront.publicValues)) {
       args.push("--build-arg", `${name}=${value}`)
     }
-    args.push("--build-arg", `MEDUSA_BACKEND_URL=${storefront.buildApiUrl}`)
-    args.push("--network", storefront.network)
   }
   args.push(checkout)
   return args
@@ -227,7 +293,7 @@ async function build(target) {
   await rm(metadataFile, { force: true })
 
   const started = Date.now()
-  const output = await run("docker", buildArgs(target, image, metadataFile, "--load"), log)
+  await run("docker", buildArgs(target, image, metadataFile, "--load"), log)
   const metadata = JSON.parse(await readFile(metadataFile, "utf8"))
   const record = {
     target,
@@ -258,24 +324,10 @@ async function build(target) {
   })
 
   if (target === "storefront") {
-    const failures = [...output.matchAll(/Failed to generate static paths for ([^:]+):/g)]
     Object.assign(record, {
       publicBuildValues: storefront.publicValues,
-      buildApiUrl: storefront.buildApiUrl,
-      buildNetwork: storefront.network,
       apiProbe: storefront.probe,
-      staticPathFailures: failures.map((match) => match[1]),
     })
-    // Next.js still builds when it cannot reach the API, and renders those
-    // pages on demand. For a release that means a wrong API address or key.
-    if (record.staticPathFailures.length && !allowStaticPathFailures) {
-      images.push(record)
-      throw new Error(
-        "The storefront build could not reach the API for: " +
-          `${record.staticPathFailures.join(", ")}. See ${log}. ` +
-          "Set RELEASE_ALLOW_STATIC_PATH_FAILURES=1 to keep such an image."
-      )
-    }
   }
 
   // Push the loaded image that passed the checks, not a second build. The
