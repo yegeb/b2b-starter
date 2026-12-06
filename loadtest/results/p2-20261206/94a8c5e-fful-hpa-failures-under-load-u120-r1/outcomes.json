@@ -1,0 +1,33 @@
+{
+  "run_id": "94a8c5e-fful-hpa-failures-under-load-u120-r1",
+  "fixture_batch": "fful",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 120,
+    "started": 120,
+    "failed_to_start": 0,
+    "stopped": 120
+  },
+  "journeys": 9479,
+  "successful_journeys": 9475,
+  "checked_records": {
+    "order": 4743,
+    "approval": 1380,
+    "quote": 942
+  },
+  "backend_orders": 4743,
+  "journal_orders": 4743,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 4743,
+    "quote_sends": 942
+  },
+  "stock": null,
+  "problems": [
+    "Locust exited with 1."
+  ],
+  "result": "fail"
+}

@@ -1,0 +1,31 @@
+{
+  "run_id": "94a8c5e-fasy-hpa-async-active-u40-r1",
+  "fixture_batch": "fasy",
+  "locust_exit_code": 0,
+  "users": {
+    "planned": 40,
+    "started": 40,
+    "failed_to_start": 0,
+    "stopped": 40
+  },
+  "journeys": 820,
+  "successful_journeys": 820,
+  "checked_records": {
+    "order": 404,
+    "approval": 125,
+    "quote": 72
+  },
+  "backend_orders": 404,
+  "journal_orders": 404,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 404,
+    "quote_sends": 72
+  },
+  "stock": null,
+  "problems": [],
+  "result": "pass"
+}

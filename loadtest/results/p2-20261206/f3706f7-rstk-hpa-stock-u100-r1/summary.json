@@ -1,0 +1,200 @@
+{
+  "fixture_batch": "rstk",
+  "mode": "mix",
+  "seed": 48,
+  "mix_weights": {
+    "browse": 0,
+    "cart": 0,
+    "approval": 0,
+    "quote": 0,
+    "stock": 100
+  },
+  "wait_s": [
+    0.0,
+    1.0
+  ],
+  "test_start_utc": "2026-12-06T12:00:20.034Z",
+  "test_stop_utc": "2026-12-06T12:04:22.226Z",
+  "users": {
+    "planned": 100,
+    "started": 100,
+    "failed_to_start": 0,
+    "stopped": 100
+  },
+  "journeys": {
+    "browse": {
+      "ok": 0,
+      "failed": 0,
+      "interrupted": 0
+    },
+    "cart": {
+      "ok": 0,
+      "failed": 0,
+      "interrupted": 0
+    },
+    "approval": {
+      "ok": 0,
+      "failed": 0,
+      "interrupted": 0
+    },
+    "quote": {
+      "ok": 0,
+      "failed": 0,
+      "interrupted": 0
+    },
+    "stock": {
+      "ok": 6545,
+      "failed": 48,
+      "interrupted": 0
+    }
+  },
+  "journey_failures": {
+    "stock: POST /store/carts/{cart}/shipping-methods": 3,
+    "stock: POST /store/carts": 23,
+    "stock: POST /store/payment-collections": 1,
+    "stock: GET /store/shipping-options": 2,
+    "stock: POST /store/payment-collections/{collection}/payment-sessions": 1,
+    "stock: POST /store/carts/{cart}/line-items": 18
+  },
+  "actual_mix_percent": {
+    "browse": 0.0,
+    "cart": 0.0,
+    "approval": 0.0,
+    "quote": 0.0,
+    "stock": 100.0
+  },
+  "side_effects": {
+    "orders": 50,
+    "quote_sends": 0
+  },
+  "generator_process_cpu_percent": {
+    "samples": 48,
+    "interval_s": 5,
+    "mean": 10.9,
+    "max": 94.4
+  },
+  "measure_stats": [
+    {
+      "type": "GET",
+      "name": "/store/shipping-options",
+      "count": 130,
+      "failures": 2,
+      "median_ms": 932.1,
+      "p95_ms": 2957.6,
+      "p99_ms": 3411.3,
+      "max_ms": 3877.4
+    },
+    {
+      "type": "JOURNEY",
+      "name": "stock",
+      "count": 6364,
+      "failures": 48,
+      "median_ms": 1549.7,
+      "p95_ms": 4775.1,
+      "p99_ms": 17935.9,
+      "max_ms": 33315.1
+    },
+    {
+      "type": "POST",
+      "name": "/auth/customer/emailpass",
+      "count": 300,
+      "failures": 0,
+      "median_ms": 1304.3,
+      "p95_ms": 6014.7,
+      "p99_ms": 7387.8,
+      "max_ms": 7603.7
+    },
+    {
+      "type": "POST",
+      "name": "/auth/user/emailpass",
+      "count": 100,
+      "failures": 0,
+      "median_ms": 733.0,
+      "p95_ms": 4603.3,
+      "p99_ms": 4973.5,
+      "max_ms": 5101.1
+    },
+    {
+      "type": "POST",
+      "name": "/store/carts",
+      "count": 6397,
+      "failures": 23,
+      "median_ms": 765.8,
+      "p95_ms": 3304.0,
+      "p99_ms": 4393.5,
+      "max_ms": 6197.5
+    },
+    {
+      "type": "POST",
+      "name": "/store/carts/{cart}/complete",
+      "count": 123,
+      "failures": 0,
+      "median_ms": 6865.5,
+      "p95_ms": 12466.9,
+      "p99_ms": 13563.7,
+      "max_ms": 14216.0
+    },
+    {
+      "type": "POST",
+      "name": "/store/carts/{cart}/line-items",
+      "count": 6341,
+      "failures": 18,
+      "median_ms": 443.7,
+      "p95_ms": 2454.0,
+      "p99_ms": 3715.8,
+      "max_ms": 8165.0
+    },
+    {
+      "type": "POST",
+      "name": "/store/carts/{cart}/shipping-methods",
+      "count": 128,
+      "failures": 3,
+      "median_ms": 3410.6,
+      "p95_ms": 11524.2,
+      "p99_ms": 13471.0,
+      "max_ms": 13814.1
+    },
+    {
+      "type": "POST",
+      "name": "/store/payment-collections",
+      "count": 125,
+      "failures": 1,
+      "median_ms": 735.1,
+      "p95_ms": 2122.4,
+      "p99_ms": 2956.6,
+      "max_ms": 4328.5
+    },
+    {
+      "type": "POST",
+      "name": "/store/payment-collections/{collection}/payment-sessions",
+      "count": 124,
+      "failures": 1,
+      "median_ms": 539.0,
+      "p95_ms": 2237.8,
+      "p99_ms": 2566.7,
+      "max_ms": 3503.0
+    }
+  ],
+  "phases_utc": [
+    {
+      "phase": "ramp",
+      "start": "2026-12-06T12:00:20.034Z",
+      "end": "2026-12-06T12:00:22.034Z"
+    },
+    {
+      "phase": "warmup",
+      "start": "2026-12-06T12:00:22.034Z",
+      "end": "2026-12-06T12:00:22.034Z"
+    },
+    {
+      "phase": "measure",
+      "start": "2026-12-06T12:00:22.034Z",
+      "end": "2026-12-06T12:03:22.034Z"
+    },
+    {
+      "phase": "cooldown",
+      "start": "2026-12-06T12:03:22.034Z",
+      "end": "2026-12-06T12:04:22.034Z"
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "run_id": "94a8c5e-fcap-hpa-capacity-u500-r1",
+  "fixture_batch": "fcap",
+  "locust_exit_code": 0,
+  "users": {
+    "planned": 300,
+    "started": 300,
+    "failed_to_start": 0,
+    "stopped": 300
+  },
+  "journeys": 14578,
+  "successful_journeys": 14578,
+  "checked_records": {
+    "order": 7324,
+    "approval": 2142,
+    "quote": 1431
+  },
+  "backend_orders": 7324,
+  "journal_orders": 7324,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 7324,
+    "quote_sends": 1431
+  },
+  "stock": null,
+  "problems": [],
+  "result": "pass"
+}

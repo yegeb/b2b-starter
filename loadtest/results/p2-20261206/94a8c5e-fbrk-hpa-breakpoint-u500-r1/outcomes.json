@@ -1,0 +1,31 @@
+{
+  "run_id": "94a8c5e-fbrk-hpa-breakpoint-u500-r1",
+  "fixture_batch": "fbrk",
+  "locust_exit_code": 0,
+  "users": {
+    "planned": 300,
+    "started": 300,
+    "failed_to_start": 0,
+    "stopped": 300
+  },
+  "journeys": 12090,
+  "successful_journeys": 12090,
+  "checked_records": {
+    "order": 6051,
+    "approval": 1759,
+    "quote": 1188
+  },
+  "backend_orders": 6051,
+  "journal_orders": 6051,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 6051,
+    "quote_sends": 1188
+  },
+  "stock": null,
+  "problems": [],
+  "result": "pass"
+}

@@ -1,6 +1,6 @@
 # Load test results
 
-This directory holds the calibrated smoke results of P1, the [async check of P3](#async-check-p3) and the [deployed P2 runs of 5 December 2026](#deployed-p2-runs-5-december-2026).
+This directory holds the calibrated smoke results of P1, the [async check of P3](#async-check-p3) the [deployed P2 runs of 5 December 2026](#deployed-p2-runs-5-december-2026) and the [final P2 session of 6 December 2026](#final-p2-session-6-december-2026).
 
 ## Calibrated smoke results
 
@@ -248,3 +248,59 @@ A backend order without a journal order is a `complete` call that the API finish
 - **The saturated API pods failed their readiness probe.** The ready API pods fell while the Deployment kept its pod count once at 50 users and twice at 100 users. The Service then had fewer endpoints during the overload.
 - **At stress pace 25 users equal about 24 to 35 realistic shoppers.** The capacity table multiplies the journey rate by the 20 s mean realistic think time.
 - **The projection for 10,000 and 100,000 realistic shoppers is an estimate.** With the measured CPU per journey, 10,000 shoppers need about 1,400 API pods on about 210 e2-standard-8 nodes and more database vCPU than one Cloud SQL primary has. The report lists the assumptions and the required changes.
+
+## Final P2 session, 6 December 2026
+
+These runs are the final session of #242.
+They ran against `https://b2b-starter-48a.site` from the `b2b-locust` VM (e2-standard-2, Locust 2.47.0).
+[`p2-20261206/session.json`](p2-20261206/session.json) lists the runs, their disruptions and the defects.
+The 5 December runs are in the same session as the before side.
+Write the tables and figures with the [session report](../analysis/README.md#session-report) and the trial-max price list:
+
+```sh
+python loadtest/analysis/session_report.py report \
+  --session loadtest/results/p2-20261206/session.json \
+  --pricing loadtest/results/p2-20261206/pricing.json --output /tmp/p2-final
+```
+
+### Setup
+
+- Trial-max sizing: the API requests 700m CPU, the HPA scales it from 3 to 20 pods at 30 % CPU, the node pool has 1 to 6 e2-standard-4 nodes and 4 placeholder pods keep room for new API pods.
+- Release main `94a8c5e` until 11:31 UTC. Then main `f3706f7` with the Store admission gate of #277, and from 15:32 UTC main `e80c15c` with the gate fix of #288, for the reruns. The table names the release of each run.
+- PostgreSQL on an e2-standard-4 VM (4 vCPU, 16 GB, since the persistent apply of 5 December at about 20:13 UTC) and Redis on an e2-small VM.
+- The notification and quote document triggers were paused, except for `async-active`.
+- Seed 48 and a new fixture batch for each run. The scenarios and their criteria are in [`SCENARIOS.md`](../SCENARIOS.md).
+- `pricing.json` is the price list of the analysis with the e2-standard-4 rate (4 vCPU and 16 GiB at the E2 unit prices) for the GKE nodes and the PostgreSQL VM.
+- Request rates count HTTP requests only. Locust also records one `JOURNEY` row for each completed journey, and the tables give journeys per second separately.
+
+### Runs
+
+Each run directory holds the files of the 5 December import, and also `slo.json`, `stress_analysis.json`, `disruptions.jsonl`, `async_reconciliation.json`, `cluster_samples.jsonl.gz` and `data_samples.jsonl.gz` where the run has them.
+The import replaced the home directory paths with `~` and removed email addresses.
+
+| Run ID | Window (UTC) | Journeys ok / all | Orders journal / backend | Result |
+| --- | --- | --- | --- | --- |
+| [`94a8c5e-fcap-hpa-capacity-u500-r1`](p2-20261206/94a8c5e-fcap-hpa-capacity-u500-r1) | 09:10-09:48 | 14,578 / 14,578 | 7,324 / 7,324 | Capacity 250 users. Steps 50 to 250 pass; step 300 fails on read p95 only. |
+| [`94a8c5e-fstk-hpa-stock-u100-r2`](p2-20261206/94a8c5e-fstk-hpa-stock-u100-r2) | 10:00-10:04 | 2,922 / 2,929 | 50 / 50 | Fail: 7 HTTP 5xx. It started on 3 API pods, so 100 buyers in 2 s are a burst test, not stock contention. No oversell. |
+| [`94a8c5e-fbrk-hpa-breakpoint-u500-r1`](p2-20261206/94a8c5e-fbrk-hpa-breakpoint-u500-r1) | 10:09-10:37 | 12,090 / 12,090 | 6,051 / 6,051 | Pass. Last passing step 250 users, break at 300 on read p95; recovery with 0 failed requests. |
+| [`94a8c5e-fful-hpa-failures-under-load-u120-r1`](p2-20261206/94a8c5e-fful-hpa-failures-under-load-u120-r1) | 10:41-11:12 | 9,475 / 9,479 | 4,743 / 4,743 | Pass on the criteria of #239. Pod delete and rollout: 0 failures after 120 s. The drain took 6 min 51 s, so its recovery window was too short to judge. |
+| [`94a8c5e-fasy-hpa-async-active-u40-r1`](p2-20261206/94a8c5e-fasy-hpa-async-active-u40-r1) | 11:16-11:25 | 820 / 820 | 404 / 404 | Pass. 457 of 457 notifications and 72 of 72 quote PDFs, 0 lost or duplicated. |
+| [`f3706f7-b1206sdb2-hpa-stress-database-u500-r1`](p2-20261206/f3706f7-b1206sdb2-hpa-stress-database-u500-r1) | 11:44-11:56 | 2,253 / 2,367 | 2,253 / 2,253 | Recovery passes with 0 failed requests (164 on b8ae567). The break at 100 users is not comparable: the run started on 3 API pods after the release. |
+| [`f3706f7-rstk-hpa-stock-u100-r1`](p2-20261206/f3706f7-rstk-hpa-stock-u100-r1) | 12:00-12:04 | 6,545 / 6,593 | 50 / 50 | Fail: 48 HTTP 503 from the admission gate on a warm API (#286). No oversell. |
+| [`f3706f7-rbrk-hpa-breakpoint-u500-r1`](p2-20261206/f3706f7-rbrk-hpa-breakpoint-u500-r1) | 12:09-12:33 | 8,979 / 8,984 | 4,532 / 4,532 | Last passing step 200 users, break at 250 on read p95 (6.3 s) and 0.24 % failed journeys; recovery with 0 failed requests. |
+| [`e80c15c-xsdb-hpa-stress-database-u500-r1`](p2-20261206/e80c15c-xsdb-hpa-stress-database-u500-r1) | 15:51-16:11 | 6,216 / 6,275 | 6,216 / 6,221 | Warm start on 14 API pods. Last passing step 200 users, break at 300. Recovery: 0 failed requests, but p95 read 5.2 s and write 5.6 s, above the limits. The 5 extra backend orders are `complete` calls that the API finished after a 504. |
+| [`e80c15c-xstk-hpa-stock-u100-r1`](p2-20261206/e80c15c-xstk-hpa-stock-u100-r1) | 16:12-16:16 | 6,499 / 6,499 | 50 / 50 | Pass. Warm start on 20 API pods: 0 failed journeys, no oversell. #288 fixed #286. |
+
+### Findings
+
+- **The CPU of the GKE nodes was the first limit.** In capacity the CPU of the busiest node rose from 44 % at 100 users to 91 % at 250 and 102 % at 300 users, on 20 API pods and 6 nodes, the maxima of trial-max. The read p95 passed 2 s at 300 users.
+- **Throughput reached a plateau at 250 users.** The API served 74.3 HTTP requests and 10.6 journeys per second at 250 users, and 75.7 HTTP requests per second at 300 users.
+- **PostgreSQL was not a limit.** Its VM stayed at 50 % CPU or less, with 1.0 to 1.6 active queries on average (p90 2 to 3) at the plateau. The 105 connections are the configured pools that the API opens at start; at most about 14 were in use. Redis stayed at 36 % CPU or less.
+- **50 and 100 users ran with 0 timeouts and 0 failed journeys** in the capacity, breakpoint and failures-under-load runs on 94a8c5e. Every order of these runs reconciled.
+- **The fixes of the session work.** #276: the API rollout at the node cap finished in 116 s, and it stalled at 15 of 20 pods before. #277: the overload recovery of stress-database had 0 failed requests, and 164 before.
+- **#277 added a regression, and #288 fixed it (#286).** The admission gate of f3706f7 refused 48 of 6,593 journeys of a warm stock burst with HTTP 503, and the breakpoint on f3706f7 broke one step earlier (250 users) than on 94a8c5e (300 users). On e80c15c the same warm stock run had 0 failed journeys. The breakpoint was not rerun on e80c15c.
+- **The overload recovery has no errors, but it is slow on e80c15c.** The warm stress-database run on e80c15c broke at 300 users and recovered with 0 failed requests, as on f3706f7 (164 failed requests on b8ae567). Its recovery p95 was 5.2 s for reads and 5.6 s for writes, above the 2 s and 5 s limits. The f3706f7 run broke at 100 users from a cold start, so its fast recovery (571 ms read p95) followed a shorter overload and is not comparable. The final trial-maximum session measures the recovery after a full overload again (#299).
+- **A cold jump fails.** A scenario that starts 100 or more stress-pace users on the 3-pod baseline gets 5xx answers for the 2 to 4 minutes that new nodes need. The `scale-down` scenario now warms up first (#283).
+- **At the node cap the cluster autoscaler can delay a scale-up.** A drain held API pods pending for about 6 minutes until a replacement node was ready, and a scale-down decided just before a surge kept pods pending for about 4 minutes. The GKE `balanced` autoscaling profile or a longer scale-down delay would reduce this, at a higher cost.
+- **The function burst was not repeated.** `async_check.py plan` refuses it: the project has 1,222 quote PDFs, above the cap of 1,000. The burst of the rehearsal on b8ae567 passed with 755 of 755 notifications and 105 of 105 PDFs, and the functions did not change since.
+- **The projection for 10,000 and 100,000 realistic shoppers is an estimate.** It uses the CPU per journey of the capacity steps from 100 to 250 users. The report lists the hardware, the cost and the required changes.
