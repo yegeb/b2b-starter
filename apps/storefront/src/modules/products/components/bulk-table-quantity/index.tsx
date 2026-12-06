@@ -1,3 +1,4 @@
+import { MAX_QUANTITY } from "@/lib/ucp/ucp"
 import { MinusMini, PlusMini } from "@medusajs/icons"
 import { IconButton, Input } from "@medusajs/ui"
 import { useEffect, useState } from "react"
@@ -16,21 +17,21 @@ const BulkTableQuantity = ({
   const [quantity, setQuantity] = useState("0")
   const [shiftPressed, setShiftPressed] = useState(false)
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setQuantity(e.target.value)
-    onChange(variantId, Number(e.target.value))
+  const updateQuantity = (value: string) => {
+    const bounded = Math.min(
+      MAX_QUANTITY,
+      Math.max(0, Math.trunc(Number(value)))
+    )
+    setQuantity(value === "" ? "" : String(bounded))
+    onChange(variantId, bounded)
   }
 
   const handleAdd = () => {
-    const q = Math.max(Number(quantity) + (shiftPressed ? 10 : 1), 0)
-    setQuantity(q.toString())
-    onChange(variantId, q)
+    updateQuantity(String(Number(quantity) + (shiftPressed ? 10 : 1)))
   }
 
   const handleSubtract = () => {
-    const q = Math.max(Number(quantity) - (shiftPressed ? 10 : 1), 0)
-    setQuantity(q.toString())
-    onChange(variantId, q)
+    updateQuantity(String(Number(quantity) - (shiftPressed ? 10 : 1)))
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -82,8 +83,9 @@ const BulkTableQuantity = ({
         name={`quantity[${variantId}]`}
         aria-label={label}
         min={0}
+        max={MAX_QUANTITY}
         value={quantity}
-        onChange={(e) => handleChange(e)}
+        onChange={(event) => updateQuantity(event.target.value)}
         onKeyDown={handleKeyDown}
         type="number"
         className="max-w-10 text-center items-center justify-center [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
