@@ -3,7 +3,9 @@ import net from "node:net"
 import {
   DEFAULT_CONCURRENCY,
   DEFAULT_QUEUE_TIMEOUT_MS,
+  LOAD_BALANCER_TIMEOUT_MS,
   MAX_QUEUE_TIMEOUT_MS,
+  REQUEST_RESERVE_MS,
   createStoreAdmission,
   installStoreAdmission,
   readStoreAdmissionOptions,
@@ -98,7 +100,8 @@ describe("store admission options", () => {
   })
 
   it("leaves time for the request within the load balancer's 30 s", () => {
-    expect(DEFAULT_QUEUE_TIMEOUT_MS).toBeLessThanOrEqual(MAX_QUEUE_TIMEOUT_MS)
+    expect(DEFAULT_QUEUE_TIMEOUT_MS).toBe(20_000)
+    expect(MAX_QUEUE_TIMEOUT_MS).toBe(LOAD_BALANCER_TIMEOUT_MS - REQUEST_RESERVE_MS)
     expect(MAX_QUEUE_TIMEOUT_MS).toBeLessThanOrEqual(20_000)
     expect(readStoreAdmissionOptions({ STORE_REQUEST_QUEUE_TIMEOUT_MS: "20000" }).queueTimeoutMs).toBe(20_000)
     expect(() => readStoreAdmissionOptions({ STORE_REQUEST_QUEUE_TIMEOUT_MS: "30000" })).toThrow(
@@ -304,78 +307,110 @@ describe("store admission", () => {
   })
 })
 
-describe("store admission under steady overload", () => {
-  // Without the overload rule every request that starts under steady
-  // overload has waited about the full queue timeout, because the queue never
-  // empties and the oldest request is always next.
-  it("starts only requests that waited a short time once the queue stays full", async () => {
-    const waits: number[] = []
+/** Sends a Store API request on a keep-alive agent and reports its answer. */
+function request(port: number, agent: http.Agent, giveUpMs?: number) {
+  return new Promise<{ status: number | "gone"; ms: number }>((resolve) => {
+    const sentAt = Date.now()
+    const req = http.request(
+      { port, host: "127.0.0.1", path: "/store/carts", agent, headers: { "x-sent-at": String(sentAt) } },
+      (response) => {
+        response.resume()
+        response.on("end", () => {
+          clearTimeout(timer)
+          resolve({ status: response.statusCode ?? 0, ms: Date.now() - sentAt })
+        })
+      }
+    )
+    // The client gives up as the load balancer does: it closes the connection.
+    const timer =
+      giveUpMs === undefined
+        ? undefined
+        : setTimeout(() => {
+            req.destroy()
+            resolve({ status: "gone", ms: Date.now() - sentAt })
+          }, giveUpMs)
+    req.on("error", () => undefined)
+    req.end()
+  })
+}
+
+describe("store admission near its capacity", () => {
+  // The bug of #286: many buyers of one low-stock variant kept the queue of
+  // a warm pod from emptying for a few seconds. The gate answered 503 to
+  // requests that had waited over 1 s, although the pod served every one of
+  // them in a few seconds.
+  it("serves every request of a burst that keeps the queue full for seconds", async () => {
+    const gate = createStoreAdmission((_request, response) => {
+      setTimeout(() => response.end("ok"), 50)
+    }, { concurrency: 2 })
+    const port = await listen(http.createServer(gate.handler))
+    const agent = new http.Agent({ keepAlive: true, maxSockets: Infinity })
+
+    // Two places at 50 ms each serve 40 requests per second. Eighty buyers
+    // send their next request as soon as the last one is answered, so each
+    // request waits about 2 s and the queue does not empty for 3 s.
+    const answers: { status: number | "gone"; ms: number }[] = []
+    const end = Date.now() + 3_000
+    await Promise.all(
+      Array.from({ length: 80 }, async () => {
+        while (Date.now() < end) {
+          answers.push(await request(port, agent))
+        }
+      })
+    )
+    agent.destroy()
+
+    expect(Math.max(...answers.map((answer) => answer.ms))).toBeGreaterThan(1_500)
+    expect(answers.filter((answer) => answer.status !== 200)).toEqual([])
+    expect(gate.stats).toMatchObject({ shed: 0, timedOut: 0, abandoned: 0, running: 0, waiting: 0 })
+  }, 15_000)
+})
+
+describe("store admission under overload", () => {
+  // The bug of #275, scaled down tenfold: the load balancer gives up after
+  // 3 s here, and a request waits at most 2 s, as 20 s of 30 s by default.
+  it("serves the requests that the pod can serve in time, and drains when the clients leave", async () => {
+    let gone = 0
     const gate = createStoreAdmission(
       (request, response) => {
-        waits.push(Date.now() - Number(request.headers["x-sent-at"]))
+        // Work for a client that has already left is wasted.
+        if (request.socket.destroyed) {
+          gone++
+        }
         setTimeout(() => response.end("ok"), 25)
       },
-      { concurrency: 2, queueTimeoutMs: 5_000, overloadWaitMs: 200, overloadIntervalMs: 200 }
+      { concurrency: 2, queueTimeoutMs: 2_000 }
     )
     const port = await listen(http.createServer(gate.handler))
     const agent = new http.Agent({ keepAlive: true, maxSockets: Infinity })
 
-    // Two places at 25 ms each serve 80 requests per second. Send 120 per
-    // second for 2.5 s: 1.5 times what the gate can serve.
-    const statuses: number[] = []
-    const sent: Promise<void>[] = []
-    const end = Date.now() + 2_500
+    // Two places at 25 ms each serve 80 requests per second. Send 160 per
+    // second for 3 s: twice what the gate can serve.
+    const sent: Promise<{ status: number | "gone"; ms: number }>[] = []
+    const end = Date.now() + 3_000
     while (Date.now() < end) {
-      for (let i = 0; i < 3; i++) {
-        sent.push(
-          new Promise<void>((resolve) => {
-            const request = http.request(
-              { port, host: "127.0.0.1", path: "/store/carts", agent, headers: { "x-sent-at": String(Date.now()) } },
-              (response) => {
-                statuses.push(response.statusCode ?? 0)
-                response.resume()
-                response.on("end", () => resolve())
-              }
-            )
-            request.on("error", () => resolve())
-            request.end()
-          })
-        )
+      for (let i = 0; i < 4; i++) {
+        sent.push(request(port, agent, 3_000))
       }
       await wait(25)
     }
-    await Promise.all(sent)
+    const answers = await Promise.all(sent)
+    const lastClientLeft = Date.now()
+    await until(() => gate.stats.running === 0 && gate.stats.waiting === 0, 500)
+    const drainMs = Date.now() - lastClientLeft
     agent.destroy()
 
-    // Skip the first second, in which the burst limit still applies.
-    const steady = waits.slice(Math.floor(waits.length / 3)).sort((a, b) => a - b)
-    const p95 = steady[Math.floor(steady.length * 0.95)]
-    expect(p95).toBeLessThan(600)
-    expect(gate.stats.shed).toBeGreaterThan(0)
-    expect(statuses.filter((status) => status === 200)).toHaveLength(waits.length)
-  }, 15_000)
-
-  it("keeps the burst limit for a short burst", async () => {
-    const { held, handler } = heldHandler()
-    const gate = createStoreAdmission(handler, {
-      concurrency: 1,
-      queueTimeoutMs: 5_000,
-      overloadWaitMs: 100,
-      overloadIntervalMs: 500,
-    })
-    const port = await listen(http.createServer(gate.handler))
-    send(port, "/store/a")
-    const second = send(port, "/store/b").answer
-    await until(() => gate.stats.waiting === 1)
-    // The request waits longer than the overload wait, but requests have
-    // waited for less than the overload interval: a burst, so it starts.
-    await wait(300)
-    held[0].response.end("a")
-    await until(() => held.length === 2)
-    held[1].response.end("b")
-    await until(() => second.text.includes("HTTP/1.1 200"))
+    const served = answers.filter((answer) => answer.status === 200)
+    // A request is refused only after it waited 2 s, and every request that
+    // starts is answered before its client gives up.
+    expect(served.length).toBeGreaterThan(160)
+    expect(Math.max(...served.map((answer) => answer.ms))).toBeLessThan(3_000)
+    expect(answers.filter((answer) => answer.status === 503).every((answer) => answer.ms >= 1_900)).toBe(true)
     expect(gate.stats.shed).toBe(0)
-  })
+    expect(gate.stats.started).toBe(served.length)
+    expect(gone).toBe(0)
+    expect(drainMs).toBeLessThan(200)
+  }, 15_000)
 })
 
 describe("store admission of a request that never ends", () => {
