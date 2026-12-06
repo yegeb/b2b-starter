@@ -25,12 +25,9 @@ const Summary = ({ customer, spendLimitExceeded }: SummaryProps) => {
 
   if (!cart) return null
 
-  const checkoutStep = getCheckoutStep(cart)
-  const checkoutPath = checkoutStep
-    ? `/checkout?step=${checkoutStep}`
-    : "/checkout"
-
-  const checkoutButtonLink = customer ? checkoutPath : "/account"
+  const checkoutButtonLink = customer
+    ? `/checkout?step=${getCheckoutStep(cart, customer)}`
+    : "/account"
 
   const isPendingApproval = cart?.approvals?.some(
     (approval) => approval?.status === ApprovalStatusType.PENDING

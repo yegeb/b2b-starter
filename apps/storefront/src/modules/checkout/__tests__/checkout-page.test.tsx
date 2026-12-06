@@ -14,6 +14,7 @@ vi.mock("next/navigation", () => ({
   notFound: vi.fn(() => {
     throw new Error("NEXT_NOT_FOUND")
   }),
+  redirect: vi.fn(),
   unstable_rethrow: vi.fn(),
   useRouter: () => ({ refresh: () => router.refresh() }),
   useParams: () => ({ countryCode: "dk" }),
@@ -42,7 +43,12 @@ const cart = { id: "cart_1" } as unknown as B2BCart
 const customer = { email: "ada@company-a.test" } as unknown as B2BCustomer
 
 const renderPage = async () =>
-  render(await Checkout({ searchParams: Promise.resolve({}) }))
+  render(
+    await Checkout({
+      params: Promise.resolve({ countryCode: "dk" }),
+      searchParams: Promise.resolve({ step: "delivery" }),
+    })
+  )
 
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {})
