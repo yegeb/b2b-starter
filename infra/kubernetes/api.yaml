@@ -48,10 +48,15 @@ spec:
       # matchLabelKeys counts only the pods of the same ReplicaSet, so a
       # rollout spreads its new pods. Nodes with a taint that the pod does not
       # tolerate, such as a node that the autoscaler removes, do not count.
+      # API_NODE_SPREAD of the sizing profile makes the rule hard
+      # (DoNotSchedule) or a preference (ScheduleAnyway). At the node limit a
+      # hard rule can leave an API pod Pending although nodes have room: in
+      # the trial-max failures-under-load rehearsal of 6 December, a rollout
+      # at six nodes kept six new pods Pending for eight minutes (#69).
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: DoNotSchedule
+          whenUnsatisfiable: ${API_NODE_SPREAD}
           nodeTaintsPolicy: Honor
           labelSelector:
             matchLabels:
