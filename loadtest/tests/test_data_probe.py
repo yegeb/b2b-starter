@@ -207,7 +207,7 @@ class ProbeSessionTest(unittest.TestCase):
         # The session ended by itself, so the sampler records it as dropped.
         self.assertEqual(records[-1]["kind"], "session")
 
-    def test_ssh_setup_lines_before_the_first_sample_are_session_notes(self):
+    def test_ssh_setup_lines_before_the_first_sample_are_notes(self):
         out = StringIO()
         writer = sample_data.Writer(out)
         stop = threading.Event()
@@ -226,13 +226,15 @@ class ProbeSessionTest(unittest.TestCase):
         thread.join(timeout=15)
         self.assertFalse(thread.is_alive())
         records = [json.loads(line) for line in out.getvalue().splitlines()]
-        notes = [r for r in records if r["kind"] == "session" and "note" in r]
+        notes = [r for r in records if r["kind"] == "note"]
         self.assertEqual(len(notes), 2)
         self.assertIn("Generating public/private rsa key pair.", notes[0]["note"])
         samples = [r for r in records if r["kind"] == "sample"]
         self.assertEqual(len(samples), 1)
         self.assertNotIn("error", samples[0])
         self.assertEqual(writer.errors["postgres"], 0)
+        # The notes are not dropped sessions.
+        self.assertFalse(any(r["kind"] == "session" for r in records[: records.index(samples[0])]))
 
 
 class ParseTest(unittest.TestCase):

@@ -81,8 +81,9 @@ def run_probe(source: str, command: list[str], writer: Writer, stop) -> None:
     Lines without a time before the first sample of a session are the
     output of the SSH setup, not of the probe: on the first IAP SSH from a
     VM, gcloud creates its key and prints "Generating public/private rsa
-    key pair." (#69). They are recorded as session notes, not as failed
-    samples, so a run does not refuse to start on them.
+    key pair." (#69). They are recorded as notes, not as failed samples or
+    dropped sessions, so a run does not refuse to start on them and its
+    manifest does not count them as gaps.
     """
     while not stop.is_set():
         started = time.time()
@@ -112,7 +113,7 @@ def run_probe(source: str, command: list[str], writer: Writer, stop) -> None:
                     if not probing and record.get("error", "").startswith("no timestamp"):
                         writer.write(
                             {
-                                "kind": "session",
+                                "kind": "note",
                                 "source": source,
                                 "ts": record["ts"],
                                 "note": f"before the probe: {line.strip()[:200]}",
