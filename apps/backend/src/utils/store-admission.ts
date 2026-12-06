@@ -20,16 +20,17 @@ import http from "node:http"
  * arrival order, and a waiting request
  *
  * - is dropped without any work when its client closes the connection, as the
- *   load balancer does at 30 s,
- * - gets HTTP 503 with `Retry-After` when it has waited `queueTimeoutMs`. It
- *   would then have too little of the 30 s left to be worth starting, and
- * - gets HTTP 503 when its turn comes after a wait of more than
- *   `overloadWaitMs` while requests have waited without a break for more than
- *   `overloadIntervalMs`. The long wait above absorbs a short burst. Under
- *   steady overload the queue never empties, and without this rule every
- *   request that starts would have waited the full `queueTimeoutMs` (the
- *   CoDel idea). The storefront never closes its connection to the API, so a
- *   page that makes several API calls would pass the load balancer's 30 s.
+ *   load balancer does at 30 s, and
+ * - gets HTTP 503 with `Retry-After` when it has waited `queueTimeoutMs`
+ *   (20 s by default). It would then have too little of the load balancer's
+ *   30 s left to be worth starting.
+ *
+ * The gate refuses no other waiting request. A short wait is the cost of a
+ * burst or of a pod that runs near its capacity, such as many buyers of one
+ * low-stock variant: the pod serves these requests in a few seconds, well
+ * within the 30 s. An earlier rule refused a request that had waited 1 s
+ * while the queue had not emptied for 1 s, and it answered 503 to requests
+ * that the pod would have served in time (#286).
  *
  * A request whose body may exceed `MAX_WAITING_BODY_BYTES` does not wait: it
  * gets HTTP 503 at once when no place is free.
@@ -40,23 +41,33 @@ import http from "node:http"
  * requests pass straight through.
  */
 
-/** Store API requests that run at once in one process. */
+/**
+ * Store API requests that run at once in one process. One event loop runs
+ * them, and the API pods have no CPU limit, so the CPU count of the pod or
+ * node does not size it. The limit only has to keep that event loop busy
+ * while requests wait for PostgreSQL, Redis and the inventory lock. On one
+ * CPU, 4, 8 and 16 served the same number of stock journeys (#286).
+ */
 export const DEFAULT_CONCURRENCY = 16
 
-/**
- * Longest wait before a Store API request starts. It leaves 20 s of the load
- * balancer's 30 s for the request itself.
- */
-export const DEFAULT_QUEUE_TIMEOUT_MS = 10_000
+/** The load balancer's backend timeout: it gives up on a request after 30 s. */
+export const LOAD_BALANCER_TIMEOUT_MS = 30_000
 
-/** Largest `STORE_REQUEST_QUEUE_TIMEOUT_MS`: 10 s below the load balancer's 30 s. */
+/**
+ * Time of the load balancer's 30 s that a request keeps for itself once it
+ * starts. A cart write takes a few seconds on a busy pod.
+ */
+export const REQUEST_RESERVE_MS = 10_000
+
+/**
+ * Largest `STORE_REQUEST_QUEUE_TIMEOUT_MS`: the load balancer's 30 s less the
+ * time that the request keeps for itself. A number, so that
+ * infra/scripts/test-manifests.sh can read it.
+ */
 export const MAX_QUEUE_TIMEOUT_MS = 20_000
 
-/** Longest wait of a request that starts under steady overload. */
-export const DEFAULT_OVERLOAD_WAIT_MS = 1_000
-
-/** Time that requests wait without a break before the gate counts it as overload. */
-export const DEFAULT_OVERLOAD_INTERVAL_MS = 1_000
+/** Longest wait before a Store API request starts, by default: the largest. */
+export const DEFAULT_QUEUE_TIMEOUT_MS = 20_000
 
 /**
  * Time after which a started request frees its place even though its handler
@@ -83,8 +94,6 @@ type Handler = (request: http.IncomingMessage, response: http.ServerResponse) =>
 export type StoreAdmissionOptions = {
   concurrency?: number
   queueTimeoutMs?: number
-  overloadWaitMs?: number
-  overloadIntervalMs?: number
   heldLimitMs?: number
   log?: (message: string) => void
 }
@@ -99,19 +108,14 @@ export type StoreAdmissionStats = {
   abandoned: number
   /** Waiting requests that got HTTP 503 after `queueTimeoutMs`. */
   timedOut: number
-  /**
-   * Requests that got HTTP 503 under steady overload, or at once because
-   * their body was too large to wait.
-   */
+  /** Requests that got HTTP 503 at once because their body was too large to wait. */
   shed: number
   /** Started requests that held their place for `heldLimitMs`. */
   held: number
 }
 
 type Waiting = {
-  since: number
   start: () => void
-  refuse: () => void
 }
 
 type Env = Record<string, string | undefined>
@@ -202,13 +206,9 @@ function sendBusy(response: http.ServerResponse, close = false): void {
 export function createStoreAdmission(handler: Handler, options: StoreAdmissionOptions = {}) {
   const concurrency = options.concurrency ?? DEFAULT_CONCURRENCY
   const queueTimeoutMs = options.queueTimeoutMs ?? DEFAULT_QUEUE_TIMEOUT_MS
-  const overloadWaitMs = options.overloadWaitMs ?? DEFAULT_OVERLOAD_WAIT_MS
-  const overloadIntervalMs = options.overloadIntervalMs ?? DEFAULT_OVERLOAD_INTERVAL_MS
   const heldLimitMs = options.heldLimitMs ?? HELD_LIMIT_MS
   const log = options.log ?? ((message: string) => console.warn(message))
   const queue: Waiting[] = []
-  // Since when requests have waited without a break, or undefined.
-  let busySince: number | undefined
   const stats: StoreAdmissionStats = {
     running: 0,
     waiting: 0,
@@ -224,9 +224,6 @@ export function createStoreAdmission(handler: Handler, options: StoreAdmissionOp
     if (index >= 0) {
       queue.splice(index, 1)
     }
-    if (queue.length === 0) {
-      busySince = undefined
-    }
   }
 
   // Starts waiting requests while places are free. It runs from
@@ -234,15 +231,9 @@ export function createStoreAdmission(handler: Handler, options: StoreAdmissionOp
   // place, so one handler never runs inside another one's call stack.
   const startWaiting = () => {
     while (stats.running < concurrency && queue.length > 0) {
-      const now = Date.now()
-      const overloaded = busySince !== undefined && now - busySince > overloadIntervalMs
       const entry = queue[0]
       remove(entry)
-      if (overloaded && now - entry.since > overloadWaitMs) {
-        entry.refuse()
-      } else {
-        entry.start()
-      }
+      entry.start()
     }
   }
 
@@ -316,21 +307,12 @@ export function createStoreAdmission(handler: Handler, options: StoreAdmissionOp
     }, queueTimeoutMs)
     // `startWaiting` already took the entry from the queue.
     const entry: Waiting = {
-      since: Date.now(),
       start: () => {
         leave()
         run(request, response)
       },
-      refuse: () => {
-        leave()
-        stats.shed++
-        sendBusy(response)
-      },
     }
     response.once("close", onClose)
-    if (queue.length === 0) {
-      busySince = entry.since
-    }
     queue.push(entry)
     stats.waiting++
   }
@@ -375,7 +357,7 @@ export function installStoreAdmission(
           const [abandoned, timedOut, shed, held] = now.map((count, i) => count - reported[i])
           log(
             `store admission in the last minute: ${abandoned} waiting requests abandoned by their client, ` +
-              `${timedOut} answered 503 after ${queueTimeoutMs} ms, ${shed} answered 503 under overload or for a large body, ` +
+              `${timedOut} answered 503 after ${queueTimeoutMs} ms, ${shed} answered 503 for a large body, ` +
               `${held} freed after ${heldLimitMs} ms; now ${gate.stats.running} running ` +
               `(limit ${concurrency}) and ${gate.stats.waiting} waiting`
           )
