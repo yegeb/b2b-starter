@@ -552,6 +552,35 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual(row["db_connections"], 840)
         self.assertGreater(row["system_usd_per_hour"], row["cluster_usd_per_hour"])
 
+    def test_database_assumption_names_the_measured_vm(self):
+        _rows, inputs = projection.project([self.reference()], {}, self.PRICING)
+        self.assertIn(
+            "The measured database ran on the shared-core e2-medium VM with 2 vCPUs, "
+            "not on Cloud SQL. Its CPU share counts against all 2 vCPUs of the VM.",
+            inputs["assumptions"],
+        )
+        _rows, inputs = projection.project(
+            [self.reference()],
+            {"postgres_vcpus_measured": 4, "postgres_machine_type_measured": "e2-standard-4"},
+            self.PRICING,
+        )
+        self.assertIn(
+            "The measured database ran on the e2-standard-4 VM with 4 vCPUs, not on Cloud SQL. "
+            "Its CPU share counts against all 4 vCPUs of the VM.",
+            inputs["assumptions"],
+        )
+        self.assertFalse(any("e2-medium" in line for line in inputs["assumptions"]))
+        # 50 % of 4 vCPUs is 2 cores per 2 journeys/s: 1 core-s per journey.
+        self.assertEqual(inputs["per_journey"]["postgres_core_s"], 1.0)
+        _rows, inputs = projection.project(
+            [self.reference()], {"postgres_vcpus_measured": 4}, self.PRICING
+        )
+        self.assertIn(
+            "The measured database ran on a VM with 4 vCPUs, not on Cloud SQL. "
+            "Its CPU share counts against all 4 vCPUs of the VM.",
+            inputs["assumptions"],
+        )
+
     def test_flags_a_primary_beyond_one_instance(self):
         rows, _inputs = projection.project([self.reference()], {"shoppers": [100000]}, self.PRICING)
         self.assertFalse(rows[0]["db_primary_fits"])

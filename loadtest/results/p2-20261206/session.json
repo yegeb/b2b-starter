@@ -344,6 +344,7 @@
       "Distributed load generation: Locust in master and worker mode on the generator VMs, several NAT addresses or a generator per zone, so one VM and its NAT ports do not limit the test.",
       "Load balancer backend timeout and HPA policy tuned for fast ramps: start from a higher minimum of pods before known peaks."
     ],
-    "postgres_vcpus_measured": 4
+    "postgres_vcpus_measured": 4,
+    "postgres_machine_type_measured": "e2-standard-4"
   }
 }
