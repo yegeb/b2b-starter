@@ -80,12 +80,17 @@ IMPORTED = (
     "locust_exceptions.csv",
     "generator_cpu.csv",
     "telemetry/telemetry_report.json",
+    # The balance report of evaluate_run.py.
+    "balance.json",
+    "balance.md",
 )
 COMPRESSED = (
     "requests.csv",
     "journeys.jsonl",
     "telemetry/telemetry.csv",
+    "telemetry/telemetry_entities.csv",
     "cluster_samples.jsonl",
+    "data_samples.jsonl",
 )
 HOME = re.compile(r"/(?:home|Users)/[^/\"'\s]+")
 FORBIDDEN = re.compile(
