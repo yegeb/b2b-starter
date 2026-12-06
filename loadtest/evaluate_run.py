@@ -70,6 +70,12 @@ def main(argv: list[str] | None = None) -> int:
             )
         if report.capacity_users is not None:
             print(f"  capacity: {report.capacity_users} users")
+        out = args.out_dir or run_dir
+        if not args.no_write:
+            # The verdict is written before the balance report is computed, so
+            # a fault in the report cannot lose it.
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "slo.json").write_text(json.dumps(report.to_json(), indent=2) + "\n")
         balanced = None
         if (args.telemetry_dir or run_dir / "telemetry").exists():
             balanced = balance.evaluate(run_dir, args.telemetry_dir)
@@ -77,9 +83,6 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  {line}")
         print(f"  result: {report.result}")
         if not args.no_write:
-            out = args.out_dir or run_dir
-            out.mkdir(parents=True, exist_ok=True)
-            (out / "slo.json").write_text(json.dumps(report.to_json(), indent=2) + "\n")
             if balanced is not None:
                 (out / "balance.json").write_text(json.dumps(balanced, indent=2) + "\n")
                 (out / "balance.md").write_text(balance.markdown(balanced))

@@ -144,8 +144,13 @@ class Telemetry:
         }
 
 
-def spread(values: list[float]) -> dict | None:
-    """Minimum, mean, maximum, coefficient of variation and maximum over mean."""
+def spread(values: list[float | None]) -> dict | None:
+    """Minimum, mean, maximum, coefficient of variation and maximum over mean.
+
+    An undefined value (``None``), such as the request share of a pod in a
+    window without API requests, does not count.
+    """
+    values = [value for value in values if value is not None]
     if not values:
         return None
     mean = statistics.fmean(values)

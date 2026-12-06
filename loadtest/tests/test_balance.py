@@ -13,6 +13,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -192,6 +193,33 @@ class PodLifeTest(unittest.TestCase):
         self.assertEqual(api["requests_per_s"]["max_over_mean"], 1.818)
 
 
+class NoTrafficTest(unittest.TestCase):
+    def test_a_window_without_api_requests_has_no_request_share(self):
+        # The pods got requests elsewhere in the run, so the export has
+        # zero-filled request rows in this window, and no request at all.
+        window = range(T0, T0 + 600)
+        telemetry = balance.Telemetry(
+            series={},
+            entities={
+                (series, pod): balance.Track("u", list(window), [value] * len(window))
+                for pod in (API_1, API_2)
+                for series, value in (("pod_cpu_cores", 0.1), ("api_pod_requests_per_s", 0.0))
+            },
+            report={},
+            interval=1,
+        )
+        api = balance._pods(telemetry, T0, T0 + 600, 600, "api")["api"]
+        self.assertEqual(api["whole_window"], 2)
+        self.assertEqual(api["requests_per_s_total"], 0.0)
+        self.assertIsNone(api["share_percent"])
+        self.assertEqual([row["share_percent"] for row in api["by_pod"]], [None, None])
+        self.assertIsNone(api["requests_per_s"]["cv"])
+
+    def test_spread_leaves_out_undefined_values(self):
+        self.assertIsNone(balance.spread([None, None]))
+        self.assertEqual(balance.spread([None, 2.0, 4.0])["count"], 2)
+
+
 class BalanceTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -334,6 +362,17 @@ class EvaluateRunTest(unittest.TestCase):
             self.assertTrue((out / "balance.md").read_text().startswith("# Balance of r1-balance"))
             self.assertTrue((out / "slo.json").exists())
             self.assertFalse((run / "slo.json").exists())
+
+    def test_a_fault_in_the_balance_report_keeps_the_verdict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp) / "run"
+            write_run(run)
+            out = Path(tmp) / "out"
+            failure = mock.patch.object(balance, "evaluate", side_effect=ValueError("bad export"))
+            with failure, redirect_stdout(StringIO()), self.assertRaises(ValueError):
+                evaluate_run.main([str(run), "--out-dir", str(out)])
+            self.assertTrue((out / "slo.json").exists())
+            self.assertFalse((out / "balance.json").exists())
 
     def test_the_options_for_one_run_refuse_several_runs(self):
         with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
