@@ -267,6 +267,8 @@ class RunMetricsTest(unittest.TestCase):
                 (200, "api-d", "n1"),
                 (50, "api-a", "n1"),
                 (50, "api-b", "n2"),
+                # Four placeholders of the API headroom (#69) are not API pods.
+                *((50, f"api-headroom-7d9f8c6b5-qz4t{x}", "n3") for x in "bcdf"),
             )
         )
         row = self.metrics(failures=failures, pods=pods)
@@ -282,6 +284,7 @@ class RunMetricsTest(unittest.TestCase):
                 (20, "worker-a", "n2", 100),
                 (50, "api-a", "n1", 400),
                 (50, "storefront-a", "n2", ""),
+                (50, "api-headroom-7d9f8c6b5-qz4tw", "n1", 2),
                 (200, "api-a", "n1", 9000),
             )
         )
@@ -289,7 +292,7 @@ class RunMetricsTest(unittest.TestCase):
         usage = runs.node_usage(run, *run.measure_window)
         # Two samples in the window: api on n1 is (1.4 + 0.4) / 2, the worker
         # ran in one of them, and a sample without CPU counts nothing.
-        self.assertEqual(usage, {"n1": {"api": 0.9}, "n2": {"worker": 0.05}})
+        self.assertEqual(usage, {"n1": {"api": 0.9, "api-headroom": 0.001}, "n2": {"worker": 0.05}})
 
     def test_pace_follows_the_think_time(self):
         self.assertEqual(self.metrics()["pace"], "stress")

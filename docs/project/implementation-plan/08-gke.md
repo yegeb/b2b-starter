@@ -565,6 +565,12 @@ The HPA keeps its last decision while `metrics-server` restarts.
 Runtime result on the trial-max cluster, read-only: from 20:30Z the autoscaler named no `kube.system.unmovable` pod, only `not.enough.pdb` while a budgeted pod restarted, and it removed a node at 20:30:52Z.
 Every non-DaemonSet `kube-system` pod had exactly one budget, and the new check passed when run on its own against the cluster.
 
+**API headroom, 6 December 2026 ([#69](https://github.com/yegeb/b2b-starter/issues/69)).** On release `e91fac4` with trial-max, the 100-user step failed 101 of 3780 journeys and the 100-user ramp (one user every 3 s) 17 of 9718, all with load balancer 504 answers while the HPA scaled out, and none after.
+The rehearsal scenario `mix-write-heavy` on `0a29688` failed 5 of 3020 journeys the same way in its first minute: 140 users arrived within 28 s on 5 warm pods.
+A new API pod serves about two minutes after the HPA asks for it on a new node (node 45 s, secret mount 30 s, image pull 20 s, Medusa 20 s), and about 30 s on a node with room.
+The trial-max profile now keeps four placeholder pods of the API's request and image at priority -1 ([`api-headroom.yaml`](../../../infra/kubernetes/api-headroom.yaml)), so the first new API pods preempt them and start on a running node with the image, and the HPA can add eight pods every 15 s.
+The baseline is two nodes, and the load test preflight expects the headroom node.
+
 **Server preloads, 5 December 2026 ([#248](https://github.com/yegeb/b2b-starter/issues/248)).** The release of `243bf7c` failed one check of `verify-release.sh`: `worker acts as Google service account`.
 `kubectl exec` runs a command with the environment of the container, so with `NODE_OPTIONS` in the container spec every `kubectl exec ... node` also loaded the probes preload of #254.
 That copy failed on the taken port 9001 and printed `Probe server stopped: listen EADDRINUSE` into the output that the check compared.

@@ -1,0 +1,80 @@
+# API headroom (#69): placeholder pods that keep room for new API pods on a
+# running node. A new API pod on a new node serves about two minutes after the
+# HPA asks for it: about 45 s for the node, 30 s for the first secret mount,
+# 20 s for the image pull and 20 s for Medusa to start. In the trial-max runs
+# of 5 December, load that arrived faster than that failed with 504 answers
+# of the load balancer while the ready API pods lagged (#69).
+#
+# The placeholders request what an API pod requests and run the backend
+# image, so their node is up and has the image. Their priority is below that
+# of every other pod, so a pending API pod preempts them at once and starts
+# on their node. The evicted placeholders are then pending, and the cluster
+# autoscaler adds a node for them, the room for the next API pods.
+# API_HEADROOM_PODS of the sizing profile sets their count: none by default,
+# and in trial-max one node's worth of API pods. Each placeholder only
+# sleeps: it mounts no secret and gets no service account token, and the
+# default-deny network policies of the namespace apply to it.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: b2b-api-headroom
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+# Below the default of 0, and above the cutoff of -10 under which the GKE
+# cluster autoscaler ignores a pending pod, so it still adds a node for the
+# evicted placeholders. The placeholders preempt no other pod.
+value: -1
+preemptionPolicy: Never
+globalDefault: false
+description: Placeholder pods that keep room for new API pods (#69).
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-headroom
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+    app.kubernetes.io/component: api-headroom
+spec:
+  replicas: ${API_HEADROOM_PODS}
+  # A release with a new image replaces all placeholders at once. A rolling
+  # update would add a surge placeholder that no node has room for, and the
+  # cluster autoscaler could add a node for it.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: b2b-starter
+      app.kubernetes.io/component: api-headroom
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: b2b-starter
+        app.kubernetes.io/component: api-headroom
+    spec:
+      priorityClassName: b2b-api-headroom
+      automountServiceAccountToken: false
+      # A preempted placeholder stops at once.
+      terminationGracePeriodSeconds: 0
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: placeholder
+          image: ${BACKEND_IMAGE}
+          command: ["sleep", "infinity"]
+          resources:
+            requests:
+              cpu: ${API_CPU_REQUEST}
+              memory: 768Mi
+            limits:
+              memory: 768Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

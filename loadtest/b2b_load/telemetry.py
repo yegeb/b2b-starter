@@ -332,6 +332,15 @@ def deployment_pod_regex(deployment: str) -> str:
     return f"{literal}-{_POD_ID}{{1,10}}-{_POD_ID}{{5}}"
 
 
+def pod_deployment(pod_name: str) -> str | None:
+    """The Deployment of a pod named ``<name>-<template hash>-<suffix>``, else ``None``.
+
+    The pods of ``api-headroom`` (#69) belong to that Deployment, not to ``api``.
+    """
+    match = re.fullmatch(f"([a-z0-9][a-z0-9.-]*)-{_POD_ID}{{1,10}}-{_POD_ID}{{5}}", pod_name)
+    return match.group(1) if match else None
+
+
 def deployment_of(pod_name: str, deployments: dict[str, str]) -> str | None:
     """The key of the Deployment that owns a pod, by the pod name."""
     for key, name in deployments.items():

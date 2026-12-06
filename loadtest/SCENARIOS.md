@@ -92,7 +92,7 @@ Print it for the measured capacity with `python3 loadtest/list_scenarios.py --ca
 The overhead is 5 minutes for each run: seeding, the fixture copy, the outcome check and the copy of the run directory.
 The cost uses USD 1.20 per hour for the trial-maximum stack.
 A stepped scenario shows the time of all its steps, so it is shorter when a step fails.
-A `baseline` start needs the HPA baseline: the HPA minimum of API pods on one node.
+A `baseline` start needs the HPA baseline: the HPA minimum of API pods on one node, and with API headroom (trial-max) its four placeholder pods ready on a second node.
 A `warm` start needs only the HPA and a finished rollout, at any replica and node count (see [Warm start](#warm-start)).
 
 <!-- The table below is the output of: python3 loadtest/list_scenarios.py --markdown -->
@@ -274,7 +274,7 @@ Seed 100 slots for its quotes and orders.
 ## Warm start
 
 The `fixed` and `hpa` modes check the cluster before the load (see [Scaling mode preflight](README.md#scaling-mode-preflight)).
-The `capacity`, `spike` and `scale-down` scenarios measure the reaction from the baseline, so they need the baseline of the HPA minimum of API pods on one node.
+The `capacity`, `spike` and `scale-down` scenarios measure the reaction from the baseline, so they need the baseline of the HPA minimum of API pods on one node, and with API headroom its ready placeholder pods on a second node.
 The other scenarios start warm: the HPA must exist and compute a replica count, and the API rollout must be complete, at any replica and node count.
 So they need not wait the 20 to 30 minutes that the cluster takes to scale down after a run.
 `manifest.json` records the choice as `cluster_preflight.warm_start`.

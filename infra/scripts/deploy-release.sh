@@ -12,7 +12,8 @@
 #    version.
 # 4. Roll out the API, then the worker, and wait for each rollout.
 # 5. Roll out the storefront when a storefront image is set.
-# 6. Apply the API autoscaler, or a fixed API replica count with
+# 6. Apply the API autoscaler and the API headroom (api-headroom.yaml), or
+#    a fixed API replica count without them, with
 #    B2B_API_SCALING=fixed and B2B_API_REPLICAS (K5).
 # 7. Apply the Gateway, its route and health checks, and wait until the
 #    Gateway is programmed. Before the storefront exists, only the API paths
@@ -203,9 +204,13 @@ done
 if [ "$API_SCALING" = hpa ]; then
   say "applying the API autoscaler"
   render api-autoscaling.yaml | kubectl apply -f -
+  say "applying the API headroom ($API_HEADROOM_PODS placeholder pods)"
+  render api-headroom.yaml | kubectl apply -f -
 else
   say "fixed API scaling: removing the autoscaler and running $API_REPLICAS API pods"
   kubectl -n "$NS" delete horizontalpodautoscaler api --ignore-not-found
+  # A fixed API count needs no room for new pods.
+  kubectl -n "$NS" delete deployment api-headroom --ignore-not-found
   kubectl -n "$NS" scale deployment/api --replicas="$API_REPLICAS"
   kubectl -n "$NS" rollout status deployment/api --timeout="$ROLLOUT_TIMEOUT"
 fi

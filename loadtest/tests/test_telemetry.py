@@ -41,6 +41,7 @@ from b2b_load.telemetry import (  # noqa: E402
     parse_quantity,
     parse_utc,
     phase_lookup,
+    pod_deployment,
     row_status,
     sample,
     summarize_cluster,
@@ -198,6 +199,14 @@ class ClusterSummaryTest(unittest.TestCase):
         # The pod of a Job named "api-migrate" is not an API pod.
         self.assertIsNone(deployment_of("api-migrate-x9z8w", DEPLOYMENTS))
         self.assertIsNone(deployment_of("kube-dns-6f8d5b7c9-hx2lm", DEPLOYMENTS))
+        # The placeholders of the API headroom (#69) are not API pods.
+        self.assertIsNone(deployment_of("api-headroom-7d9f8c6b5-qz4tw", DEPLOYMENTS))
+
+    def test_names_the_deployment_of_a_pod(self):
+        self.assertEqual(pod_deployment("api-7d9f8c6b5-qz4tw"), "api")
+        self.assertEqual(pod_deployment("api-headroom-7d9f8c6b5-qz4tw"), "api-headroom")
+        self.assertIsNone(pod_deployment("api-migrate-x9z8w"))
+        self.assertIsNone(pod_deployment("api-a"))
 
     def test_summarizes_hpa_deployments_pending_pods_nodes_and_usage(self):
         summary = summarize_cluster(

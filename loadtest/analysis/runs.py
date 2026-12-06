@@ -21,6 +21,7 @@ from statistics import fmean
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from b2b_load.plan import latency_summary  # noqa: E402
+from b2b_load.telemetry import pod_deployment  # noqa: E402
 
 # A think time whose upper bound is at least this many seconds is a
 # realistic shopper pace; shorter think times are stress pace.
@@ -310,6 +311,16 @@ def timeouts(run: Run) -> int:
     return total
 
 
+def workload(pod: str) -> str:
+    """The workload of a pod in the workstation sampler, for example ``api``.
+
+    A Deployment pod belongs to its Deployment, so the placeholder pods of
+    ``api-headroom`` (#69) are not API pods. Another name counts up to its
+    first hyphen.
+    """
+    return pod_deployment(pod) or pod.split("-", 1)[0]
+
+
 def api_pods_per_node(run: Run, start: float, end: float) -> int | None:
     """The most API pods that one node ran in a window, from the workstation sampler."""
     if not run.pods:
@@ -317,7 +328,7 @@ def api_pods_per_node(run: Run, start: float, end: float) -> int | None:
     by_sample = defaultdict(lambda: defaultdict(int))
     for row in run.pods:
         at = timestamp(row["utc"])
-        if start <= at < end and row["pod"].startswith("api-") and row["phase"] == "Running":
+        if start <= at < end and workload(row["pod"]) == "api" and row["phase"] == "Running":
             by_sample[row["utc"]][row["node"]] += 1
     counts = [count for nodes in by_sample.values() for count in nodes.values()]
     return max(counts) if counts else None
@@ -326,7 +337,7 @@ def api_pods_per_node(run: Run, start: float, end: float) -> int | None:
 def node_usage(run: Run, start: float, end: float) -> dict[str, dict[str, float]]:
     """Mean CPU cores of each workload on each node in a window, from the workstation sampler.
 
-    The workload is the pod name up to its first hyphen, for example ``api``.
+    The workload is that of ``workload``, for example ``api``.
     A node is named by the last part of its name. The mean counts every
     sample of the window, so a pod that ran in only some samples counts
     with zero in the others.
@@ -341,7 +352,7 @@ def node_usage(run: Run, start: float, end: float) -> dict[str, dict[str, float]
         cpu = number(row.get("cpu_m"))
         if row.get("node") and not math.isnan(cpu):
             node = row["node"].rsplit("-", 1)[-1]
-            totals[node][row["pod"].split("-", 1)[0]] += cpu / 1000
+            totals[node][workload(row["pod"])] += cpu / 1000
     return {
         node: {kind: round(value / len(samples), 3) for kind, value in sorted(kinds.items())}
         for node, kinds in sorted(totals.items())

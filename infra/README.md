@@ -154,7 +154,7 @@ The trial-max profile is in three files:
 | --- | --- |
 | `terraform/session/sizing/trial-max.tfvars` | Node pool of one to six e2-standard-4 nodes. Cloud NAT: 4096 ports for each VM and a 30 s TIME_WAIT |
 | `terraform/persistent/sizing/trial-max.tfvars` | PostgreSQL VM e2-standard-4 (4 vCPU, 16 GB), `shared_buffers` 4GB, `effective_cache_size` 12GB. `max_connections` stays 150 |
-| `kubernetes/sizing/trial-max.env` | Two storefront pods, API CPU request 700m, HPA three to twenty pods at 30 %, eight pods a minute up or down, five PostgreSQL connections for each API and worker process |
+| `kubernetes/sizing/trial-max.env` | Two storefront pods, API CPU request 700m, HPA three to twenty pods at 30 %, eight pods every 15 s up and a minute down, four placeholder pods of API headroom, five PostgreSQL connections for each API and worker process |
 
 | Setting | default | trial-max |
 | --- | --- | --- |
@@ -162,7 +162,8 @@ The trial-max profile is in three files:
 | API pods (HPA) | 1 to 8 | 3 to 20 |
 | Storefront pods | 1 | 2 |
 | API CPU request, HPA target | 450m, 47 % (212m) | 700m, 30 % (210m) |
-| HPA step | 1 pod a minute | 8 pods a minute |
+| HPA step | 1 pod a minute | 8 pods every 15 s up, 8 a minute down |
+| API headroom (placeholder pods, `api-headroom.yaml`) | none | 4 (one node) |
 | PostgreSQL VM | e2-medium, `max_connections` 150, `shared_buffers` 1GB | e2-standard-4, `max_connections` 150, `shared_buffers` 4GB |
 | PostgreSQL pool of each API and worker process (`DATABASE_POOL_MAX`) | 10 | 5 |
 | Redis VM, Locust VM | e2-small, e2-standard-2 | unchanged |
@@ -189,6 +190,14 @@ An API pod uses 500 to 700m under load.
   At eight pods a minute the HPA asks for twenty pods about two minutes after the load starts, and the cluster autoscaler adds two nodes in each round, so twenty pods can serve after about four minutes.
   The step does not change the first two minutes, when only the three warm pods serve.
   10 of the 17 failed journeys of the ramp, and 68 of the 101 of the 100-user step, sent their failed request in that time.
+- The API headroom shortens those two minutes ([`api-headroom.yaml`](kubernetes/api-headroom.yaml)).
+  Four placeholder pods of the API's request and image keep one more node up, with the backend image on it.
+  Their priority is -1, so a pending API pod preempts them at once and starts on that node in about 20 s, the start of Medusa.
+  The evicted placeholders are then pending, and the cluster autoscaler adds a node for them, the room for the next pods.
+  The HPA can add pods every 15 s, at each reading of the CPU.
+  The trial-max baseline is then two nodes, the baseline node and the headroom node, and costs about USD 0.13 an hour more.
+  The load test preflight expects that node when the headroom has pods (`loadtest/b2b_load/preflight.py`).
+  At the peak the six nodes hold the twenty API pods, and the placeholders stay pending: the API pods have the higher priority.
 
 Each Medusa process has one PostgreSQL connection pool, which all its modules share.
 `DATABASE_POOL_MAX` in the ConfigMap `backend-config` sets its size (`apps/backend/src/utils/database-pool.ts`); without it, knex allows ten connections.
