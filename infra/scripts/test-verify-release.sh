@@ -12,6 +12,11 @@
 #   consumption checks.
 # - A kube-system pod without a budget, or with two, fails the budget check.
 #   DaemonSet and static pods need none.
+# - An API pod that is not ready yet, as after a node scale-down, passes when
+#   it becomes ready within the wait, and fails when it stays not ready.
+#   A failed replica read is retried. A Deployment with a ready pod of an
+#   older revision, or with no replicas, fails. READY_WAIT_SECONDS must be
+#   a whole number.
 set -euo pipefail
 
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,6 +34,13 @@ mkdir -p "$BIN"
 # - removed: the check users are removed, so the sign-in fails.
 # - unbudgeted: the kube-system budgets miss metrics-server and select
 #   kube-dns twice.
+# - settling: the API has 1 of 2 pods ready for the first 3 readings.
+# - stuck: the API has 1 of 2 pods ready at every reading.
+# - unreadable: the first API replica read fails.
+# - surge: the API has 2 new pods, 1 of them ready, and a ready pod of the
+#   older revision.
+# - zero: the API has no replicas.
+# The stub writes a line to readings at every API replica read.
 cat > "$BIN/kubectl" <<'EOF'
 #!/bin/bash
 [ "$1 $2" = "-n b2b" ] && shift 2
@@ -42,12 +54,23 @@ logs() {
     *) printf '%s\n' "${lines[@]}" | tail -n 10 ;;
   esac
 }
+# replicas <ready> <desired> <updated> <in all>: the replica line of a
+# Deployment. kubectl prints nothing for an absent status field.
+replicas() { echo "$1/$2 ready, $3 updated, $4 in all, generation 1/1"; }
 ARGS="$*"
 case "$ARGS" in
   "get deployment api -o jsonpath={.metadata.labels.b2b-starter/release}") echo r1 ;;
   "get deployment "*" -o jsonpath={.spec.template.spec.containers[0].image}") echo backend@sha256:1 ;;
   "get deployment "*" -o jsonpath={.spec.template.spec.serviceAccountName}") echo "$3" ;;
-  "get deployment "*" -o jsonpath={.status.readyReplicas}/"*) echo "2/2 2" ;;
+  "get deployment api -o jsonpath={.status.readyReplicas}/"*)
+    echo x >> "$STATE/readings"
+    n="$(($(wc -l < "$STATE/readings")))"
+    if [ -e "$STATE/stuck" ] || { [ -e "$STATE/settling" ] && [ "$n" -le 3 ]; }; then replicas 1 2 2 2
+    elif [ -e "$STATE/unreadable" ] && [ "$n" = 1 ]; then echo "Unable to connect to the server" >&2; exit 1
+    elif [ -e "$STATE/surge" ]; then replicas 2 2 2 3
+    elif [ -e "$STATE/zero" ]; then replicas "" 0 "" ""
+    else replicas 2 2 2 2; fi ;;
+  "get deployment "*" -o jsonpath={.status.readyReplicas}/"*) replicas 2 2 2 2 ;;
   "get deployment worker -o jsonpath={.spec.replicas}") echo 2 ;;
   "get job migrate-r1 -o jsonpath={.status.succeeded}") echo 1 ;;
   "get job migrate-r1 -o jsonpath="*) echo "2026-12-05T09:00:00Z 2026-12-05T09:01:00Z" ;;
@@ -119,6 +142,8 @@ run() {
   out="$STATE/out"
   record="$(find "$STATE/log" -maxdepth 1 -name 'verify-release-*' | head -n 1)"
 }
+# readings <name>: the number of API replica reads in stub cluster <name>.
+readings() { if [ -e "$WORK/$1/readings" ]; then wc -l < "$WORK/$1/readings" | tr -d ' '; else echo 0; fi; }
 processing() { grep -q 'Processing product.updated' "$1" 2>/dev/null; }
 
 run healthy
@@ -159,6 +184,63 @@ else
   fail "a kube-system pod without one budget fails the budget check (status $status)"
   grep 'kube-system pod' "$out" || tail -n 20 "$out"
 fi
+
+mkdir -p "$WORK/settling"
+touch "$WORK/settling/settling"
+run settling
+if [ "$status" = 0 ] && grep -qxF 'PASS api has every replica ready on the current revision (2/2 ready, 2 updated, 2 in all, generation 1/1)' "$out" &&
+  [ "$(readings settling)" = 4 ]; then
+  pass "an API pod that becomes ready within the wait passes"
+else
+  fail "an API pod that becomes ready within the wait passes (status $status, $(readings settling) readings)"
+  grep 'replica' "$out" || tail -n 20 "$out"
+fi
+
+mkdir -p "$WORK/stuck"
+touch "$WORK/stuck/stuck"
+run stuck
+# 300 s at 5 s per reading: the first reading and 60 more.
+if [ "$status" != 0 ] && grep -qxF 'FAIL api has every replica ready on the current revision (1/2 ready, 2 updated, 2 in all, generation 1/1; still not ready after 300 s)' "$out" &&
+  grep -qx 'failures=1' "$record/summary.txt" 2>/dev/null && [ "$(readings stuck)" = 61 ]; then
+  pass "an API pod that stays not ready fails after the wait"
+else
+  fail "an API pod that stays not ready fails after the wait (status $status, $(readings stuck) readings)"
+  grep 'replica' "$out" || tail -n 20 "$out"
+fi
+
+mkdir -p "$WORK/unreadable"
+touch "$WORK/unreadable/unreadable"
+run unreadable
+if [ "$status" = 0 ] && [ "$(readings unreadable)" = 2 ]; then
+  pass "a failed replica read is retried"
+else
+  fail "a failed replica read is retried (status $status, $(readings unreadable) readings)"
+  grep 'replica' "$out" || tail -n 20 "$out"
+fi
+
+for name in surge zero; do
+  mkdir -p "$WORK/$name"
+  touch "$WORK/$name/$name"
+  READY_WAIT_SECONDS=10 run "$name"
+  if [ "$status" != 0 ] && grep -q '^FAIL api has every replica ready on the current revision (.*; still not ready after 10 s)$' "$out" &&
+    grep -qx 'failures=1' "$record/summary.txt" 2>/dev/null; then
+    pass "an API Deployment in state $name fails the replica check"
+  else
+    fail "an API Deployment in state $name fails the replica check (status $status)"
+    grep 'replica' "$out" || tail -n 20 "$out"
+  fi
+done
+
+for wait in 5m -1; do
+  READY_WAIT_SECONDS="$wait" run "wait$wait"
+  if [ "$status" = 2 ] && grep -qxF "READY_WAIT_SECONDS must be a whole number of seconds, not '$wait'." "$out" &&
+    [ "$(readings "wait$wait")" = 0 ]; then
+    pass "READY_WAIT_SECONDS='$wait' stops the script before the checks"
+  else
+    fail "READY_WAIT_SECONDS='$wait' stops the script before the checks (status $status)"
+    tail -n 20 "$out"
+  fi
+done
 
 echo "failures=$failures"
 [ "$failures" = 0 ]

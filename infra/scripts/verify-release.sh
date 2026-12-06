@@ -5,7 +5,9 @@
 # - The migration Job of the deployed digest succeeded.
 # - The API and the worker have all replicas ready on that digest, each with
 #   its own Kubernetes and Google service account. No Service selects the
-#   worker.
+#   worker. The script waits up to READY_WAIT_SECONDS (default 300) for the
+#   replicas, because the HPA and the cluster autoscaler can still move API
+#   pods after a load run (#69).
 # - The API and the worker reach PostgreSQL and Redis. A pod with the
 #   storefront label and a pod without a component label in namespace b2b
 #   reach neither port.
@@ -45,6 +47,12 @@ failures=0
 pass() { printf 'PASS %s\n' "$*"; }
 fail() { printf 'FAIL %s\n' "$*"; failures=$((failures + 1)); }
 expect() { if "${@:2}"; then pass "$1"; else fail "$1"; fi; }
+
+READY_WAIT_SECONDS="${READY_WAIT_SECONDS:-300}"
+if ! [[ "$READY_WAIT_SECONDS" =~ ^[0-9]+$ ]]; then
+  echo "READY_WAIT_SECONDS must be a whole number of seconds, not '$READY_WAIT_SECONDS'." >&2
+  exit 2
+fi
 
 [ "${B2B_SKIP_CREDENTIALS:-}" = 1 ] || kube_credentials
 k() { kubectl -n "$NS" "$@"; }
@@ -90,7 +98,15 @@ trap cleanup EXIT
 
 # Checks with values from the cluster, without putting them in shell code.
 # shellcheck disable=SC2329 # called through expect
-ready_ok() { [[ "$1" =~ ^([1-9][0-9]*)/([0-9]+)\ ([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ] && [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[3]}" ]; }
+# ready_ok <replicas line>: at least one replica, every replica ready and
+# updated, no pod of an older revision, and a status of the current spec.
+# The readyReplicas count includes ready pods of an older revision, so a
+# half-rolled-out Deployment can have as many ready pods as it wants.
+ready_ok() {
+  [[ "$1" =~ ^([1-9][0-9]*)/([0-9]+)\ ready,\ ([0-9]+)\ updated,\ ([0-9]+)\ in\ all,\ generation\ ([0-9]+)/([0-9]+)$ ]] &&
+    [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ] && [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[3]}" ] &&
+    [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[4]}" ] && [ "${BASH_REMATCH[5]}" = "${BASH_REMATCH[6]}" ]
+}
 # shellcheck disable=SC2329
 email_ok() { [[ "$1" == "b2b-$2@"*.iam.gserviceaccount.com ]]; }
 # shellcheck disable=SC2329
@@ -108,9 +124,29 @@ k get job "migrate-$RELEASE_ID" -o jsonpath='{.status.startTime} {.status.comple
 
 echo "== Workloads"
 k get deployments,pods,services -o wide | tee "$RECORD/workloads.txt"
+# The HPA and the cluster autoscaler can still move API pods after a load
+# run: a pod that a node scale-down evicted is not ready for about a minute,
+# and the release of 5 December 22:47Z failed "api ready replicas 11/12" on
+# that (#69). So read the replicas every 5 s until they are ready, for up to
+# READY_WAIT_SECONDS for both workloads together, and judge the last reading.
+# A failed read is retried: it does not stop the script.
+replicas() {
+  local line
+  line="$(k get deployment "$1" -o jsonpath='{.status.readyReplicas}/{.spec.replicas} ready, {.status.updatedReplicas} updated, {.status.replicas} in all, generation {.status.observedGeneration}/{.metadata.generation}' --request-timeout=20s)" ||
+    line="not readable"
+  echo "$line"
+}
+waited=0
 for workload in api worker; do
-  ready="$(k get deployment "$workload" -o jsonpath='{.status.readyReplicas}/{.spec.replicas} {.status.updatedReplicas}')"
-  expect "$workload ready replicas $ready" ready_ok "$ready"
+  ready="$(replicas "$workload")"
+  while ! ready_ok "$ready" && [ "$waited" -lt "$READY_WAIT_SECONDS" ]; do
+    sleep 5
+    waited=$((waited + 5))
+    ready="$(replicas "$workload")"
+  done
+  late=""
+  ready_ok "$ready" || late="; still not ready after $waited s"
+  expect "$workload has every replica ready on the current revision ($ready$late)" ready_ok "$ready"
   expect "$workload runs the release image" \
     test "$(k get deployment "$workload" -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$IMAGE"
   expect "$workload uses service account $workload" \
