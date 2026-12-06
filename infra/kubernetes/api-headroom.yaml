@@ -38,6 +38,11 @@ metadata:
     app.kubernetes.io/component: api-headroom
 spec:
   replicas: ${API_HEADROOM_PODS}
+  # A release with a new image replaces all placeholders at once. A rolling
+  # update would add a surge placeholder that no node has room for, and the
+  # cluster autoscaler could add a node for it.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/part-of: b2b-starter

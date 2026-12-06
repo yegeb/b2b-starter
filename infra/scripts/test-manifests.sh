@@ -224,6 +224,7 @@ abort "headroom priority" unless pod["priorityClassName"] == prio["metadata"]["n
   prio["preemptionPolicy"] == "Never" && prio["globalDefault"] == false
 abort "headroom pod" unless pod["automountServiceAccountToken"] == false && !pod.key?("volumes") && !pod.key?("serviceAccountName") &&
   pod["terminationGracePeriodSeconds"] == 0 && room["spec"]["template"]["metadata"]["labels"]["app.kubernetes.io/component"] == "api-headroom"
+abort "headroom strategy #{room["spec"]["strategy"].inspect}" unless room["spec"]["strategy"] == { "type" => "Recreate" }
 abort "headroom image" unless pod["containers"][0]["image"] == load.call("api.yaml", "Deployment")[0]["spec"]["template"]["spec"]["containers"][0]["image"]
 config = load.call("config.yaml", "ConfigMap").find { |d| d["metadata"]["name"] == "backend-config" }
 pool = config["data"]["DATABASE_POOL_MAX"]
