@@ -31,6 +31,9 @@ import http from "node:http"
  *   CoDel idea). The storefront never closes its connection to the API, so a
  *   page that makes several API calls would pass the load balancer's 30 s.
  *
+ * A request whose body may exceed `MAX_WAITING_BODY_BYTES` does not wait: it
+ * gets HTTP 503 at once when no place is free.
+ *
  * A request that has started always runs to its end, so the gate never cuts a
  * cart or checkout write short. A request that never starts writes nothing.
  * Other paths, such as `/health`, `/admin` and `/auth`, and CORS preflight
@@ -63,6 +66,15 @@ export const DEFAULT_OVERLOAD_INTERVAL_MS = 1_000
  */
 export const HELD_LIMIT_MS = 120_000
 
+/**
+ * Largest request body that may wait. Node.js stops reading a socket once
+ * the unread body of its request fills the stream buffers, and then it does
+ * not see the client close the connection. Below this size the whole body
+ * is read while the request waits, so a closed connection is seen and the
+ * request dropped. Store API bodies are small JSON documents.
+ */
+export const MAX_WAITING_BODY_BYTES = 16 * 1024
+
 /** Paths that the gate controls, tested on the lower-case path. */
 export const STORE_PATH = /^\/store(?:\/|$)/
 
@@ -87,7 +99,10 @@ export type StoreAdmissionStats = {
   abandoned: number
   /** Waiting requests that got HTTP 503 after `queueTimeoutMs`. */
   timedOut: number
-  /** Waiting requests that got HTTP 503 under steady overload. */
+  /**
+   * Requests that got HTTP 503 under steady overload, or at once because
+   * their body was too large to wait.
+   */
   shed: number
   /** Started requests that held their place for `heldLimitMs`. */
   held: number
@@ -155,8 +170,21 @@ export function isStoreRequest(request: http.IncomingMessage): boolean {
   return STORE_PATH.test(target.split(/[?#]/, 1)[0].toLowerCase())
 }
 
-/** Answers a request that the gate refuses. Medusa's error body shape. */
-function sendBusy(response: http.ServerResponse): void {
+/** Whether a request may carry a body larger than `MAX_WAITING_BODY_BYTES`. */
+function hasLargeBody(request: http.IncomingMessage): boolean {
+  if (request.headers["transfer-encoding"] !== undefined) {
+    return true
+  }
+  const length = Number(request.headers["content-length"] ?? 0)
+  return !(length <= MAX_WAITING_BODY_BYTES)
+}
+
+/**
+ * Answers a request that the gate refuses. Medusa's error body shape.
+ * `close` ends the connection after the answer, so Node.js does not read
+ * the rest of a large body first.
+ */
+function sendBusy(response: http.ServerResponse, close = false): void {
   const body = JSON.stringify({
     type: "unexpected_state",
     message: "The server is busy. Try again in a moment.",
@@ -165,6 +193,7 @@ function sendBusy(response: http.ServerResponse): void {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": Buffer.byteLength(body),
     "Retry-After": "1",
+    ...(close ? { Connection: "close" } : {}),
   })
   response.end(body)
 }
@@ -259,6 +288,13 @@ export function createStoreAdmission(handler: Handler, options: StoreAdmissionOp
       run(request, response)
       return
     }
+    // A request that cannot wait safely is refused at once: while it waited,
+    // the gate could not see its client leave (see MAX_WAITING_BODY_BYTES).
+    if (hasLargeBody(request)) {
+      stats.shed++
+      sendBusy(response, true)
+      return
+    }
 
     const leave = () => {
       clearTimeout(timer)
@@ -339,7 +375,7 @@ export function installStoreAdmission(
           const [abandoned, timedOut, shed, held] = now.map((count, i) => count - reported[i])
           log(
             `store admission in the last minute: ${abandoned} waiting requests abandoned by their client, ` +
-              `${timedOut} answered 503 after ${queueTimeoutMs} ms, ${shed} answered 503 under overload, ` +
+              `${timedOut} answered 503 after ${queueTimeoutMs} ms, ${shed} answered 503 under overload or for a large body, ` +
               `${held} freed after ${heldLimitMs} ms; now ${gate.stats.running} running ` +
               `(limit ${concurrency}) and ${gate.stats.waiting} waiting`
           )

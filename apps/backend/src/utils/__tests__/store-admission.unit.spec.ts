@@ -186,6 +186,57 @@ describe("store admission", () => {
     expect(gate.stats).toMatchObject({ running: 0, started: 1 })
   })
 
+  it.each([1_000, 16 * 1024])(
+    "drops a waiting request with a %i byte body when its client closes the connection",
+    async (size) => {
+      const { held, handler } = heldHandler()
+      const gate = createStoreAdmission(handler, { concurrency: 1, queueTimeoutMs: 5_000 })
+      const port = await listen(http.createServer(gate.handler))
+
+      send(port, "/store/carts")
+      const abandoned = send(port, "/store/carts/cart_2/line-items", JSON.stringify({ note: "x".repeat(size - 11) }))
+      await until(() => gate.stats.waiting === 1)
+      await wait(20)
+      abandoned.socket.destroy()
+      await until(() => gate.stats.abandoned === 1)
+      held[0].response.end("ok")
+      await wait(50)
+      expect(held).toHaveLength(1)
+    }
+  )
+
+  // Node.js stops reading a socket whose request body nobody reads, so it
+  // would not see the client close the connection while the request waits.
+  it.each([
+    ["a body larger than 16 KiB", { "Content-Length": String(200 * 1024) }],
+    ["a body of unknown length", { "Transfer-Encoding": "chunked" }],
+  ])("answers 503 at once instead of queueing a request with %s", async (_name, headers) => {
+    const { held, handler } = heldHandler()
+    const gate = createStoreAdmission(handler, { concurrency: 1, queueTimeoutMs: 5_000 })
+    const port = await listen(http.createServer(gate.handler))
+
+    send(port, "/store/carts")
+    await until(() => held.length === 1)
+    const big = http.request({ port, host: "127.0.0.1", method: "POST", path: "/store/carts", headers })
+    big.on("error", () => undefined)
+    const status = new Promise<number>((resolve) => big.on("response", (response) => resolve(response.statusCode ?? 0)))
+    big.write("x".repeat(64 * 1024))
+    expect(await status).toBe(503)
+    big.destroy()
+    held[0].response.end("ok")
+    await wait(50)
+    expect(held).toHaveLength(1)
+    expect(gate.stats).toMatchObject({ waiting: 0, shed: 1 })
+  })
+
+  it("runs a request with a large body at once while a place is free", async () => {
+    const { held, handler } = heldHandler()
+    const gate = createStoreAdmission(handler, { concurrency: 1, queueTimeoutMs: 5_000 })
+    const port = await listen(http.createServer(gate.handler))
+    send(port, "/store/carts", "x".repeat(100 * 1024))
+    await until(() => held.length === 1)
+  })
+
   it("drops a waiting request whose client only half-closes the connection", async () => {
     const { held, handler } = heldHandler()
     const gate = createStoreAdmission(handler, { concurrency: 1, queueTimeoutMs: 5_000 })
