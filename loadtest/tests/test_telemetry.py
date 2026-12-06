@@ -9,6 +9,7 @@ and a cluster sampler file. The Cloud Monitoring responses follow the
 import csv
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -30,9 +31,13 @@ from b2b_load import monitoring  # noqa: E402
 from b2b_load.telemetry import (  # noqa: E402
     Series,
     TelemetryError,
+    address_resolver,
     check_alignment,
+    cluster_nodes,
     cluster_series,
     deployment_of,
+    entity_lives,
+    entity_rows,
     format_utc,
     gaps,
     grid,
@@ -133,6 +138,32 @@ class SampleTest(unittest.TestCase):
             ],
         )
 
+    def test_a_request_count_covers_the_whole_life_of_its_pod(self):
+        # The pod runs from 1000 to 1600, but writes access lines only in its
+        # last minute. The minutes without requests count as zero, not as
+        # outside the life of the pod.
+        cpu = Series("pod_cpu_cores", "cores", "cloud_monitoring", resolution_s=60)
+        cpu.entity = "api-1"
+        cpu.observations = [window_observation(t, 60, 0.5) for t in range(1060, 1601, 60)]
+        requests = Series("api_pod_requests_per_s", "1/s", "cloud_monitoring", resolution_s=60)
+        requests.entity = "api-1"
+        requests.absent_value = 0.0
+        requests.observations = [window_observation(1600, 60, 10.0)]
+        idle = Series("node_cpu_cores", "cores", "cloud_monitoring", resolution_s=60)
+        idle.entity = "node-a"
+        ticks = list(range(900, 1700, 10))
+        lives = entity_lives([cpu, requests, idle], ticks)
+        self.assertEqual(lives, {"api-1": (1010, 1600)})
+        rows = entity_rows(requests, ticks, lives["api-1"])
+        self.assertEqual((rows[0][0], rows[-1][0]), (1010, 1600))
+        self.assertEqual(sum(1 for _, value, _ in rows if value == 0.0), 54)
+        self.assertEqual(sum(value for _, value, _ in rows) / len(rows), 10.0 * 6 / 60)
+        # Without the life, the rows end where the observations end.
+        rows = entity_rows(requests, ticks)
+        self.assertEqual((rows[0][0], rows[-1][0]), (1550, 1600))
+        # A series that writes a point while its entity lives has gaps, not zeros.
+        self.assertEqual(entity_rows(cpu, ticks, (900, 1690))[0][0], 1010)
+
     def test_gaps_lists_each_run_of_missing_values(self):
         rows = [(10, None, None), (11, 1.0, 11), (12, None, None), (13, None, None), (14, 2.0, 14)]
         self.assertEqual([g["seconds"] for g in gaps(rows, 1)], [1, 2])
@@ -217,7 +248,22 @@ class ClusterSummaryTest(unittest.TestCase):
             "api",
             "b2b",
         )
-        self.assertEqual(summary["nodes"], {"count": 2, "ready": 1})
+        self.assertEqual((summary["nodes"]["count"], summary["nodes"]["ready"]), (2, 1))
+        # The machine type and the allocatable CPU and memory of each node.
+        self.assertEqual(
+            summary["nodes"]["by_name"]["gke-b2b-gke-default-pool-1a2b3c4d-x7k2"],
+            {
+                "machine_type": "e2-standard-4",
+                "zone": "us-central1-a",
+                "allocatable_cpu_cores": 3.92,
+                "allocatable_memory_bytes": 13134472 * 2**10,
+                "ready": True,
+                "unschedulable": False,
+            },
+        )
+        self.assertIsNone(
+            summary["nodes"]["by_name"]["gke-b2b-gke-default-pool-1a2b3c4d-p9q4"]["machine_type"]
+        )
         self.assertEqual(summary["hpa"]["desired"], 3)
         self.assertEqual(summary["hpa"]["current"], 2)
         # The CPU metric, not the memory metric that comes first.
@@ -249,6 +295,72 @@ class ClusterSummaryTest(unittest.TestCase):
         self.assertEqual(summary["usage"]["worker"]["pods"], 1)
         # The storefront pod has no measurement, which is not the same as no use.
         self.assertNotIn("storefront", summary["usage"])
+
+    def test_records_the_node_and_the_address_of_each_pod(self):
+        summary = summarize_cluster(
+            kubectl_fixture("objects"),
+            None,
+            None,
+            DEPLOYMENTS,
+            "api",
+            "b2b",
+            pods=kubectl_fixture("pods"),
+        )
+        placement = summary["placement"]
+        # A pod that is being deleted is left out; a pod without a node stays.
+        self.assertEqual(
+            set(placement),
+            {"api-7d9f8c6b5-k2m8p", "api-headroom-669776497d-gfkrl", "api-7d9f8c6b5-q8r2t"},
+        )
+        self.assertEqual(
+            placement["api-7d9f8c6b5-k2m8p"],
+            {
+                "deployment": "api",
+                "node": "gke-b2b-gke-default-pool-1a2b3c4d-x7k2",
+                "ip": "10.20.4.20",
+                "phase": "Running",
+                "ready": True,
+                "priority": 0,
+            },
+        )
+        # A placeholder is named by its own Deployment, not counted as an API pod.
+        headroom = placement["api-headroom-669776497d-gfkrl"]
+        self.assertEqual((headroom["deployment"], headroom["priority"]), ("api-headroom", -1))
+        self.assertIsNone(placement["api-7d9f8c6b5-q8r2t"]["node"])
+        self.assertEqual(summary["pods"]["api"]["pods"], 2)
+
+    def test_resolves_a_client_address_to_the_pod_that_had_it_at_that_time(self):
+        def record(ts, placement):
+            return {"kind": "sample", "ts": ts, "utc": format_utc(ts), "summary": placement}
+
+        first = {"placement": {"api-7d9f8c6b5-k2m8p": {"ip": "10.20.4.20", "node": "n1"}}}
+        later = {
+            "placement": {
+                "api-7d9f8c6b5-q8r2t": {"ip": "10.20.4.20", "node": "n2", "deployment": "api"}
+            }
+        }
+        resolve = address_resolver(
+            [record(100, first), record(110, first), record(200, later), {"kind": "sample"}]
+        )
+        self.assertEqual(resolve("10.20.4.20", 105), ("api-7d9f8c6b5-k2m8p", {"node": "n1"}))
+        self.assertEqual(
+            resolve("10.20.4.20", 190), ("api-7d9f8c6b5-q8r2t", {"deployment": "api", "node": "n2"})
+        )
+        self.assertEqual(resolve("10.20.9.9", 105), ("10.20.9.9", {}))
+
+    def test_lists_each_node_with_its_facts_and_when_it_was_seen(self):
+        summary = summarize_cluster(
+            kubectl_fixture("objects"), None, None, DEPLOYMENTS, "api", "b2b"
+        )
+        records = [
+            {"kind": "sample", "ts": 1, "utc": "a", "summary": summary},
+            {"kind": "sample", "ts": 2, "utc": "b", "summary": {}},
+            {"kind": "sample", "ts": 3, "utc": "c", "summary": summary},
+        ]
+        nodes = cluster_nodes(records)
+        node = nodes["gke-b2b-gke-default-pool-1a2b3c4d-x7k2"]
+        self.assertEqual((node["first_utc"], node["last_utc"]), ("a", "c"))
+        self.assertEqual(node["machine_type"], "e2-standard-4")
 
     def test_a_failed_source_leaves_its_fields_out(self):
         summary = summarize_cluster(
@@ -313,6 +425,95 @@ class MonitoringTest(unittest.TestCase):
         self.assertIn('metric.type="agent.googleapis.com/memory/percent_used"', memory.filter)
         self.assertIn('metadata.system_labels.name="b2b-postgres"', memory.filter)
         self.assertIn('metric.labels.state="used"', memory.filter)
+
+    def test_entity_queries_keep_every_node_and_pod_apart(self):
+        queries = {q.series: q for q in monitoring.entity_queries(TARGETS)}
+        for name in (
+            "node_cpu_cores",
+            "node_cpu_allocatable_cores",
+            "node_cpu_allocatable_percent",
+            "node_memory_bytes",
+            "node_memory_allocatable_percent",
+        ):
+            self.assertEqual(queries[name].group_by, ("resource.labels.node_name",), name)
+            self.assertEqual(queries[name].record_name, f"{name}_by_node_name")
+        pods = queries["pod_cpu_cores"]
+        self.assertEqual(
+            pods.group_by, ("resource.labels.pod_name", "metadata.system_labels.node_name")
+        )
+        self.assertIn('resource.labels.namespace_name="b2b"', pods.filter)
+        requests = queries["api_pod_requests_per_s"]
+        self.assertIn('metric.type="logging.googleapis.com/log_entry_count"', requests.filter)
+        self.assertIn("monitoring.regex.full_match", requests.filter)
+        self.assertTrue(requests.absent_is_zero)
+        # A per-entity query does not overwrite the recording of the pool query.
+        self.assertEqual(self.query("node_cpu_cores").record_name, "node_cpu_cores")
+        params = dict(monitoring.request_params(requests, 0, 120, 60))
+        self.assertEqual(params["aggregation.crossSeriesReducer"], "REDUCE_SUM")
+
+    def test_entity_series_carry_their_attributes_and_count_a_minute_without_lines_as_zero(self):
+        query = next(
+            q for q in monitoring.entity_queries(TARGETS) if q.series == "api_pod_requests_per_s"
+        )
+        pages = [
+            grouped_page({"api-7d9f8c6b5-k2m8p": (6.0, NODE_A)}, "pod_name"),
+            # The second page, and a series without a pod name, which is left out.
+            {"timeSeries": [{"resource": {"labels": {}}, "points": []}]},
+        ]
+        pages[0]["timeSeries"][0]["points"].append(
+            {"interval": {"endTime": "2026-12-02T14:40:00Z"}, "value": {"int64Value": "3"}}
+        )
+        (series,) = monitoring.response_entity_series(query, pages, 60)
+        self.assertEqual(
+            (series.entity, series.attributes), ("api-7d9f8c6b5-k2m8p", {"node_name": NODE_A})
+        )
+        start = parse_utc("2026-12-02T14:39:00Z")
+        rows = sample(series, [int(start) + 30, int(start) + 90, int(start) + 150])
+        # 14:40:00-14:41:00 has no point inside the life of the pod: no request.
+        self.assertEqual([v for _, v, _ in rows], [3.0, 0.0, 6.0])
+
+    def test_reads_a_metadata_label_and_refuses_an_unknown_field(self):
+        item = {"metadata": {"systemLabels": {"node_name": "n1"}}, "resource": {"labels": {}}}
+        self.assertEqual(monitoring._label(item, "metadata.system_labels.node_name"), "n1")
+        self.assertIsNone(monitoring._label(item, "resource.labels.pod_name"))
+        with self.assertRaises(TelemetryError):
+            monitoring._label(item, "node_name")
+
+    def test_the_inventory_names_each_role_and_a_resize_in_the_window(self):
+        query = monitoring.inventory_query(TARGETS)
+        self.assertIn("b2b-postgres|b2b-redis|b2b-locust|gke-b2b-gke-.*", query.filter)
+        start, end = parse_utc("2026-12-02T14:40:00Z"), parse_utc("2026-12-02T14:50:00Z")
+
+        def series(name, machine, points):
+            return {
+                "metric": {"labels": {"instance_name": name}},
+                "metadata": {"systemLabels": {"machine_type": machine}},
+                "points": [
+                    {"interval": {"endTime": t}, "value": {"doubleValue": v}} for t, v in points
+                ],
+            }
+
+        pages = [
+            {
+                "timeSeries": [
+                    # The response lists the newer machine type first.
+                    series("b2b-postgres", "e2-standard-4", [("2026-12-02T14:48:00Z", 4.0)]),
+                    series("b2b-postgres", "e2-medium", [("2026-12-02T14:42:00Z", 2.0)]),
+                    # A point an hour before the window does not count.
+                    series("b2b-locust", "e2-standard-8", [("2026-12-02T13:40:00Z", 8.0)]),
+                    series(
+                        "gke-b2b-gke-pool-1-abcd", "e2-standard-4", [("2026-12-02T14:41:00Z", 4)]
+                    ),
+                ]
+            }
+        ]
+        inventory = monitoring.machine_inventory(pages, TARGETS, start, end)
+        self.assertEqual(set(inventory), {"b2b-postgres", "gke-b2b-gke-pool-1-abcd"})
+        self.assertEqual(inventory["b2b-postgres"]["role"], "postgres")
+        self.assertEqual(inventory["b2b-postgres"]["machine_types"], ["e2-medium", "e2-standard-4"])
+        self.assertEqual(inventory["b2b-postgres"]["machine_type"], "e2-standard-4")
+        self.assertEqual(inventory["b2b-postgres"]["reserved_cores"], 4.0)
+        self.assertEqual(inventory["gke-b2b-gke-pool-1-abcd"]["role"], "node")
 
     def test_a_target_name_with_a_quote_is_refused(self):
         targets = json.loads(json.dumps(TARGETS))
@@ -430,6 +631,52 @@ class MonitoringTest(unittest.TestCase):
                 replay.pages(self.query("node_count"), FIRST, LAST, 60)
 
 
+NODE_A = "gke-b2b-gke-default-pool-1a2b3c4d-x7k2"
+NODE_B = "gke-b2b-gke-default-pool-1a2b3c4d-p9q4"
+NODE_POINTS = {NODE_A: (0.9, None), NODE_B: (0.3, None)}
+POD_POINTS = {
+    "api-7d9f8c6b5-k2m8p": (0.6, NODE_A),
+    "api-7d9f8c6b5-w4x9z": (0.2, NODE_B),
+    "api-headroom-669776497d-gfkrl": (0.0, NODE_B),
+}
+REQUEST_POINTS = {"api-7d9f8c6b5-k2m8p": (6.0, NODE_A), "api-7d9f8c6b5-w4x9z": (2.0, NODE_B)}
+INVENTORY = {
+    "timeSeries": [
+        {
+            "metric": {"labels": {"instance_name": name}},
+            "metadata": {"systemLabels": {"machine_type": machine}},
+            "points": [
+                {
+                    "interval": {"endTime": "2026-12-02T14:42:00Z"},
+                    "value": {"doubleValue": cores},
+                }
+            ],
+        }
+        for name, machine, cores in (
+            ("b2b-postgres", "e2-standard-4", 4),
+            ("b2b-redis", "e2-small", 0.5),
+            (NODE_A, "e2-standard-4", 4),
+        )
+    ]
+}
+
+
+def grouped_page(points: dict, label: str) -> dict:
+    """One ``timeSeries.list`` page grouped by a resource label, with the node of a pod."""
+    series = []
+    for name, (value, node) in points.items():
+        item = {
+            "resource": {"labels": {"project_id": "b2b-starter-48a", label: name}},
+            "points": [
+                {"interval": {"endTime": "2026-12-02T14:42:00Z"}, "value": {"doubleValue": value}}
+            ],
+        }
+        if node:
+            item["metadata"] = {"systemLabels": {"node_name": node}}
+        series.append(item)
+    return {"timeSeries": series}
+
+
 def fake_monitoring(url, headers):
     """Answer each Monitoring request like the API would for the calibration window.
 
@@ -441,6 +688,14 @@ def fake_monitoring(url, headers):
 
     query = parse_qs(urlparse(url).query)
     flt = query["filter"][0]
+    groups = query.get("aggregation.groupByFields", [])
+    if "resource.labels.node_name" in groups:
+        return json.dumps(grouped_page(NODE_POINTS, "node_name")).encode()
+    if "resource.labels.pod_name" in groups:
+        points = REQUEST_POINTS if "log_entry_count" in flt else POD_POINTS
+        return json.dumps(grouped_page(points, "pod_name")).encode()
+    if "metric.labels.instance_name" in groups:
+        return json.dumps(INVENTORY).encode()
     if 'service_name="b2b-image"' in flt:
         return b"{}"
     if 'service_name="b2b-notification"' in flt:
@@ -583,12 +838,107 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(report["sources"]["cloud_monitoring"]["replayed_from"], str(replay))
         self.assertIn("redis_vm_memory_percent: 0.0% covered", printed)
 
+        # Each node and each pod over time, with no reduction across nodes.
+        with (self.out / "telemetry_entities.csv").open(newline="") as handle:
+            entities = list(csv.DictReader(handle))
+        node_rows = [r for r in entities if r["series"] == "node_cpu_cores"]
+        self.assertEqual({r["entity"] for r in node_rows}, {NODE_A, NODE_B})
+        self.assertEqual(len(node_rows), 2 * (LAST - FIRST + 1))
+        busy = next(r for r in node_rows if r["entity"] == NODE_A)
+        self.assertEqual((busy["value"], busy["status"], busy["phase"]), ("0.9", "ok", "run"))
+        requests = {
+            r["entity"]: r["value"] for r in entities if r["series"] == "api_pod_requests_per_s"
+        }
+        self.assertEqual(requests, {"api-7d9f8c6b5-k2m8p": "6", "api-7d9f8c6b5-w4x9z": "2"})
+        items = {(i["series"], i["entity"]): i for i in report["entity_series"]}
+        pod = items[("pod_cpu_cores", "api-7d9f8c6b5-k2m8p")]
+        self.assertEqual(pod["attributes"], {"node_name": NODE_A})
+        self.assertEqual(pod["coverage_percent"], 100.0)
+        # The pool sum stays in telemetry.csv, once.
+        self.assertEqual([i["series"] for i in report["series"]].count("node_cpu_cores"), 1)
+        self.assertIn("api_pod_requests_per_s (2)", printed)
+        # The machine types of the window, from Cloud Monitoring and the cluster samples.
+        instances = report["machines"]["instances"]
+        self.assertEqual(
+            instances["b2b-redis"],
+            {
+                "role": "redis",
+                "machine_types": ["e2-small"],
+                "reserved_cores": 0.5,
+                "machine_type": "e2-small",
+            },
+        )
+        self.assertEqual(instances[NODE_A]["role"], "node")
+        self.assertIn("redis b2b-redis: e2-small, 0.5 reserved cores", printed)
+        # The sampler file of this run is older than the node facts, so it lists no node.
+        self.assertEqual(report["machines"]["cluster_nodes"], {})
+        self.assertTrue((replay / "node_cpu_cores_by_node_name.json").exists())
+
+    def test_a_replay_of_an_older_recording_without_entity_queries_warns(self):
+        args = export_telemetry.parse_args(["--run-dir", str(RUN), "--out", str(self.out)])
+        with (
+            mock.patch.object(monitoring, "_https_get", fake_monitoring),
+            mock.patch.object(monitoring, "access_token", return_value="test"),
+        ):
+            export_telemetry.export(args)
+        replay = Path(self.tmp.name) / "recorded"
+        (self.out / "monitoring").rename(replay)
+        for query in [*monitoring.entity_queries(TARGETS), monitoring.inventory_query(TARGETS)]:
+            (replay / f"{query.record_name}.json").unlink()
+        code, printed = self.export("--replay", str(replay))
+        self.assertEqual(code, 0, printed)
+        report = json.loads((self.out / "telemetry_report.json").read_text())
+        self.assertEqual(report["entity_series"], [])
+        self.assertNotIn("instances", report["machines"])
+        self.assertIn("no response for node_cpu_cores_by_node_name", printed)
+
+    def test_the_data_samples_beside_a_workstation_cluster_sampler_file_are_found(self):
+        arm = Path(self.tmp.name) / "arm"
+        arm.mkdir()
+        shutil.copy(RUN / "cluster_samples.jsonl", arm / "cluster_samples.jsonl")
+        (arm / "data_samples.jsonl").write_text(
+            json.dumps({"kind": "start", "ts": FIRST, "interval_s": 5})
+            + "\n"
+            + json.dumps(
+                {
+                    "kind": "sample",
+                    "source": "postgres",
+                    "ts": FIRST + 1,
+                    "values": {"connections": 6},
+                    "clients": [
+                        {
+                            "addr": "10.20.4.20",
+                            "connections": 5,
+                            "active": 1,
+                            "idle_in_transaction": 0,
+                        }
+                    ],
+                }
+            )
+            + "\n"
+        )
+        code, printed = self.export(
+            "--no-monitoring", "--cluster-samples", str(arm / "cluster_samples.jsonl")
+        )
+        self.assertEqual(code, 0, printed)
+        report = json.loads((self.out / "telemetry_report.json").read_text())
+        self.assertEqual(report["sources"]["data_samples"]["file"], str(arm / "data_samples.jsonl"))
+        clients = [i for i in report["entity_series"] if i["series"] == "postgres_client_busy"]
+        self.assertEqual([c["entity"] for c in clients], ["10.20.4.20"])
+        self.assertEqual(self.values("postgres_connections")[1][1], "6")
+
     def test_a_local_run_exports_without_monitoring(self):
         code, printed = self.export("--no-monitoring")
         self.assertEqual(code, 0, printed)
         report = json.loads((self.out / "telemetry_report.json").read_text())
         self.assertEqual(report["sources"]["cloud_monitoring"], "skipped")
         self.assertNotIn("node_cpu_cores", {s["series"] for s in report["series"]})
+        self.assertTrue(any("no data samples" in w for w in report["warnings"]))
+        # Without Cloud Monitoring the entity file holds only its header.
+        self.assertEqual(
+            (self.out / "telemetry_entities.csv").read_text().splitlines(),
+            ["timestamp,utc,phase,series,entity,unit,value,status,source_utc"],
+        )
 
     def test_a_window_outside_the_history_fails_the_alignment_check(self):
         code, printed = self.export("--no-monitoring", "--start", "2026-12-02T14:41:30Z")
@@ -645,6 +995,23 @@ class SamplerTest(unittest.TestCase):
             "sys.stdout.write(open(os.path.join(fixtures, name + '.json')).read())\n"
         )
         kubectl.chmod(kubectl.stat().st_mode | stat.S_IEXEC)
+        # A gcloud stand-in, so that no data sampler of a test reaches a real VM.
+        # It prints one probe line for the VM in its command and waits for the
+        # end of its input, as the probe loop on a VM does.
+        gcloud = bin_dir / "gcloud"
+        gcloud.write_text(
+            f"#!{sys.executable}\n"
+            "import json, sys, time\n"
+            "args = ' '.join(sys.argv[1:])\n"
+            "values = {'ping_ms': 0.4, 'connected_clients': 5}\n"
+            "if 'b2b-postgres' in args:\n"
+            "    client = {'addr': '10.20.4.20', 'connections': 5, 'active': 2,\n"
+            "              'idle_in_transaction': 1}\n"
+            "    values = {'connections': 5, 'max_connections': 150, 'clients': [client]}\n"
+            "print(f'{time.time():.3f}\\t{json.dumps(values)}', flush=True)\n"
+            "sys.stdin.read()\n"
+        )
+        gcloud.chmod(gcloud.stat().st_mode | stat.S_IEXEC)
         self.env = {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
         targets = dict(TARGETS, cluster_sample_interval_s=0.2)
         self.targets = self.dir / "targets.json"
@@ -667,6 +1034,46 @@ class SamplerTest(unittest.TestCase):
         self.assertGreaterEqual(len(samples), 2)
         self.assertEqual(samples[0]["summary"]["hpa"]["desired"], 3)
         self.assertEqual(records[-1]["samples"], len(samples))
+
+    def test_the_cluster_sampler_starts_and_stops_the_data_sampler(self):
+        out = self.dir / "arm" / "cluster_samples.jsonl"
+        with mock.patch.dict(os.environ, self.env):
+            process = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(HERE.parent / "sample_cluster.py"),
+                    "--out",
+                    str(out),
+                    "--targets",
+                    str(self.targets),
+                ]
+            )
+            try:
+                wait_for_samples(out, 2)
+                data = out.parent / "data_samples.jsonl"
+                deadline = time.time() + 20
+                while time.time() < deadline and len(run_load.read_records(data)) < 3:
+                    time.sleep(0.1)
+            finally:
+                self.assertEqual(run_load.stop_sampler(process), 0)
+        records = run_load.read_records(out)
+        self.assertEqual(records[0]["data_sampler"]["file"], str(data))
+        self.assertEqual(records[-1]["data_sampler_exit_code"], 0)
+        data_records = run_load.read_records(data)
+        samples = {r["source"]: r for r in data_records if r["kind"] == "sample"}
+        self.assertEqual(samples["postgres"]["clients"][0]["addr"], "10.20.4.20")
+        self.assertEqual(samples["redis"]["values"]["connected_clients"], 5)
+        # The data sampler wrote its stop record, so it stopped normally.
+        self.assertEqual(data_records[-1]["kind"], "stop")
+
+    def test_run_load_leaves_the_data_sampler_to_its_own_option(self):
+        with mock.patch.dict(os.environ, self.env):
+            process, error = run_load.start_sampler(self.args, self.dir)
+            self.assertIsNone(error)
+            self.assertEqual(run_load.stop_sampler(process), 0)
+        header = run_load.read_records(self.dir / "cluster_samples.jsonl")[0]
+        self.assertEqual(header["data_sampler"], {"skipped": "--no-data-samples"})
+        self.assertFalse((self.dir / "data_samples.jsonl").exists())
 
     def test_a_sampler_that_cannot_read_the_cluster_stops_the_run_before_load(self):
         with (
@@ -704,6 +1111,7 @@ class SamplerTest(unittest.TestCase):
                     str(self.dir / "samples.jsonl"),
                     "--targets",
                     str(self.targets),
+                    "--no-data-samples",
                 ]
             )
             try:
@@ -735,6 +1143,23 @@ class SamplerTest(unittest.TestCase):
         path = self.dir / "partial.jsonl"
         path.write_text('{"kind": "start"}\n{"kind": "sam')
         self.assertEqual(run_load.read_records(path), [{"kind": "start"}])
+
+
+class GeneratorMachineTest(unittest.TestCase):
+    def test_reads_the_machine_type_from_the_metadata_server(self):
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = (
+            b"projects/123/machineTypes/e2-standard-2"
+        )
+        with mock.patch("urllib.request.urlopen", return_value=response) as urlopen:
+            self.assertEqual(run_load.generator_machine_type(), "e2-standard-2")
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.get_header("Metadata-flavor"), "Google")
+
+    def test_outside_compute_engine_the_type_is_unknown(self):
+        failure = urllib.error.URLError("no route to host")
+        with mock.patch("urllib.request.urlopen", side_effect=failure):
+            self.assertIsNone(run_load.generator_machine_type())
 
 
 class WindowTest(unittest.TestCase):

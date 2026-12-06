@@ -52,8 +52,10 @@ samples. A note names each run that gives no rows.
 
 Scaling figures label Deployment ready replicas separately from HPA
 current replicas and show the HPA CPU utilization. The node figure shows
-the node count, and the P6 export supplies cluster-wide node sums and
-maximum utilization across nodes. It does not export individual nodes.
+the node count, and the cluster-wide node sums and maximum utilization
+across nodes of `telemetry.csv`. The P6 export also writes each node and
+each pod to `telemetry_entities.csv`, which the balance report of
+`evaluate_run.py` reads. The figures do not draw individual nodes.
 The generator figure reads `generator_cpu.csv` of each run. A missing
 telemetry sample or series leaves a gap in the figures.
 
@@ -159,8 +161,8 @@ python loadtest/analysis/session_report.py import ~/load/runs/<run-id> \
   --dest loadtest/results/<session> --pods <arm>/pods.csv
 ```
 
-The command copies the manifest, the summary, the outcome check, the Locust statistics and failures, the generator CPU and the telemetry.
-It compresses `requests.csv`, `journeys.jsonl`, `telemetry.csv` and the workstation `pods.csv` with gzip.
+The command copies the manifest, the summary, the outcome check, the Locust statistics and failures, the generator CPU, the telemetry and the balance report.
+It compresses `requests.csv`, `journeys.jsonl`, `telemetry.csv`, `telemetry_entities.csv`, `cluster_samples.jsonl`, `data_samples.jsonl` and the workstation `pods.csv` with gzip.
 It does not copy fixture files, logs or the HTML report.
 It replaces home directory paths with `~`.
 It stops without a change when a file contains a word such as `password`, `secret` or `authorization`, or an e-mail address.

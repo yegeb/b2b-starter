@@ -8,7 +8,7 @@ The [Locust README](README.md) describes the journeys, the fixtures and the run 
 | --- | --- |
 | `b2b_load/scenarios.py` | The catalogue: one runnable definition for each scenario |
 | `b2b_load/slo.py` | The pass criteria and their thresholds |
-| `evaluate_run.py` | Prints PASS, FAIL or INFO for each criterion of a run and writes `slo.json` |
+| `evaluate_run.py` | Prints PASS, FAIL or INFO for each criterion of a run and writes `slo.json`, and reports the balance of the resources in `balance.json` and `balance.md` |
 | `list_scenarios.py` | Prints the catalogue with the duration and cost of each scenario |
 | `analysis/compare_runs.py` | Also writes the `pass_criteria` table of all compared runs |
 | `analysis/session_report.py` | Writes the tables and figures of a session, with one row for each measured window and the verdict of `evaluate_run.py` (see the [analysis README](analysis/README.md)) |
@@ -287,10 +287,10 @@ The preflight still refuses the run when the release runs another count.
 ## One run
 
 1. Seed a fresh batch: `seed_fixtures.py --slots <peak users + 5>`, with `--stock-units 50` for `stock`.
-2. Run the scenario on the generator VM in `tmux`, with `--sample-cluster`.
+2. Run the scenario on the generator VM in `tmux`, with `--sample-cluster`. Run `sample_cluster.py` on the workstation beside it: it also starts the data sampler, so every run has PostgreSQL and Redis samples (see [Steps that need the operator account](#steps-that-need-the-operator-account)).
 3. Run `check_outcomes.py`, and for `async-active` also `async_check.py reconcile-load` with the operator account (see [Steps that need the operator account](#steps-that-need-the-operator-account)).
 4. Copy the run directory to the workstation and run `export_telemetry.py` at least 5 minutes after the run.
-5. Run `evaluate_run.py` on the run directory. Keep its `slo.json` with the run.
+5. Run `evaluate_run.py` on the run directory. Keep its `slo.json`, `balance.json` and `balance.md` with the run. The balance section names the busiest and the idlest machine of each step (see the [balance report](README.md#balance-report)).
 6. Report the session with `analysis/session_report.py`. It gives a row for each measured window, also for each step and segment of a segmented scenario, with the verdict of the evaluator. `analysis/compare_runs.py` compares staged runs by user level and writes the `pass_criteria` table of every run, but its measurement tables leave out segmented runs.
 
 ### Steps that need the operator account
@@ -298,7 +298,7 @@ The preflight still refuses the run when the release runs another count.
 The generator VM runs Locust with its own service account, which has no access to the data VMs or the function buckets, and it keeps that least privilege.
 Run these steps on the workstation with the operator account instead:
 
-- `sample_data.py`, which opens IAP SSH sessions to the PostgreSQL and Redis VMs. `run_load.py --sample-data` on the generator VM starts no load, because the data sampler gets no sample there. Start the sampler on the workstation before the run, stop it after the run, and copy `data_samples.jsonl` into the run directory, or pass it to `export_telemetry.py --data-samples`.
+- `sample_data.py`, which opens IAP SSH sessions to the PostgreSQL and Redis VMs. `run_load.py --sample-data` on the generator VM starts no load, because the data sampler gets no sample there. `sample_cluster.py` on the workstation starts the data sampler and stops it at its own end. Start it before the run and stop it after the run. `export_telemetry.py --cluster-samples <file>` then reads `data_samples.jsonl` beside the cluster samples. Without the cluster sampler, run `sample_data.py` alone and pass its file to `export_telemetry.py --data-samples`.
 - `async_check.py reconcile-load`, `reconcile` and `run`, which read the notification and PDF buckets. Run them on the copied run directory with the fixture file of the batch.
 
 In the trial-max rehearsal of 6 December, both failed on the generator VM with a permission error (#69).

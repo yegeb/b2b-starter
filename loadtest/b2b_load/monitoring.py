@@ -61,6 +61,17 @@ class MetricQuery:
     # only when this companion series of the same source has a point, which
     # shows that the name is right (apply_companions).
     zero_with: str = ""
+    # The group-by field that names the entity of a per-entity query, such
+    # as ``resource.labels.node_name``. Such a query gives one series for
+    # each entity (response_entity_series) instead of one reduced series.
+    entity: str = ""
+
+    @property
+    def record_name(self) -> str:
+        """The name of the recorded response file, unique among the queries."""
+        if not self.entity:
+            return self.series
+        return f"{self.series}_by_{self.entity.rsplit('.', 1)[-1]}"
 
 
 # Ingested bytes are reported in hourly batches.
@@ -76,18 +87,27 @@ def _quote(value: str) -> str:
     return f'"{value}"'
 
 
-def build_queries(targets: dict) -> list[MetricQuery]:
-    """The Monitoring queries for the deployed targets in ``telemetry_targets.json``."""
+def _node_filter(targets: dict) -> str:
     cluster = targets["cluster"]
-    node = (
+    return (
         f'resource.type="k8s_node" resource.labels.cluster_name={_quote(cluster["name"])} '
         f"resource.labels.location={_quote(cluster['location'])}"
     )
-    container = (
+
+
+def _container_filter(targets: dict) -> str:
+    cluster = targets["cluster"]
+    return (
         f'resource.type="k8s_container" resource.labels.cluster_name={_quote(cluster["name"])} '
         f"resource.labels.location={_quote(cluster['location'])} "
         f"resource.labels.namespace_name={_quote(cluster['namespace'])}"
     )
+
+
+def build_queries(targets: dict) -> list[MetricQuery]:
+    """The Monitoring queries for the deployed targets in ``telemetry_targets.json``."""
+    node = _node_filter(targets)
+    container = _container_filter(targets)
     queries = [
         MetricQuery(
             "node_count",
@@ -377,6 +397,224 @@ def volume_queries() -> list[MetricQuery]:
     ]
 
 
+NODE = "resource.labels.node_name"
+POD = "resource.labels.pod_name"
+POD_NODE = "metadata.system_labels.node_name"
+INSTANCE = "metric.labels.instance_name"
+MACHINE_TYPE = "metadata.system_labels.machine_type"
+
+
+def entity_queries(targets: dict) -> list[MetricQuery]:
+    """The per-entity series: each node, each pod and the requests of each API pod.
+
+    The node series group by node and reduce nothing across nodes, so the
+    export keeps every node over time, not only the sum and the busiest
+    node. The pod series also carry the node of each pod, from the metadata
+    of the container.
+
+    ``api_pod_requests_per_s`` counts the log lines of each API pod. The API
+    (Medusa) writes one JSON access log line for each request, except the
+    health checks. Under load the access lines are all the lines of an API
+    pod: a 10 s sample of the f-cap plateau of 6 December had 1,076 lines,
+    all of them access lines. A minute without a line inside the life of
+    a pod is a minute without a request, so it counts as zero.
+    """
+    node = _node_filter(targets)
+    container = _container_filter(targets)
+    by_node = {"group_by": (NODE,), "entity": NODE}
+    by_pod = {"group_by": (POD, POD_NODE), "entity": POD}
+    api_pods = (
+        "resource.labels.pod_name=monitoring.regex.full_match("
+        f'"{deployment_pod_regex(targets["deployments"]["api"])}")'
+    )
+    return [
+        MetricQuery(
+            "node_cpu_cores",
+            "cores",
+            f'metric.type="kubernetes.io/node/cpu/core_usage_time" {node}',
+            "ALIGN_RATE",
+            "REDUCE_SUM",
+            **by_node,
+        ),
+        MetricQuery(
+            "node_cpu_allocatable_cores",
+            "cores",
+            f'metric.type="kubernetes.io/node/cpu/allocatable_cores" {node}',
+            "ALIGN_MEAN",
+            "REDUCE_MEAN",
+            **by_node,
+        ),
+        MetricQuery(
+            "node_cpu_allocatable_percent",
+            "percent",
+            f'metric.type="kubernetes.io/node/cpu/allocatable_utilization" {node}',
+            "ALIGN_MEAN",
+            "REDUCE_SUM",
+            scale=100,
+            **by_node,
+        ),
+        MetricQuery(
+            "node_memory_bytes",
+            "bytes",
+            f'metric.type="kubernetes.io/node/memory/used_bytes" {node} '
+            'metric.labels.memory_type="non-evictable"',
+            "ALIGN_MEAN",
+            "REDUCE_SUM",
+            **by_node,
+        ),
+        MetricQuery(
+            "node_memory_allocatable_percent",
+            "percent",
+            f'metric.type="kubernetes.io/node/memory/allocatable_utilization" {node} '
+            'metric.labels.memory_type="non-evictable"',
+            "ALIGN_MEAN",
+            "REDUCE_SUM",
+            scale=100,
+            **by_node,
+        ),
+        MetricQuery(
+            "pod_cpu_cores",
+            "cores",
+            f'metric.type="kubernetes.io/container/cpu/core_usage_time" {container}',
+            "ALIGN_RATE",
+            "REDUCE_SUM",
+            **by_pod,
+        ),
+        MetricQuery(
+            "api_pod_requests_per_s",
+            "1/s",
+            f'metric.type="logging.googleapis.com/log_entry_count" {container} {api_pods}',
+            "ALIGN_RATE",
+            "REDUCE_SUM",
+            absent_is_zero=True,
+            **by_pod,
+        ),
+    ]
+
+
+def inventory_query(targets: dict) -> MetricQuery:
+    """The machine type and the reserved vCPU of each VM and node during the window.
+
+    Compute Engine reports the reserved cores of each instance, and the
+    metadata of the time series names its machine type. A shared-core
+    machine such as e2-small reserves part of a vCPU (0.5), and its CPU
+    utilization is a share of that part.
+    """
+    names = [name for name in targets["vms"].values() if name]
+    # GKE names the node VMs gke-<cluster>-<node pool>-<hash>-<suffix>.
+    pattern = "|".join([*names, f"gke-{targets['cluster']['name']}-.*"])
+    return MetricQuery(
+        "instance_reserved_cores",
+        "cores",
+        'metric.type="compute.googleapis.com/instance/cpu/reserved_cores" '
+        f'resource.type="gce_instance" {INSTANCE}={_regex(pattern)}',
+        "ALIGN_MEAN",
+        "REDUCE_MEAN",
+        group_by=(INSTANCE, MACHINE_TYPE),
+        entity=INSTANCE,
+    )
+
+
+def _label(time_series: dict, field: str) -> str | None:
+    """The value of a group-by field, such as ``metadata.system_labels.node_name``, in a series."""
+    places = {
+        "metadata.system_labels.": lambda: (time_series.get("metadata") or {}).get("systemLabels"),
+        "metadata.user_labels.": lambda: (time_series.get("metadata") or {}).get("userLabels"),
+        "resource.labels.": lambda: (time_series.get("resource") or {}).get("labels"),
+        "metric.labels.": lambda: (time_series.get("metric") or {}).get("labels"),
+    }
+    for prefix, labels_of in places.items():
+        if field.startswith(prefix):
+            name = field[len(prefix) :]
+            labels = labels_of() or {}
+            break
+    else:
+        raise TelemetryError(f"Not a group-by field: {field!r}.")
+    value = labels.get(name)
+    return None if value is None else str(value)
+
+
+def response_entity_series(query: MetricQuery, pages: list[dict], period_s: int) -> list[Series]:
+    """Turn the response pages of a per-entity query into one series for each entity.
+
+    The other group-by fields become attributes of the entity, for example
+    the node of a pod. A time series without the entity field is left out.
+    """
+    by_entity: dict[str, Series] = {}
+    for page in pages:
+        for time_series in page.get("timeSeries", []):
+            entity = _label(time_series, query.entity)
+            if entity is None:
+                continue
+            series = by_entity.setdefault(
+                entity,
+                Series(
+                    query.series,
+                    query.unit,
+                    "cloud_monitoring",
+                    resolution_s=period_s,
+                    entity=entity,
+                    absent_value=0.0 if query.absent_is_zero else None,
+                ),
+            )
+            for field in query.group_by:
+                value = _label(time_series, field) if field != query.entity else None
+                if value is not None:
+                    series.attributes[field.rsplit(".", 1)[-1]] = value
+            for point in time_series.get("points", []):
+                value = point_value(point)
+                if value is None:
+                    continue
+                end = parse_utc(point["interval"]["endTime"])
+                series.observations.append(window_observation(end, period_s, value * query.scale))
+    return [by_entity[name] for name in sorted(by_entity)]
+
+
+def machine_inventory(pages: list[dict], targets: dict, start: float, end: float) -> dict:
+    """The machine type and the reserved cores of each instance during the window.
+
+    Each instance gets its role: ``node``, or the key of its VM in the
+    targets (``postgres``, ``redis``, ``generator``). An instance that
+    changed its machine type during the window lists every type in
+    ``machine_types``, the earliest first, and ``machine_type`` is the type
+    of its last point. A point that ends before the window or more than two
+    minutes after it does not count.
+    """
+    roles = {name: key for key, name in targets["vms"].items() if name}
+    inventory: dict[str, dict] = {}
+    # The first and the last point time of each machine type of an instance.
+    seen: dict[str, dict[str, list[float]]] = {}
+    for page in pages:
+        for time_series in page.get("timeSeries", []):
+            name = _label(time_series, INSTANCE)
+            if name is None:
+                continue
+            points = [
+                (parse_utc(point["interval"]["endTime"]), point_value(point))
+                for point in time_series.get("points", [])
+            ]
+            points = [(t, v) for t, v in points if start < t <= end + 120 and v is not None]
+            if not points:
+                continue
+            entry = inventory.setdefault(
+                name,
+                {
+                    "role": roles.get(name, "node" if name.startswith("gke-") else "other"),
+                    "reserved_cores": None,
+                },
+            )
+            entry["reserved_cores"] = max(entry["reserved_cores"] or 0.0, *(v for _, v in points))
+            machine_type = _label(time_series, MACHINE_TYPE) or "unknown"
+            times = [t for t, _ in points]
+            span = seen.setdefault(name, {}).setdefault(machine_type, [min(times), max(times)])
+            span[0], span[1] = min(span[0], *times), max(span[1], *times)
+    for name, entry in inventory.items():
+        spans = sorted(seen[name].items(), key=lambda item: item[1])
+        entry["machine_types"] = [machine_type for machine_type, _ in spans]
+        entry["machine_type"] = max(seen[name].items(), key=lambda item: item[1][1])[0]
+    return {name: inventory[name] for name in sorted(inventory)}
+
+
 def request_params(
     query: MetricQuery, start: float, end: float, period_s: int, page_token: str | None = None
 ) -> list[tuple[str, str]]:
@@ -540,10 +778,10 @@ class MonitoringClient:
 
     def pages(self, query: MetricQuery, start: float, end: float, period_s: int) -> list[dict]:
         if self.replay_dir is not None:
-            path = self.replay_dir / f"{query.series}.json"
+            path = self.replay_dir / f"{query.record_name}.json"
             if not path.exists():
                 raise TelemetryError(
-                    f"No recorded response for {query.series} in {self.replay_dir}."
+                    f"No recorded response for {query.record_name} in {self.replay_dir}."
                 )
             recorded = json.loads(path.read_text())
             pages = recorded["pages"]
@@ -564,11 +802,11 @@ class MonitoringClient:
             if self.record_dir is not None:
                 self.record_dir.mkdir(parents=True, exist_ok=True)
                 recorded = {
-                    "series": query.series,
+                    "series": query.record_name,
                     "params": request_params(query, start, end, period_s),
                     "pages": pages,
                 }
-                (self.record_dir / f"{query.series}.json").write_text(
+                (self.record_dir / f"{query.record_name}.json").write_text(
                     json.dumps(recorded, indent=1) + "\n"
                 )
         for page in pages:
