@@ -1,14 +1,15 @@
 import { sdk } from "@/lib/config"
-import { addToCart, addToCartBulk } from "@/lib/data/cart"
+import { addToCart, addToCartBulk, setShippingMethod } from "@/lib/data/cart"
 import { getRegion } from "@/lib/data/regions"
 import { addLineItemsBulk } from "@/lib/util/server-cart"
 import { FetchError } from "@medusajs/js-sdk"
+import { revalidateTag } from "next/cache"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("@/lib/config", () => ({
   sdk: {
     client: { fetch: vi.fn() },
-    store: { cart: { createLineItem: vi.fn() } },
+    store: { cart: { createLineItem: vi.fn(), addShippingMethod: vi.fn() } },
   },
 }))
 vi.mock("@/lib/util/server-cart", () => ({ addLineItemsBulk: vi.fn() }))
@@ -86,5 +87,33 @@ describe.each(actions)("$name", ({ add, request }) => {
     )
 
     await expect(add()).rejects.toThrowError("Variant is out of stock")
+  })
+})
+
+describe("setShippingMethod", () => {
+  it("asks only for the cart ID and revalidates the cart", async () => {
+    vi.mocked(sdk.store.cart.addShippingMethod).mockResolvedValue({
+      cart: { id: "cart_1" },
+    } as never)
+
+    await setShippingMethod({ cartId: "cart_1", shippingMethodId: "so_1" })
+
+    expect(sdk.store.cart.addShippingMethod).toHaveBeenCalledWith(
+      "cart_1",
+      { option_id: "so_1" },
+      { fields: "id" },
+      {}
+    )
+    expect(revalidateTag).toHaveBeenCalledWith("carts-tag", { expire: 0 })
+  })
+
+  it("throws the refusal of the backend", async () => {
+    vi.mocked(sdk.store.cart.addShippingMethod).mockRejectedValue(
+      new FetchError("No delivery", "Bad Request", 400)
+    )
+
+    await expect(
+      setShippingMethod({ cartId: "cart_1", shippingMethodId: "so_1" })
+    ).rejects.toThrowError("No delivery")
   })
 })

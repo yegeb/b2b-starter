@@ -291,8 +291,17 @@ export async function setShippingMethod({
     ...(await getAuthHeaders()),
   }
 
+  // The checkout reads the cart again after the cache tag below is
+  // revalidated and does not use the response. Asking only for the cart ID
+  // lets the backend skip its full cart reload and totals after the
+  // workflow (#268).
   return sdk.store.cart
-    .addShippingMethod(cartId, { option_id: shippingMethodId }, {}, headers)
+    .addShippingMethod(
+      cartId,
+      { option_id: shippingMethodId },
+      { fields: "id" },
+      headers
+    )
     .then(async () => {
       const cartCacheTag = await getCacheTag("carts")
       revalidateTag(cartCacheTag, { expire: 0 })
