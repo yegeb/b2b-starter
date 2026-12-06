@@ -1,0 +1,33 @@
+{
+  "run_id": "f3706f7-rbrk-hpa-breakpoint-u500-r1",
+  "fixture_batch": "rbrk",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 250,
+    "started": 250,
+    "failed_to_start": 0,
+    "stopped": 250
+  },
+  "journeys": 8984,
+  "successful_journeys": 8979,
+  "checked_records": {
+    "order": 4532,
+    "approval": 1339,
+    "quote": 886
+  },
+  "backend_orders": 4532,
+  "journal_orders": 4532,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 4532,
+    "quote_sends": 886
+  },
+  "stock": null,
+  "problems": [
+    "Locust exited with 1."
+  ],
+  "result": "fail"
+}

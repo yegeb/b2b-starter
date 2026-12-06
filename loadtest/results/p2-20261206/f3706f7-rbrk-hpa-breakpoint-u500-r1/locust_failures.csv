@@ -1,0 +1,11 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+JOURNEY,browse,JourneyFailure('GET /{country}/search?q={term}: HTTP 500'),1,2026-12-06T12:24:57Z,2026-12-06T12:24:57Z
+GET,/{country}/store,CatchResponseError('HTTP 500'),1,2026-12-06T12:24:54Z,2026-12-06T12:24:54Z
+GET,/{country}/search?q={term},CatchResponseError('HTTP 500'),1,2026-12-06T12:24:57Z,2026-12-06T12:24:57Z
+JOURNEY,approval,JourneyFailure('POST /store/carts: HTTP 0: '),1,2026-12-06T12:20:18Z,2026-12-06T12:20:18Z
+JOURNEY,approval,"JourneyFailure('POST /store/payment-collections/{collection}/payment-sessions: HTTP 503: {""type"":""unexpected_state"",""message"":""The server is busy. Try again in a moment.""}')",1,2026-12-06T12:24:55Z,2026-12-06T12:24:55Z
+POST,/store/carts,"CatchResponseError('HTTP 503, expected 200: {""type"":""unexpected_state"",""message"":""The server is busy. Try again in a moment.""}')",1,2026-12-06T12:24:55Z,2026-12-06T12:24:55Z
+POST,/store/payment-collections/{collection}/payment-sessions,"CatchResponseError('HTTP 503, expected 200: {""type"":""unexpected_state"",""message"":""The server is busy. Try again in a moment.""}')",1,2026-12-06T12:24:55Z,2026-12-06T12:24:55Z
+JOURNEY,cart,"JourneyFailure('POST /store/carts: HTTP 503: {""type"":""unexpected_state"",""message"":""The server is busy. Try again in a moment.""}')",1,2026-12-06T12:24:55Z,2026-12-06T12:24:55Z
+JOURNEY,browse,JourneyFailure('GET /{country}/store: HTTP 500'),1,2026-12-06T12:24:54Z,2026-12-06T12:24:54Z
+POST,/store/carts,"CatchResponseError('HTTP 0, expected 200: ')",1,2026-12-06T12:20:18Z,2026-12-06T12:20:18Z

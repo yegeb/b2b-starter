@@ -1,0 +1,33 @@
+{
+  "run_id": "f3706f7-b1206sdb2-hpa-stress-database-u500-r1",
+  "fixture_batch": "b1206sdb2",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 100,
+    "started": 100,
+    "failed_to_start": 0,
+    "stopped": 100
+  },
+  "journeys": 2367,
+  "successful_journeys": 2253,
+  "checked_records": {
+    "order": 2253,
+    "approval": 602,
+    "quote": 317
+  },
+  "backend_orders": 2253,
+  "journal_orders": 2253,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 2253,
+    "quote_sends": 319
+  },
+  "stock": null,
+  "problems": [
+    "Locust exited with 1."
+  ],
+  "result": "fail"
+}
