@@ -32,13 +32,17 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from b2b_load import monitoring  # noqa: E402
-from b2b_load.data_probe import data_series  # noqa: E402
+from b2b_load.data_probe import client_series, data_series  # noqa: E402
 from b2b_load.telemetry import (  # noqa: E402
     Series,
     TelemetryError,
+    address_resolver,
     check_alignment,
+    cluster_nodes,
     cluster_series,
     coverage,
+    entity_coverage,
+    entity_rows,
     format_utc,
     generator_series,
     grid,
@@ -47,6 +51,7 @@ from b2b_load.telemetry import (  # noqa: E402
     phase_lookup,
     read_locust_history,
     sample,
+    write_entity_csv,
     write_series_csv,
 )
 
@@ -125,6 +130,40 @@ def generator_period(path: Path) -> float:
     return statistics.median(steps) if steps else 5.0
 
 
+def data_samples_path(args, cluster_samples: Path) -> Path | None:
+    """The data sampler file: --data-samples, the run directory, or beside the cluster samples.
+
+    sample_cluster.py on a workstation starts sample_data.py and writes its
+    file beside the cluster samples, outside the run directory.
+    """
+    for path in (
+        args.data_samples,
+        args.run_dir / "data_samples.jsonl",
+        cluster_samples.parent / "data_samples.jsonl",
+    ):
+        if path is not None and path.exists():
+            return path
+    return None
+
+
+def recorded_pages(client, query, start: float, end: float, period: int, report: dict):
+    """The response pages of a query that an older recording may lack.
+
+    The per-entity and machine queries came after the first recordings, so
+    a replay without their response gives a warning instead of an error.
+    """
+    try:
+        return client.pages(query, start, end, period)
+    except TelemetryError:
+        if client.replay_dir is None:
+            raise
+        report["warnings"].append(
+            f"The recording has no response for {query.record_name}, so the export has no "
+            "such series. Export without --replay to read it from Cloud Monitoring."
+        )
+        return None
+
+
 def collect_series(args, targets: dict, start: float, end: float, interval: int, report: dict):
     run_dir: Path = args.run_dir
     series: list[Series] = []
@@ -180,13 +219,15 @@ def collect_series(args, targets: dict, start: float, end: float, interval: int,
                 "The sampler file has no stop record. The sampler did not stop normally."
             )
 
-    data_path = args.data_samples or run_dir / "data_samples.jsonl"
-    if data_path.exists():
+    data_path = data_samples_path(args, samples_path)
+    if data_path is not None:
         records = [json.loads(line) for line in data_path.read_text().splitlines() if line.strip()]
         start_record = next((r for r in records if r.get("kind") == "start"), {})
         data_interval = float(start_record.get("interval_s") or 5)
-        samples = [r for r in records if r.get("kind") == "sample"]
-        series += data_series(samples, 2 * data_interval)
+        data_samples = [r for r in records if r.get("kind") == "sample"]
+        series += data_series(data_samples, 2 * data_interval)
+        # Each client address of PostgreSQL is a pod: its API or worker process.
+        series += client_series(data_samples, 2 * data_interval, address_resolver(samples))
         failed: dict[str, int] = {}
         for record in records:
             if record.get("error"):
@@ -194,7 +235,7 @@ def collect_series(args, targets: dict, start: float, end: float, interval: int,
                 failed[key] = failed.get(key, 0) + 1
         sources["data_samples"] = {
             "file": str(data_path),
-            "samples": len(samples),
+            "samples": len(data_samples),
             "interval_s": data_interval,
             "valid_for_s": 2 * data_interval,
             "errors": failed,
@@ -207,6 +248,11 @@ def collect_series(args, targets: dict, start: float, end: float, interval: int,
             )
     else:
         sources["data_samples"] = "missing"
+        report["warnings"].append(
+            "The run has no data samples, so the PostgreSQL and Redis activity was not "
+            "sampled. Run sample_data.py beside the load (sample_cluster.py starts it)."
+        )
+    report["machines"]["cluster_nodes"] = cluster_nodes(samples)
 
     if args.no_monitoring:
         sources["cloud_monitoring"] = "skipped"
@@ -227,6 +273,14 @@ def collect_series(args, targets: dict, start: float, end: float, interval: int,
             )
         series.append(result)
     report["warnings"] += monitoring.apply_companions(monitoring.build_queries(targets), series)
+    for query in monitoring.entity_queries(targets):
+        pages = recorded_pages(client, query, start, end, period, report)
+        if pages is not None:
+            series += monitoring.response_entity_series(query, pages, period)
+    query = monitoring.inventory_query(targets)
+    pages = recorded_pages(client, query, start, end, period, report)
+    if pages is not None:
+        report["machines"]["instances"] = monitoring.machine_inventory(pages, targets, start, end)
     ingested = {}
     volume_period = monitoring.VOLUME_PERIOD_S
     for query in monitoring.volume_queries():
@@ -277,6 +331,9 @@ def export(args) -> dict:
         "export_revision": git_revision(),
         "sources": {},
         "volume": {},
+        "machines": {
+            "generator_from_manifest": (manifest or {}).get("generator_machine_type"),
+        },
         "warnings": [],
     }
     if not args.no_monitoring and not args.replay and time.time() - end < MONITORING_DELAY_S:
@@ -285,14 +342,22 @@ def export(args) -> dict:
             "show the last points yet. Export again later."
         )
     series = collect_series(args, targets, start, end, interval, report)
+    entities = [s for s in series if s.entity is not None]
+    series = [s for s in series if s.entity is None]
 
     sampled = [(s, sample(s, ticks)) for s in series]
     args.out.mkdir(parents=True, exist_ok=True)
     # Write to a temporary file first, so a failed export leaves no partial CSV.
     with tempfile.NamedTemporaryFile(dir=args.out, delete=False, suffix=".tmp") as handle:
         temporary = Path(handle.name)
-    write_series_csv(temporary, ticks, sampled, phase_lookup((summary or {}).get("phases_utc")))
+    phases = phase_lookup((summary or {}).get("phases_utc"))
+    write_series_csv(temporary, ticks, sampled, phases)
     shutil.move(temporary, args.out / "telemetry.csv")
+    sampled_entities = [(s, rows) for s in entities if (rows := entity_rows(s, ticks))]
+    with tempfile.NamedTemporaryFile(dir=args.out, delete=False, suffix=".tmp") as handle:
+        temporary = Path(handle.name)
+    write_entity_csv(temporary, sampled_entities, phases)
+    shutil.move(temporary, args.out / "telemetry_entities.csv")
 
     history_path = args.run_dir / "locust_stats_history.csv"
     history = read_locust_history(history_path) if history_path.exists() else []
@@ -306,12 +371,19 @@ def export(args) -> dict:
             "skipped": "the run has no Locust history, as an async_check.py run",
         }
     report["series"] = [coverage(s, rows, interval) for s, rows in sampled]
+    report["entity_series"] = [entity_coverage(s, rows, interval) for s, rows in sampled_entities]
     # Each value must sit on grid timestamps no farther from its source time
     # than the time that one source value covers.
     misplaced = [item["series"] for item in report["series"] if not item["lag_within_resolution"]]
+    misplaced += [
+        f"{item['series']}[{item['entity']}]"
+        for item in report["entity_series"]
+        if not item["lag_within_resolution"]
+    ]
     report["alignment"]["series_outside_resolution"] = misplaced
     report["alignment"]["passed"] = report["alignment"]["passed"] and not misplaced
     report["volume"]["export_csv_bytes"] = (args.out / "telemetry.csv").stat().st_size
+    report["volume"]["entity_csv_bytes"] = (args.out / "telemetry_entities.csv").stat().st_size
     (args.out / "telemetry_report.json").write_text(json.dumps(report, indent=2) + "\n")
     return report
 
@@ -332,6 +404,18 @@ def print_report(report: dict, out: Path) -> None:
         print(
             f"  {item['series']}: {item['coverage_percent']}% covered, "
             f"{len(item['gaps'])} gaps{note}"
+        )
+    entity_series = report.get("entity_series", [])
+    if entity_series:
+        kinds: dict[str, int] = {}
+        for item in entity_series:
+            kinds[item["series"]] = kinds.get(item["series"], 0) + 1
+        listed = ", ".join(f"{name} ({count})" for name, count in sorted(kinds.items()))
+        print(f"Per-entity series in {out / 'telemetry_entities.csv'}: {listed}")
+    for name, facts in (report.get("machines", {}).get("instances") or {}).items():
+        print(
+            f"  {facts['role']} {name}: {facts['machine_type']}, "
+            f"{facts['reserved_cores']:g} reserved cores"
         )
     for warning in report["warnings"]:
         print(f"Warning: {warning}")

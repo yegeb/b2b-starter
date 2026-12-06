@@ -38,6 +38,7 @@ import platform
 import subprocess
 import sys
 import time
+import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -86,6 +87,24 @@ def git_revision() -> str | None:
             text=True,
         ).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+METADATA_MACHINE_TYPE = "http://169.254.169.254/computeMetadata/v1/instance/machine-type"
+
+
+def generator_machine_type(timeout: float = 1.0) -> str | None:
+    """The machine type of the generator VM from the Compute Engine metadata server.
+
+    The metadata server needs no credentials. Outside Compute Engine, as on
+    a workstation, it does not answer and the type is None.
+    """
+    request = urllib.request.Request(METADATA_MACHINE_TYPE, headers={"Metadata-Flavor": "Google"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            # projects/<number>/machineTypes/<type>
+            return response.read().decode().rsplit("/", 1)[-1] or None
+    except (OSError, ValueError):
         return None
 
 
@@ -424,6 +443,8 @@ def start_sampler(args, run_dir: Path) -> tuple[subprocess.Popen | None, str | N
                 str(samples),
                 "--targets",
                 str(args.telemetry_targets),
+                # This script starts the data sampler itself (--sample-data).
+                "--no-data-samples",
             ],
             stdout=log,
             stderr=subprocess.STDOUT,
@@ -676,6 +697,7 @@ def main(argv: list[str] | None = None) -> int:
         "python": platform.python_version(),
         "generator_platform": platform.platform(),
         "generator_cpus": os.cpu_count(),
+        "generator_machine_type": generator_machine_type(),
         "csv_stats_interval_s": 1,
         "cluster_sampler": (
             {"targets": str(args.telemetry_targets)} if args.sample_cluster else None

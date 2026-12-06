@@ -5,8 +5,14 @@
     {
       "apiVersion": "v1",
       "kind": "Node",
-      "metadata": {"name": "gke-b2b-gke-default-pool-1a2b3c4d-x7k2"},
-      "status": {"conditions": [{"type": "MemoryPressure", "status": "False"}, {"type": "Ready", "status": "True"}]}
+      "metadata": {
+        "name": "gke-b2b-gke-default-pool-1a2b3c4d-x7k2",
+        "labels": {"node.kubernetes.io/instance-type": "e2-standard-4", "topology.kubernetes.io/zone": "us-central1-a"}
+      },
+      "status": {
+        "allocatable": {"cpu": "3920m", "memory": "13134472Ki"},
+        "conditions": [{"type": "MemoryPressure", "status": "False"}, {"type": "Ready", "status": "True"}]
+      }
     },
     {
       "apiVersion": "v1",

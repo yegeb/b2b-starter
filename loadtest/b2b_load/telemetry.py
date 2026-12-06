@@ -92,6 +92,11 @@ class Series:
     # The value of a grid timestamp that no observation covers, when the
     # source writes no point for that value. None makes it a gap.
     absent_value: float | None = None
+    # The node, pod, instance or database client of a per-entity series.
+    # A per-entity series goes to telemetry_entities.csv, not to telemetry.csv.
+    entity: str | None = None
+    # Facts about the entity, for example the node of a pod.
+    attributes: dict = field(default_factory=dict)
 
 
 def grid(start: float, end: float, interval: int) -> list[int]:
@@ -368,6 +373,54 @@ def parse_duration(text: str) -> float:
     return sum(float(number) * _DURATION_UNIT[unit] for number, unit in parts)
 
 
+def _node_facts(node: dict) -> dict:
+    """The machine type, the allocatable CPU and memory and the state of one node."""
+    labels = node.get("metadata", {}).get("labels") or {}
+    status = node.get("status", {})
+    allocatable = status.get("allocatable") or {}
+    return {
+        "machine_type": labels.get("node.kubernetes.io/instance-type"),
+        "zone": labels.get("topology.kubernetes.io/zone"),
+        "allocatable_cpu_cores": (
+            parse_quantity(allocatable["cpu"]) if "cpu" in allocatable else None
+        ),
+        "allocatable_memory_bytes": (
+            parse_quantity(allocatable["memory"]) if "memory" in allocatable else None
+        ),
+        "ready": _condition(status.get("conditions"), "Ready") == "True",
+        "unschedulable": bool(node.get("spec", {}).get("unschedulable")),
+    }
+
+
+def _summarize_placement(pods: dict, deployments: dict[str, str]) -> dict:
+    """The node and the address of each pod of the namespace.
+
+    The export maps a PostgreSQL client address to its pod with these
+    addresses, and the balance report counts the pods of each node. A pod
+    that has ended or that is being deleted is left out. ``deployment`` is
+    the key of a Deployment of the targets, else the Deployment that the pod
+    name gives, such as ``api-headroom``.
+    """
+    placement = {}
+    for pod in pods.get("items", []):
+        if pod.get("kind", "Pod") != "Pod":
+            continue
+        metadata = pod["metadata"]
+        status = pod.get("status", {})
+        if metadata.get("deletionTimestamp") or status.get("phase") in ("Succeeded", "Failed"):
+            continue
+        name = metadata["name"]
+        placement[name] = {
+            "deployment": deployment_of(name, deployments) or pod_deployment(name),
+            "node": pod.get("spec", {}).get("nodeName"),
+            "ip": status.get("podIP"),
+            "phase": status.get("phase"),
+            "ready": _condition(status.get("conditions"), "Ready") == "True",
+            "priority": pod.get("spec", {}).get("priority") or 0,
+        }
+    return placement
+
+
 def _summarize_objects(objects: dict, deployments: dict[str, str], hpa: str) -> dict:
     summary: dict = {}
     items = objects.get("items", [])
@@ -377,6 +430,7 @@ def _summarize_objects(objects: dict, deployments: dict[str, str], hpa: str) -> 
         "ready": sum(
             1 for n in nodes if _condition(n.get("status", {}).get("conditions"), "Ready") == "True"
         ),
+        "by_name": {n["metadata"]["name"]: _node_facts(n) for n in nodes},
     }
     by_name = {d["metadata"]["name"]: d for d in items if d.get("kind") == "Deployment"}
     summary["deployments"] = {}
@@ -576,7 +630,14 @@ def summarize_cluster(
             lambda: {"pending": _summarize_pending(pending, deployments, namespace)},
         ),
         ("usage", usage, lambda: {"usage": _summarize_usage(usage, deployments)}),
-        ("pods", pods, lambda: {"pods": _summarize_pods(pods, deployments)}),
+        (
+            "pods",
+            pods,
+            lambda: {
+                "pods": _summarize_pods(pods, deployments),
+                "placement": _summarize_placement(pods, deployments),
+            },
+        ),
     )
     for name, answer, summarize in parts:
         if answer is None:
@@ -633,6 +694,59 @@ def pod_events(samples: list[dict], deployments: dict[str, str]) -> list[dict]:
             events[key] = {"restarts": totals[key][0], "oomkilled": totals[key][1]}
         result.append(events)
     return result
+
+
+def address_resolver(samples: list[dict]):
+    """A function that names the pod of an address at a time.
+
+    It reads the pod addresses of the cluster samples (``placement``). An
+    address that several pods had in turn names the pod that had it at
+    that time, else the pod that had it nearest to that time. An unknown
+    address names itself. The function returns the name and the
+    attributes of the pod: its Deployment and its node.
+    """
+    spans: dict[str, list[list]] = {}
+    for record in samples:
+        placement = (record.get("summary") or {}).get("placement")
+        if not isinstance(placement, dict):
+            continue
+        for pod, facts in placement.items():
+            address = facts.get("ip")
+            if not address:
+                continue
+            entries = spans.setdefault(address, [])
+            if entries and entries[-1][2] == pod:
+                entries[-1][1] = record["ts"]
+                entries[-1][3] = facts
+            else:
+                entries.append([record["ts"], record["ts"], pod, facts])
+
+    def distance(entry: list, ts: float) -> float:
+        return 0.0 if entry[0] <= ts <= entry[1] else min(abs(ts - entry[0]), abs(ts - entry[1]))
+
+    def resolve(address: str, ts: float) -> tuple[str, dict]:
+        entries = spans.get(address)
+        if not entries:
+            return address, {}
+        best = min(entries, key=lambda entry: distance(entry, ts))
+        facts = best[3]
+        return best[2], {key: facts[key] for key in ("deployment", "node") if facts.get(key)}
+
+    return resolve
+
+
+def cluster_nodes(samples: list[dict]) -> dict[str, dict]:
+    """The nodes of the cluster samples: the facts of each node and when the samples saw it."""
+    nodes: dict[str, dict] = {}
+    for record in samples:
+        by_name = ((record.get("summary") or {}).get("nodes") or {}).get("by_name")
+        if not isinstance(by_name, dict):
+            continue
+        for name, facts in by_name.items():
+            entry = nodes.setdefault(name, {"first_utc": record.get("utc")})
+            entry.update(facts)
+            entry["last_utc"] = record.get("utc")
+    return {name: nodes[name] for name in sorted(nodes)}
 
 
 def cluster_series(
@@ -741,6 +855,80 @@ def write_series_csv(path: Path, ticks: list[int], sampled: list[tuple[Series, l
                         "" if source_ts is None else format_utc(source_ts),
                     ]
                 )
+
+
+def entity_rows(series: Series, ticks: list[int]) -> list[tuple[int, float | None, float | None]]:
+    """The grid rows of a per-entity series during the life of its entity.
+
+    A pod or a node exists only for a part of a run, so the rows start at
+    the first grid timestamp that an observation covers and end at the
+    last one. Inside that time, a timestamp without an observation is a gap,
+    or ``absent_value`` when the source writes no point for it. An entity
+    without any observation in the window has no rows.
+    """
+    rows = sample(series, ticks)
+    present = [index for index, row in enumerate(rows) if row[2] is not None]
+    if not present:
+        return []
+    return rows[present[0] : present[-1] + 1]
+
+
+def write_entity_csv(path: Path, sampled: list[tuple[Series, list]], phases) -> None:
+    """Write the per-entity series: one row for each grid timestamp in the life of an entity.
+
+    The rows of one series and entity are contiguous. The columns are those
+    of telemetry.csv and the entity after the series.
+    """
+    with path.open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(
+            [
+                "timestamp",
+                "utc",
+                "phase",
+                "series",
+                "entity",
+                "unit",
+                "value",
+                "status",
+                "source_utc",
+            ]
+        )
+        for series, rows in sampled:
+            for tick, value, source_ts in rows:
+                writer.writerow(
+                    [
+                        tick,
+                        format_utc(tick),
+                        phases(tick),
+                        series.name,
+                        series.entity,
+                        series.unit,
+                        "" if value is None else _number(value),
+                        row_status(value, source_ts),
+                        "" if source_ts is None else format_utc(source_ts),
+                    ]
+                )
+
+
+def entity_coverage(series: Series, rows, interval: int) -> dict:
+    """The coverage of one per-entity series during the life of its entity."""
+    full = coverage(series, rows, interval)
+    return {
+        "series": series.name,
+        "entity": series.entity,
+        "attributes": series.attributes,
+        "unit": series.unit,
+        "source": series.source,
+        "first_utc": format_utc(rows[0][0]) if rows else None,
+        "last_utc": format_utc(rows[-1][0]) if rows else None,
+        "samples": full["samples"],
+        "coverage_percent": full["coverage_percent"],
+        "gap_seconds": full["gap_seconds"],
+        "no_point_zero_seconds": full["no_point_zero_seconds"],
+        "lag_s": full["lag_s"],
+        "lag_within_resolution": full["lag_within_resolution"],
+    }
 
 
 def _number(value: float) -> str:
