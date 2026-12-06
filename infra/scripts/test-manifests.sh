@@ -287,6 +287,22 @@ if ! ruby -ryaml -e '
   fail "api.yaml or storefront.yaml: keep-alive timeouts"
 fi
 
+# Store admission (#275): the API preloads the module that runs a bounded
+# number of Store API requests at once and drops the waiting ones that their
+# client abandoned. A waiting request gets 503 well before the load
+# balancer's 30 s. The worker serves no Store API and does not preload it.
+if ! ruby -ryaml -e '
+  options = lambda { |file| YAML.load_stream(File.read(file)).compact.find { |d| d["kind"] == "Deployment" }["spec"]["template"]["spec"]["containers"][0]["env"].find { |e| e["name"] == "B2B_SERVER_NODE_OPTIONS" }["value"].split }
+  preload = "--require=/app/src/preload/store-admission.js"
+  abort "api" unless options.call(ARGV[0]).include?(preload) && File.file?(ARGV[2])
+  abort "worker" if options.call(ARGV[1]).include?(preload)
+  wait = (File.read(ARGV[3])[/export const DEFAULT_QUEUE_TIMEOUT_MS = ([\d_]+)/, 1] or abort "no DEFAULT_QUEUE_TIMEOUT_MS").delete("_").to_i
+  abort "queue timeout #{wait} ms" unless wait > 0 && wait <= 20_000' \
+  "$WORK/api.yaml" "$WORK/worker.yaml" "$INFRA_DIR/../apps/backend/src/preload/store-admission.ts" \
+  "$INFRA_DIR/../apps/backend/src/utils/store-admission.ts"; then
+  fail "api.yaml or worker.yaml: store admission"
+fi
+
 # Probes (#248): readiness, liveness and the load balancer health check of the
 # API ask the probe thread on port 9001, which answers however busy the main
 # thread is and decides from the main-thread heartbeat (30 s for readiness,
