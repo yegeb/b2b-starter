@@ -95,7 +95,7 @@ const CartDrawer = ({
     setIsOpen(false)
   }
 
-  const checkoutStep = cart ? getCheckoutStep(cart) : undefined
+  const checkoutStep = cart ? getCheckoutStep(cart, customer) : undefined
   const checkoutPath = customer
     ? checkoutStep
       ? `/checkout?step=${checkoutStep}`
