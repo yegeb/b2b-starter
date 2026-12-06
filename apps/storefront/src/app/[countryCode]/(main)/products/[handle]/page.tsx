@@ -1,9 +1,6 @@
-import { sdk } from "@/lib/config"
-import { getAuthHeaders } from "@/lib/data/cookies"
 import { getProductByHandle } from "@/lib/data/products"
 import { getRegion, listRegions } from "@/lib/data/regions"
 import { isVariantInStock } from "@/lib/util/inventory"
-import { staticParamsOrEmpty } from "@/lib/util/static-params"
 import {
   buildProductStructuredData,
   getPricedVariants,
@@ -15,39 +12,16 @@ import { HttpTypes } from "@medusajs/types"
 import { Metadata } from "next"
 import { notFound } from "next/navigation"
 
+// The build does not prerender product pages: it would read every product from
+// the Store API it is built against, so a busy or unavailable API would fail
+// the build. Each page renders on its first request and is then served from
+// the cache and revalidated at most every 60 seconds.
 export const dynamicParams = true
 export const dynamic = "force-static"
 export const revalidate = 60
 
 type Props = {
   params: Promise<{ countryCode: string; handle: string }>
-}
-
-export async function generateStaticParams() {
-  return staticParamsOrEmpty("product pages", async () => {
-    const countryCodes = await listRegions().then((regions) =>
-      regions?.map((r) => r.countries?.map((c) => c.iso_2)).flat()
-    )
-
-    if (!countryCodes) {
-      return []
-    }
-
-    const { products } = await sdk.store.product.list(
-      { fields: "handle" },
-      { next: { tags: ["products"] }, ...(await getAuthHeaders()) }
-    )
-
-    return countryCodes
-      .map((countryCode) =>
-        products.map((product) => ({
-          countryCode,
-          handle: product.handle,
-        }))
-      )
-      .flat()
-      .filter((param) => param.handle)
-  })
 }
 
 export async function generateMetadata(props: Props): Promise<Metadata> {

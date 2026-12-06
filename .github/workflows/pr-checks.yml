@@ -106,7 +106,7 @@ jobs:
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-node-pnpm
         timeout-minutes: 5
-      - name: Build the storefront with the API unavailable and available
+      - name: Build the storefront with the API unavailable, refusing and available
         env:
           # A service database server that exists only for this job. The check
           # creates and drops its own database on it.

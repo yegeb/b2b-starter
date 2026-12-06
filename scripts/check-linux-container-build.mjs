@@ -20,12 +20,11 @@
 //      the cookie: this is why the guide puts the proxy in front of the API.
 //   4. Build the release storefront image with `--network host` against the
 //      loopback proxy URL, as the documentation tells Linux users to do.
-//   5. Confirm that the build reached the API: the image must contain a
-//      prerendered page for each seeded product. The storefront build succeeds
-//      without the API and renders the pages on demand, so a successful build
-//      alone does not prove that the build network works.
-//   6. Start the storefront container and confirm that it serves a seeded
-//      product page and a sitemap that lists it.
+//   5. Confirm that the image contains no prerendered product page: the
+//      storefront build must not read the API, so the load or the data of the
+//      API cannot change or fail the build.
+//   6. Start the storefront container and confirm that it renders a seeded
+//      product page on demand and serves a sitemap that lists it.
 //   7. Run the catalog browser check (scripts/verify-local-preview.mjs) against
 //      the storefront container: the store lists the eight seeded products and
 //      the Laptops filter narrows the list to the laptop. The browser uses the
@@ -700,29 +699,25 @@ try {
   }
   record("storefront-image", storefrontImage)
 
-  // 5. The build must have reached the API and prerendered every product.
+  // 5. The build must not have prerendered product pages from the API.
   const { staticPathFailures } = storefrontImage
   const routes = await prerenderedRoutes()
-  const productRoutes = routes.filter((route) => route.startsWith(`/${region}/products/`))
-  const missing = products.filter(
-    (product) => !routes.includes(`/${region}/products/${product.handle}`)
-  )
+  const productRoutes = routes.filter((route) => /\/products\/[^/]+$/.test(route))
   record("storefront-prerender", {
     network: "host",
     buildBackend: proxyUrl,
     staticPathFailures,
     prerenderedProductPages: productRoutes.length,
-    missingProductPages: missing.map((product) => product.handle),
   })
   if (staticPathFailures.length) {
     throw new Error(
       `The storefront build could not reach the API for: ${staticPathFailures.join(", ")}.`
     )
   }
-  if (missing.length) {
+  if (productRoutes.length) {
     throw new Error(
-      `The storefront image has no prerendered page for ${missing.length} of ` +
-        `${products.length} seeded products.`
+      `The storefront image holds ${productRoutes.length} prerendered product pages. ` +
+        "Product pages must render on demand, not from the API at build time."
     )
   }
 
