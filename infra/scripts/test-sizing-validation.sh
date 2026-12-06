@@ -4,6 +4,7 @@
 # terraform validate does not read variable files, so this test plans a copy
 # of the variables of each root, without its resources, providers or backend:
 # - the default and every profile file pass the validations;
+# - six t2d-standard-4 nodes pass (#294);
 # - a node pool above 24 vCPU at its cap, an unknown node machine type and an
 #   unknown PostgreSQL machine type are refused.
 set -euo pipefail
@@ -49,6 +50,8 @@ for root in session persistent; do
 done
 
 plan_refused session "seven e2-standard-4 nodes (28 vCPU)" -var node_machine_type=e2-standard-4 -var max_node_count=7
+plan_ok session "six t2d-standard-4 nodes (24 vCPU)" -var node_machine_type=t2d-standard-4 -var max_node_count=6
+plan_refused session "seven t2d-standard-4 nodes (28 vCPU)" -var node_machine_type=t2d-standard-4 -var max_node_count=7
 plan_refused session "thirteen e2-standard-2 nodes (26 vCPU)" -var max_node_count=13
 plan_refused session "an unknown node machine type" -var node_machine_type=e2-standard-8 -var max_node_count=1
 plan_refused session "no node" -var max_node_count=0
