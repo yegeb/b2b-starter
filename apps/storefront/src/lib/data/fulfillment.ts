@@ -5,6 +5,7 @@ import { getAuthHeaders, getCacheOptions } from "@/lib/data/cookies"
 import { StoreFreeShippingPrice } from "@/types/shipping-option/http"
 import { HttpTypes } from "@medusajs/types"
 
+/** The shipping options of a cart. A failed read is thrown. */
 export const listCartShippingMethods = async (cartId: string) => {
   const headers = {
     ...(await getAuthHeaders()),
@@ -25,9 +26,6 @@ export const listCartShippingMethods = async (cartId: string) => {
       }
     )
     .then(({ shipping_options }) => shipping_options)
-    .catch(() => {
-      return null
-    })
 }
 
 export const listCartFreeShippingPrices = async (

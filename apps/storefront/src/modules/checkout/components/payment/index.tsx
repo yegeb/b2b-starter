@@ -6,6 +6,7 @@ import { GENERIC_MESSAGE } from "@/lib/util/checkout-error"
 import { getPaymentErrorMessage } from "@/lib/util/payment-error"
 import ErrorMessage from "@/modules/checkout/components/error-message"
 import PaymentContainer from "@/modules/checkout/components/payment-container"
+import ReadError from "@/modules/checkout/components/read-error"
 import { StripeContext } from "@/modules/checkout/components/payment-wrapper"
 import Button from "@/modules/common/components/button"
 import Divider from "@/modules/common/components/divider"
@@ -21,9 +22,12 @@ import { useCallback, useContext, useMemo, useState } from "react"
 const Payment = ({
   cart,
   availablePaymentMethods,
+  methodsError,
 }: {
   cart: any
   availablePaymentMethods: any[]
+  /** Set when the payment providers of the region could not be read. */
+  methodsError?: string
 }) => {
   const activeSession = cart.payment_collection?.payment_sessions?.find(
     (paymentSession: any) => paymentSession.status === "pending"
@@ -161,7 +165,14 @@ const Payment = ({
       </div>
       <div>
         <div className={isOpen ? "block" : "hidden"}>
-          {!paidByGiftcard && availablePaymentMethods?.length && (
+          {!paidByGiftcard && methodsError && (
+            <ReadError
+              error={methodsError}
+              data-testid="payment-methods-read-error"
+            />
+          )}
+
+          {!paidByGiftcard && availablePaymentMethods?.length > 0 && (
             <>
               <RadioGroup
                 value={selectedPaymentMethod}

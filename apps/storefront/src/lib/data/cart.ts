@@ -47,7 +47,7 @@ async function fetchCart(cartId: string): Promise<B2BCart | null> {
       method: "GET",
       query: {
         fields:
-          "*items, *region, *items.product, *items.variant, +items.thumbnail, +items.metadata, *promotions, *company, *company.approval_settings, *customer, *approvals, +completed_at, *approval_status",
+          "*items, *region, *items.product, *items.variant, +items.thumbnail, +items.metadata, *promotions, *company, *company.approval_settings, *customer, *approvals, +completed_at, *approval_status, +shipping_methods.name",
       },
       headers,
       next,
@@ -63,15 +63,20 @@ async function fetchCart(cartId: string): Promise<B2BCart | null> {
     })
 }
 
-/** The cart to show, or null when there is none or the read failed. */
-export async function retrieveCart(id?: string) {
+/**
+ * The cart to show, or null when the shopper has no cart or the API answers
+ * 404. Any other failure, such as the API's 503 when it is busy (#275), is
+ * thrown, so the checkout can tell a missing cart from a failed read (#279).
+ */
+export async function retrieveCartOrThrow(id?: string) {
   const cartId = id || (await getCartId())
 
-  if (!cartId) {
-    return null
-  }
+  return cartId ? await fetchCart(cartId) : null
+}
 
-  return await fetchCart(cartId).catch(() => null)
+/** The cart to show, or null when there is none or the read failed. */
+export async function retrieveCart(id?: string) {
+  return await retrieveCartOrThrow(id).catch(() => null)
 }
 
 /**

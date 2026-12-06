@@ -24,11 +24,18 @@ const ContactDetailsForm = ({
   )
 
   // Fill the form from each cart that has an e-mail address. The last cart
-  // starts unset, so the first render fills the form too.
+  // starts unset, so the first render fills the form too. A cart without an
+  // e-mail address, for example when the customer could not be read while the
+  // address was saved (#279), gets the address of the customer.
   const [formCart, setFormCart] = useState<B2BCart | null>(null)
   if (formCart !== cart) {
     setFormCart(cart)
-    if (cart && cart.email) {
+    if (cart && !cart.email && customer?.email) {
+      setFormData((prevState) => ({
+        ...prevState,
+        email: prevState.email || customer.email,
+      }))
+    } else if (cart && cart.email) {
       setFormData((prevState) => ({
         ...prevState,
         email: cart.email || "",

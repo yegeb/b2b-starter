@@ -4,7 +4,7 @@ import { sdk } from "@/lib/config"
 import { getAuthHeaders, getCacheOptions } from "@/lib/data/cookies"
 import { HttpTypes } from "@medusajs/types"
 
-// Shipping actions
+/** The payment providers of a region. A failed read is thrown. */
 export const listCartPaymentMethods = async (regionId: string) => {
   const headers = {
     ...(await getAuthHeaders()),
@@ -25,7 +25,4 @@ export const listCartPaymentMethods = async (regionId: string) => {
       }
     )
     .then(({ payment_providers }) => payment_providers)
-    .catch(() => {
-      return null
-    })
 }

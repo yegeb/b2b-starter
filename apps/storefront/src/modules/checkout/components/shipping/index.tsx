@@ -4,6 +4,7 @@ import { setShippingMethod } from "@/lib/data/cart"
 import { GENERIC_MESSAGE } from "@/lib/util/checkout-error"
 import { convertToLocale } from "@/lib/util/money"
 import ErrorMessage from "@/modules/checkout/components/error-message"
+import ReadError from "@/modules/checkout/components/read-error"
 import Button from "@/modules/common/components/button"
 import Divider from "@/modules/common/components/divider"
 import Radio from "@/modules/common/components/radio"
@@ -18,11 +19,14 @@ import { useState } from "react"
 type ShippingProps = {
   cart: B2BCart
   availableShippingMethods: HttpTypes.StoreCartShippingOption[] | null
+  /** Set when the shipping options of the cart could not be read. */
+  methodsError?: string
 }
 
 const Shipping: React.FC<ShippingProps> = ({
   cart,
   availableShippingMethods,
+  methodsError,
 }) => {
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -40,6 +44,13 @@ const Shipping: React.FC<ShippingProps> = ({
   )
 
   const selectedMethodId = selectedShippingMethod?.id || ""
+
+  // The summary of a closed step falls back to the method of the cart (the
+  // cart read asks for its name) when the shipping options could not be read.
+  const cartShippingMethod = cart.shipping_methods?.at(-1)
+  const summaryName = selectedShippingMethod?.name ?? cartShippingMethod?.name
+  const summaryAmount =
+    selectedShippingMethod?.amount ?? cartShippingMethod?.amount
 
   const handleEdit = () => {
     router.push(pathname + "?step=delivery", { scroll: false })
@@ -107,7 +118,12 @@ const Shipping: React.FC<ShippingProps> = ({
       </div>
       {isOpen ? (
         <div data-testid="delivery-options-container">
-          <div className="">
+          {methodsError ? (
+            <ReadError
+              error={methodsError}
+              data-testid="delivery-options-read-error"
+            />
+          ) : (
             <RadioGroup value={selectedMethodId} onChange={set}>
               {availableShippingMethods?.map((option) => (
                 <div key={option.id}>
@@ -139,7 +155,7 @@ const Shipping: React.FC<ShippingProps> = ({
                 </div>
               ))}
             </RadioGroup>
-          </div>
+          )}
           <div className="flex flex-col gap-y-2 items-end">
             <ErrorMessage
               error={error}
@@ -164,9 +180,9 @@ const Shipping: React.FC<ShippingProps> = ({
           <div className="text-small-regular pt-2">
             <div className="flex flex-col w-full">
               <Text className="txt-medium text-ui-fg-subtle">
-                {selectedShippingMethod?.name}{" "}
+                {summaryName}{" "}
                 {convertToLocale({
-                  amount: selectedShippingMethod?.amount!,
+                  amount: summaryAmount!,
                   currency_code: cart?.currency_code,
                 })}
               </Text>
