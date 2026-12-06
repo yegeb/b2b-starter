@@ -3,9 +3,12 @@ import {
   addToCart,
   addToCartBulk,
   placeOrder,
+  retrieveCart,
   setContactDetails,
   setShippingMethod,
 } from "@/lib/data/cart"
+import { setCartId } from "@/lib/data/cookies"
+import { retrieveCustomerOrThrow } from "@/lib/data/customer"
 import { getRegion } from "@/lib/data/regions"
 import { BUSY_MESSAGE, GENERIC_MESSAGE } from "@/lib/util/checkout-error"
 import { addLineItemsBulk } from "@/lib/util/server-cart"
@@ -19,6 +22,7 @@ vi.mock("@/lib/config", () => ({
     client: { fetch: vi.fn() },
     store: {
       cart: {
+        create: vi.fn(),
         createLineItem: vi.fn(),
         addShippingMethod: vi.fn(),
         complete: vi.fn(),
@@ -36,7 +40,10 @@ vi.mock("@/lib/data/cookies", () => ({
   removeCartId: vi.fn(),
   setCartId: vi.fn(),
 }))
-vi.mock("@/lib/data/customer", () => ({ retrieveCustomer: vi.fn() }))
+vi.mock("@/lib/data/customer", () => ({
+  retrieveCustomer: vi.fn(),
+  retrieveCustomerOrThrow: vi.fn(),
+}))
 vi.mock("@/lib/data/regions", () => ({ getRegion: vi.fn() }))
 vi.mock("@vercel/analytics/server", () => ({ track: vi.fn() }))
 vi.mock("next/cache", () => ({ revalidateTag: vi.fn() }))
@@ -197,5 +204,64 @@ describe("checkout action failures", () => {
     await expect(setContactDetails(form)).resolves.toEqual({
       error: GENERIC_MESSAGE,
     })
+  })
+})
+
+// The API answers 503 when its Store API gate is full (#275).
+const busy = () =>
+  new FetchError(
+    "The server is busy. Try again in a moment.",
+    "Service Unavailable",
+    503
+  )
+
+describe.each(actions)("$name when the API is busy", ({ add, request }) => {
+  it("keeps the shopper's cart when the cart read fails", async () => {
+    vi.mocked(sdk.client.fetch).mockRejectedValue(busy())
+
+    await expect(add()).rejects.toThrowError("The server is busy")
+    expect(sdk.store.cart.create).not.toHaveBeenCalled()
+    expect(setCartId).not.toHaveBeenCalled()
+    expect(request()).not.toHaveBeenCalled()
+  })
+
+  it("creates no cart without the company when the customer read fails", async () => {
+    vi.mocked(sdk.client.fetch).mockRejectedValue(
+      new FetchError("Cart not found", "Not Found", 404)
+    )
+    vi.mocked(retrieveCustomerOrThrow).mockRejectedValue(busy())
+
+    await expect(add()).rejects.toThrowError("The server is busy")
+    expect(sdk.store.cart.create).not.toHaveBeenCalled()
+    expect(setCartId).not.toHaveBeenCalled()
+  })
+
+  it("creates a new cart for the company when the old one is gone", async () => {
+    vi.mocked(sdk.client.fetch)
+      .mockRejectedValueOnce(new FetchError("Cart not found", "Not Found", 404))
+      .mockResolvedValue({ cart: { id: "cart_2", region_id: "reg_1" } } as never)
+    vi.mocked(retrieveCustomerOrThrow).mockResolvedValue({
+      employee: { company_id: "comp_1" },
+    } as never)
+    vi.mocked(sdk.store.cart.create).mockResolvedValue({
+      cart: { id: "cart_2" },
+    } as never)
+    request().mockResolvedValue({} as never)
+
+    await expect(add()).resolves.toEqual({})
+    expect(sdk.store.cart.create).toHaveBeenCalledWith(
+      { region_id: "reg_1", metadata: { company_id: "comp_1" } },
+      {},
+      {}
+    )
+    expect(setCartId).toHaveBeenCalledWith("cart_2")
+  })
+})
+
+describe("retrieveCart", () => {
+  it("shows no cart when the read fails", async () => {
+    vi.mocked(sdk.client.fetch).mockRejectedValue(busy())
+
+    await expect(retrieveCart()).resolves.toBeNull()
   })
 })

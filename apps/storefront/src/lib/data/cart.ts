@@ -24,16 +24,15 @@ import {
   removeCartId,
   setCartId,
 } from "./cookies"
-import { retrieveCustomer } from "./customer"
+import { retrieveCustomer, retrieveCustomerOrThrow } from "./customer"
 import { getRegion } from "./regions"
 
-export async function retrieveCart(id?: string) {
-  const cartId = id || (await getCartId())
-
-  if (!cartId) {
-    return null
-  }
-
+/**
+ * Reads a cart. Returns null only when the API answers 404, so the cart is
+ * gone. Any other failure, such as the API's 503 when it is busy (#275), is
+ * thrown: the cart may still exist.
+ */
+async function fetchCart(cartId: string): Promise<B2BCart | null> {
   const headers = {
     ...(await getAuthHeaders()),
   }
@@ -56,15 +55,34 @@ export async function retrieveCart(id?: string) {
     .then(({ cart }) => {
       return cart as B2BCart
     })
-    .catch(() => {
-      return null
+    .catch((error) => {
+      if (error instanceof FetchError && error.status === 404) {
+        return null
+      }
+      throw error
     })
 }
 
+/** The cart to show, or null when there is none or the read failed. */
+export async function retrieveCart(id?: string) {
+  const cartId = id || (await getCartId())
+
+  if (!cartId) {
+    return null
+  }
+
+  return await fetchCart(cartId).catch(() => null)
+}
+
+/**
+ * The cart of the cookie, or a new one when there is none. A failed read of
+ * the cart or the customer is thrown, not taken for "no cart": a new cart
+ * would replace the cookie and lose the shopper's cart (#275).
+ */
 export async function getOrSetCart(countryCode: string) {
-  let cart = await retrieveCart()
+  const cartId = await getCartId()
+  let cart = cartId ? await fetchCart(cartId) : null
   const region = await getRegion(countryCode)
-  const customer = await retrieveCustomer()
 
   if (!region) {
     throw new Error(`Region not found for country code: ${countryCode}`)
@@ -75,6 +93,7 @@ export async function getOrSetCart(countryCode: string) {
   }
 
   if (!cart) {
+    const customer = await retrieveCustomerOrThrow()
     const body = {
       region_id: region.id,
       metadata: {
