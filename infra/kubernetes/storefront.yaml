@@ -13,6 +13,24 @@ metadata:
     app.kubernetes.io/component: storefront
 automountServiceAccountToken: false
 ---
+# Storefront priority (#294). At the API's HPA maximum of the trial-max
+# profile every node slot runs an API pod, so a new storefront pod (the
+# third of its HPA, or the surge pod of a rollout) would wait without a
+# node. Its priority is above the API's 0, so it preempts one API pod
+# instead: the storefront scales only when its pods are near the CPU that
+# one Next.js process can use, and then the shop needs the slot more than
+# the API. Its pods preempt no other pod.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: b2b-storefront
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+value: 1000
+preemptionPolicy: PreemptLowerPriority
+globalDefault: false
+description: Storefront pods, which may take the node slot of an API pod (#294).
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -23,8 +41,9 @@ metadata:
     app.kubernetes.io/component: storefront
     b2b-starter/release: "${STOREFRONT_RELEASE_ID}"
 spec:
-  # The sizing profile sets the count (infra/kubernetes/sizing).
-  replicas: ${STOREFRONT_REPLICAS}
+  # No replicas field: the HPA of storefront-autoscaling.yaml or the fixed
+  # count of deploy-release.sh sets it (STOREFRONT_MIN_REPLICAS and
+  # STOREFRONT_MAX_REPLICAS of the sizing profile), and a release keeps it.
   revisionHistoryLimit: 5
   selector:
     matchLabels:
@@ -44,6 +63,26 @@ spec:
     spec:
       serviceAccountName: storefront
       automountServiceAccountToken: false
+      priorityClassName: b2b-storefront
+      # One storefront pod on a node at most while nodes without one exist
+      # (#294). Its request keeps a node with a storefront pod at three API
+      # pods. Under load on 6 December a node with both storefront pods and
+      # four API pods ran at 98 % CPU, next to a node at 4 %. The pods are
+      # placed at rest and stay where they are at the peak, so the rule is
+      # hard: a preference could leave both on the baseline node.
+      # matchLabelKeys counts only the pods of the same ReplicaSet, so a
+      # rollout spreads its new pods.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: b2b-starter
+              app.kubernetes.io/component: storefront
+          matchLabelKeys:
+            - pod-template-hash
       # The standalone server exits at once on SIGTERM (K1). The preStop
       # delay keeps it serving while the load balancer removes the endpoint.
       terminationGracePeriodSeconds: 45
@@ -73,9 +112,11 @@ spec:
             # 600 s (#196). The standalone server reads it in milliseconds.
             - name: KEEP_ALIVE_TIMEOUT
               value: "620000"
+          # CPU request of the sizing profile (#294): 500m in trial-max, the
+          # use of a storefront pod at the f-cap plateau.
           resources:
             requests:
-              cpu: 250m
+              cpu: ${STOREFRONT_CPU_REQUEST}
               memory: 512Mi
             limits:
               memory: 1Gi
