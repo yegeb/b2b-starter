@@ -248,3 +248,90 @@ A backend order without a journal order is a `complete` call that the API finish
 - **The saturated API pods failed their readiness probe.** The ready API pods fell while the Deployment kept its pod count once at 50 users and twice at 100 users. The Service then had fewer endpoints during the overload.
 - **At stress pace 25 users equal about 24 to 35 realistic shoppers.** The capacity table multiplies the journey rate by the 20 s mean realistic think time.
 - **The projection for 10,000 and 100,000 realistic shoppers is an estimate.** With the measured CPU per journey, 10,000 shoppers need about 1,400 API pods on about 210 e2-standard-8 nodes and more database vCPU than one Cloud SQL primary has. The report lists the assumptions and the required changes.
+
+## Balanced trial-max runs, 6 December 2026
+
+These runs measure the balanced trial-max deployment of [#294](https://github.com/yegeb/b2b-starter/issues/294) against the capacity run `f-cap` of the same day (release 94a8c5e, [#287](https://github.com/yegeb/b2b-starter/pull/287)).
+They ran against `https://b2b-starter-48a.site` from the `b2b-locust` VM (e2-standard-2, Locust 2.47.0), with the load test code of main b651016 (#298).
+[`balance-20261206/session.json`](balance-20261206/session.json) lists the runs.
+
+### Setup
+
+- The deployment of #294: API request 800m, API HPA 3 to 22 pods at 26 %, three placeholder pods, two to three storefront pods at 500m on separate nodes, the worker beside a storefront pod and `LEAST_REQUEST` endpoint choice on the Gateway.
+  PostgreSQL on an e2-standard-4 VM with a pool of 5 for each API and worker process, Redis on an e2-small VM.
+- Nodes: six e2-standard-4 nodes at most for the first two runs, six t2d-standard-4 nodes (AMD Milan) for the others.
+  The project used 32 vCPU in both cases.
+- Releases: `e80c15c` for the first run; `cf8cd38` (main 3634835 with the #294 manifests, including #289, #291 and #293) for the others.
+  The backend is the same application code in both, and `cf8cd38` changes only the storefront.
+  Images: `backend:cf8cd38deba4@sha256:82199c7ecc02cf52ea84cd19ef37ea12fb0d6ad215e06a13b9704c9c266fd7b9` and `storefront:cf8cd38deba4@sha256:e29559e627fb07e5689a151601f71dc66eff32fcdbfb25bf992ec7a1576a1d92` in `us-central1-docker.pkg.dev/b2b-starter-48a/b2b-starter`.
+- Realistic pace: think time 10 to 30 s, mix browse 50, cart 25, approval 15 and quote 10, seed 48.
+  The notification and quote document triggers were paused.
+- Each run started from the two-node baseline and used a new fixture batch.
+- The plateau runs had 420 users, a ramp of one user a second, 480 s of warm-up, 300 s of measurement and 60 s of cooldown.
+  The capacity runs used the capacity scenario with the steps of `f-cap`: 50, 100, 150, 200, 250, 300, 400 and 500 users for 300 s each (the first 60 s of each step not measured), then 360 s of recovery at 50 users.
+- Before the capacity runs, every storefront pod rendered `/dk`, `/dk/store` and each product page of the fixtures twice through a port-forward, because product pages render on their first request since #293.
+
+### Runs
+
+HTTP requests a second leave out the journey rows of Locust.
+Node CPU is the share of the allocatable CPU from Cloud Monitoring, over the measured window.
+
+| Run ID | Nodes | Users | HTTP req/s | p95 read / write (ms) | Errors | Node CPU min to max, pool mean | Node CV | API pods a node | PostgreSQL CPU |
+| --- | --- | ---: | ---: | --- | --- | --- | ---: | --- | ---: |
+| `f-cap` step-300 (before #294) | 6 x e2-standard-4 | 300 | 75.7 | 6,506 / 3,166 | 0 | busiest 100 %, pool 72.5 % | | 4, 4, 4, 3, 3, 2 | 47.4 % |
+| [`e80c15c-bal1-hpa-u420-r1`](balance-20261206/e80c15c-bal1-hpa-u420-r1) | 6 x e2-standard-4 | 420 | 89.9 | 5,457 / 10,328 | 4 of 98,632 | 59 to 101 %, 85.0 % | 0.17 | 4, 4, 4, 4, 3, 3 | 58.9 % |
+| [`cf8cd38-bal2-hpa-u420-r1`](balance-20261206/cf8cd38-bal2-hpa-u420-r1) | 6 x e2-standard-4 | 420 | 93.7 | 4,585 / 9,277 | 4 of 103,998 | 77 to 103 %, 89.5 % | 0.095 | 4, 4, 4, 4, 3, 3 | 61.0 % |
+| [`cf8cd38-bal3b-hpa-u420-r1`](balance-20261206/cf8cd38-bal3b-hpa-u420-r1) | 6 x t2d-standard-4 | 420 | 136.7 | 257 / 702 | 1 of 147,817 | 47 to 58 %, 51.5 % | 0.07 | 4, 4, 4, 4, 3, 3 | 85.8 % |
+
+At 420 users both e2 runs were past their capacity: the p95 is far above the limits of #239, and the HTTP rate is what the saturated nodes served.
+On t2d-standard-4 the same 420 users stayed within the limits, so 136.7 is the rate that 420 users ask for, not a limit.
+
+The capacity run [`cf8cd38-balf2-hpa-capacity-u500-r1`](balance-20261206/cf8cd38-balf2-hpa-capacity-u500-r1) passed all eight steps, so its capacity is at least 500 users, the largest step of the scenario.
+`f-cap` passed up to 250 users and failed at 300 on the read p95.
+
+| Step | `f-cap` HTTP req/s | `f-cap` p95 read / write (ms) | `f-cap` busiest node, pool | Balanced HTTP req/s | Balanced p95 read / write (ms) | Balanced node CPU min to max, pool | API pod request share max / mean | PostgreSQL CPU | Redis VM CPU (of its reserved vCPU) | Generator VM CPU |
+| --- | ---: | --- | --- | ---: | --- | --- | ---: | ---: | ---: | ---: |
+| 50 | 16.1 | 339 / 954 | 43 %, 37 % | 16.6 | 156 / 384 | 21 to 22 %, 18 % (4 nodes) | 1.20 | 13.8 % | 18.9 % | 13.1 % |
+| 100 | 32.5 | 293 / 728 | 42 %, 32 % | 33.7 | 151 / 360 | 18 to 24 %, 19 % | 1.42 | 24.3 % | 24.7 % | 15.8 % |
+| 150 | 48.9 | 377 / 929 | 60 %, 45 % | 50.7 | 154 / 352 | 20 to 26 %, 23 % | 1.47 | 33.3 % | 31.4 % | 18.0 % |
+| 200 | 62.9 | 671 / 1,380 | 76 %, 57 % | 68.0 | 165 / 391 | 26 to 30 %, 29 % | 1.30 | 43.3 % | 39.8 % | 20.3 % |
+| 250 | 74.3 | 1,367 / 2,214 | 88 %, 67 % | 84.0 | 179 / 430 | 32 to 38 %, 35 % | 1.23 | 53.2 % | 45.5 % | 20.5 % |
+| 300 | 75.7 (fail) | 6,506 / 3,166 | 100 %, 72.5 % | 99.3 | 194 / 463 | 36 to 44 %, 40 % | 1.27 | 59.6 % | 50.4 % | 21.9 % |
+| 400 | | | | 132.3 | 249 / 632 | 48 to 59 %, 52 % | 1.13 | 80.9 % | 60.2 % | 25.9 % |
+| 500 | | | | 159.6 | 401 / 1,057 | 59 to 67 %, 62.5 % | 1.21 | 95.3 % | 65.6 % | 27.6 % |
+
+The balanced columns come from `balance.md` of the run.
+The node CPU coefficient of variation was 0.05 to 0.08 from 200 users on, and the busiest node stayed within 1.13 times the mean.
+The balance report of [#298](https://github.com/yegeb/b2b-starter/pull/298) calls a window even when the busiest node and the busiest API pod are at most 1.2 times the mean of their kind.
+The nodes met it at every step.
+The API pod request share met it only at step-400: from 200 users on the busiest pod got 1.13 to 1.30 times the mean share (1.21 at step-500), so the report marks the other steps uneven.
+The CPU of the busiest pod stayed within 1.19 times the mean, and the pods of a node share its CPU, so the node spread is the one that limits the API.
+Below 200 users the HPA still added pods, and the request share of the newest pods was lower while they warmed up.
+
+The recovery phase at 50 users after 500 users passed: no failed request after the first 6 s, p95 167 ms read and 359 ms write.
+These are the values of `evaluate_run.py`; the capacity table of `session_report.py` takes the whole 360 s window, which also holds the requests of the 450 users that stop at its start, and gives 254 ms read and 754 ms write.
+The run did not overload the system, so this recovery does not repeat the overload of [#299](https://github.com/yegeb/b2b-starter/issues/299).
+
+`check_outcomes.py` reconciled the orders of every run: 6,929, 7,325, 10,392, 2,649 and 14,832 orders in the journal of `bal1`, `bal2`, `bal3b`, `balf` and `balf2`, each found once in the backend, with no unrecorded order, quote send or approval request.
+Its result is fail only because Locust exits with 1 when any request fails.
+
+### Findings
+
+- **The configuration balanced the nodes, and the hardware then decided the rest.**
+  On e2-standard-4 the balanced layout raised the HTTP rate at saturation from 75.7 to 89.9 and 93.7 requests a second (+19 % and +24 %) and the pool mean from 72.5 % to 85 to 89.5 %.
+  The remaining node spread came from the CPU platforms of E2: the API needed 107 to 121 ms of CPU for each request on an AMD Rome node and 124 to 150 ms on the Intel Broadwell nodes, while `LEAST_REQUEST` gave every API pod 3.7 to 6.3 % of the requests.
+- **t2d-standard-4 nodes doubled the capacity.**
+  Every node is AMD Milan with one physical core for each vCPU, and an API request needed 45 to 65 ms of CPU.
+  The capacity scenario passed 500 users at 159.6 HTTP requests a second with a p95 of 401 ms read and 1,057 ms write; `f-cap` passed 250 users at 74.3.
+  The nodes cost about USD 0.169 an hour each, against 0.134 for e2-standard-4.
+- **PostgreSQL is the next limit.**
+  It used 0.6 % of its CPU for each HTTP request a second on both node types and reached 95.3 % at 500 users, while the nodes averaged 62.5 %.
+  At 300 users and more, some API processes had all 5 of their pool connections busy.
+  More users need more database CPU: a larger PostgreSQL VM within the 32 vCPU quota, which means fewer node vCPU, or fewer database queries for each request.
+- **The load balancer answered a few POST requests with HTTP 502 `internal_error`.**
+  A first capacity run, [`cf8cd38-balf-hpa-capacity-u500-r1`](balance-20261206/cf8cd38-balf-hpa-capacity-u500-r1), stopped at 150 users: two such responses 0.6 s apart failed 2 of 1,741 journeys (0.115 %, limit 0.1 %), while the p95 was 164 ms read and 387 ms write and the nodes were 22 to 33 % busy.
+  The rerun had one such pair at 500 users, within the limit.
+  The load balancer logs show 9 of them on 6 December after 17:00 and 1 before, all POST requests to the API, with no pod, endpoint or node event at the same time.
+  The cause is open: [#300](https://github.com/yegeb/b2b-starter/issues/300).
+- **Two requests failed in the client.**
+  `POST /store/carts` got no response after 2 to 3 ms twice (HTTP 0), once at 100 users and once 6 s after the recovery started.

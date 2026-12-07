@@ -1,0 +1,33 @@
+{
+  "run_id": "cf8cd38-balf-hpa-capacity-u500-r1",
+  "fixture_batch": "balf",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 150,
+    "started": 150,
+    "failed_to_start": 0,
+    "stopped": 150
+  },
+  "journeys": 5288,
+  "successful_journeys": 5286,
+  "checked_records": {
+    "order": 2649,
+    "approval": 754,
+    "quote": 521
+  },
+  "backend_orders": 2649,
+  "journal_orders": 2649,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 2649,
+    "quote_sends": 521
+  },
+  "stock": null,
+  "problems": [
+    "Locust exited with 1."
+  ],
+  "result": "fail"
+}

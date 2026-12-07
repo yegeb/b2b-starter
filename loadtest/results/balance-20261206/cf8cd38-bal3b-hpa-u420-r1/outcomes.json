@@ -1,0 +1,33 @@
+{
+  "run_id": "cf8cd38-bal3b-hpa-u420-r1",
+  "fixture_batch": "bal3b",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 420,
+    "started": 420,
+    "failed_to_start": 0,
+    "stopped": 420
+  },
+  "journeys": 20957,
+  "successful_journeys": 20956,
+  "checked_records": {
+    "order": 10392,
+    "approval": 3032,
+    "quote": 2058
+  },
+  "backend_orders": 10392,
+  "journal_orders": 10392,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 10392,
+    "quote_sends": 2058
+  },
+  "stock": null,
+  "problems": [
+    "Locust exited with 1."
+  ],
+  "result": "fail"
+}

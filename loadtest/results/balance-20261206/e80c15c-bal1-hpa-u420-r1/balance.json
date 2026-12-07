@@ -1,0 +1,88 @@
+{
+  "run_id": "e80c15c-bal1-hpa-u420-r1",
+  "even_limit": 1.2,
+  "machines": {},
+  "windows": [
+    {
+      "window": "measure",
+      "users": null,
+      "start_utc": "2026-12-06T17:01:14.766Z",
+      "end_utc": "2026-12-06T17:06:14.766Z",
+      "http_requests_per_s_lb_api": 62.24,
+      "nodes": null,
+      "api_pods": null,
+      "pods_by_node": {},
+      "postgres": {
+        "machine_type": null,
+        "vm_cpu_percent": 58.91,
+        "vm_memory_percent": 31.52,
+        "connections": 115.0,
+        "connections_percent": 76.67,
+        "active_mean": 1.85,
+        "active_max": 5.0,
+        "lock_waits_max": 0.0,
+        "clients": null
+      },
+      "redis": {
+        "machine_type": null,
+        "vm_cpu_percent": 44.69,
+        "process_cpu_percent": 10.29,
+        "vm_memory_percent": 24.25
+      },
+      "generator": {
+        "machine_type": null,
+        "vm_cpu_percent": 21.38,
+        "locust_process_cpu_percent": 17.71
+      },
+      "resources": [
+        {
+          "resource": "PostgreSQL VM",
+          "kind": "postgres",
+          "cpu_percent": 58.91,
+          "of": "vCPU",
+          "machine_type": null
+        },
+        {
+          "resource": "Redis VM",
+          "kind": "redis",
+          "cpu_percent": 44.69,
+          "of": "reserved vCPU",
+          "machine_type": null
+        },
+        {
+          "resource": "generator VM",
+          "kind": "generator",
+          "cpu_percent": 21.38,
+          "of": "vCPU",
+          "machine_type": null
+        }
+      ],
+      "busiest": {
+        "resource": "PostgreSQL VM",
+        "kind": "postgres",
+        "cpu_percent": 58.91,
+        "of": "vCPU",
+        "machine_type": null
+      },
+      "idlest": {
+        "resource": "generator VM",
+        "kind": "generator",
+        "cpu_percent": 21.38,
+        "of": "vCPU",
+        "machine_type": null
+      },
+      "memory_busiest": {
+        "resource": "PostgreSQL VM",
+        "memory_percent": 31.52
+      },
+      "verdict": {
+        "balanced": null,
+        "checks": {},
+        "limit": 1.2
+      }
+    }
+  ],
+  "missing": [
+    "telemetry/telemetry_entities.csv: per-node and per-pod series (export again with this version of export_telemetry.py)"
+  ]
+}

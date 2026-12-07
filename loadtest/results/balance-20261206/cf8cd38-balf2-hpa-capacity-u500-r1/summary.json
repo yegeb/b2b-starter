@@ -1,0 +1,249 @@
+{
+  "fixture_batch": "balf2",
+  "mode": "mix",
+  "seed": 48,
+  "mix_weights": {
+    "browse": 50,
+    "cart": 25,
+    "approval": 15,
+    "quote": 10
+  },
+  "wait_s": [
+    10.0,
+    30.0
+  ],
+  "test_start_utc": "2026-12-06T20:14:51.287Z",
+  "test_stop_utc": "2026-12-06T21:02:52.181Z",
+  "users": {
+    "planned": 500,
+    "started": 500,
+    "failed_to_start": 0,
+    "stopped": 500
+  },
+  "journeys": {
+    "browse": {
+      "ok": 14864,
+      "failed": 0,
+      "interrupted": 0
+    },
+    "cart": {
+      "ok": 7588,
+      "failed": 3,
+      "interrupted": 0
+    },
+    "approval": {
+      "ok": 4328,
+      "failed": 0,
+      "interrupted": 0
+    },
+    "quote": {
+      "ok": 2916,
+      "failed": 1,
+      "interrupted": 0
+    }
+  },
+  "journey_failures": {
+    "cart: POST /store/carts": 2,
+    "quote: POST /admin/quotes/{quote}/send": 1,
+    "cart: POST /store/payment-collections/{collection}/payment-sessions": 1
+  },
+  "actual_mix_percent": {
+    "browse": 50.0,
+    "cart": 25.6,
+    "approval": 14.6,
+    "quote": 9.8
+  },
+  "side_effects": {
+    "orders": 14832,
+    "quote_sends": 2916
+  },
+  "generator_process_cpu_percent": {
+    "samples": 575,
+    "interval_s": 5,
+    "mean": 14.8,
+    "max": 56.8
+  },
+  "phases_utc": [
+    {
+      "phase": "step-50",
+      "start": "2026-12-06T20:14:51.287Z",
+      "end": "2026-12-06T20:19:51.287Z",
+      "measured_start": "2026-12-06T20:15:51.287Z",
+      "measured": true,
+      "step": true,
+      "users": 50
+    },
+    {
+      "phase": "step-100",
+      "start": "2026-12-06T20:19:51.287Z",
+      "end": "2026-12-06T20:24:51.287Z",
+      "measured_start": "2026-12-06T20:20:51.287Z",
+      "measured": true,
+      "step": true,
+      "users": 100
+    },
+    {
+      "phase": "step-150",
+      "start": "2026-12-06T20:24:51.287Z",
+      "end": "2026-12-06T20:29:51.287Z",
+      "measured_start": "2026-12-06T20:25:51.287Z",
+      "measured": true,
+      "step": true,
+      "users": 150
+    },
+    {
+      "phase": "step-200",
+      "start": "2026-12-06T20:29:51.287Z",
+      "end": "2026-12-06T20:34:51.287Z",
+      "measured_start": "2026-12-06T20:30:51.287Z",
+      "measured": true,
+      "step": true,
+      "users": 200
+    },
+    {
+      "phase": "step-250",
+      "start": "2026-12-06T20:34:51.287Z",
+      "end": "2026-12-06T20:39:51.287Z",
+      "measured_start": "2026-12-06T20:35:51.287Z",
+      "measured": true,
+      "step": true,
+      "users": 250
+    },
+    {
+      "phase": "step-300",
+      "start": "2026-12-06T20:39:51.287Z",
+      "end": "2026-12-06T20:44:51.287Z",
+      "measured_start": "2026-12-06T20:40:51.287Z",
+      "measured": true,
+      "step": true,
+      "users": 300
+    },
+    {
+      "phase": "step-400",
+      "start": "2026-12-06T20:44:51.287Z",
+      "end": "2026-12-06T20:49:51.287Z",
+      "measured_start": "2026-12-06T20:45:51.287Z",
+      "measured": true,
+      "step": true,
+      "users": 400
+    },
+    {
+      "phase": "step-500",
+      "start": "2026-12-06T20:49:51.287Z",
+      "end": "2026-12-06T20:54:51.287Z",
+      "measured_start": "2026-12-06T20:50:51.287Z",
+      "measured": true,
+      "step": true,
+      "users": 500
+    },
+    {
+      "phase": "recovery",
+      "start": "2026-12-06T20:54:51.287Z",
+      "end": "2026-12-06T21:00:51.287Z",
+      "measured_start": "2026-12-06T20:54:51.287Z",
+      "measured": true,
+      "step": false,
+      "users": 50
+    },
+    {
+      "phase": "cooldown",
+      "start": "2026-12-06T21:00:51.287Z",
+      "end": "2026-12-06T21:02:51.287Z",
+      "measured_start": "2026-12-06T21:00:51.287Z",
+      "measured": false,
+      "step": false,
+      "users": 0
+    }
+  ],
+  "steps": [
+    {
+      "step": "step-50",
+      "users": 50,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 0.0 (limit 0.001): 0 of 3986",
+        "PASS journey_failures 0.0 (limit 0.001): 0 of 566",
+        "PASS p95_read_ms 156.0 (limit 2000.0): 2068 samples",
+        "PASS p95_write_ms 383.5 (limit 5000.0): 1918 samples"
+      ]
+    },
+    {
+      "step": "step-100",
+      "users": 100,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 0.0 (limit 0.001): 0 of 8090",
+        "PASS journey_failures 0.0 (limit 0.001): 0 of 1159",
+        "PASS p95_read_ms 151.3 (limit 2000.0): 4302 samples",
+        "PASS p95_write_ms 360.3 (limit 5000.0): 3788 samples"
+      ]
+    },
+    {
+      "step": "step-150",
+      "users": 150,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 0.0 (limit 0.001): 0 of 12166",
+        "PASS journey_failures 0.0 (limit 0.001): 0 of 1738",
+        "PASS p95_read_ms 153.9 (limit 2000.0): 6376 samples",
+        "PASS p95_write_ms 351.8 (limit 5000.0): 5790 samples"
+      ]
+    },
+    {
+      "step": "step-200",
+      "users": 200,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 0.0 (limit 0.001): 0 of 16311",
+        "PASS journey_failures 0.0 (limit 0.001): 0 of 2315",
+        "PASS p95_read_ms 165.4 (limit 2000.0): 8482 samples",
+        "PASS p95_write_ms 391.2 (limit 5000.0): 7829 samples"
+      ]
+    },
+    {
+      "step": "step-250",
+      "users": 250,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 0.0 (limit 0.001): 0 of 20151",
+        "PASS journey_failures 0.0 (limit 0.001): 0 of 2855",
+        "PASS p95_read_ms 179.1 (limit 2000.0): 10494 samples",
+        "PASS p95_write_ms 429.7 (limit 5000.0): 9657 samples"
+      ]
+    },
+    {
+      "step": "step-300",
+      "users": 300,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 0.0 (limit 0.001): 0 of 23829",
+        "PASS journey_failures 0.0 (limit 0.001): 0 of 3447",
+        "PASS p95_read_ms 193.8 (limit 2000.0): 12866 samples",
+        "PASS p95_write_ms 462.5 (limit 5000.0): 10963 samples"
+      ]
+    },
+    {
+      "step": "step-400",
+      "users": 400,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 0.0 (limit 0.001): 0 of 31758",
+        "PASS journey_failures 0.0 (limit 0.001): 0 of 4534",
+        "PASS p95_read_ms 248.6 (limit 2000.0): 16795 samples",
+        "PASS p95_write_ms 632.0 (limit 5000.0): 14963 samples"
+      ]
+    },
+    {
+      "step": "step-500",
+      "users": 500,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 5.2e-05 (limit 0.001): 2 of 38300",
+        "PASS journey_failures 0.000366 (limit 0.001): 2 of 5471",
+        "PASS p95_read_ms 400.7 (limit 2000.0): 20255 samples",
+        "PASS p95_write_ms 1057.2 (limit 5000.0): 18045 samples"
+      ]
+    }
+  ],
+  "stopped_at_step": null
+}

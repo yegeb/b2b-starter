@@ -1,0 +1,493 @@
+{
+  "run_id": "cf8cd38-bal2-hpa-u420-r1",
+  "even_limit": 1.2,
+  "machines": {
+    "generator": "e2-standard-2",
+    "postgres": "e2-standard-4",
+    "redis": "e2-small",
+    "node": {
+      "e2-standard-4": 6
+    }
+  },
+  "windows": [
+    {
+      "window": "measure",
+      "users": null,
+      "start_utc": "2026-12-06T18:06:04.002Z",
+      "end_utc": "2026-12-06T18:11:04.002Z",
+      "http_requests_per_s_lb_api": 61.97,
+      "nodes": {
+        "count": 6,
+        "whole_window": 6,
+        "cpu_percent": {
+          "count": 6,
+          "min": 76.95,
+          "mean": 89.52,
+          "max": 102.67,
+          "cv": 0.095,
+          "max_over_mean": 1.147
+        },
+        "pool_cpu_percent": 89.45,
+        "memory_percent": {
+          "count": 6,
+          "min": 19.69,
+          "mean": 20.13,
+          "max": 21.29,
+          "cv": 0.027,
+          "max_over_mean": 1.057
+        },
+        "by_node": [
+          {
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-6lg8",
+            "cpu_percent": 82.13,
+            "cpu_cores": 3.223,
+            "allocatable_cores": 3.92,
+            "memory_percent": 21.29,
+            "whole_window": true
+          },
+          {
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-7n46",
+            "cpu_percent": 95.04,
+            "cpu_cores": 3.718,
+            "allocatable_cores": 3.92,
+            "memory_percent": 19.74,
+            "whole_window": true
+          },
+          {
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-lk7n",
+            "cpu_percent": 93.2,
+            "cpu_cores": 3.648,
+            "allocatable_cores": 3.92,
+            "memory_percent": 19.95,
+            "whole_window": true
+          },
+          {
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-sgr2",
+            "cpu_percent": 76.95,
+            "cpu_cores": 3.016,
+            "allocatable_cores": 3.92,
+            "memory_percent": 20.2,
+            "whole_window": true
+          },
+          {
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-xkbr",
+            "cpu_percent": 87.14,
+            "cpu_cores": 3.41,
+            "allocatable_cores": 3.92,
+            "memory_percent": 19.69,
+            "whole_window": true
+          },
+          {
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-z6z6",
+            "cpu_percent": 102.67,
+            "cpu_cores": 4.025,
+            "allocatable_cores": 3.92,
+            "memory_percent": 19.93,
+            "whole_window": true
+          }
+        ]
+      },
+      "api_pods": {
+        "count": 22,
+        "whole_window": 22,
+        "requests_per_s_total": 133.32,
+        "requests_per_s": {
+          "count": 22,
+          "min": 4.99,
+          "mean": 6.06,
+          "max": 8.41,
+          "cv": 0.127,
+          "max_over_mean": 1.389
+        },
+        "even_share_percent": 4.55,
+        "share_percent": {
+          "count": 22,
+          "min": 3.74,
+          "mean": 4.55,
+          "max": 6.31,
+          "cv": 0.127,
+          "max_over_mean": 1.388
+        },
+        "cpu_cores": {
+          "count": 22,
+          "min": 0.63,
+          "mean": 0.8,
+          "max": 0.97,
+          "cv": 0.121,
+          "max_over_mean": 1.214
+        },
+        "by_pod": [
+          {
+            "pod": "api-7c5bd64f78-46cj7",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-xkbr",
+            "requests": 1770.0,
+            "requests_per_s": 5.899,
+            "cpu_cores": 0.792,
+            "cpu_ms_per_request": 134.2,
+            "whole_window": true,
+            "share_percent": 4.43
+          },
+          {
+            "pod": "api-7c5bd64f78-4d4dr",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-z6z6",
+            "requests": 2034.0,
+            "requests_per_s": 6.778,
+            "cpu_cores": 0.95,
+            "cpu_ms_per_request": 140.2,
+            "whole_window": true,
+            "share_percent": 5.09
+          },
+          {
+            "pod": "api-7c5bd64f78-6ds59",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-z6z6",
+            "requests": 1737.0,
+            "requests_per_s": 5.792,
+            "cpu_cores": 0.842,
+            "cpu_ms_per_request": 145.3,
+            "whole_window": true,
+            "share_percent": 4.34
+          },
+          {
+            "pod": "api-7c5bd64f78-729c5",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-6lg8",
+            "requests": 1788.0,
+            "requests_per_s": 5.962,
+            "cpu_cores": 0.72,
+            "cpu_ms_per_request": 120.7,
+            "whole_window": true,
+            "share_percent": 4.47
+          },
+          {
+            "pod": "api-7c5bd64f78-74s6f",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-7n46",
+            "requests": 2031.0,
+            "requests_per_s": 6.769,
+            "cpu_cores": 0.825,
+            "cpu_ms_per_request": 121.8,
+            "whole_window": true,
+            "share_percent": 5.08
+          },
+          {
+            "pod": "api-7c5bd64f78-8226k",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-z6z6",
+            "requests": 1774.0,
+            "requests_per_s": 5.912,
+            "cpu_cores": 0.888,
+            "cpu_ms_per_request": 150.2,
+            "whole_window": true,
+            "share_percent": 4.44
+          },
+          {
+            "pod": "api-7c5bd64f78-8km8v",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-z6z6",
+            "requests": 2053.0,
+            "requests_per_s": 6.845,
+            "cpu_cores": 0.95,
+            "cpu_ms_per_request": 138.7,
+            "whole_window": true,
+            "share_percent": 5.13
+          },
+          {
+            "pod": "api-7c5bd64f78-92bvc",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-lk7n",
+            "requests": 1664.0,
+            "requests_per_s": 5.548,
+            "cpu_cores": 0.786,
+            "cpu_ms_per_request": 141.7,
+            "whole_window": true,
+            "share_percent": 4.16
+          },
+          {
+            "pod": "api-7c5bd64f78-bbvj8",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-lk7n",
+            "requests": 1700.0,
+            "requests_per_s": 5.667,
+            "cpu_cores": 0.83,
+            "cpu_ms_per_request": 146.4,
+            "whole_window": true,
+            "share_percent": 4.25
+          },
+          {
+            "pod": "api-7c5bd64f78-bxxrp",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-sgr2",
+            "requests": 1497.0,
+            "requests_per_s": 4.99,
+            "cpu_cores": 0.665,
+            "cpu_ms_per_request": 133.3,
+            "whole_window": true,
+            "share_percent": 3.74
+          },
+          {
+            "pod": "api-7c5bd64f78-fl7kl",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-6lg8",
+            "requests": 2052.0,
+            "requests_per_s": 6.84,
+            "cpu_cores": 0.734,
+            "cpu_ms_per_request": 107.4,
+            "whole_window": true,
+            "share_percent": 5.13
+          },
+          {
+            "pod": "api-7c5bd64f78-lsckt",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-xkbr",
+            "requests": 1540.0,
+            "requests_per_s": 5.133,
+            "cpu_cores": 0.736,
+            "cpu_ms_per_request": 143.3,
+            "whole_window": true,
+            "share_percent": 3.85
+          },
+          {
+            "pod": "api-7c5bd64f78-m9mmp",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-7n46",
+            "requests": 2525.0,
+            "requests_per_s": 8.415,
+            "cpu_cores": 0.973,
+            "cpu_ms_per_request": 115.6,
+            "whole_window": true,
+            "share_percent": 6.31
+          },
+          {
+            "pod": "api-7c5bd64f78-mfw2h",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-xkbr",
+            "requests": 1623.0,
+            "requests_per_s": 5.412,
+            "cpu_cores": 0.713,
+            "cpu_ms_per_request": 131.7,
+            "whole_window": true,
+            "share_percent": 4.06
+          },
+          {
+            "pod": "api-7c5bd64f78-pr5td",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-lk7n",
+            "requests": 1809.0,
+            "requests_per_s": 6.03,
+            "cpu_cores": 0.84,
+            "cpu_ms_per_request": 139.3,
+            "whole_window": true,
+            "share_percent": 4.52
+          },
+          {
+            "pod": "api-7c5bd64f78-q85vt",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-xkbr",
+            "requests": 1892.0,
+            "requests_per_s": 6.306,
+            "cpu_cores": 0.829,
+            "cpu_ms_per_request": 131.5,
+            "whole_window": true,
+            "share_percent": 4.73
+          },
+          {
+            "pod": "api-7c5bd64f78-sntcg",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-sgr2",
+            "requests": 1691.0,
+            "requests_per_s": 5.638,
+            "cpu_cores": 0.7,
+            "cpu_ms_per_request": 124.2,
+            "whole_window": true,
+            "share_percent": 4.23
+          },
+          {
+            "pod": "api-7c5bd64f78-vwf6f",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-7n46",
+            "requests": 1908.0,
+            "requests_per_s": 6.36,
+            "cpu_cores": 0.856,
+            "cpu_ms_per_request": 134.5,
+            "whole_window": true,
+            "share_percent": 4.77
+          },
+          {
+            "pod": "api-7c5bd64f78-whzpv",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-7n46",
+            "requests": 1550.0,
+            "requests_per_s": 5.168,
+            "cpu_cores": 0.721,
+            "cpu_ms_per_request": 139.6,
+            "whole_window": true,
+            "share_percent": 3.88
+          },
+          {
+            "pod": "api-7c5bd64f78-xdgjt",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-sgr2",
+            "requests": 1742.0,
+            "requests_per_s": 5.808,
+            "cpu_cores": 0.715,
+            "cpu_ms_per_request": 123.1,
+            "whole_window": true,
+            "share_percent": 4.36
+          },
+          {
+            "pod": "api-7c5bd64f78-xglpm",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-6lg8",
+            "requests": 1597.0,
+            "requests_per_s": 5.322,
+            "cpu_cores": 0.628,
+            "cpu_ms_per_request": 118.1,
+            "whole_window": true,
+            "share_percent": 3.99
+          },
+          {
+            "pod": "api-7c5bd64f78-xwn8l",
+            "node": "gke-b2b-gke-b2b-pool-3fefaf71-lk7n",
+            "requests": 2020.0,
+            "requests_per_s": 6.734,
+            "cpu_cores": 0.942,
+            "cpu_ms_per_request": 139.9,
+            "whole_window": true,
+            "share_percent": 5.05
+          }
+        ]
+      },
+      "pods_by_node": {
+        "gke-b2b-gke-b2b-pool-3fefaf71-6lg8": {
+          "api": 3,
+          "cpu_cores": 2.846,
+          "storefront": 1,
+          "worker": 1
+        },
+        "gke-b2b-gke-b2b-pool-3fefaf71-7n46": {
+          "api": 4,
+          "cpu_cores": 3.374
+        },
+        "gke-b2b-gke-b2b-pool-3fefaf71-lk7n": {
+          "api": 4,
+          "cpu_cores": 3.397
+        },
+        "gke-b2b-gke-b2b-pool-3fefaf71-sgr2": {
+          "api": 3,
+          "cpu_cores": 2.661,
+          "storefront": 1
+        },
+        "gke-b2b-gke-b2b-pool-3fefaf71-xkbr": {
+          "api": 4,
+          "cpu_cores": 3.07
+        },
+        "gke-b2b-gke-b2b-pool-3fefaf71-z6z6": {
+          "api": 4,
+          "cpu_cores": 3.629
+        }
+      },
+      "postgres": {
+        "machine_type": "e2-standard-4",
+        "vm_cpu_percent": 61.03,
+        "vm_memory_percent": 32.42,
+        "connections": 115.0,
+        "connections_percent": 76.67,
+        "active_mean": 1.81,
+        "active_max": 6.0,
+        "lock_waits_max": 0.0,
+        "clients": {
+          "count": 23,
+          "busy_mean": {
+            "count": 23,
+            "min": 0.16,
+            "mean": 0.31,
+            "max": 0.53,
+            "cv": 0.375,
+            "max_over_mean": 1.711
+          },
+          "busy_max": 5.0,
+          "open_max": 5.0,
+          "busiest_client": "worker-6dd7bdc7b8-65njq"
+        }
+      },
+      "redis": {
+        "machine_type": "e2-small",
+        "vm_cpu_percent": 46.26,
+        "process_cpu_percent": 10.25,
+        "vm_memory_percent": 24.52
+      },
+      "generator": {
+        "machine_type": "e2-standard-2",
+        "vm_cpu_percent": 24.58,
+        "locust_process_cpu_percent": 20.67
+      },
+      "resources": [
+        {
+          "resource": "node z6z6",
+          "kind": "node",
+          "cpu_percent": 102.67,
+          "of": "allocatable CPU"
+        },
+        {
+          "resource": "node 7n46",
+          "kind": "node",
+          "cpu_percent": 95.04,
+          "of": "allocatable CPU"
+        },
+        {
+          "resource": "node lk7n",
+          "kind": "node",
+          "cpu_percent": 93.2,
+          "of": "allocatable CPU"
+        },
+        {
+          "resource": "node xkbr",
+          "kind": "node",
+          "cpu_percent": 87.14,
+          "of": "allocatable CPU"
+        },
+        {
+          "resource": "node 6lg8",
+          "kind": "node",
+          "cpu_percent": 82.13,
+          "of": "allocatable CPU"
+        },
+        {
+          "resource": "node sgr2",
+          "kind": "node",
+          "cpu_percent": 76.95,
+          "of": "allocatable CPU"
+        },
+        {
+          "resource": "PostgreSQL VM",
+          "kind": "postgres",
+          "cpu_percent": 61.03,
+          "of": "vCPU",
+          "machine_type": "e2-standard-4"
+        },
+        {
+          "resource": "Redis VM",
+          "kind": "redis",
+          "cpu_percent": 46.26,
+          "of": "reserved vCPU",
+          "machine_type": "e2-small"
+        },
+        {
+          "resource": "generator VM",
+          "kind": "generator",
+          "cpu_percent": 24.58,
+          "of": "vCPU",
+          "machine_type": "e2-standard-2"
+        }
+      ],
+      "busiest": {
+        "resource": "node z6z6",
+        "kind": "node",
+        "cpu_percent": 102.67,
+        "of": "allocatable CPU"
+      },
+      "idlest": {
+        "resource": "generator VM",
+        "kind": "generator",
+        "cpu_percent": 24.58,
+        "of": "vCPU",
+        "machine_type": "e2-standard-2"
+      },
+      "memory_busiest": {
+        "resource": "PostgreSQL VM",
+        "memory_percent": 32.42
+      },
+      "verdict": {
+        "balanced": false,
+        "checks": {
+          "nodes_even": true,
+          "api_requests_even": false
+        },
+        "limit": 1.2
+      }
+    }
+  ],
+  "missing": []
+}

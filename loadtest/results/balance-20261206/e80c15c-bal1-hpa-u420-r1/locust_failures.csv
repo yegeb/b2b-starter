@@ -1,0 +1,7 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+JOURNEY,approval,JourneyFailure('POST /store/carts/{cart}/complete: HTTP 0: '),1,2026-12-06T17:05:21Z,2026-12-06T17:05:21Z
+JOURNEY,cart,JourneyFailure('POST /store/carts: HTTP 0: '),2,2026-12-06T17:00:21Z,2026-12-06T17:00:21Z
+JOURNEY,approval,JourneyFailure('POST /store/carts: HTTP 0: '),1,2026-12-06T17:00:25Z,2026-12-06T17:00:25Z
+JOURNEY,browse,JourneyFailure('unexpected: error: Error -5 while decompressing data: incomplete or truncated stream'),1,2026-12-06T17:00:11Z,2026-12-06T17:00:11Z
+POST,/store/carts/{cart}/complete,"CatchResponseError('HTTP 0, expected 200: ')",1,2026-12-06T17:05:21Z,2026-12-06T17:05:21Z
+POST,/store/carts,"CatchResponseError('HTTP 0, expected 200: ')",3,2026-12-06T17:00:21Z,2026-12-06T17:00:25Z
