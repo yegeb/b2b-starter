@@ -13,7 +13,8 @@ over the local socket. The Redis probe reads the password from the server
 configuration on the VM, sends ``PING``, ``INFO`` and ``SLOWLOG LEN`` to
 the local TLS port and prints only the selected fields. It also sends
 ``INFO`` to the cache Redis server of the Caching Module on the same VM
-(#305) and prints its fields with the prefix ``cache_``. No password or
+(#305) and prints its fields with the prefix ``cache_``, and reads the
+depth of the event bus queue of BullMQ in the shared Redis. No password or
 query text leaves the VM.
 
 The module uses only the standard library, so the unit tests run without
@@ -91,6 +92,26 @@ CACHE_FIELDS = (
     "errorstat_OOM",
 )
 
+# The BullMQ queue of Medusa's Redis event bus (BullMQ 5): its job lists and
+# sets, and its job counter. Completed jobs are removed, so the lists hold
+# the backlog of the worker. The Caching Module subscribes to every event,
+# so with the cache every event becomes a job (#305).
+EVENT_QUEUE_PREFIX = "RedisEventBusService:events-queue:"
+EVENT_QUEUE_FIELDS = (
+    ("events_waiting", "LLEN", "wait"),
+    ("events_active", "LLEN", "active"),
+    ("events_delayed", "ZCARD", "delayed"),
+    ("events_prioritized", "ZCARD", "prioritized"),
+    ("events_failed", "ZCARD", "failed"),
+)
+# The names of the values that the script returns, in order.
+_EVENT_QUEUE_NAMES = [name for name, _, _ in EVENT_QUEUE_FIELDS] + ["events_total"]
+_EVENT_QUEUE_LUA = (
+    f'local p="{EVENT_QUEUE_PREFIX}" return {{'
+    + ",".join(f'redis.call("{cmd}",p.."{key}")' for _, cmd, key in EVENT_QUEUE_FIELDS)
+    + ',tonumber(redis.call("GET",p.."id") or "0")}'
+)
+
 # The probe runs as root. A session without a terminal gets no hangup
 # signal when the caller goes away, so the loop waits on its standard
 # input, the SSH channel, instead of sleeping: the caller never writes to
@@ -128,10 +149,13 @@ _REDIS_BODY = """
     BEGIN { n = split(want, k, " "); for (i = 1; i <= n; i++) w[k[i]] = 1 }
     ($1 in w) { v = $2; sub(/^count=/, "", v); sub(/,.*/, "", v)
       printf "%s\\"cache_%s\\":%s", sep, $1, v; sep = "," }')
+  queue=$(rc EVAL "$QUEUE_LUA" 0 2>/dev/null | tr -d '\\r' | awk -v names="$QUEUE_NAMES" '
+    BEGIN { split(names, k, " ") }
+    /^[0-9]+$/ { printf "%s\\"%s\\":%s", sep, k[NR], $1; sep = "," }')
   if [ "$pong" = PONG ]; then
     ms=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.1f", (b - a) / 1e6 }')
-    printf '%s\\t{"ping_ms":%s,"slowlog_len":%s,%s%s}\\n' "$start" "$ms" "$slowlog" "$info" \\
-      "${cache:+,$cache}" || exit 0
+    printf '%s\\t{"ping_ms":%s,"slowlog_len":%s,%s%s%s}\\n' "$start" "$ms" "$slowlog" "$info" \\
+      "${cache:+,$cache}" "${queue:+,$queue}" || exit 0
   else
     printf '%s\\t%s\\n' "$start" "$pong" || exit 0
   fi
@@ -166,6 +190,8 @@ def redis_script(interval: float, max_s: int = DEFAULT_MAX_S) -> str:
         "export REDISCLI_AUTH\n"
         f'FIELDS="{" ".join(REDIS_FIELDS)}"\n'
         f'CACHE_FIELDS="{" ".join(CACHE_FIELDS)}"\n'
+        f"QUEUE_LUA='{_EVENT_QUEUE_LUA}'\n"
+        f'QUEUE_NAMES="{" ".join(_EVENT_QUEUE_NAMES)}"\n'
         "rc() { redis-cli --no-auth-warning --tls --cacert /etc/redis/tls/ca.crt "
         '-h 127.0.0.1 -p 6379 "$@" </dev/null; }\n'
         "rcc() { redis-cli --no-auth-warning --tls --cacert /etc/redis/tls/ca.crt "
@@ -273,6 +299,11 @@ def derived_values(source: str, values: dict, previous: dict | None) -> dict:
                 cpu = sum(values[k] - previous[k] for k in used)
                 if cpu >= 0:
                     result[f"{prefix}cpu_percent"] = 100 * cpu / seconds
+        seconds = values.get("ts", 0) - (previous or {}).get("ts", 0)
+        if previous is not None and seconds > 0 and "events_total" in values:
+            added = values["events_total"] - previous.get("events_total", values["events_total"])
+            if added >= 0:
+                result["events_per_s"] = added / seconds
         reads = ("cache_keyspace_hits", "cache_keyspace_misses")
         if previous is not None and all(k in values and k in previous for k in reads):
             hits = values[reads[0]] - previous[reads[0]]
@@ -315,6 +346,12 @@ DATA_SERIES = (
     ("redis_cache_hit_percent", "percent", "redis", "cache_hit_percent"),
     ("redis_cache_evicted_keys_total", "count", "redis", "cache_evicted_keys"),
     ("redis_cache_oom_rejections_total", "count", "redis", "cache_errorstat_OOM"),
+    ("redis_events_waiting", "count", "redis", "events_waiting"),
+    ("redis_events_active", "count", "redis", "events_active"),
+    ("redis_events_delayed", "count", "redis", "events_delayed"),
+    ("redis_events_prioritized", "count", "redis", "events_prioritized"),
+    ("redis_events_failed", "count", "redis", "events_failed"),
+    ("redis_events_per_s", "1/s", "redis", "events_per_s"),
 )
 
 
