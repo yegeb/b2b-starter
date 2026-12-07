@@ -198,7 +198,7 @@ The HPA stayed at its maximum of 20 from 100 users on, the 700m request let one 
   The migration Job (200m) fits next to the first.
 - The nodes are t2d-standard-4: the vCPU, memory and allocatable CPU of e2-standard-4, but every node is an AMD Milan machine with one physical core for each vCPU.
   E2 places each VM on any CPU platform, and the API needs a different CPU time for each request on each: in the balanced e2 run `cf8cd38-bal2-hpa-u420-r1` it needed 107 to 121 ms on an AMD Rome node and 124 to 150 ms on the Intel Broadwell nodes, so equal request shares left the nodes between 77 % and 103 % busy.
-  On t2d-standard-4 the same requests needed 45 to 65 ms, and the nodes stayed within 1.12 times their mean.
+  On t2d-standard-4 the same requests needed 45 to 65 ms, and the busiest node stayed within 1.13 times the mean of the nodes.
   The 800m request is a packing value: it places four API pods on a node, and at the HPA maximum each API pod then has the CPU of one vCPU.
   The node pool uses the T2D quota of 24 vCPU, and the other machines stay E2, so the project still uses 32 vCPU.
   A t2d-standard-4 node costs about USD 0.169 an hour, against about 0.134 for e2-standard-4.
