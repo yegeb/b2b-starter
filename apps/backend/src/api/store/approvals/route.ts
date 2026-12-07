@@ -90,7 +90,6 @@ export const GET = async (
       "company.approval_settings.*",
       "company.*",
       "items.*",
-      "completed_at",
     ],
     filters: { id: matchingCartIds },
   });
