@@ -95,14 +95,19 @@ spec:
         - name: storefront
           port: 8000
 ---
-# Endpoint choice of the load balancer (#294): of two random healthy pods,
-# the one with fewer requests in progress (LEAST_REQUEST), instead of the
-# default round robin. Round robin gives each pod the same share however
-# busy its node is, so in the f-cap run of 6 December the pods on the node
-# at 100 % CPU queued while pods on a node with 1.26 cores of work waited.
-# A pod that answers slower keeps more requests open and gets fewer new
-# ones, also when its work comes from the storefront's calls that pass by
-# the load balancer.
+# Endpoint choice of the load balancer: round robin (#300).
+# LEAST_REQUEST (#294) sent each request to the less busy of two random
+# pods, because the E2 nodes had different CPU platforms: the API needed
+# 107-121 ms of CPU for each request on an AMD Rome node and 124-150 ms on
+# an Intel Broadwell node. The t2d-standard-4 nodes all have the same CPU,
+# so equal shares keep the nodes even.
+# While LEAST_REQUEST was in place (6 December, 16:26 UTC on), the load
+# balancer answered 9 API requests in about 0.52 million with HTTP 502
+# `internal_error`, an error inside the load balancer. With round robin it
+# answered 2 in about 1.26 million. All 11 were POST requests, and the
+# clients got the error.
+# The policy stays with an explicit value, because `kubectl apply` of a
+# release does not delete a policy that the manifests no longer contain.
 apiVersion: networking.gke.io/v1
 kind: GCPTrafficDistributionPolicy
 metadata:
@@ -119,7 +124,7 @@ spec:
       kind: Service
       name: storefront
   default:
-    localityLbAlgorithm: LEAST_REQUEST
+    localityLbAlgorithm: ROUND_ROBIN
 ---
 # The storefront Service exists from the first release, so the route always
 # resolves its backend. Before the storefront Deployment exists, the shop

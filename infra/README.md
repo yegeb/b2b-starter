@@ -219,8 +219,9 @@ The HPA stayed at its maximum of 20 from 100 users on, the 700m request let one 
 - The storefront HPA ([`storefront-autoscaling.yaml`](kubernetes/storefront-autoscaling.yaml)) adds a third pod when the two use about 0.8 cores each, near the 1.08 to 1.15 cores that two pods reached at 500 storefront users in the stress-storefront run of 6 December.
   In the mixed runs each pod used 0.41 to 0.57 cores, so the storefront keeps two pods and the API keeps their slots.
   The storefront's priority (1000) is above the API's, so at the API's maximum a third storefront pod takes the slot of one API pod.
-- The load balancer sends each request to the less busy of two random pods (`LEAST_REQUEST` in the `GCPTrafficDistributionPolicy` of [`gateway.yaml`](kubernetes/gateway.yaml)), not in round robin.
-  A pod that answers slower keeps more requests open and gets fewer new ones.
+- The load balancer sends the requests to the pods in round robin (`ROUND_ROBIN` in the `GCPTrafficDistributionPolicy` of [`gateway.yaml`](kubernetes/gateway.yaml)).
+  The t2d-standard-4 nodes have the same CPU, so equal shares keep the nodes even.
+  `LEAST_REQUEST` (#294) came with more HTTP 502 `internal_error` responses from the load balancer on API POST requests (#300).
   The storefront's own calls reach the API through the ClusterIP Service, one pod for each connection.
 
 The default profile keeps its values: its node pool is too small for the two-node baseline, and it keeps a slot free at its HPA maximum.

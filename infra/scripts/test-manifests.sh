@@ -78,14 +78,18 @@ if ! ruby -ryaml -e '
     policy["spec"]["targetRef"] == {"group" => "gateway.networking.k8s.io", "kind" => "Gateway", "name" => "b2b"}' "$WORK/gateway.yaml"; then
   fail "gateway.yaml: missing HSTS or TLS policy"
 fi
-# The load balancer sends each request to the less busy of two pods (#294).
+# The load balancer sends the requests to the pods in round robin (#300).
+# The policy states it, so a release replaces the LEAST_REQUEST policy of
+# #294 on the cluster: with it the load balancer answered more API POST
+# requests with HTTP 502 internal_error.
 if ! ruby -ryaml -e '
   docs = YAML.load_stream(File.read(ARGV[0])).compact
   policy = docs.find { |d| d["kind"] == "GCPTrafficDistributionPolicy" }
   refs = %w[api storefront].map { |name| {"group" => "", "kind" => "Service", "name" => name} }
-  abort "endpoint policy" unless policy && policy["spec"]["default"] == {"localityLbAlgorithm" => "LEAST_REQUEST"} &&
+  abort "endpoint policy" unless policy && policy["metadata"]["name"] == "b2b" &&
+    policy["spec"]["default"] == {"localityLbAlgorithm" => "ROUND_ROBIN"} &&
     policy["spec"]["targetRefs"] == refs' "$WORK/gateway.yaml"; then
-  fail "gateway.yaml: missing LEAST_REQUEST policy"
+  fail "gateway.yaml: missing ROUND_ROBIN endpoint policy"
 fi
 
 # kube-system budgets (#211, #69): one pod of each GKE system Deployment may
