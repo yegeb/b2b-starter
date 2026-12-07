@@ -43,6 +43,7 @@ def report(samples, events, requests, start: float, end: float, namespace: str) 
     uids = {}
     nodes = {}
     preexisting = set()
+    addressed: dict[str, float] = {}
     address_spans: dict[str, dict[str, list[float]]] = defaultdict(dict)
     for record in sorted(samples, key=lambda sample: sample["ts"]):
         at = record["ts"]
@@ -62,6 +63,8 @@ def report(samples, events, requests, start: float, end: float, namespace: str) 
                 continue
             times = stages[pod]
             remember(times, "first_seen", at)
+            if address:
+                addressed[pod] = at
             if lifecycle.get("uid"):
                 uids[pod] = lifecycle["uid"]
             if facts.get("node"):
@@ -92,6 +95,7 @@ def report(samples, events, requests, start: float, end: float, namespace: str) 
         if stamp and start <= (at := parse_utc(stamp)) <= end:
             remember(stages[pod], stage, at)
 
+    logged = [parse_utc(entry["timestamp"]) for entry in requests if entry.get("timestamp")]
     for entry in requests:
         http = entry.get("httpRequest") or {}
         status = http.get("status") or 0
@@ -134,8 +138,23 @@ def report(samples, events, requests, start: float, end: float, namespace: str) 
             "median_s": round(median(values), 3) if values else None,
             "max_s": max(values) if values else None,
         }
+    last_logged = max(logged, default=None)
     return {
         "window_utc": [format_utc(start), format_utc(end)],
+        "gateway_logs": {
+            "entries": len(logged),
+            "first_utc": format_utc(min(logged)) if logged else None,
+            "last_utc": format_utc(last_logged) if logged else None,
+            # New pods without a first request whose sampled address outlasts
+            # the last entry: a truncated export, not a missing request.
+            "unmatched_pods_after_last_entry": sorted(
+                pod
+                for pod, at in addressed.items()
+                if pod in stages
+                and "first_request" not in stages[pod]
+                and (last_logged is None or at > last_logged)
+            ),
+        },
         "pods": rows,
         "summary": summary,
     }
@@ -148,18 +167,31 @@ def read_samples(path: Path) -> list[dict]:
     return [record for record in records if record.get("kind") == "sample"]
 
 
-def read_log_entries(path: Path) -> list[dict]:
-    entries = json.loads(path.read_text())
-    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
-        raise TelemetryError(f"{path} must contain an array of Cloud Logging entries.")
+def read_log_entries(paths: list[Path]) -> list[dict]:
+    """The Cloud Logging entries of one or more ``gcloud logging read`` JSON exports."""
+    entries = []
+    for path in paths:
+        exported = json.loads(path.read_text())
+        if not isinstance(exported, list) or not all(isinstance(e, dict) for e in exported):
+            raise TelemetryError(f"{path} must contain an array of Cloud Logging entries.")
+        entries.extend(exported)
     return entries
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-dir", required=True, type=Path)
-    parser.add_argument("--pod-events", required=True, type=Path, help="API pod logs in JSON")
-    parser.add_argument("--gateway-logs", required=True, type=Path, help="API Gateway logs in JSON")
+    parser.add_argument(
+        "--pod-events", required=True, nargs="+", type=Path, help="API pod event exports in JSON"
+    )
+    parser.add_argument(
+        "--gateway-logs",
+        required=True,
+        nargs="+",
+        type=Path,
+        help="API Gateway log exports in JSON",
+    )
+    parser.add_argument("--cluster-samples", type=Path, help="sampler file outside the run dir")
     parser.add_argument("--targets", default=DEFAULT_TARGETS, type=Path)
     parser.add_argument("--phase", help="Restrict the report to a named Locust phase")
     args = parser.parse_args(argv)
@@ -178,8 +210,8 @@ def main(argv: list[str] | None = None) -> int:
             end = min(end, parse_utc(phase["end"]))
         if start >= end:
             raise TelemetryError("The selected window has no recorded time.")
-        samples = directory / "cluster_samples.jsonl"
-        if not samples.exists():
+        samples = args.cluster_samples or directory / "cluster_samples.jsonl"
+        if not samples.exists() and args.cluster_samples is None:
             samples = samples.with_suffix(".jsonl.gz")
         targets = read_json(args.targets)
         result = report(
@@ -196,6 +228,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: {error}", file=sys.stderr)
         return 2
     print(f"Wrote {len(result['pods'])} API pod timelines to {output}.")
+    if late := result["gateway_logs"]["unmatched_pods_after_last_entry"]:
+        print(
+            f"Warning: the Gateway logs end at {result['gateway_logs']['last_utc']}, while "
+            f"{len(late)} new API pods without a first request still had their address. "
+            "If the export reached its limit, export the rest of the window and pass both files.",
+            file=sys.stderr,
+        )
     return 0
 
 

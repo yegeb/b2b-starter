@@ -1,11 +1,15 @@
+import contextlib
+import io
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from b2b_load.telemetry import format_utc  # noqa: E402
-from scale_up_timeline import report  # noqa: E402
+from scale_up_timeline import main, report  # noqa: E402
 
 START = 1_796_657_000
 IP = "10.20.1.5"
@@ -128,6 +132,74 @@ class ScaleUpTimelineTest(unittest.TestCase):
         requests = [{"timestamp": format_utc(START + 6), "httpRequest": None}, request(7)]
         result = report(samples, events, requests, START, START + 10, "b2b")
         self.assertEqual(result["pods"][0]["utc"]["first_request"], format_utc(START + 7))
+
+    def test_names_unmatched_pods_whose_address_outlasts_the_gateway_logs(self):
+        # The quiet pod lost its address before the last entry: a real gap.
+        quiet, late = "api-7c5bd64f78-quiet", "api-7c5bd64f78-late1"
+        samples = [
+            sample(-1, {}),
+            sample(5, {POD: api_pod(ip=IP), quiet: api_pod(ip="10.20.1.7")}),
+            sample(15, {POD: api_pod(ip=IP), quiet: api_pod(ip="10.20.1.7"), late: api_pod()}),
+            sample(25, {POD: api_pod(ip=IP), late: api_pod(ip="10.20.1.6")}),
+        ]
+        result = report(samples, [], [request(8), request(20)], START, START + 30, "b2b")
+        logs = result["gateway_logs"]
+        self.assertEqual(logs["entries"], 2)
+        self.assertEqual(logs["last_utc"], format_utc(START + 20))
+        self.assertEqual(logs["unmatched_pods_after_last_entry"], [late])
+
+    def test_reads_split_exports_and_samples_outside_the_run_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            run_dir = root / "run"
+            run_dir.mkdir()
+            (run_dir / "summary.json").write_text(
+                json.dumps(
+                    {
+                        "test_start_utc": format_utc(START),
+                        "test_stop_utc": format_utc(START + 60),
+                    }
+                )
+            )
+            targets = root / "targets.json"
+            targets.write_text(json.dumps({"cluster": {"namespace": "b2b"}}))
+            samples = root / "cluster_samples.jsonl"
+            samples.write_text(
+                "".join(
+                    json.dumps({"kind": "sample", **record}) + "\n"
+                    for record in (
+                        sample(-1, {}),
+                        sample(5, {POD: api_pod(ip=IP)}),
+                        sample(50, {POD: api_pod(ip=IP)}),
+                    )
+                )
+            )
+            events = root / "pod-events.json"
+            events.write_text(json.dumps([event(4, "Scheduled")]))
+            first, rest = root / "gateway-1.json", root / "gateway-2.json"
+            first.write_text(json.dumps([]))
+            rest.write_text(json.dumps([request(30), request(12)]))
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = main(
+                    [
+                        "--run-dir",
+                        str(run_dir),
+                        "--targets",
+                        str(targets),
+                        "--cluster-samples",
+                        str(samples),
+                        "--pod-events",
+                        str(events),
+                        "--gateway-logs",
+                        str(first),
+                        str(rest),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            result = json.loads((run_dir / "scale-up-timeline.json").read_text())
+        row = result["pods"][0]
+        self.assertEqual(row["seconds"]["scheduled_to_first_request"], 8)
+        self.assertEqual(result["gateway_logs"]["unmatched_pods_after_last_entry"], [])
 
 
 if __name__ == "__main__":

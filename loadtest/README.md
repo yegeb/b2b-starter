@@ -328,7 +328,10 @@ python3 loadtest/scale_up_timeline.py --run-dir "$run_dir" \
   --pod-events "$run_dir/pod-events.json" --gateway-logs "$run_dir/gateway-requests.json"
 ```
 
-If an export reaches its limit, split the time range and combine the JSON arrays.
+If an export reaches its limit, split the time range and pass each file, for example `--gateway-logs first.json rest.json`.
+The report gives the span of the Gateway entries in `gateway_logs`.
+It names the new pods without a first request whose sampled address outlasts the last entry, and the command warns about them: their gap comes from a short export.
+If the sampler wrote its file outside the run directory, pass it with `--cluster-samples`.
 For a named traffic phase, pass `--phase` to restrict the report.
 The report records the first successful Gateway request it can associate with each new API pod.
 It accepts an address match only within that pod's sampled address interval.
