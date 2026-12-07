@@ -1,14 +1,18 @@
 """Tests of the outcome check with a fake backend client."""
 
+import contextlib
+import io
 import json
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import check_outcomes  # noqa: E402
+from seed_fixtures import SeedError  # noqa: E402
 
 FIXTURES = {
     "batch": "b1",
@@ -82,6 +86,34 @@ class FakeBackend:
         raise AssertionError(f"unexpected call {method} {path}")
 
 
+class FailingOrderBackend(FakeBackend):
+    """Fail the detail read of order o2 as Client.call fails after its retries."""
+
+    def call(self, method, path, body=None, token=None):
+        if path.startswith("/admin/orders/o2?"):
+            raise SeedError("GET /admin/orders/o2 returned 503: unavailable")
+        return super().call(method, path, body, token)
+
+
+class OverlapBackend(FakeBackend):
+    """Answer the first two order detail reads only when both are in flight."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.barrier = threading.Barrier(2, timeout=5)
+        self.lock = threading.Lock()
+        self.detail_reads = 0
+
+    def call(self, method, path, body=None, token=None):
+        if path.startswith("/admin/orders/"):
+            with self.lock:
+                self.detail_reads += 1
+                first_two = self.detail_reads <= 2
+            if first_two:
+                self.barrier.wait()
+        return super().call(method, path, body, token)
+
+
 def entry(journey, ok=True, error=None, **ids):
     return {"start_utc": "t", "slot": 0, "journey": journey, "ok": ok, "error": error, "ids": ids}
 
@@ -125,6 +157,7 @@ class OutcomeCheckTest(unittest.TestCase):
         revisions=None,
         cart_approvals=None,
         workers=1,
+        backend_type=FakeBackend,
     ):
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp) / "run-1"
@@ -141,7 +174,7 @@ class OutcomeCheckTest(unittest.TestCase):
                 )
             )
             (run_dir / "journeys.jsonl").write_text("".join(json.dumps(e) + "\n" for e in entries))
-            backend = FakeBackend(
+            backend = backend_type(
                 orders,
                 approvals={"ap1": "approved"},
                 quotes={"q1": "cus_open"},
@@ -168,6 +201,28 @@ class OutcomeCheckTest(unittest.TestCase):
         self.assertEqual(parallel, serial)
         self.assertEqual(parallel["result"], "fail")
         self.assertEqual(len(parallel["problems"]), 2)
+
+    def test_parallel_order_reads_overlap(self):
+        report = self.run_check(GOOD, GOOD_ORDERS, workers=2, backend_type=OverlapBackend)
+        self.assertEqual(report["result"], "pass")
+
+    def test_a_failed_order_read_stops_the_check_with_any_worker_count(self):
+        for workers in (1, 4):
+            with self.subTest(workers=workers), self.assertRaisesRegex(SeedError, "o2"):
+                self.run_check(GOOD, GOOD_ORDERS, workers=workers, backend_type=FailingOrderBackend)
+
+    def test_a_worker_count_outside_1_to_16_is_rejected(self):
+        for workers in ("0", "17"):
+            with (
+                self.subTest(workers=workers),
+                self.assertRaises(SystemExit) as stop,
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                check_outcomes.main(
+                    ["--run-dir", "r", "--fixtures", "f.json", "--workers", workers],
+                    client=FakeBackend({}),
+                )
+            self.assertEqual(stop.exception.code, 2)
 
     def test_an_empty_journal_fails(self):
         report = self.run_check([], {})
