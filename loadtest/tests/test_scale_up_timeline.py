@@ -118,6 +118,17 @@ class ScaleUpTimelineTest(unittest.TestCase):
         self.assertNotIn("first_request", row["utc"])
         self.assertIsNone(result["summary"]["creation_to_scheduled"]["median_s"])
 
+    def test_tolerates_null_log_fields(self):
+        samples = [
+            sample(-1, {}),
+            sample(5, {POD: api_pod(ip=IP)}),
+            sample(9, {POD: api_pod(ip=IP)}),
+        ]
+        events = [{"timestamp": format_utc(START + 6), "jsonPayload": None}]
+        requests = [{"timestamp": format_utc(START + 6), "httpRequest": None}, request(7)]
+        result = report(samples, events, requests, START, START + 10, "b2b")
+        self.assertEqual(result["pods"][0]["utc"]["first_request"], format_utc(START + 7))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -76,8 +76,8 @@ def report(samples, events, requests, start: float, end: float, namespace: str) 
         stages.pop(pod, None)
 
     for entry in events:
-        payload = entry.get("jsonPayload", {})
-        involved = payload.get("involvedObject", {})
+        payload = entry.get("jsonPayload") or {}
+        involved = payload.get("involvedObject") or {}
         pod = involved.get("name")
         stage = EVENT_STAGE.get(payload.get("reason"))
         if pod not in stages or stage is None:
@@ -93,11 +93,11 @@ def report(samples, events, requests, start: float, end: float, namespace: str) 
             remember(stages[pod], stage, at)
 
     for entry in requests:
-        http = entry.get("httpRequest", {})
+        http = entry.get("httpRequest") or {}
         status = http.get("status") or 0
         if not 200 <= status < 400 or not entry.get("timestamp"):
             continue
-        if entry.get("jsonPayload", {}).get("statusDetails") != "response_sent_by_backend":
+        if (entry.get("jsonPayload") or {}).get("statusDetails") != "response_sent_by_backend":
             continue
         at = parse_utc(entry["timestamp"])
         if not start <= at <= end:
@@ -150,7 +150,7 @@ def read_samples(path: Path) -> list[dict]:
 
 def read_log_entries(path: Path) -> list[dict]:
     entries = json.loads(path.read_text())
-    if not isinstance(entries, list):
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
         raise TelemetryError(f"{path} must contain an array of Cloud Logging entries.")
     return entries
 
