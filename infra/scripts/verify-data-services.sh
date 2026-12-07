@@ -188,9 +188,22 @@ x redis deny "TLS client without a password" \
 x redis allow "TLS only, append-only persistence and noeviction" \
   "export REDISCLI_AUTH=\$(cat /s/redis); c=\"$RCLI --tls --cacert /s/ca.crt\"; \$c config get port | tr '\n' ' ' | grep -q 'port 0' && \$c config get appendonly | tr '\n' ' ' | grep -q 'appendonly yes' && \$c config get maxmemory-policy | tr '\n' ' ' | grep -q noeviction"
 
+# The cache Redis server of the Caching Module (#305): same TLS and password,
+# no persistence, its own memory limit, noeviction.
+CCLI="redis-cli -h $REDIS_HOST -p 6380"
+x redis allow "cache: authenticated PING over verified TLS" \
+  "REDISCLI_AUTH=\$(cat /s/redis) $CCLI --tls --cacert /s/ca.crt ping" '^PONG'
+x redis deny "cache: plaintext client with the password" \
+  "out=\$(REDISCLI_AUTH=\$(cat /s/redis) timeout 10 $CCLI ping 2>&1); echo \"\$out\"; [ \"\$out\" = PONG ]"
+x redis deny "cache: TLS client without a password" \
+  "out=\$($CCLI --tls --cacert /s/ca.crt ping 2>&1); echo \"\$out\"; [ \"\$out\" = PONG ]"
+x redis allow "cache: TLS only, no persistence, a memory limit and noeviction" \
+  "export REDISCLI_AUTH=\$(cat /s/redis); c=\"$CCLI --tls --cacert /s/ca.crt\"; \$c config get port | tr '\n' ' ' | grep -q 'port 0' && \$c config get appendonly | tr '\n' ' ' | grep -q 'appendonly no' && \$c config get save | tr '\n' ' ' | grep -qx 'save *' && ! \$c config get maxmemory | tr '\n' ' ' | grep -qx 'maxmemory 0 *' && \$c config get maxmemory-policy | tr '\n' ' ' | grep -q noeviction"
+
 echo "== From the node network ($(kubectl -n "$NS" get pod hostnet -o jsonpath='{.status.podIP}'), outside the pods range)"
 x hostnet deny "TCP 5432 to PostgreSQL" "timeout 5 bash -c '</dev/tcp/$PG_HOST/5432'"
 x hostnet deny "TCP 6379 to Redis" "timeout 5 bash -c '</dev/tcp/$REDIS_HOST/6379'"
+x hostnet deny "TCP 6380 to the cache Redis" "timeout 5 bash -c '</dev/tcp/$REDIS_HOST/6380'"
 
 echo "failures=$failures"
 exit "$failures"

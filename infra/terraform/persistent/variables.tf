@@ -123,6 +123,17 @@ variable "redis_maxmemory_mb" {
   default     = 1024
 }
 
+variable "redis_cache_maxmemory_mb" {
+  description = "maxmemory in MiB of the cache Redis server on the Redis VM (#305). It runs next to the main Redis, so the two limits and the operating system must fit in the 2 GiB of the e2-small VM."
+  type        = number
+  default     = 256
+
+  validation {
+    condition     = var.redis_cache_maxmemory_mb >= 16 && var.redis_cache_maxmemory_mb + var.redis_maxmemory_mb <= 1536
+    error_message = "The cache needs at least 16 MiB, and the main Redis and the cache together at most 1536 MiB of the 2 GiB VM."
+  }
+}
+
 variable "kubernetes_namespace" {
   description = "Namespace of the workload Kubernetes service accounts."
   type        = string

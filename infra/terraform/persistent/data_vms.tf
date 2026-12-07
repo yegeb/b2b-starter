@@ -132,7 +132,9 @@ resource "google_compute_instance" "redis" {
     enable-guest-attributes = "TRUE"
     block-project-ssh-keys  = "TRUE"
     startup-script = templatefile("${path.module}/templates/redis-startup.sh.tftpl", {
-      maxmemory_mb = var.redis_maxmemory_mb
+      maxmemory_mb       = var.redis_maxmemory_mb
+      cache_maxmemory_mb = var.redis_cache_maxmemory_mb
+      cache_port         = local.redis_cache_port
     })
   }
 

@@ -415,6 +415,7 @@ Settings of the workloads:
 | `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `COOKIE_SECRET` | Secret Manager. The GKE Secret Manager add-on mounts each secret as a file, as the pod's own Google service account. The container command `/opt/b2b/entrypoint.sh` exports the files that `B2B_SECRETS` names and stops when one is missing or empty. No Kubernetes Secret holds a value |
 | CA certificate | Secret `b2b-ca-cert`, mounted at `/var/run/b2b/secrets/ca.crt`. `DATABASE_CA_CERT_FILE` and `REDIS_CA_CERT_FILE` name it, so every PostgreSQL and Redis connection verifies the server certificate |
 | Buckets, topics, `STORE_CORS`, `ADMIN_CORS`, `AUTH_CORS` | ConfigMap `backend-config`, from the `bucket_env` and `pubsub_env` outputs. The three CORS values are `https://b2b-starter-48a.site` |
+| `CACHE_REDIS_PORT` | ConfigMap `backend-config`: `6380`, the cache Redis server of the Medusa Caching Module on the Redis VM (#305). The API and the worker connect to the host of `REDIS_URL` on that port with the same password and TLS. Set `MEDUSA_FF_CACHING=false` on a workload to turn the cache off |
 | Migration Job | Only `b2b-database-migration-url` and the CA certificate. Medusa needs a JWT and a cookie secret to load its configuration, so the Job makes random ones at start: it serves no request |
 
 | Workload | Service account | Requests | Memory limit | Probes and shutdown |
@@ -432,7 +433,7 @@ The network policies of namespace `b2b` refuse every connection that they do not
 | --- | --- |
 | All | DNS to kube-dns and to the NodeLocal DNSCache pods (`node-local-dns`) |
 | API, worker, migration Job | PostgreSQL, TCP 5432 |
-| API, worker | Redis, TCP 6379. HTTPS to `private.googleapis.com`, `199.36.153.8/30`, only. The GKE metadata server (Workload Identity) |
+| API, worker | Redis, TCP 6379, and the cache Redis, TCP 6380. HTTPS to `private.googleapis.com`, `199.36.153.8/30`, only. The GKE metadata server (Workload Identity) |
 | API, incoming | TCP 9000 from storefront pods and from the Google load balancer ranges `130.211.0.0/22` and `35.191.0.0/16`. TCP 9001 (probes) from the load balancer ranges |
 | Storefront | The API, TCP 9000. Incoming TCP 8000 from the Google load balancer ranges |
 
@@ -514,7 +515,7 @@ The migration Job reads `b2b-database-migration-url` and `b2b-ca-cert`.
 Mount the CA certificate as a file and set both `DATABASE_CA_CERT_FILE` and `REDIS_CA_CERT_FILE` to its path.
 Every database and Redis connection then verifies the server certificate ([database TLS](../apps/backend/src/utils/database-tls.ts), [Redis TLS](../apps/backend/src/utils/redis-config.ts)).
 Do not add `ssl`, `sslmode`, `sslcert`, `sslkey` or `sslrootcert` to a database URL. The Redis URL uses `rediss://`, because Redis accepts only TLS.
-The network policies of namespace `b2b` let only the API, worker and migration pods reach ports 5432 and 6379 ([Backend release](#backend-release-k3)).
+The network policies of namespace `b2b` let only the API, worker and migration pods reach ports 5432, 6379 and 6380 ([Backend release](#backend-release-k3)).
 
 The default Compute Engine and App Engine service accounts have no project role.
 Every deploy names a dedicated account:

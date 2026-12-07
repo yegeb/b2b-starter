@@ -6,9 +6,16 @@
 # Redis listens only for TLS on port 6379 (port 0 turns the plaintext port
 # off). Clients verify the server certificate against the team CA and send
 # the password over TLS.
+#
+# A second Redis server, the cache of the Medusa Caching Module (#305),
+# listens for TLS on its own port with the same certificate and password. It
+# has its own memory limit and no persistence, so the cache can never fill
+# the memory of sessions, events, workflows and locks on port 6379.
 set -euo pipefail
 
 MAXMEMORY_MB='${maxmemory_mb}'
+CACHE_MAXMEMORY_MB='${cache_maxmemory_mb}'
+CACHE_PORT='${cache_port}'
 DATA_DEV=/dev/disk/by-id/google-b2b-data
 MNT=/mnt/b2b-data
 TLS_DIR=/etc/redis/tls
@@ -136,12 +143,67 @@ grep -qx 'include /etc/redis/b2b.conf' /etc/redis/redis.conf || \
 systemctl enable redis-server >/dev/null
 systemctl restart redis-server
 
+# The cache server. It keeps no data on disk: a restart starts with an empty
+# cache, and the API reads PostgreSQL until the cache fills again. When its
+# memory is full, it refuses writes (noeviction): the Caching Module then
+# stores no new entries and the requests read PostgreSQL. Eviction could
+# remove a tag index and leave an entry that invalidation cannot reach.
+install -d -m 0750 -o redis -g redis /var/lib/redis-cache
+cat > /etc/redis/b2b-cache.conf <<EOF
+# Managed by the b2b startup script (infra/terraform/persistent).
+bind 0.0.0.0
+protected-mode yes
+port 0
+tls-port $CACHE_PORT
+tls-cert-file $TLS_DIR/server.crt
+tls-key-file $TLS_DIR/server.key
+tls-ca-cert-file $TLS_DIR/ca.crt
+tls-auth-clients no
+tls-protocols "TLSv1.2 TLSv1.3"
+dir /var/lib/redis-cache
+save ""
+appendonly no
+maxmemory $${CACHE_MAXMEMORY_MB}mb
+maxmemory-policy noeviction
+include /etc/redis/b2b-secret.conf
+EOF
+chown root:redis /etc/redis/b2b-cache.conf
+chmod 0640 /etc/redis/b2b-cache.conf
+
+cat > /etc/systemd/system/b2b-redis-cache.service <<'EOF'
+[Unit]
+Description=Redis cache of the b2b API (no persistence)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=redis
+Group=redis
+ExecStart=/usr/bin/redis-server /etc/redis/b2b-cache.conf --daemonize no --supervised no
+Restart=always
+RestartSec=2
+LimitNOFILE=65535
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/redis-cache
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable b2b-redis-cache >/dev/null
+systemctl restart b2b-redis-cache
+
 # The server certificate also names 127.0.0.1 for this local check.
 REDISCLI_AUTH="$REDIS_PW"
 export REDISCLI_AUTH
 # The inner shell expands the command substitution.
 # shellcheck disable=SC2016
 retry bash -c '[ "$(redis-cli --tls --cacert /etc/redis/tls/ca.crt -h 127.0.0.1 -p 6379 ping)" = PONG ]'
+# shellcheck disable=SC2016
+retry bash -c '[ "$(redis-cli --tls --cacert /etc/redis/tls/ca.crt -h 127.0.0.1 -p '"$CACHE_PORT"' ping)" = PONG ]'
 unset REDISCLI_AUTH REDIS_PW SERVER_KEY
 
 log "Redis ready"
