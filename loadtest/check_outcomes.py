@@ -35,6 +35,8 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -43,6 +45,7 @@ from b2b_load.plan import CORE_JOURNEYS, JOURNEYS  # noqa: E402
 from seed_fixtures import Client, SeedError  # noqa: E402
 
 PAGE = 200
+ORDER_JOURNEYS = ("cart", "approval", "quote", "stock")
 
 
 def sign_in(client, actor: str, account: dict) -> str:
@@ -73,6 +76,14 @@ def orders_of(client, token: str, customer_id: str) -> dict[str, str | None]:
         offset += PAGE
         if offset >= listing["count"]:
             return orders
+
+
+def order_of(client, token: str, order_id: str) -> dict:
+    return client.call(
+        "GET",
+        f"/admin/orders/{order_id}?fields=id,customer_id,is_draft_order,*items",
+        token=token,
+    )["order"]
 
 
 def selected_journeys(manifest: dict) -> list[str]:
@@ -187,7 +198,7 @@ def check_stock(client, token: str, fixtures: dict, entries: list[dict]) -> dict
     }
 
 
-def evaluate(run_dir: Path, fixtures: dict, client) -> dict:
+def evaluate(run_dir: Path, fixtures: dict, client, *, workers: int = 1) -> dict:
     manifest = read_json(run_dir / "manifest.json")
     summary = read_json(run_dir / "summary.json")
     journal_path = run_dir / "journeys.jsonl"
@@ -202,6 +213,25 @@ def evaluate(run_dir: Path, fixtures: dict, client) -> dict:
     slots = fixtures["slots"]
     checked = {"order": 0, "approval": 0, "quote": 0}
     approvals_by_slot: dict[int, dict[str, str]] = {}
+
+    order_ids = dict.fromkeys(
+        entry["ids"]["order"]
+        for entry in entries
+        if entry["ok"]
+        and entry["journey"] in ORDER_JOURNEYS
+        and (entry["journey"] != "stock" or "order" in entry["ids"])
+    )
+    customers = dict.fromkeys(
+        slot[kind]["buyer"]["customer_id"] for slot in slots for kind in ("open", "gated")
+    )
+    get_order = partial(order_of, client, merchant)
+    get_orders = partial(orders_of, client, merchant)
+    executor = ThreadPoolExecutor(max_workers=workers)
+    try:
+        order_details = dict(zip(order_ids, executor.map(get_order, order_ids), strict=True))
+        orders_by_customer = dict(zip(customers, executor.map(get_orders, customers), strict=True))
+    finally:
+        executor.shutdown(cancel_futures=True)
 
     def approvals_of(slot: int) -> dict[str, str]:
         if slot not in approvals_by_slot:
@@ -224,12 +254,8 @@ def evaluate(run_dir: Path, fixtures: dict, client) -> dict:
         buyer = slot["gated" if name == "approval" else "open"]["buyer"]["customer_id"]
         if name == "stock" and "order" not in ids:
             continue
-        if name in ("cart", "approval", "quote", "stock"):
-            order = client.call(
-                "GET",
-                f"/admin/orders/{ids['order']}?fields=id,customer_id,is_draft_order,*items",
-                token=merchant,
-            )["order"]
+        if name in ORDER_JOURNEYS:
+            order = order_details[ids["order"]]
             checked["order"] += 1
             if order.get("is_draft_order"):
                 problems.append(f"{where}: order {ids['order']} is still a draft")
@@ -260,17 +286,15 @@ def evaluate(run_dir: Path, fixtures: dict, client) -> dict:
     # not only the slots in the journal: a user can stop before its first
     # journal line.
     recorded = [entry["ids"]["order"] for entry in entries if "order" in entry["ids"]]
-    if len(recorded) != len(set(recorded)):
+    recorded_ids = set(recorded)
+    if len(recorded) != len(recorded_ids):
         problems.append("The journal records one order more than once.")
     backend: dict[str, str | None] = {}
     buyers: dict[str, str] = {}
-    for slot in slots:
-        for kind in ("open", "gated"):
-            customer = slot[kind]["buyer"]["customer_id"]
-            orders = orders_of(client, merchant, customer)
-            backend.update(orders)
-            buyers.update(dict.fromkeys(orders, customer))
-    missing = set(recorded) - set(backend)
+    for customer, orders in orders_by_customer.items():
+        backend.update(orders)
+        buyers.update(dict.fromkeys(orders, customer))
+    missing = recorded_ids - backend.keys()
     if missing:
         problems.append(f"The journal records {len(missing)} orders that the backend lacks.")
     # A journey that did not finish can still have created its order: match
@@ -281,7 +305,7 @@ def evaluate(run_dir: Path, fixtures: dict, client) -> dict:
     accepting_drafts = {
         ids["accepting_draft_order"] for ids in unfinished if "accepting_draft_order" in ids
     }
-    unrecorded = {order: cart for order, cart in backend.items() if order not in set(recorded)}
+    unrecorded = {order: cart for order, cart in backend.items() if order not in recorded_ids}
     unaccounted = sorted(
         order
         for order, cart in unrecorded.items()
@@ -346,7 +370,7 @@ def evaluate(run_dir: Path, fixtures: dict, client) -> dict:
         "successful_journeys": sum(1 for entry in entries if entry["ok"]),
         "checked_records": checked,
         "backend_orders": len(backend),
-        "journal_orders": len(set(recorded)),
+        "journal_orders": len(recorded_ids),
         "orders_of_unfinished_journeys": len(unrecorded),
         # The orders that the journal cannot name, for async_check.py
         # reconcile-load: an order from a cart sends a notification.
@@ -369,13 +393,18 @@ def main(argv: list[str] | None = None, client=None) -> int:
     parser.add_argument("--run-dir", required=True, type=Path)
     parser.add_argument("--fixtures", required=True, type=Path)
     parser.add_argument("--api-url", help="Medusa base URL (default: the URL of the fixture file)")
+    parser.add_argument(
+        "--workers", type=int, default=1, help="Concurrent order reads, from 1 to 16 (default: 1)"
+    )
     args = parser.parse_args(argv)
+    if not 1 <= args.workers <= 16:
+        parser.error("--workers must be from 1 to 16")
 
     fixtures = json.loads(args.fixtures.read_text())
     if client is None:
         client = Client(args.api_url or fixtures["api_url"])
         client.publishable_key = fixtures["publishable_key"]
-    report = evaluate(args.run_dir, fixtures, client)
+    report = evaluate(args.run_dir, fixtures, client, workers=args.workers)
     (args.run_dir / "outcomes.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps({k: v for k, v in report.items() if k != "problems"}))
     for problem in report["problems"][:50]:
