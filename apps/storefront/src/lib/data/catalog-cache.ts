@@ -34,7 +34,8 @@ import { cache } from "react"
  * backend calls the revalidation route (`app/api/revalidate`) of every
  * storefront pod when a product, price, price list, category, collection or
  * region changes, which empties the store. Entries also expire after
- * CATALOG_FRESH_SECONDS, as product pages do.
+ * CATALOG_FRESH_SECONDS, as product pages do. An expired entry is served only
+ * when the API fails to replace it, for at most CATALOG_MAX_STALE_SECONDS.
  */
 export const CATALOG_FRESH_SECONDS = 60
 const CATALOG_MAX_STALE_SECONDS = 600

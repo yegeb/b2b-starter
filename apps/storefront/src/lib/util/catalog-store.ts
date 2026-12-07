@@ -6,9 +6,11 @@
  *   bodies exceed `maxBytes`, so no request pattern grows it without limit.
  * - Single flight: concurrent misses of one key share one load, so an expired
  *   entry sends one request to the API, not one per waiting page.
- * - Fresh for `freshMs`. After that the entry is still returned, for at most
- *   `maxStaleMs` more, while one background load replaces it. A failed load
- *   keeps the old entry, so a busy API does not break catalog pages.
+ * - Fresh for `freshMs`. After that a read waits for one load that replaces
+ *   the entry, so no reader, and no page that Next.js regenerates and keeps,
+ *   gets data older than `freshMs` while the API answers. When that load
+ *   fails, the old entry is returned for at most `maxStaleMs` more, so a busy
+ *   API does not break catalog pages.
  * - `invalidate()` drops every entry. A load that started before it does not
  *   store its result, so data read before a change never outlives the change.
  * - Each read parses the stored JSON again, so callers get their own objects.
@@ -46,10 +48,12 @@ export class CatalogStore {
         return JSON.parse(entry.body) as T
       }
       if (age < this.options.freshMs + this.options.maxStaleMs) {
-        this.load(key, load).catch(() => {
-          // Keep serving the old entry until it is too old.
-        })
-        return JSON.parse(entry.body) as T
+        try {
+          return JSON.parse(await this.load(key, load)) as T
+        } catch {
+          // The API failed: keep serving the old entry until it is too old.
+          return JSON.parse(entry.body) as T
+        }
       }
       this.remove(key)
     }

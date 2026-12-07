@@ -68,24 +68,23 @@ describe("CatalogStore", () => {
     expect(await store.read("a", async () => "again")).toBe("for a")
   })
 
-  it("returns an old entry while one background load replaces it", async () => {
+  it("waits for one load that replaces an expired entry", async () => {
     const { store, advance } = makeStore()
     await store.read("k", async () => "old")
     advance(61_000)
 
     const refresh = deferred<string>()
     const load = vi.fn(() => refresh.promise)
-    expect(await store.read("k", load)).toBe("old")
-    expect(await store.read("k", load)).toBe("old")
-    expect(load).toHaveBeenCalledTimes(1)
-
+    const reads = [store.read("k", load), store.read("k", load)]
     refresh.resolve("new")
-    await refresh.promise
-    await Promise.resolve()
+
+    // A page that Next.js regenerates and keeps must not get the old entry.
+    expect(await Promise.all(reads)).toEqual(["new", "new"])
+    expect(load).toHaveBeenCalledTimes(1)
     expect(await store.read("k", load)).toBe("new")
   })
 
-  it("keeps the old entry when the background load fails", async () => {
+  it("returns the expired entry when the load that replaces it fails", async () => {
     const { store, advance } = makeStore()
     await store.read("k", async () => "old")
     advance(61_000)
@@ -93,10 +92,10 @@ describe("CatalogStore", () => {
     expect(
       await store.read("k", async () => Promise.reject(new Error("busy")))
     ).toBe("old")
-    await Promise.resolve()
     expect(
       await store.read("k", async () => Promise.reject(new Error("busy")))
     ).toBe("old")
+    expect(await store.read("k", async () => "new")).toBe("new")
   })
 
   it("loads again when the entry is older than the stale limit", async () => {
