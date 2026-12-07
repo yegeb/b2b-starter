@@ -76,9 +76,17 @@ variable "postgres_effective_cache_size" {
 }
 
 variable "redis_machine_type" {
-  description = "Machine type of the Redis VM (PDF section 3.1)."
+  description = "Machine type of the Redis VM (PDF section 3.1). The trial-max sizing profile sets e2-standard-2 (#309)."
   type        = string
   default     = "e2-small"
+
+  # Both types count 2 vCPU in the trial quota. e2-small reserves 0.5 vCPU
+  # and bursts above it only on its credits; e2-standard-2 has its 2 vCPU
+  # for itself (infra/README.md, "Sizing profiles").
+  validation {
+    condition     = contains(["e2-small", "e2-standard-2"], var.redis_machine_type)
+    error_message = "The Redis VM is e2-small, or e2-standard-2 in the trial-max profile. Another type changes the vCPU budget of the trial quota (infra/README.md, \"Sizing profiles\")."
+  }
 }
 
 variable "postgres_data_disk_gb" {
@@ -118,9 +126,16 @@ variable "vm_image" {
 }
 
 variable "redis_maxmemory_mb" {
-  description = "Redis maxmemory in MiB. The e2-small VM has 2 GiB."
+  description = "Redis maxmemory in MiB. The e2-small VM has 2 GiB; the e2-standard-2 VM of the trial-max profile has 8 GiB."
   type        = number
   default     = 1024
+
+  # Leave at least half of the VM memory for the operating system and the
+  # copy-on-write pages of an append-only file rewrite.
+  validation {
+    condition     = var.redis_maxmemory_mb >= 256 && var.redis_maxmemory_mb <= (var.redis_machine_type == "e2-standard-2" ? 4096 : 1024)
+    error_message = "Redis maxmemory is 256 to 1024 MiB on e2-small (2 GiB) and at most 4096 MiB on e2-standard-2 (8 GiB)."
+  }
 }
 
 variable "kubernetes_namespace" {

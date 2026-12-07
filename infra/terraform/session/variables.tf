@@ -1,5 +1,5 @@
 variable "node_machine_type" {
-  description = "Machine type of the GKE nodes (PDF section 3.1). The trial-max sizing profile sets e2-standard-4 (#69)."
+  description = "Machine type of the GKE nodes (PDF section 3.1). The trial-max sizing profile sets t2d-standard-4 (#294)."
   type        = string
   default     = "e2-standard-2"
 
@@ -26,14 +26,17 @@ variable "initial_node_count" {
 }
 
 variable "max_node_count" {
-  description = "Upper bound of the cluster autoscaler. PDF section 3.1 plans two nodes; the P2 runs of 5 December 2026 need four for the HPA maximum of eight API pods, and the trial-max profile uses six e2-standard-4 nodes (#69)."
+  description = "Upper bound of the cluster autoscaler. PDF section 3.1 plans two nodes; the P2 runs of 5 December 2026 need four for the HPA maximum of eight API pods, and the trial-max profile uses five t2d-standard-4 nodes (#309)."
   type        = number
   default     = 4
 
-  # The trial project may run 32 vCPU (CPUS_ALL_REGIONS). The PostgreSQL VM
-  # (at most 4), the Redis VM (2) and the Locust VM (2) leave 24 for the
-  # nodes at the cap (infra/README.md, "Sizing profiles"). An unknown machine
-  # type counts as 25 vCPU for each node, so it never passes.
+  # The trial project may run 32 vCPU (CPUS_ALL_REGIONS), and t2d-standard-4
+  # nodes also use the T2D quota of 24 vCPU. The node pool may use at most
+  # 24 vCPU at its cap; the PostgreSQL VM, the Redis VM (2) and the Locust VM
+  # (2) take the rest. test-manifests.sh checks the sum of each profile
+  # against 32, because this root does not know the PostgreSQL VM
+  # (infra/README.md, "Sizing profiles"). An unknown machine type counts as
+  # 25 vCPU for each node, so it never passes.
   validation {
     condition     = var.max_node_count >= 1 && var.max_node_count * lookup({ "e2-standard-2" = 2, "e2-standard-4" = 4, "t2d-standard-4" = 4 }, var.node_machine_type, 25) <= 24
     error_message = "The node pool may use at most 24 vCPU at its cap, on e2-standard-2, e2-standard-4 or t2d-standard-4 nodes (#69)."

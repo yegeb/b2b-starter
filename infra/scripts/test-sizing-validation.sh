@@ -5,8 +5,10 @@
 # of the variables of each root, without its resources, providers or backend:
 # - the default and every profile file pass the validations;
 # - six t2d-standard-4 nodes pass (#294);
-# - a node pool above 24 vCPU at its cap, an unknown node machine type and an
-#   unknown PostgreSQL machine type are refused.
+# - a dedicated e2-standard-2 Redis VM with up to 4096 MiB passes (#309);
+# - a node pool above 24 vCPU at its cap, an unknown node machine type, an
+#   unknown PostgreSQL or Redis machine type and a Redis maxmemory that the
+#   VM cannot hold are refused.
 set -euo pipefail
 # shellcheck source=lib.sh source-path=SCRIPTDIR
 B2B_SESSION_LOG_DIR="$(mktemp -d)" source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -56,6 +58,10 @@ plan_refused session "thirteen e2-standard-2 nodes (26 vCPU)" -var max_node_coun
 plan_refused session "an unknown node machine type" -var node_machine_type=e2-standard-8 -var max_node_count=1
 plan_refused session "no node" -var max_node_count=0
 plan_refused persistent "an unknown PostgreSQL machine type" -var postgres_machine_type=e2-standard-8
+plan_ok persistent "a dedicated Redis VM with 4096 MiB" -var redis_machine_type=e2-standard-2 -var redis_maxmemory_mb=4096
+plan_refused persistent "an unknown Redis machine type" -var redis_machine_type=e2-standard-4
+plan_refused persistent "2048 MiB of Redis on the 2 GiB e2-small" -var redis_maxmemory_mb=2048
+plan_refused persistent "8192 MiB of Redis on the 8 GiB e2-standard-2" -var redis_machine_type=e2-standard-2 -var redis_maxmemory_mb=8192
 
 echo "sizing validation failures=$failures"
 exit "$failures"

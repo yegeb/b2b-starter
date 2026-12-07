@@ -190,7 +190,7 @@ resource "google_container_node_pool" "main" {
 
   # One node for normal use. At most four for the HPA peak of eight API pods
   # (#69); the PDF section 3.1 estimate plans two. The trial-max profile
-  # (sizing/trial-max.tfvars) allows six e2-standard-4 nodes.
+  # (sizing/trial-max.tfvars) allows five t2d-standard-4 nodes.
   autoscaling {
     min_node_count = 1
     max_node_count = var.max_node_count
