@@ -124,6 +124,7 @@ class OutcomeCheckTest(unittest.TestCase):
         summary_counts=None,
         revisions=None,
         cart_approvals=None,
+        workers=1,
     ):
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp) / "run-1"
@@ -147,7 +148,7 @@ class OutcomeCheckTest(unittest.TestCase):
                 revisions=revisions,
             )
             backend.cart_approvals = cart_approvals or {}
-            return check_outcomes.evaluate(run_dir, FIXTURES, backend)
+            return check_outcomes.evaluate(run_dir, FIXTURES, backend, workers=workers)
 
     def test_a_complete_run_passes_and_reports_side_effects(self):
         report = self.run_check(GOOD, GOOD_ORDERS)
@@ -155,6 +156,18 @@ class OutcomeCheckTest(unittest.TestCase):
         self.assertEqual(report["result"], "pass")
         self.assertEqual(report["side_effects"], {"orders": 3, "quote_sends": 1})
         self.assertEqual(report["checked_records"], {"order": 3, "approval": 1, "quote": 1})
+
+    def test_parallel_order_reads_keep_the_same_report(self):
+        orders = {
+            **GOOD_ORDERS,
+            "o1": ("cus_gated", "c1"),
+            "o9": ("cus_open", "c9"),
+        }
+        serial = self.run_check(GOOD, orders)
+        parallel = self.run_check(GOOD, orders, workers=4)
+        self.assertEqual(parallel, serial)
+        self.assertEqual(parallel["result"], "fail")
+        self.assertEqual(len(parallel["problems"]), 2)
 
     def test_an_empty_journal_fails(self):
         report = self.run_check([], {})
