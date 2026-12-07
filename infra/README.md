@@ -153,7 +153,7 @@ The trial-max profile is in three files:
 | File | Values |
 | --- | --- |
 | `terraform/session/sizing/trial-max.tfvars` | Node pool of one to six t2d-standard-4 nodes (#294). Cloud NAT: 4096 ports for each VM and a 30 s TIME_WAIT |
-| `terraform/persistent/sizing/trial-max.tfvars` | PostgreSQL VM e2-standard-4 (4 vCPU, 16 GB), `shared_buffers` 4GB, `effective_cache_size` 12GB. `max_connections` stays 150 |
+| `terraform/persistent/sizing/trial-max.tfvars` | PostgreSQL VM c2d-standard-4 (4 vCPU, 16 GB, #309), `shared_buffers` 4GB, `effective_cache_size` 12GB. `max_connections` stays 150 |
 | `kubernetes/sizing/trial-max.env` | Storefront HPA two to three pods at 160 % of a 500m request, API CPU request 800m, API HPA three to twenty-two pods at 26 %, eight pods every 15 s up and a minute down, three placeholder pods of API headroom, the node spread of the API pods as a preference, five PostgreSQL connections for each API and worker process |
 
 | Setting | default | trial-max |
@@ -165,7 +165,7 @@ The trial-max profile is in three files:
 | HPA step | 1 pod a minute | 8 pods every 15 s up, 8 a minute down |
 | API headroom (placeholder pods, `api-headroom.yaml`) | none | 3 (the API slots of the second baseline node) |
 | API node spread (`API_NODE_SPREAD`, `api.yaml`) | hard (`DoNotSchedule`) | preference (`ScheduleAnyway`) |
-| PostgreSQL VM | e2-medium, `max_connections` 150, `shared_buffers` 1GB | e2-standard-4, `max_connections` 150, `shared_buffers` 4GB |
+| PostgreSQL VM | e2-medium, `max_connections` 150, `shared_buffers` 1GB | c2d-standard-4, `max_connections` 150, `shared_buffers` 4GB |
 | PostgreSQL pool of each API and worker process (`DATABASE_POOL_MAX`) | 10 | 5 |
 | Redis VM, Locust VM | e2-small, e2-standard-2 | unchanged |
 | Cloud NAT ports for each VM, TIME_WAIT | 1024, 120 s | 4096, 30 s |
@@ -237,7 +237,7 @@ The profile sets it for the API and the worker. The migration Job reads no Confi
 | Reserved superuser connections | 3 | 3 |
 | Total, of `max_connections` 150 | 123 | 138 |
 
-Both leave more than ten connections for an operator, so `max_connections` stays 150, and the e2-standard-4 VM uses its memory for 4GB of shared buffers.
+Both leave more than ten connections for an operator, so `max_connections` stays 150, and the 16 GB VM uses its memory for 4GB of shared buffers.
 An API pod runs one Node.js thread at most about 0.7 cores, so five connections cover its concurrent queries.
 A local check on 5 December 2026 ran 40 concurrent clients that created carts, listed products and added line items for 60 s against one backend process.
 With `DATABASE_POOL_MAX` 3 and 5, PostgreSQL showed at most 3 and 5 connections of the process (10 without the variable), and no request failed.
@@ -249,6 +249,32 @@ The 30 s TIME_WAIT frees the port of a closed connection sooner: the API closes 
 
 `infra/scripts/test-manifests.sh` checks this arithmetic for each profile, from the profile files: the vCPU sum, the API pods on a node, the baseline, the nodes at the cap, the HPA trigger, the connections with the pool of the profile and the NAT ports.
 The `max_node_count` validation refuses more than 24 vCPU of nodes at the cap.
+
+### PostgreSQL settings and statement statistics
+
+The startup template of the PostgreSQL VM (`terraform/persistent/templates/postgres-startup.sh.tftpl`) sets these values in both profiles (#307):
+
+| Setting | Value | Reason |
+| --- | --- | --- |
+| `shared_preload_libraries` | `pg_stat_statements` | Statement statistics, in the view `monitoring.pg_stat_statements` of the `medusa` database |
+| `random_page_cost`, `effective_io_concurrency` | 1.1, 200 | The data disk is pd-balanced (SSD), and the data is mostly in memory |
+| `jit` | off | An API request sends many short statements; compiling one costs more CPU than it saves |
+| `checkpoint_timeout`, `max_wal_size` | 15min, 4GB | Fewer checkpoints write fewer full pages to the WAL; crash recovery replays at most about 15 minutes of WAL |
+
+`work_mem` keeps its default of 4MB: until 7 December no query wrote a temporary file (`temp_files` 0 in `pg_stat_database`).
+`synchronous_commit` and `fsync` stay on, so no committed order can be lost.
+The `monitoring` schema belongs to `postgres`, and the application roles have no access to it.
+Read the statistics as the `postgres` operating system user, and reset them before a measured run:
+
+```sh
+gcloud compute ssh b2b-postgres --tunnel-through-iap --zone us-central1-a --project b2b-starter-48a -- \
+  sudo -u postgres psql -d medusa -c "select monitoring.pg_stat_statements_reset()"
+gcloud compute ssh b2b-postgres --tunnel-through-iap --zone us-central1-a --project b2b-starter-48a -- \
+  sudo -u postgres psql -d medusa -c "select calls, round(total_exec_time) as ms, rows, left(query, 120) from monitoring.pg_stat_statements order by total_exec_time desc limit 10"
+```
+
+A change of the template reaches a running VM only when its startup script runs again.
+After `terraform apply` of the persistent root, run `sudo google_metadata_script_runner startup` on the VM: it restarts PostgreSQL, so the database is unavailable for a few seconds.
 
 ### Quota at the trial-max peak
 
@@ -272,10 +298,11 @@ The GKE cluster fee, Cloud NAT, the load balancer and the persistent disks of th
 
 | State | default | trial-max |
 | --- | ---: | ---: |
-| Idle: one node, the data VMs | USD 0.12 | USD 0.29 |
-| Peak: all nodes, the data VMs, the Locust VM | USD 0.41 | USD 1.06 |
+| Idle: one node, the data VMs | USD 0.12 | USD 0.37 |
+| Peak: all nodes, the data VMs, the Locust VM | USD 0.41 | USD 1.32 |
 
-With the USD 0.10 GKE cluster fee and the network the trial-max peak is about USD 1.20 per hour.
+The trial-max column uses USD 0.169 an hour for a t2d-standard-4 node and USD 0.182 for the c2d-standard-4 PostgreSQL VM.
+With the USD 0.10 GKE cluster fee and the network the trial-max peak is about USD 1.45 per hour.
 Switch back after the run: the trial-max idle cost is more than twice the default.
 
 ### Switch to trial-max
