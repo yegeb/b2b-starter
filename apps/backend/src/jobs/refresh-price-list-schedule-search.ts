@@ -1,5 +1,6 @@
 import type { MedusaContainer } from "@medusajs/framework/types";
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils";
+import { requestStorefrontCatalogRevalidation } from "../utils/storefront-revalidation";
 import { refreshPriceListScheduleSearch } from "../workflows/search/refresh-price-list-schedule";
 
 /**
@@ -10,7 +11,8 @@ import { refreshPriceListScheduleSearch } from "../workflows/search/refresh-pric
  * Medusa runs scheduled jobs only in `worker` and `shared` processes. Every
  * minute the job re-indexes the products of each active price list that
  * started or ended since the previous pass. One lock lets only one pass run
- * at a time across the workers that share Redis.
+ * at a time across the workers that share Redis. The same pass asks the
+ * storefront to drop its shared catalog cache, whose prices changed too.
  *
  * Set `PRICE_LIST_SCHEDULE_SEARCH_JOB=off` to stop the scheduled pass in one
  * process, for example in a test that runs the passes itself.
@@ -39,6 +41,9 @@ export default async function refreshPriceListScheduleSearchJob(
     PRICE_LIST_SCHEDULE_SEARCH_LOCK_KEY,
     async () => {
       const result = await refreshPriceListScheduleSearch(container);
+      if (result?.price_list_ids.length) {
+        requestStorefrontCatalogRevalidation(logger);
+      }
       if (result?.product_ids.length) {
         logger.info(
           `Price list schedule search pass re-indexed ${result.product_ids.length} products of ${result.price_list_ids.length} price lists`
