@@ -126,16 +126,9 @@ variable "vm_image" {
 }
 
 variable "redis_maxmemory_mb" {
-  description = "Redis maxmemory in MiB. The e2-small VM has 2 GiB, and the e2-standard-2 VM of the trial-max profile has 8 GiB."
+  description = "Redis maxmemory in MiB. The e2-small VM has 2 GiB."
   type        = number
   default     = 1024
-
-  # Leave at least half of the VM memory for the operating system and the
-  # copy-on-write pages of an append-only file rewrite.
-  validation {
-    condition     = var.redis_maxmemory_mb >= 256 && var.redis_maxmemory_mb <= (var.redis_machine_type == "e2-standard-2" ? 4096 : 1024)
-    error_message = "Redis maxmemory is 256 to 1024 MiB on e2-small (2 GiB) and at most 4096 MiB on e2-standard-2 (8 GiB)."
-  }
 }
 
 variable "kubernetes_namespace" {

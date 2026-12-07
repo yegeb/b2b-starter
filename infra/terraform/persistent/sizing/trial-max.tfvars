@@ -29,9 +29,6 @@ postgres_effective_cache_size = "12GB"
 # reserves at 114 requests a second, so it would run on burst credits from
 # about 155. e2-standard-2 counts the same 2 vCPU in the trial quota and has
 # 2 vCPU and 8 GiB for itself.
+# The memory settings stay: in the capacity run
+# cf8cd38-balf2-hpa-capacity-u500-r1 the whole e2-small VM used about 0.5 GiB.
 redis_machine_type = "e2-standard-2"
-
-# The whole e2-small VM, Redis included, used about 0.5 GiB of memory in
-# the capacity run cf8cd38-balf2-hpa-capacity-u500-r1. 3 GiB leaves 5 GiB
-# for the system and an append-only file rewrite.
-redis_maxmemory_mb = 3072

@@ -153,7 +153,7 @@ The trial-max profile is in three files:
 | File | Values |
 | --- | --- |
 | `terraform/session/sizing/trial-max.tfvars` | Node pool of one to six t2d-standard-4 nodes (#294). Cloud NAT: 4096 ports for each VM and a 30 s TIME_WAIT |
-| `terraform/persistent/sizing/trial-max.tfvars` | PostgreSQL VM c2d-standard-4 (4 vCPU, 16 GB, #309), `shared_buffers` 4GB, `effective_cache_size` 12GB. `max_connections` stays 150. Redis VM e2-standard-2 (2 dedicated vCPU, 8 GB), `maxmemory` 3072 MiB (#309) |
+| `terraform/persistent/sizing/trial-max.tfvars` | PostgreSQL VM c2d-standard-4 (4 vCPU, 16 GB, #309), `shared_buffers` 4GB, `effective_cache_size` 12GB. `max_connections` stays 150. Redis VM e2-standard-2 (2 dedicated vCPU, 8 GB, #309) |
 | `kubernetes/sizing/trial-max.env` | Storefront HPA two to three pods at 160 % of a 500m request, API CPU request 800m, API HPA three to twenty-two pods at 26 %, eight pods every 15 s up and a minute down, three placeholder pods of API headroom, the node spread of the API pods as a preference, five PostgreSQL connections for each API and worker process |
 
 | Setting | default | trial-max |
@@ -167,7 +167,7 @@ The trial-max profile is in three files:
 | API node spread (`API_NODE_SPREAD`, `api.yaml`) | hard (`DoNotSchedule`) | preference (`ScheduleAnyway`) |
 | PostgreSQL VM | e2-medium, `max_connections` 150, `shared_buffers` 1GB | c2d-standard-4, `max_connections` 150, `shared_buffers` 4GB |
 | PostgreSQL pool of each API and worker process (`DATABASE_POOL_MAX`) | 10 | 5 |
-| Redis VM, `maxmemory` | e2-small, 1024 MiB | e2-standard-2, 3072 MiB |
+| Redis VM | e2-small | e2-standard-2 |
 | Locust VM | e2-standard-2 | unchanged |
 | Cloud NAT ports for each VM, TIME_WAIT | 1024, 120 s | 4096, 30 s |
 
@@ -402,11 +402,10 @@ kubectl -n b2b get configmap backend-config -o jsonpath='{.data.DATABASE_POOL_MA
 gcloud compute ssh b2b-postgres --tunnel-through-iap --zone us-central1-a --project b2b-starter-48a -- \
   sudo -u postgres psql -tAc "select current_setting('max_connections'), current_setting('shared_buffers')"
 gcloud compute instances describe b2b-redis --zone us-central1-a --project b2b-starter-48a --format='value(machineType.basename())'
-gcloud compute ssh b2b-redis --tunnel-through-iap --zone us-central1-a --project b2b-starter-48a -- sudo grep '^maxmemory ' /etc/redis/b2b.conf
 infra/scripts/verify-release.sh
 ```
 
-Expect two t2d-standard-4 nodes with 3920m allocatable, three API pods, two storefront pods on different nodes and three placeholder pods, an HPA from 3 to 22 pods at 26 %, a storefront HPA from 2 to 3 pods at 160 %, an API request of 800m, a pool of 5, PostgreSQL `150|4GB`, and the Redis VM on e2-standard-2 with `maxmemory 3072mb`.
+Expect two t2d-standard-4 nodes with 3920m allocatable, three API pods, two storefront pods on different nodes and three placeholder pods, an HPA from 3 to 22 pods at 26 %, a storefront HPA from 2 to 3 pods at 160 %, an API request of 800m, a pool of 5, PostgreSQL `150|4GB`, and the Redis VM on e2-standard-2.
 If the node has another allocatable CPU, or its system pods request more than 613m, correct the arithmetic and `test-manifests.sh` before the run.
 If PostgreSQL still shows `150|1GB`, the VM booted before its new startup script: run `sudo google_metadata_script_runner startup` on it.
 
