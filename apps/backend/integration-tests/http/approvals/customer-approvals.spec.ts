@@ -334,6 +334,8 @@ medusaIntegrationTestRunner({
 
         expect(firstPage.data).toMatchObject({ count: 2, skip: 0, take: 1 });
         expect(secondPage.data).toMatchObject({ count: 2, skip: 1, take: 1 });
+        expect(firstPage.data.carts_with_approvals).toHaveLength(1);
+        expect(secondPage.data.carts_with_approvals).toHaveLength(1);
         const carts = [firstPage, secondPage].flatMap(
           ({ data }) => data.carts_with_approvals
         );
@@ -352,6 +354,42 @@ medusaIntegrationTestRunner({
             approvals: [{ cart_id: cart.id, type: "admin", status: "pending" }],
           });
         }
+      });
+
+      it("filters company approvals by approval status", async () => {
+        const listCompanyApprovals = async (status: string) =>
+          (await api.get(`/store/approvals?status=${status}`, adminA.headers))
+            .data;
+
+        const pending = await listCompanyApprovals("pending");
+        const approval = pending.carts_with_approvals.find(
+          ({ id }) => id === cartA.id
+        ).approvals[0];
+        await api.post(
+          `/store/approvals/${approval.id}`,
+          { status: "approved" },
+          adminA.headers
+        );
+
+        const approved = await listCompanyApprovals("approved");
+        const stillPending = await listCompanyApprovals("pending");
+        const rejected = await listCompanyApprovals("rejected");
+
+        expect(approved.count).toEqual(1);
+        expect(approved.carts_with_approvals).toEqual([
+          expect.objectContaining({
+            id: cartA.id,
+            approval_status: expect.objectContaining({ status: "approved" }),
+            approvals: [
+              expect.objectContaining({ id: approval.id, status: "approved" }),
+            ],
+          }),
+        ]);
+        expect(stillPending.count).toEqual(1);
+        expect(stillPending.carts_with_approvals.map(({ id }) => id)).toEqual([
+          colleagueCartA.id,
+        ]);
+        expect(rejected).toEqual({ carts_with_approvals: [], count: 0 });
       });
 
       it("stays limited to company admins", async () => {
