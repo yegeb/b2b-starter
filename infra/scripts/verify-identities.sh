@@ -5,7 +5,8 @@
 # accounts. Workload Identity gives each pod its Google service account. Each
 # pod tries one permitted and one denied operation on each sensitive boundary.
 # Part 2 asks the IAM Policy Troubleshooter about the function, trigger and VM
-# identities, which run outside the cluster. Part 3 checks the project
+# identities, which run outside the cluster, and about the revalidation secret
+# of the storefront and the worker. Part 3 checks the project
 # defaults: no service account with a primitive role, no default network and
 # OS Login for every VM.
 #
@@ -205,6 +206,12 @@ tp b2b-postgres "$(secret_res b2b-redis-password)" secretmanager.versions.access
 tp b2b-redis "$(secret_res b2b-redis-password)" secretmanager.versions.access allow
 tp b2b-redis "$(secret_res b2b-postgres-server-key)" secretmanager.versions.access deny
 tp b2b-gke-node "$(bucket originals)" storage.objects.get deny
+# The storefront reads only the secret of its revalidation route (#317).
+tp b2b-storefront "$(secret_res b2b-revalidate-secret)" secretmanager.versions.access allow
+tp b2b-storefront "$(secret_res b2b-database-url)" secretmanager.versions.access deny
+tp b2b-storefront "$(secret_res b2b-jwt-secret)" secretmanager.versions.access deny
+tp b2b-worker "$(secret_res b2b-revalidate-secret)" secretmanager.versions.access allow
+tp b2b-api "$(secret_res b2b-revalidate-secret)" secretmanager.versions.access deny
 
 echo "== Project defaults (B3)"
 policy=$(gcloud projects get-iam-policy "$PROJECT" --format=json)

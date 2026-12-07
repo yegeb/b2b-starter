@@ -47,13 +47,13 @@ variable "redis_ip" {
 }
 
 variable "postgres_machine_type" {
-  description = "Machine type of the PostgreSQL VM (PDF section 3.1). The trial-max sizing profile sets e2-standard-4 (#69)."
+  description = "Machine type of the PostgreSQL VM (PDF section 3.1). The trial-max sizing profile sets c2d-standard-4 (#69, #309): 4 vCPU and 16 GB as e2-standard-4, on a newer AMD core."
   type        = string
   default     = "e2-medium"
 
   validation {
-    condition     = contains(["e2-medium", "e2-standard-4"], var.postgres_machine_type)
-    error_message = "The PostgreSQL VM is e2-medium, or e2-standard-4 in the trial-max profile. Another type changes the vCPU budget of the trial quota (infra/README.md, \"Sizing profiles\")."
+    condition     = contains(["e2-medium", "e2-standard-4", "c2d-standard-4"], var.postgres_machine_type)
+    error_message = "The PostgreSQL VM is e2-medium, or e2-standard-4 or c2d-standard-4 in the trial-max profile. Another type changes the vCPU budget of the trial quota (infra/README.md, \"Sizing profiles\")."
   }
 }
 

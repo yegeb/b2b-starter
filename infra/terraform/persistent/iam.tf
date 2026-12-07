@@ -10,6 +10,7 @@ locals {
     api                = "Medusa API server pods"
     worker             = "Medusa worker pods"
     migration          = "Medusa migration Job"
+    storefront         = "Next.js storefront pods"
     gke-node           = "GKE nodes"
     postgres           = "PostgreSQL VM"
     redis              = "Redis VM"
@@ -72,6 +73,10 @@ locals {
     { secret = "b2b-jwt-secret", actor = "worker" },
     { secret = "b2b-cookie-secret", actor = "worker" },
     { secret = "b2b-ca-cert", actor = "worker" },
+    # Revalidation of the storefront catalog cache (#317): the worker sends
+    # the secret, and the storefront checks it.
+    { secret = "b2b-revalidate-secret", actor = "worker" },
+    { secret = "b2b-revalidate-secret", actor = "storefront" },
     { secret = "b2b-database-migration-url", actor = "migration" },
     { secret = "b2b-ca-cert", actor = "migration" },
   ]
@@ -180,9 +185,10 @@ resource "google_project_iam_member" "gcs_agent_publish" {
 # Workload Identity: Kubernetes service account -> Google service account.
 locals {
   workload_identities = var.workload_identity_bindings ? {
-    api       = "api"
-    worker    = "worker"
-    migration = "migration"
+    api        = "api"
+    worker     = "worker"
+    migration  = "migration"
+    storefront = "storefront"
   } : {}
 }
 

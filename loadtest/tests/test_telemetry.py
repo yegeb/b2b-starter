@@ -321,6 +321,7 @@ class ClusterSummaryTest(unittest.TestCase):
                 "phase": "Running",
                 "ready": True,
                 "priority": 0,
+                "lifecycle": {"uid": "u-api-1"},
             },
         )
         # A placeholder is named by its own Deployment, not counted as an API pod.
@@ -328,6 +329,23 @@ class ClusterSummaryTest(unittest.TestCase):
         self.assertEqual((headroom["deployment"], headroom["priority"]), ("api-headroom", -1))
         self.assertIsNone(placement["api-7d9f8c6b5-q8r2t"]["node"])
         self.assertEqual(summary["pods"]["api"]["pods"], 2)
+
+    def test_records_api_pod_lifecycle_transitions(self):
+        pods = kubectl_fixture("pods")
+        pod = next(
+            item for item in pods["items"] if item["metadata"]["name"] == "api-7d9f8c6b5-k2m8p"
+        )
+        pod["metadata"].update(uid="one-pod", creationTimestamp=format_utc(FIRST))
+        pod["status"]["conditions"] = [
+            {"type": "PodScheduled", "status": "True", "lastTransitionTime": format_utc(FIRST + 1)},
+            {"type": "Ready", "status": "False", "lastTransitionTime": format_utc(FIRST + 2)},
+        ]
+        summary = summarize_cluster(None, None, None, DEPLOYMENTS, "api", "b2b", pods=pods)
+        lifecycle = summary["placement"][pod["metadata"]["name"]]["lifecycle"]
+        self.assertEqual(
+            lifecycle,
+            {"uid": "one-pod", "created": format_utc(FIRST), "scheduled": format_utc(FIRST + 1)},
+        )
 
     def test_resolves_a_client_address_to_the_pod_that_had_it_at_that_time(self):
         def record(ts, placement):

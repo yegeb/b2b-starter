@@ -1,0 +1,5 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+POST,/store/carts,"CatchResponseError('HTTP 503, expected 200: upstream connect error or disconnect/reset before headers. reset reason: connection timeout')",1,2026-12-07T16:18:43Z,2026-12-07T16:18:43Z
+JOURNEY,cart,JourneyFailure('POST /store/carts: HTTP 503: upstream connect error or disconnect/reset before headers. reset reason: connection timeout'),1,2026-12-07T16:18:43Z,2026-12-07T16:18:43Z
+JOURNEY,cart,JourneyFailure('POST /store/carts/{cart}/complete: HTTP 503: upstream connect error or disconnect/reset before headers. reset reason: connection timeout'),1,2026-12-07T16:18:53Z,2026-12-07T16:18:53Z
+POST,/store/carts/{cart}/complete,"CatchResponseError('HTTP 503, expected 200: upstream connect error or disconnect/reset before headers. reset reason: connection timeout')",1,2026-12-07T16:18:53Z,2026-12-07T16:18:53Z

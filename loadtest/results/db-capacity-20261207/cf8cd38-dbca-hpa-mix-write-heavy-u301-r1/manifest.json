@@ -1,0 +1,123 @@
+{
+  "run_id": "cf8cd38-dbca-hpa-mix-write-heavy-u301-r1",
+  "mode": "hpa",
+  "application_revision": "cf8cd38",
+  "loadtest_revision": "b651016689982325d8c346c7cca5501571080c2e",
+  "fixture_batch": "dbca",
+  "fixture_created_at": "2026-12-07T16:10:07+00:00",
+  "host": "https://b2b-starter-48a.site",
+  "api_url": "https://b2b-starter-48a.site",
+  "users": 301,
+  "repeat": 1,
+  "spawn_rate": 5.0,
+  "phases_s": [
+    [
+      "ramp",
+      0.0,
+      60.2
+    ],
+    [
+      "warmup",
+      60.2,
+      180.2
+    ],
+    [
+      "measure",
+      180.2,
+      600.2
+    ],
+    [
+      "cooldown",
+      600.2,
+      720.2
+    ]
+  ],
+  "scenario": {
+    "name": "mix-write-heavy",
+    "capacity_users": 429,
+    "checks": [],
+    "step_limits": "slo",
+    "stock_units": null,
+    "cold_start": false,
+    "judge_latency": true,
+    "segments": null
+  },
+  "iterations_per_user": null,
+  "seed": 48,
+  "mix": {
+    "browse": 10,
+    "cart": 60,
+    "approval": 20,
+    "quote": 10
+  },
+  "think_time_s": [
+    10.0,
+    30.0
+  ],
+  "stop_timeout_s": 60,
+  "async_triggers": "paused",
+  "api_replicas": null,
+  "cluster_preflight": {
+    "mode": "hpa",
+    "warm_start": true,
+    "namespace": "b2b",
+    "expected": {
+      "hpa": true,
+      "api_replicas": null,
+      "nodes": null
+    },
+    "observed": {
+      "hpa": {
+        "name": "api",
+        "target": "Deployment/api",
+        "min_replicas": 3,
+        "max_replicas": 22,
+        "current_replicas": 6,
+        "desired_replicas": 6,
+        "able_to_scale": "True",
+        "scaling_active": "True"
+      },
+      "api": {
+        "name": "api",
+        "spec_replicas": 6,
+        "replicas": 6,
+        "updated_replicas": 6,
+        "ready_replicas": 6,
+        "terminating_replicas": 0,
+        "generation": 523,
+        "observed_generation": 523
+      },
+      "headroom": {
+        "spec_replicas": 3,
+        "ready_replicas": 3
+      },
+      "nodes": 4,
+      "ready_nodes": 4
+    },
+    "differences": [],
+    "passed": true,
+    "context": "gke_b2b-starter-48a_us-central1-a_b2b-gke",
+    "credentials": "gcloud dns endpoint",
+    "checked_utc": "2026-12-07T16:16:18+00:00"
+  },
+  "tls_verified": true,
+  "locust": "2.47.0",
+  "python": "3.11.2",
+  "generator_platform": "Linux-6.1.0-57-cloud-amd64-x86_64-with-glibc2.36",
+  "generator_cpus": 2,
+  "generator_machine_type": "e2-standard-2",
+  "csv_stats_interval_s": 1,
+  "cluster_sampler": {
+    "targets": "~/b2b-starter/loadtest/telemetry_targets.json",
+    "exit_code": 0,
+    "stopped_before_locust_ended": false,
+    "samples": 152,
+    "samples_with_errors": 9,
+    "last_sample_utc": "2026-12-07T16:28:55.769Z",
+    "warning": "9 of 152 cluster samples had a failed source. See cluster_samples.jsonl."
+  },
+  "data_sampler": null,
+  "started_utc": "2026-12-07T16:16:18+00:00",
+  "finished_utc": "2026-12-07T16:28:58+00:00",
+  "locust_exit_code": 1
+}

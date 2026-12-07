@@ -49,7 +49,7 @@ output "service_accounts" {
 output "kubernetes_service_accounts" {
   description = "Kubernetes service account -> Google service account annotation (iam.gke.io/gcp-service-account)."
   value = {
-    for ksa, actor in { api = "api", worker = "worker", migration = "migration" } :
+    for ksa, actor in { api = "api", worker = "worker", migration = "migration", storefront = "storefront" } :
     "${var.kubernetes_namespace}/${ksa}" => google_service_account.this[actor].email
   }
 }

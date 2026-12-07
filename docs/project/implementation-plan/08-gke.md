@@ -328,7 +328,10 @@ The load balancer answered about 3 minutes after the Gateway was programmed.
 
 **Storefront.** `infra/kubernetes/storefront.yaml` runs the standalone server in namespace `b2b` with `HOSTNAME=0.0.0.0`, port 8000, a 15 s `preStop` sleep and 45 s of grace.
 At run time it calls the API through the in-cluster Service.
-Its service account has no Google identity, and its network policies allow only the load balancer ranges in and the API on port 9000 out.
+Its network policies allow only the load balancer ranges in and the API on port 9000 out.
+Since [issue 317](https://github.com/yegeb/b2b-starter/issues/317), its service account has the Google identity `b2b-storefront`, which reads only `b2b-revalidate-secret`.
+The pods mount that secret and accept `POST /api/revalidate` only with it.
+The worker sends that request to each ready pod through the headless `storefront-pods` Service when the catalog or a price changes, and a network policy admits the worker on port 8000.
 `deploy-release.sh` rolls it out when `STOREFRONT_IMAGE` is set, so the first release can make the API public for the storefront build.
 
 **HTTPS egress of the API and the worker (#185).** Choice: Private Google Access through `private.googleapis.com`.

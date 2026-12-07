@@ -81,7 +81,12 @@ spec:
             - name: B2B_SERVER_NODE_OPTIONS
               value: --require=/app/src/preload/probes.js
             - name: B2B_SECRETS
-              value: database-url=DATABASE_URL redis-url=REDIS_URL jwt-secret=JWT_SECRET cookie-secret=COOKIE_SECRET
+              value: database-url=DATABASE_URL redis-url=REDIS_URL jwt-secret=JWT_SECRET cookie-secret=COOKIE_SECRET revalidate-secret=STOREFRONT_REVALIDATE_SECRET
+            # Catalog revalidation of each storefront pod (#317). The worker
+            # runs the subscribers and the price list schedule job that
+            # send it.
+            - name: STOREFRONT_REVALIDATE_URL
+              value: http://storefront-pods.b2b.svc.cluster.local:8000/api/revalidate
           envFrom:
             - configMapRef:
                 name: backend-config

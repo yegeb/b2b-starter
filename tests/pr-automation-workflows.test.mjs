@@ -11,7 +11,8 @@ import { fileURLToPath } from "node:url"
 
 const workflowsDir = fileURLToPath(new URL("../.github/workflows/", import.meta.url))
 const workflowFiles = readdirSync(workflowsDir).filter((name) => /\.ya?ml$/.test(name))
-const read = (name) => readFileSync(join(workflowsDir, name), "utf8")
+// A checkout with core.autocrlf has CRLF line endings; the patterns expect LF.
+const read = (name) => readFileSync(join(workflowsDir, name), "utf8").replaceAll("\r\n", "\n")
 
 // The workflow text without comments, so that an explanation can name events.
 const code = (text) => text.replace(/(^|\s)#.*$/gm, "$1")
