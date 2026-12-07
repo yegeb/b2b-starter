@@ -1,0 +1,33 @@
+{
+  "run_id": "60fd3ce-dbcd-hpa-mix-write-heavy-u301-r1",
+  "fixture_batch": "dbcd",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 301,
+    "started": 301,
+    "failed_to_start": 0,
+    "stopped": 301
+  },
+  "journeys": 8068,
+  "successful_journeys": 8068,
+  "checked_records": {
+    "order": 7284,
+    "approval": 1628,
+    "quote": 755
+  },
+  "backend_orders": 7284,
+  "journal_orders": 7284,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 7284,
+    "quote_sends": 755
+  },
+  "stock": null,
+  "problems": [
+    "Locust exited with 1."
+  ],
+  "result": "fail"
+}

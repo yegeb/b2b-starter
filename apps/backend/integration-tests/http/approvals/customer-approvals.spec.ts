@@ -134,6 +134,7 @@ medusaIntegrationTestRunner({
     let colleagueA: Awaited<ReturnType<typeof createEmployee>>;
     let adminA: Awaited<ReturnType<typeof createEmployee>>;
     let buyerB: Awaited<ReturnType<typeof createEmployee>>;
+    let companyA: Awaited<ReturnType<typeof createCompany>>;
     let cartA: { id: string };
     let colleagueCartA: { id: string };
     let cartB: { id: string };
@@ -159,7 +160,7 @@ medusaIntegrationTestRunner({
         adminHeaders
       );
 
-      const companyA = await createCompany("Company A");
+      companyA = await createCompany("Company A");
       const companyB = await createCompany("Company B");
 
       buyerA = await createEmployee(companyA.id, "buyer-a@example.test");
@@ -310,6 +311,87 @@ medusaIntegrationTestRunner({
     });
 
     describe("GET /store/approvals", () => {
+      it("paginates company approvals and returns details for the matching cart", async () => {
+        await api.post(
+          "/store/carts",
+          {
+            region_id: region.id,
+            sales_channel_id: salesChannel.id,
+            metadata: { company_id: companyA.id },
+            items: [{ variant_id: variantId, quantity: 1 }],
+          },
+          buyerA.headers
+        );
+
+        const firstPage = await api.get(
+          "/store/approvals?status=pending&limit=1",
+          adminA.headers
+        );
+        const secondPage = await api.get(
+          "/store/approvals?status=pending&limit=1&offset=1",
+          adminA.headers
+        );
+
+        expect(firstPage.data).toMatchObject({ count: 2, skip: 0, take: 1 });
+        expect(secondPage.data).toMatchObject({ count: 2, skip: 1, take: 1 });
+        expect(firstPage.data.carts_with_approvals).toHaveLength(1);
+        expect(secondPage.data.carts_with_approvals).toHaveLength(1);
+        const carts = [firstPage, secondPage].flatMap(
+          ({ data }) => data.carts_with_approvals
+        );
+        expect(carts.map(({ id }) => id).sort()).toEqual(
+          [cartA.id, colleagueCartA.id].sort()
+        );
+        for (const cart of carts) {
+          expect(cart).toMatchObject({
+            completed_at: null,
+            company: {
+              id: companyA.id,
+              approval_settings: { requires_admin_approval: true },
+            },
+            approval_status: { status: "pending" },
+            items: [expect.objectContaining({ variant_id: variantId })],
+            approvals: [{ cart_id: cart.id, type: "admin", status: "pending" }],
+          });
+        }
+      });
+
+      it("filters company approvals by approval status", async () => {
+        const listCompanyApprovals = async (status: string) =>
+          (await api.get(`/store/approvals?status=${status}`, adminA.headers))
+            .data;
+
+        const pending = await listCompanyApprovals("pending");
+        const approval = pending.carts_with_approvals.find(
+          ({ id }) => id === cartA.id
+        ).approvals[0];
+        await api.post(
+          `/store/approvals/${approval.id}`,
+          { status: "approved" },
+          adminA.headers
+        );
+
+        const approved = await listCompanyApprovals("approved");
+        const stillPending = await listCompanyApprovals("pending");
+        const rejected = await listCompanyApprovals("rejected");
+
+        expect(approved.count).toEqual(1);
+        expect(approved.carts_with_approvals).toEqual([
+          expect.objectContaining({
+            id: cartA.id,
+            approval_status: expect.objectContaining({ status: "approved" }),
+            approvals: [
+              expect.objectContaining({ id: approval.id, status: "approved" }),
+            ],
+          }),
+        ]);
+        expect(stillPending.count).toEqual(1);
+        expect(stillPending.carts_with_approvals.map(({ id }) => id)).toEqual([
+          colleagueCartA.id,
+        ]);
+        expect(rejected).toEqual({ carts_with_approvals: [], count: 0 });
+      });
+
       it("stays limited to company admins", async () => {
         const error = await api
           .get("/store/approvals?status=pending", buyerA.headers)

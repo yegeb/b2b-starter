@@ -47,13 +47,13 @@ variable "redis_ip" {
 }
 
 variable "postgres_machine_type" {
-  description = "Machine type of the PostgreSQL VM (PDF section 3.1). The trial-max sizing profile sets e2-standard-4 (#69)."
+  description = "Machine type of the PostgreSQL VM (PDF section 3.1). The trial-max sizing profile sets c2d-standard-4 (#69, #309): 4 vCPU and 16 GB as e2-standard-4, on a newer AMD core."
   type        = string
   default     = "e2-medium"
 
   validation {
-    condition     = contains(["e2-medium", "e2-standard-4"], var.postgres_machine_type)
-    error_message = "The PostgreSQL VM is e2-medium, or e2-standard-4 in the trial-max profile. Another type changes the vCPU budget of the trial quota (infra/README.md, \"Sizing profiles\")."
+    condition     = contains(["e2-medium", "e2-standard-4", "c2d-standard-4"], var.postgres_machine_type)
+    error_message = "The PostgreSQL VM is e2-medium, or e2-standard-4 or c2d-standard-4 in the trial-max profile. Another type changes the vCPU budget of the trial quota (infra/README.md, \"Sizing profiles\")."
   }
 }
 
@@ -81,7 +81,7 @@ variable "redis_machine_type" {
   default     = "e2-small"
 
   # Both types count 2 vCPU in the trial quota. e2-small reserves 0.5 vCPU
-  # and bursts above it only on its credits; e2-standard-2 has its 2 vCPU
+  # and bursts above it only on its credits. e2-standard-2 has its 2 vCPU
   # for itself (infra/README.md, "Sizing profiles").
   validation {
     condition     = contains(["e2-small", "e2-standard-2"], var.redis_machine_type)
@@ -126,7 +126,7 @@ variable "vm_image" {
 }
 
 variable "redis_maxmemory_mb" {
-  description = "Redis maxmemory in MiB. The e2-small VM has 2 GiB; the e2-standard-2 VM of the trial-max profile has 8 GiB."
+  description = "Redis maxmemory in MiB. The e2-small VM has 2 GiB, and the e2-standard-2 VM of the trial-max profile has 8 GiB."
   type        = number
   default     = 1024
 

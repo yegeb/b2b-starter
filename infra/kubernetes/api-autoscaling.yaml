@@ -13,7 +13,7 @@
 #   node with the storefront and the cluster's single system pods takes one,
 #   so four nodes always hold seven API pods; the eighth runs only when the
 #   storefront is on another node, and otherwise stays Pending at the cap.
-# - trial-max: at most eighteen pods on one to five t2d-standard-4 nodes,
+# - trial-max: at most twenty-two pods on one to six t2d-standard-4 nodes,
 #   for a measurement session within the trial CPU quota: four on a node,
 #   three on the two nodes with a storefront pod. The maximum equals these
 #   slots, so at the peak every node runs the API pods it has CPU for and

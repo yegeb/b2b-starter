@@ -57,6 +57,7 @@ plan_refused session "seven t2d-standard-4 nodes (28 vCPU)" -var node_machine_ty
 plan_refused session "thirteen e2-standard-2 nodes (26 vCPU)" -var max_node_count=13
 plan_refused session "an unknown node machine type" -var node_machine_type=e2-standard-8 -var max_node_count=1
 plan_refused session "no node" -var max_node_count=0
+plan_ok persistent "a c2d-standard-4 PostgreSQL VM" -var postgres_machine_type=c2d-standard-4
 plan_refused persistent "an unknown PostgreSQL machine type" -var postgres_machine_type=e2-standard-8
 plan_ok persistent "a dedicated Redis VM with 4096 MiB" -var redis_machine_type=e2-standard-2 -var redis_maxmemory_mb=4096
 plan_refused persistent "an unknown Redis machine type" -var redis_machine_type=e2-standard-4

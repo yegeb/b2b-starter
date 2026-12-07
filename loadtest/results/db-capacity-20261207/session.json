@@ -1,0 +1,23 @@
+{
+  "title": "Database capacity short checks, 7 December 2026 (#306, #307, #308, #309)",
+  "description": "Three short checks of the trial-max deployment with the same scenario: mix-write-heavy at --capacity 429 (301 users), think time 10-30 s, seed 48, triggers paused, a new fixture batch for each run. A: release cf8cd38 (backend sha256:82199c7ecc02), PostgreSQL e2-standard-4 with the earlier settings. B: release 60fd3ce (backend sha256:9bb3b4e97e9b, storefront unchanged) with the indexes of #306 and the PostgreSQL settings of #307, on the same e2-standard-4 VM. C: as B, with the PostgreSQL VM on c2d-standard-4 (#309). Nodes t2d-standard-4, API HPA 3-22, pool 5, Redis e2-small, Locust 2.47.0 on the b2b-locust VM (e2-standard-2), load test code b651016.",
+  "realistic_think_time_s": [10, 30],
+  "evaluator": null,
+  "runs": [
+    {
+      "dir": "cf8cd38-dbca-hpa-mix-write-heavy-u301-r1",
+      "scenario": "Write-heavy mix, 301 users, e2-standard-4 PostgreSQL, release cf8cd38 (baseline)",
+      "series": "Baseline"
+    },
+    {
+      "dir": "60fd3ce-dbcb-hpa-mix-write-heavy-u301-r1",
+      "scenario": "Write-heavy mix, 301 users, e2-standard-4 PostgreSQL, indexes and settings",
+      "series": "Indexes and settings, e2-standard-4"
+    },
+    {
+      "dir": "60fd3ce-dbcd-hpa-mix-write-heavy-u301-r1",
+      "scenario": "Write-heavy mix, 301 users, c2d-standard-4 PostgreSQL, indexes and settings",
+      "series": "Indexes and settings, c2d-standard-4"
+    }
+  ]
+}
