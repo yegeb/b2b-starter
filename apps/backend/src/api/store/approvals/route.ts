@@ -4,6 +4,7 @@ import type {
 } from "@medusajs/framework/http";
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
 import { ApprovalType } from "../../../types/approval";
+import { getActorEmployee } from "../../middlewares/ensure-company-access";
 import { StoreGetApprovalsType } from "./validators";
 
 export const GET = async (
@@ -11,19 +12,8 @@ export const GET = async (
   res: MedusaResponse
 ) => {
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY);
-  const { customer_id } = req.auth_context.app_metadata as {
-    customer_id: string;
-  };
-
-  const {
-    data: [customer],
-  } = await query.graph({
-    entity: "customer",
-    fields: ["employee.company.id"],
-    filters: { id: customer_id },
-  });
-
-  const companyId = customer?.employee?.company?.id as string;
+  // ensureCompanyApprover already read the actor's employee for this request.
+  const companyId = (await getActorEmployee(req))?.company_id;
 
   if (!companyId) {
     return res.json({ approvals: [], count: 0 });

@@ -11,7 +11,10 @@ import {
   validateAndTransformQuery,
 } from "@medusajs/framework";
 import { MiddlewareRoute } from "@medusajs/medusa";
-import { ensureCompanyApprover } from "../../middlewares/ensure-company-access";
+import {
+  ensureCompanyApprover,
+  getActorEmployee,
+} from "../../middlewares/ensure-company-access";
 import { ApprovalType } from "../../../types/approval";
 import { approvalTransformQueryConfig } from "./query-config";
 import { StoreGetApprovals, StoreUpdateApproval } from "./validators";
@@ -31,18 +34,12 @@ const ensureApproverCanModerate = async (
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY);
 
   const [
-    {
-      data: [customer],
-    },
+    employee,
     {
       data: [approval],
     },
   ] = await Promise.all([
-    query.graph({
-      entity: "customer",
-      fields: ["employee.company.id"],
-      filters: { id: req.auth_context.actor_id },
-    }),
+    getActorEmployee(req),
     query.graph({
       entity: "approval",
       fields: ["type", "cart.company.id"],
@@ -50,7 +47,7 @@ const ensureApproverCanModerate = async (
     }),
   ]);
 
-  const approverCompanyId = customer?.employee?.company?.id;
+  const approverCompanyId = employee?.company_id;
 
   if (
     !approval ||
