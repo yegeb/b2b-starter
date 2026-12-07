@@ -55,6 +55,23 @@ medusaIntegrationTestRunner({
 
     const cacheKeys = () => cache.keys(`${CACHE_KEY_PREFIX}*`);
 
+    /*
+      Medusa stores a cache entry after it answers (`void cachingModule.set`),
+      so an entry can arrive after the response. A test that changes data
+      after a read waits until the cache server stops changing, so the entry
+      of the read cannot arrive after the change.
+    */
+    const cacheSettled = async () => {
+      let previous = -1;
+      let stable = 0;
+      for (let attempt = 0; attempt < 50 && stable < 3; attempt++) {
+        const size = await cache.dbsize();
+        stable = size === previous ? stable + 1 : 0;
+        previous = size;
+        await sleep(100);
+      }
+    };
+
     /** The demo product as a guest (`undefined`) or a signed-in buyer sees it. */
     const readProduct = async (token?: string) => {
       const { storefront } = store.fixtures;
@@ -172,6 +189,7 @@ medusaIntegrationTestRunner({
       // cache, so they keep the old title, and each buyer's entry keeps the
       // price of the buyer's company.
       const { title } = await readProduct();
+      await cacheSettled();
       await dbConnection.raw("update product set title = ? where id = ?", [
         "Renamed without an event",
         store.fixtures.storefront.product_id,
@@ -185,6 +203,7 @@ medusaIntegrationTestRunner({
     it("shows a product change at once", async () => {
       const { storefront } = store.fixtures;
       const before = await readProduct(buyerB);
+      await cacheSettled();
 
       await api.post(
         `/admin/products/${storefront.product_id}`,
@@ -203,6 +222,7 @@ medusaIntegrationTestRunner({
     it("shows a price list price change at once", async () => {
       const { list } = await giveCompanyBItsOwnPrice();
       expect(await readPrices()).toEqual(companyPrices(COMPANY_B_PRICE));
+      await cacheSettled();
 
       const { storefront } = store.fixtures;
       const {
@@ -230,6 +250,7 @@ medusaIntegrationTestRunner({
     it("shows the list price again when the company leaves the customer group", async () => {
       const { group } = await giveCompanyBItsOwnPrice();
       expect(await readPrices()).toEqual(companyPrices(COMPANY_B_PRICE));
+      await cacheSettled();
 
       await api.delete(
         `/admin/companies/${store.fixtures.companies.company_b.id}/customer-group/${group.id}`,
