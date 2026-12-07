@@ -1,0 +1,625 @@
+{
+  "run_dir": "~/firstmate/data/cmpe48a-p2-runs/f-brk/94a8c5e-fbrk-hpa-breakpoint-u500-r1",
+  "grid_interval_s": 1.0,
+  "first": {
+    "component": "api",
+    "series": "api_hpa_desired_replicas",
+    "kind": "saturation",
+    "how": "the HPA wants its maximum",
+    "onset_ts": 1796551798,
+    "value": 20.0,
+    "peak": 20.0,
+    "held_s": 1662.0,
+    "onset_utc": "2026-12-06T10:09:58.000Z"
+  },
+  "first_saturation": {
+    "component": "api",
+    "series": "api_hpa_desired_replicas",
+    "kind": "saturation",
+    "how": "the HPA wants its maximum",
+    "onset_ts": 1796551798,
+    "value": 20.0,
+    "peak": 20.0,
+    "held_s": 1662.0,
+    "onset_utc": "2026-12-06T10:09:58.000Z"
+  },
+  "first_failure": null,
+  "generator_saturated_first": false,
+  "timeline": [
+    {
+      "component": "api",
+      "series": "api_hpa_desired_replicas",
+      "kind": "saturation",
+      "how": "the HPA wants its maximum",
+      "onset_ts": 1796551798,
+      "value": 20.0,
+      "peak": 20.0,
+      "held_s": 1662.0,
+      "onset_utc": "2026-12-06T10:09:58.000Z"
+    },
+    {
+      "component": "nodes",
+      "series": "node_cpu_allocatable_percent_max",
+      "kind": "saturation",
+      "how": "node CPU",
+      "onset_ts": 1796552761,
+      "value": 97.7006,
+      "peak": 100.506,
+      "held_s": 300.0,
+      "onset_utc": "2026-12-06T10:26:01.000Z"
+    }
+  ],
+  "signals_without_data": [
+    "pubsub: notification_backlog_messages",
+    "pubsub: notification_oldest_unacked_s",
+    "functions: notification_push_errors_per_s",
+    "pubsub: quote_document_backlog_messages",
+    "pubsub: quote_document_oldest_unacked_s",
+    "functions: quote_document_push_errors_per_s",
+    "functions: image_function_errors_per_s"
+  ],
+  "criteria": {
+    "telemetry_aligned": {
+      "passed": true,
+      "detail": "the grid matches the Locust history",
+      "warnings": [
+        "image_function_instances_active: no point in the window or the 6 h before it. The source was idle or the name in the targets file is wrong, so the series stays a gap.",
+        "image_function_instances_idle: no point in the window or the 6 h before it. The source was idle or the name in the targets file is wrong, so the series stays a gap.",
+        "image_function_billable_instance_s_per_s: no point in the window or the 6 h before it. The source was idle or the name in the targets file is wrong, so the series stays a gap.",
+        "notification_push_errors_per_s: no point, and its companion notification_backlog_messages has none either. The name in the targets file may be wrong, so the series stays a gap.",
+        "quote_document_push_errors_per_s: no point, and its companion quote_document_backlog_messages has none either. The name in the targets file may be wrong, so the series stays a gap.",
+        "image_function_errors_per_s: no point, and its companion image_function_billable_instance_s_per_s has none either. The name in the targets file may be wrong, so the series stays a gap."
+      ]
+    },
+    "telemetry_present": {
+      "rows": 205204,
+      "needed": [
+        "cluster_samples",
+        "nodes",
+        "pubsub",
+        "load_balancer"
+      ],
+      "missing": [],
+      "cloud_monitoring": "read",
+      "passed": true
+    },
+    "measurement_complete": {
+      "name": "measurement_complete",
+      "status": "PASS",
+      "value": 6,
+      "limit": 6,
+      "detail": "every measured phase ended",
+      "passed": true
+    },
+    "orders_reconciled": {
+      "name": "orders_reconciled",
+      "status": "PASS",
+      "value": "6051 journal / 6051 backend",
+      "limit": null,
+      "detail": "",
+      "passed": true
+    },
+    "orders_not_duplicated": {
+      "name": "orders_not_duplicated",
+      "status": "PASS",
+      "value": 0,
+      "limit": 0,
+      "detail": "",
+      "passed": true
+    },
+    "overload_recovery_errors": {
+      "name": "overload_recovery_errors",
+      "status": "PASS",
+      "value": 0,
+      "limit": 0,
+      "detail": "0 failed requests in the recovery phase",
+      "passed": true
+    },
+    "overload_recovery_p95_read_ms": {
+      "name": "overload_recovery_p95_read_ms",
+      "status": "PASS",
+      "value": 298.8,
+      "limit": 2000.0,
+      "detail": "4210 samples",
+      "passed": true
+    },
+    "overload_recovery_p95_write_ms": {
+      "name": "overload_recovery_p95_write_ms",
+      "status": "PASS",
+      "value": 703.8,
+      "limit": 5000.0,
+      "detail": "3444 samples",
+      "passed": true
+    },
+    "no_crash_loop": {
+      "sample_utc": "2026-12-06T10:37:37.308Z",
+      "crashloop_pods": {},
+      "restarts": {
+        "api": 0,
+        "worker": 0,
+        "storefront": 0
+      },
+      "passed": true
+    },
+    "backlog_drained": {
+      "last_values": {
+        "image": 0.0
+      },
+      "passed": true
+    }
+  },
+  "slo": {
+    "run_id": "94a8c5e-fbrk-hpa-breakpoint-u500-r1",
+    "scenario": "breakpoint",
+    "result": "PASS",
+    "capacity_users": 250,
+    "criteria": [
+      {
+        "name": "users_started",
+        "status": "PASS",
+        "value": 300,
+        "limit": 300,
+        "detail": "0 failed to start"
+      },
+      {
+        "name": "measurement_complete",
+        "status": "PASS",
+        "value": 6,
+        "limit": 6,
+        "detail": "every measured phase ended"
+      },
+      {
+        "name": "request_errors",
+        "status": "INFO",
+        "value": 0.0,
+        "limit": 0.001,
+        "detail": "0 of 85697, http_5xx 0, timeout 0, connection 0, business 0"
+      },
+      {
+        "name": "journey_failures",
+        "status": "INFO",
+        "value": 0.0,
+        "limit": 0.001,
+        "detail": "0 of 12090, 0 interrupted at the stop"
+      },
+      {
+        "name": "p95_read_ms",
+        "status": "INFO",
+        "value": 1728.9,
+        "limit": 2000.0,
+        "detail": "35496 samples"
+      },
+      {
+        "name": "p95_write_ms",
+        "status": "INFO",
+        "value": 2261.3,
+        "limit": 5000.0,
+        "detail": "32116 samples"
+      },
+      {
+        "name": "steps",
+        "status": "PASS",
+        "value": "4 passed, 1 failed",
+        "limit": null,
+        "detail": "capacity 250 users, first failed step step-300"
+      },
+      {
+        "name": "orders_reconciled",
+        "status": "PASS",
+        "value": "6051 journal / 6051 backend",
+        "limit": null,
+        "detail": ""
+      },
+      {
+        "name": "orders_not_duplicated",
+        "status": "PASS",
+        "value": 0,
+        "limit": 0,
+        "detail": ""
+      },
+      {
+        "name": "overload_recovery_errors",
+        "status": "PASS",
+        "value": 0,
+        "limit": 0,
+        "detail": "0 failed requests in the recovery phase"
+      },
+      {
+        "name": "overload_recovery_p95_read_ms",
+        "status": "PASS",
+        "value": 298.8,
+        "limit": 2000.0,
+        "detail": "4210 samples"
+      },
+      {
+        "name": "overload_recovery_p95_write_ms",
+        "status": "PASS",
+        "value": 703.8,
+        "limit": 5000.0,
+        "detail": "3444 samples"
+      }
+    ],
+    "steps": [
+      {
+        "step": "step-100",
+        "users": 100,
+        "requests_per_s": 32.88,
+        "result": "PASS",
+        "incomplete": false,
+        "criteria": [
+          {
+            "name": "request_errors",
+            "status": "PASS",
+            "value": 0.0,
+            "limit": 0.01,
+            "detail": "0 of 5919"
+          },
+          {
+            "name": "journey_failures",
+            "status": "PASS",
+            "value": 0.0,
+            "limit": 0.01,
+            "detail": "0 of 849"
+          },
+          {
+            "name": "p95_read_ms",
+            "status": "PASS",
+            "value": 328.9,
+            "limit": 5000.0,
+            "detail": "3150 samples"
+          },
+          {
+            "name": "p95_write_ms",
+            "status": "PASS",
+            "value": 846.5,
+            "limit": 10000.0,
+            "detail": "2769 samples"
+          }
+        ]
+      },
+      {
+        "step": "step-150",
+        "users": 150,
+        "requests_per_s": 48.96,
+        "result": "PASS",
+        "incomplete": false,
+        "criteria": [
+          {
+            "name": "request_errors",
+            "status": "PASS",
+            "value": 0.0,
+            "limit": 0.01,
+            "detail": "0 of 8812"
+          },
+          {
+            "name": "journey_failures",
+            "status": "PASS",
+            "value": 0.0,
+            "limit": 0.01,
+            "detail": "0 of 1259"
+          },
+          {
+            "name": "p95_read_ms",
+            "status": "PASS",
+            "value": 403.5,
+            "limit": 5000.0,
+            "detail": "4563 samples"
+          },
+          {
+            "name": "p95_write_ms",
+            "status": "PASS",
+            "value": 1065.3,
+            "limit": 10000.0,
+            "detail": "4249 samples"
+          }
+        ]
+      },
+      {
+        "step": "step-200",
+        "users": 200,
+        "requests_per_s": 63.9,
+        "result": "PASS",
+        "incomplete": false,
+        "criteria": [
+          {
+            "name": "request_errors",
+            "status": "PASS",
+            "value": 0.0,
+            "limit": 0.01,
+            "detail": "0 of 11502"
+          },
+          {
+            "name": "journey_failures",
+            "status": "PASS",
+            "value": 0.0,
+            "limit": 0.01,
+            "detail": "0 of 1623"
+          },
+          {
+            "name": "p95_read_ms",
+            "status": "PASS",
+            "value": 606.3,
+            "limit": 5000.0,
+            "detail": "5952 samples"
+          },
+          {
+            "name": "p95_write_ms",
+            "status": "PASS",
+            "value": 1519.0,
+            "limit": 10000.0,
+            "detail": "5550 samples"
+          }
+        ]
+      },
+      {
+        "step": "step-250",
+        "users": 250,
+        "requests_per_s": 72.71,
+        "result": "PASS",
+        "incomplete": false,
+        "criteria": [
+          {
+            "name": "request_errors",
+            "status": "PASS",
+            "value": 0.0,
+            "limit": 0.01,
+            "detail": "0 of 13088"
+          },
+          {
+            "name": "journey_failures",
+            "status": "PASS",
+            "value": 0.0,
+            "limit": 0.01,
+            "detail": "0 of 1878"
+          },
+          {
+            "name": "p95_read_ms",
+            "status": "PASS",
+            "value": 1305.2,
+            "limit": 5000.0,
+            "detail": "6853 samples"
+          },
+          {
+            "name": "p95_write_ms",
+            "status": "PASS",
+            "value": 2439.2,
+            "limit": 10000.0,
+            "detail": "6235 samples"
+          }
+        ]
+      },
+      {
+        "step": "step-300",
+        "users": 300,
+        "requests_per_s": 76.01,
+        "result": "FAIL",
+        "incomplete": false,
+        "criteria": [
+          {
+            "name": "request_errors",
+            "status": "PASS",
+            "value": 0.0,
+            "limit": 0.01,
+            "detail": "0 of 13681"
+          },
+          {
+            "name": "journey_failures",
+            "status": "PASS",
+            "value": 0.0,
+            "limit": 0.01,
+            "detail": "0 of 1944"
+          },
+          {
+            "name": "p95_read_ms",
+            "status": "FAIL",
+            "value": 5970.7,
+            "limit": 5000.0,
+            "detail": "7145 samples"
+          },
+          {
+            "name": "p95_write_ms",
+            "status": "PASS",
+            "value": 4265.0,
+            "limit": 10000.0,
+            "detail": "6536 samples"
+          }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "step": "step-100",
+      "users": 100,
+      "requests_per_s": 32.88,
+      "result": "PASS",
+      "incomplete": false,
+      "criteria": [
+        {
+          "name": "request_errors",
+          "status": "PASS",
+          "value": 0.0,
+          "limit": 0.01,
+          "detail": "0 of 5919"
+        },
+        {
+          "name": "journey_failures",
+          "status": "PASS",
+          "value": 0.0,
+          "limit": 0.01,
+          "detail": "0 of 849"
+        },
+        {
+          "name": "p95_read_ms",
+          "status": "PASS",
+          "value": 328.9,
+          "limit": 5000.0,
+          "detail": "3150 samples"
+        },
+        {
+          "name": "p95_write_ms",
+          "status": "PASS",
+          "value": 846.5,
+          "limit": 10000.0,
+          "detail": "2769 samples"
+        }
+      ]
+    },
+    {
+      "step": "step-150",
+      "users": 150,
+      "requests_per_s": 48.96,
+      "result": "PASS",
+      "incomplete": false,
+      "criteria": [
+        {
+          "name": "request_errors",
+          "status": "PASS",
+          "value": 0.0,
+          "limit": 0.01,
+          "detail": "0 of 8812"
+        },
+        {
+          "name": "journey_failures",
+          "status": "PASS",
+          "value": 0.0,
+          "limit": 0.01,
+          "detail": "0 of 1259"
+        },
+        {
+          "name": "p95_read_ms",
+          "status": "PASS",
+          "value": 403.5,
+          "limit": 5000.0,
+          "detail": "4563 samples"
+        },
+        {
+          "name": "p95_write_ms",
+          "status": "PASS",
+          "value": 1065.3,
+          "limit": 10000.0,
+          "detail": "4249 samples"
+        }
+      ]
+    },
+    {
+      "step": "step-200",
+      "users": 200,
+      "requests_per_s": 63.9,
+      "result": "PASS",
+      "incomplete": false,
+      "criteria": [
+        {
+          "name": "request_errors",
+          "status": "PASS",
+          "value": 0.0,
+          "limit": 0.01,
+          "detail": "0 of 11502"
+        },
+        {
+          "name": "journey_failures",
+          "status": "PASS",
+          "value": 0.0,
+          "limit": 0.01,
+          "detail": "0 of 1623"
+        },
+        {
+          "name": "p95_read_ms",
+          "status": "PASS",
+          "value": 606.3,
+          "limit": 5000.0,
+          "detail": "5952 samples"
+        },
+        {
+          "name": "p95_write_ms",
+          "status": "PASS",
+          "value": 1519.0,
+          "limit": 10000.0,
+          "detail": "5550 samples"
+        }
+      ]
+    },
+    {
+      "step": "step-250",
+      "users": 250,
+      "requests_per_s": 72.71,
+      "result": "PASS",
+      "incomplete": false,
+      "criteria": [
+        {
+          "name": "request_errors",
+          "status": "PASS",
+          "value": 0.0,
+          "limit": 0.01,
+          "detail": "0 of 13088"
+        },
+        {
+          "name": "journey_failures",
+          "status": "PASS",
+          "value": 0.0,
+          "limit": 0.01,
+          "detail": "0 of 1878"
+        },
+        {
+          "name": "p95_read_ms",
+          "status": "PASS",
+          "value": 1305.2,
+          "limit": 5000.0,
+          "detail": "6853 samples"
+        },
+        {
+          "name": "p95_write_ms",
+          "status": "PASS",
+          "value": 2439.2,
+          "limit": 10000.0,
+          "detail": "6235 samples"
+        }
+      ]
+    },
+    {
+      "step": "step-300",
+      "users": 300,
+      "requests_per_s": 76.01,
+      "result": "FAIL",
+      "incomplete": false,
+      "criteria": [
+        {
+          "name": "request_errors",
+          "status": "PASS",
+          "value": 0.0,
+          "limit": 0.01,
+          "detail": "0 of 13681"
+        },
+        {
+          "name": "journey_failures",
+          "status": "PASS",
+          "value": 0.0,
+          "limit": 0.01,
+          "detail": "0 of 1944"
+        },
+        {
+          "name": "p95_read_ms",
+          "status": "FAIL",
+          "value": 5970.7,
+          "limit": 5000.0,
+          "detail": "7145 samples"
+        },
+        {
+          "name": "p95_write_ms",
+          "status": "PASS",
+          "value": 4265.0,
+          "limit": 10000.0,
+          "detail": "6536 samples"
+        }
+      ]
+    }
+  ],
+  "capacity_users": 250,
+  "client_failures_by_kind": {
+    "http_5xx": 0,
+    "timeout": 0,
+    "connection": 0,
+    "business": 0
+  },
+  "passed": true
+}

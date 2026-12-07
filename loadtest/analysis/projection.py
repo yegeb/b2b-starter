@@ -29,8 +29,9 @@ DEFAULTS = {
         # Measured requests of the per-node system pods (08-gke.md).
         "system_cores": 0.613,
     },
-    # vCPUs of the measured PostgreSQL VM (e2-medium).
+    # The measured PostgreSQL VM: its vCPUs convert its CPU percentage to cores.
     "postgres_vcpus_measured": 2,
+    "postgres_machine_type_measured": "e2-medium",
     "database": {
         "memory_gib_per_vcpu": 4,
         "replica_vcpus": 16,
@@ -57,13 +58,30 @@ ASSUMPTIONS = (
     "left out, which gives the highest journey rate and so the largest hardware.",
     "Database CPU splits into reads and writes in the ratio of read and write requests. "
     "Replicas take the reads and the primary takes the writes.",
-    "The measured database ran on a shared-core e2-medium VM, not on Cloud SQL. Its CPU "
-    "share counts against both vCPUs of the VM.",
     "Redis is sized at one vCPU per 10,000 requests per second, at least 2 vCPU: the Redis VM "
     "CPU stayed at 11-22 % at every load and did not follow the throughput.",
     "List prices before credits, committed use or sustained use discounts.",
     "Load balancer, network egress, storage and logging costs are not included.",
 )
+
+# Machine types whose vCPUs share a physical core.
+SHARED_CORE_MACHINE_TYPES = {"e2-micro", "e2-small", "e2-medium", "f1-micro", "g1-small"}
+
+
+def assumptions(params: dict) -> list[str]:
+    """The assumptions of the projection, with the measured database VM of the session."""
+    vcpus = params["postgres_vcpus_measured"]
+    machine = params.get("postgres_machine_type_measured")
+    if machine:
+        shared = "shared-core " if machine in SHARED_CORE_MACHINE_TYPES else ""
+        vm = f"the {shared}{machine} VM with {vcpus} vCPUs"
+    else:
+        vm = f"a VM with {vcpus} vCPUs"
+    database = (
+        f"The measured database ran on {vm}, not on Cloud SQL. "
+        f"Its CPU share counts against all {vcpus} vCPUs of the VM."
+    )
+    return [*ASSUMPTIONS[:4], database, *ASSUMPTIONS[4:]]
 
 
 def merged(params: dict | None) -> dict:
@@ -126,7 +144,12 @@ def even_vcpus(cores: float) -> int:
 
 
 def project(reference: list[dict], params: dict | None, pricing: dict) -> tuple[list[dict], dict]:
+    given = params or {}
     params = merged(params)
+    # A session that sets the vCPUs but not the machine type measured another VM
+    # than the default one: do not name the default machine type for it.
+    if "postgres_vcpus_measured" in given and "postgres_machine_type_measured" not in given:
+        params["postgres_machine_type_measured"] = None
     unit = per_journey(reference, params)
     missing = [key for key, value in unit.items() if value is None]
     if missing:
@@ -213,6 +236,6 @@ def project(reference: list[dict], params: dict | None, pricing: dict) -> tuple[
         "node": node,
         "node_usd_per_hour": round(node_price, 4),
         "database": database,
-        "assumptions": list(ASSUMPTIONS),
+        "assumptions": assumptions(params),
     }
     return rows, inputs

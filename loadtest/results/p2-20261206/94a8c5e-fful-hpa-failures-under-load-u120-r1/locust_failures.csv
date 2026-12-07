@@ -1,0 +1,8 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+JOURNEY,cart,JourneyFailure('POST /store/carts: HTTP 0: '),1,2026-12-06T11:00:10Z,2026-12-06T11:00:10Z
+JOURNEY,approval,JourneyFailure('POST /store/carts: HTTP 0: '),1,2026-12-06T11:00:14Z,2026-12-06T11:00:14Z
+POST,/admin/order-edits/{order}/items/item/{item},"CatchResponseError('HTTP 503, expected 200: upstream connect error or disconnect/reset before headers. reset reason: remote connection failure')",1,2026-12-06T10:56:08Z,2026-12-06T10:56:08Z
+JOURNEY,quote,JourneyFailure('POST /admin/order-edits/{order}/items/item/{item}: HTTP 503: upstream connect error or disconnect/reset before headers. reset reason: remote connection failure'),1,2026-12-06T10:56:08Z,2026-12-06T10:56:08Z
+POST,/store/carts,"CatchResponseError('HTTP 503, expected 200: upstream connect error or disconnect/reset before headers. reset reason: remote connection failure')",1,2026-12-06T11:03:02Z,2026-12-06T11:03:02Z
+JOURNEY,approval,JourneyFailure('POST /store/carts: HTTP 503: upstream connect error or disconnect/reset before headers. reset reason: remote connection failure'),1,2026-12-06T11:03:02Z,2026-12-06T11:03:02Z
+POST,/store/carts,"CatchResponseError('HTTP 0, expected 200: ')",2,2026-12-06T11:00:10Z,2026-12-06T11:00:14Z

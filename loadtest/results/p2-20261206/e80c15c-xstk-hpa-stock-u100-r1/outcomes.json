@@ -1,0 +1,40 @@
+{
+  "run_id": "e80c15c-xstk-hpa-stock-u100-r1",
+  "fixture_batch": "xstk",
+  "locust_exit_code": 0,
+  "users": {
+    "planned": 100,
+    "started": 100,
+    "failed_to_start": 0,
+    "stopped": 100
+  },
+  "journeys": 6499,
+  "successful_journeys": 6499,
+  "checked_records": {
+    "order": 50,
+    "approval": 0,
+    "quote": 0
+  },
+  "backend_orders": 50,
+  "journal_orders": 50,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 50,
+    "quote_sends": 0
+  },
+  "stock": {
+    "initial_stock": 50,
+    "sold": 50,
+    "orders": 50,
+    "stocked_quantity": 50,
+    "reserved_quantity": 50,
+    "journeys_placed": 50,
+    "refused": 6449,
+    "problems": []
+  },
+  "problems": [],
+  "result": "pass"
+}

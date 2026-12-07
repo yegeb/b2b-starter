@@ -112,7 +112,7 @@ Without a session file, pass the run directories on the command line.
 | `runs` | One object for each run: `dir`, `scenario`, `series` and `events`. Runs of one `series` form one line in the capacity figure. Each event has `at_utc`, `label` and an optional `kind` (default `disruption`). |
 | `defects` | One object for each defect: `id`, `title`, `description`, `metrics` (`key` and `label`), `before` and `after`. A side names a `run` of the session (`<run ID>/<segment>` for one measured segment of a segmented run), gives `values`, or both. `values` take priority over the run metrics. A side without a value shows `pending`. With `figure` set to `placement`, the report also draws the mean CPU of each workload on each node from the workstation `pods.csv`, with an optional `node_allocatable_cores` line. |
 | `component_limits` | Optional limits in percent for the first-limit table, by metric name. |
-| `projection` | The projection parameters. `reference_runs` names the runs that give the CPU per journey. Without it, the passing runs are the references. The other keys override the defaults in `projection.py`, for example `shoppers` or `node`. `required_changes` lists the changes that the report prints. |
+| `projection` | The projection parameters. `reference_runs` names the runs that give the CPU per journey. Without it, the passing runs are the references. The other keys override the defaults in `projection.py`, for example `shoppers` or `node`. `postgres_vcpus_measured` and `postgres_machine_type_measured` describe the measured PostgreSQL VM: the vCPUs convert its CPU percentage to cores, and the report names the VM in its assumptions. `required_changes` lists the changes that the report prints. |
 
 ### Pass criteria
 

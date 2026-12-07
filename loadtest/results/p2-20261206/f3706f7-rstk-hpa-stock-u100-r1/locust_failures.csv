@@ -1,0 +1,13 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+JOURNEY,stock,"JourneyFailure('POST /store/payment-collections: HTTP 503: {""type"":""unexpected_state"",""message"":""The server is busy. Try again in a moment.""}')",1,2026-12-06T12:00:47Z,2026-12-06T12:00:47Z
+POST,/store/payment-collections,"CatchResponseError('HTTP 503, expected 200: {""type"":""unexpected_state"",""message"":""The server is busy. Try again in a moment.""}')",1,2026-12-06T12:00:47Z,2026-12-06T12:00:47Z
+GET,/store/shipping-options,"CatchResponseError('HTTP 503, expected 200: {""type"":""unexpected_state"",""message"":""The server is busy. Try again in a moment.""}')",2,2026-12-06T12:00:48Z,2026-12-06T12:00:48Z
+POST,/store/carts/{cart}/line-items,"CatchResponseError('HTTP 503, expected 200: {""type"":""unexpected_state"",""message"":""The server is busy. Try again in a moment.""}')",18,2026-12-06T12:00:52Z,2026-12-06T12:02:18Z
+JOURNEY,stock,"JourneyFailure('POST /store/payment-collections/{collection}/payment-sessions: HTTP 503: {""type"":""unexpected_state"",""message"":""The server is busy. Try again in a moment.""}')",1,2026-12-06T12:00:52Z,2026-12-06T12:00:52Z
+POST,/store/carts,"CatchResponseError('HTTP 503, expected 200: {""type"":""unexpected_state"",""message"":""The server is busy. Try again in a moment.""}')",23,2026-12-06T12:00:40Z,2026-12-06T12:02:57Z
+POST,/store/carts/{cart}/shipping-methods,"CatchResponseError('HTTP 503, expected 200: {""type"":""unexpected_state"",""message"":""The server is busy. Try again in a moment.""}')",3,2026-12-06T12:00:39Z,2026-12-06T12:00:43Z
+JOURNEY,stock,"JourneyFailure('POST /store/carts/{cart}/shipping-methods: HTTP 503: {""type"":""unexpected_state"",""message"":""The server is busy. Try again in a moment.""}')",3,2026-12-06T12:00:39Z,2026-12-06T12:00:43Z
+POST,/store/payment-collections/{collection}/payment-sessions,"CatchResponseError('HTTP 503, expected 200: {""type"":""unexpected_state"",""message"":""The server is busy. Try again in a moment.""}')",1,2026-12-06T12:00:52Z,2026-12-06T12:00:52Z
+JOURNEY,stock,"JourneyFailure('POST /store/carts/{cart}/line-items: HTTP 503: {""type"":""unexpected_state"",""message"":""The server is busy. Try again in a moment.""}')",18,2026-12-06T12:00:52Z,2026-12-06T12:02:18Z
+JOURNEY,stock,"JourneyFailure('GET /store/shipping-options: HTTP 503: {""type"":""unexpected_state"",""message"":""The server is busy. Try again in a moment.""}')",2,2026-12-06T12:00:48Z,2026-12-06T12:00:48Z
+JOURNEY,stock,"JourneyFailure('POST /store/carts: HTTP 503: {""type"":""unexpected_state"",""message"":""The server is busy. Try again in a moment.""}')",23,2026-12-06T12:00:40Z,2026-12-06T12:02:57Z

@@ -1,0 +1,7 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+JOURNEY,stock,JourneyFailure('POST /store/carts/{cart}/line-items: HTTP 504: stream timeout'),3,2026-12-06T10:01:10Z,2026-12-06T10:01:15Z
+POST,/store/carts/{cart}/line-items,"CatchResponseError('HTTP 504, expected 200: upstream request timeout')",1,2026-12-06T10:01:14Z,2026-12-06T10:01:14Z
+JOURNEY,stock,JourneyFailure('POST /store/carts/{cart}/line-items: HTTP 504: upstream request timeout'),1,2026-12-06T10:01:14Z,2026-12-06T10:01:14Z
+POST,/store/carts/{cart}/shipping-methods,"CatchResponseError('HTTP 504, expected 200: upstream request timeout')",3,2026-12-06T10:01:33Z,2026-12-06T10:02:23Z
+POST,/store/carts/{cart}/line-items,"CatchResponseError('HTTP 504, expected 200: stream timeout')",3,2026-12-06T10:01:10Z,2026-12-06T10:01:15Z
+JOURNEY,stock,JourneyFailure('POST /store/carts/{cart}/shipping-methods: HTTP 504: upstream request timeout'),3,2026-12-06T10:01:33Z,2026-12-06T10:02:23Z
