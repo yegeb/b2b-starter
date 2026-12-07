@@ -1,0 +1,31 @@
+{
+  "run_id": "60fd3ce-dbcb-hpa-mix-write-heavy-u301-r1",
+  "fixture_batch": "dbcb",
+  "locust_exit_code": 0,
+  "users": {
+    "planned": 301,
+    "started": 301,
+    "failed_to_start": 0,
+    "stopped": 301
+  },
+  "journeys": 7862,
+  "successful_journeys": 7862,
+  "checked_records": {
+    "order": 7103,
+    "approval": 1587,
+    "quote": 745
+  },
+  "backend_orders": 7103,
+  "journal_orders": 7103,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 7103,
+    "quote_sends": 745
+  },
+  "stock": null,
+  "problems": [],
+  "result": "pass"
+}

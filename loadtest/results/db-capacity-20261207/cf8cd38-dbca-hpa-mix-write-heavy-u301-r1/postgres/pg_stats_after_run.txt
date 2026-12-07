@@ -1,0 +1,31 @@
+           relname           | seq_scan | seq_tup_read | idx_scan 
+-----------------------------+----------+--------------+----------
+ approval_status             |     7801 |    395964341 |     8620
+ approval                    |     3118 |    158269449 |    10919
+ order_cart                  |      555 |     76193190 |    38542
+ order_change_action         |      729 |     22683650 |    14693
+ cart_cart_approval_approval |      186 |      9426023 |    25780
+ product                     |   150039 |      8702262 |   304084
+ region_country              |    32952 |      8238000 |        0
+ product_variant             |   102523 |      3998397 |        0
+ price                       |    55203 |      3367383 |        0
+ price_set                   |    31678 |      1298798 |        0
+ product_variant_price_set   |     8153 |       317967 |        0
+ product_product_option      |     2306 |       138360 |     1153
+(12 rows)
+
+ xact_commit | tup_returned | tup_fetched | blks_hit | blks_read | temp_files |          stats_reset          
+-------------+--------------+-------------+----------+-----------+------------+-------------------------------
+     3658675 |    695564462 |     5831900 | 45921385 |     37537 |          0 | 2026-12-07 16:14:35.616031+00
+(1 row)
+
+ checkpoints_timed | checkpoints_req | buffers_checkpoint 
+-------------------+-----------------+--------------------
+                 3 |               0 |              33160
+(1 row)
+
+ wal_records | wal_fpi | wal_bytes 
+-------------+---------+-----------
+     1636284 |   20245 | 480915643
+(1 row)
+

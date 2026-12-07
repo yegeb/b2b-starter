@@ -1,0 +1,53 @@
+           relname            | seq_scan | seq_tup_read | idx_scan 
+------------------------------+----------+--------------+----------
+ product_variant              |   103146 |      4022694 |      759
+ price                        |    23367 |      1425387 |    32599
+ price_set                    |    32121 |      1316961 |        0
+ product                      |     9395 |       544910 |   451356
+ product_variant_price_set    |     8276 |       322764 |        0
+ product_option_value         |     2346 |       138414 |        0
+ image                        |     2346 |       105570 |     1173
+ product_product_option       |     1391 |        83460 |     2128
+ product_option               |     1173 |        62169 |     1173
+ product_product_option_value |      252 |        17640 |     3267
+ region_country               |        8 |         2000 |    33401
+ currency                     |        8 |         1024 |        0
+(12 rows)
+
+ xact_commit | tup_returned | tup_fetched | blks_hit | blks_read | temp_files |          stats_reset          
+-------------+--------------+-------------+----------+-----------+------------+-------------------------------
+     3701620 |     15161067 |     6464732 | 32003497 |     68005 |          0 | 2026-12-07 16:40:11.206671+00
+(1 row)
+
+ checkpoints_timed | checkpoints_req | buffers_checkpoint 
+-------------------+-----------------+--------------------
+                 1 |               0 |              13821
+(1 row)
+
+ wal_records | wal_fpi | wal_bytes 
+-------------+---------+-----------
+     1653508 |   11899 | 446372563
+(1 row)
+
+Output format is unaligned.
+Field separator is "|".
+calls|exec_ms|blks
+3830288|515108|18529143
+(1 row)
+calls|total_ms|mean_ms|rows|blks|q
+6358|117302|18.449|6358|540027|update "workflow_execution" set "execution" = $1, "context" = $2, "state" = $3, "updated_at" = $4 where "workflow_id" = $5 and "transaction_id" = $6 and "run_id" = $7
+7103|20214|2.846|7103|279073|select "o0".*, "o0".shipping_address_id as "shipping_address_id", "o0".billing_address_id as "billing_address_id", "b1"."id" as "b1__id", "b1"."customer_id" as "b1__customer_id", "b1"."company" as "b1__company", "b1"."fi
+6358|16047|2.524|6358|241671|select "o0"."created_at", "o0"."currency_code", "o0"."custom_display_id", "o0"."display_id", "o0"."email", "o0"."id", "o0"."region_id", "o0"."status", "o0"."updated_at", "b1"."id" as "b1__id", "b1"."customer_id" as "b1__
+4771|15838|3.320|42097|871618|select "o0".*, "o0".shipping_address_id as "shipping_address_id", "o0".billing_address_id as "billing_address_id", "c1"."id" as "c1__id", "c1"."version" as "c1__version", "c1"."reference" as "c1__reference", "c1"."refere
+6358|15331|2.411|6358|244269|insert into "workflow_execution" ("workflow_id", "transaction_id", "run_id", "id", "execution", "context", "state", "retention_time", "created_at", "updated_at", "deleted_at") values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 
+245151|11910|0.049|0|503049|select "w0"."workflow_id", "w0"."transaction_id", "w0"."run_id", "w0"."execution", "w0"."context" from "workflow_execution" as "w0" where "w0"."deleted_at" is null and "w0"."workflow_id" = $1 and "w0"."transaction_id" = 
+129503|10427|0.081|108194|496707|select "l0".*, "l0"."cart_id" as "cart_id" from "cart_line_item" as "l0" where "l0"."deleted_at" is null and "l0"."cart_id" in ($1)
+6880|9141|1.329|6880|178896|select "o0"."created_at", "o0"."currency_code", "o0"."customer_id", "o0"."display_id", "o0"."email", "o0"."id", "o0"."is_draft_order", "o0"."status", "c1"."id" as "c1__id", "c1"."version" as "c1__version", "c1"."referenc
+11129|9105|0.818|22258|289354|select "s0"."id", "s0"."name", "s0"."price_type", "s0"."service_zone_id", "s0"."shipping_profile_id", "s0"."provider_id", "s0"."data", "s0"."service_zone_id" as "service_zone_id", "s0"."shipping_option_type_id" as "shipp
+6705|8683|1.295|6705|167626|select "o0"."email", "o0"."id", "o0"."version", "c1"."id" as "c1__id", "c1"."version" as "c1__version", "c1"."reference" as "c1__reference", "c1"."reference_id" as "c1__reference_id", "c1"."amount" as "c1__amount", "c1".
+12716|6904|0.543|12716|178024|select "s0"."id", "s0"."price_type", "t1"."id" as "t1__id", "t1"."label" as "t1__label", "t1"."description" as "t1__description", "t1"."code" as "t1__code", "t1"."created_at" as "t1__created_at", "t1"."updated_at" as "t1
+12716|6816|0.536|12716|178024|select "s0"."id", "s0"."name", "s0"."price_type", "s0"."service_zone_id", "s0"."shipping_profile_id", "s0"."provider_id", "s0"."data", "s0"."service_zone_id" as "service_zone_id", "s0"."shipping_option_type_id" as "shipp
+129503|6505|0.050|50864|439378|select "s0".*, "s0"."cart_id" as "cart_id" from "cart_shipping_method" as "s0" where "s0"."deleted_at" is null and "s0"."cart_id" in ($1)
+12020|5675|0.472|46298|104852|select "price"."id" as "id", "price"."price_set_id" as "price_set_id", "price"."amount" as "amount", "price"."raw_amount" as "raw_amount", "price"."min_quantity" as "min_quantity", "price"."max_quantity" as "max_quantity
+6507|5466|0.840|52056|377424|select "p0"."id", "p0"."name", "p0"."description", "p0"."handle", "p0"."rank", "p0"."external_id", "p0"."parent_category_id", "p0"."created_at", "p0"."updated_at", "p0"."metadata", "p1"."id" as "p1__id", "p1"."name" as "
+(15 rows)

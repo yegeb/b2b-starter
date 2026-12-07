@@ -1,0 +1,53 @@
+           relname            | seq_scan | seq_tup_read | idx_scan 
+------------------------------+----------+--------------+----------
+ product_variant              |   105934 |      4131426 |      784
+ price                        |    24003 |      1464183 |    33465
+ price_set                    |    32980 |      1352180 |        0
+ product                      |     9663 |       560454 |   463879
+ product_variant_price_set    |     8492 |       331188 |        0
+ product_option_value         |     2416 |       142544 |        0
+ image                        |     2416 |       108720 |     1208
+ product_product_option       |     1431 |        85860 |     2193
+ product_option               |     1208 |        64024 |     1208
+ product_product_option_value |      259 |        18130 |     3365
+ region_country               |       12 |         3000 |    34261
+ currency                     |       12 |         1536 |        0
+(12 rows)
+
+ xact_commit | tup_returned | tup_fetched | blks_hit | blks_read | temp_files |          stats_reset          
+-------------+--------------+-------------+----------+-----------+------------+-------------------------------
+     3806819 |     15572986 |     6644657 | 32779200 |    104293 |          0 | 2026-12-07 17:05:24.353894+00
+(1 row)
+
+ checkpoints_timed | checkpoints_req | buffers_checkpoint 
+-------------------+-----------------+--------------------
+                 1 |               0 |              14058
+(1 row)
+
+ wal_records | wal_fpi | wal_bytes 
+-------------+---------+-----------
+     1703693 |   12784 | 462556188
+(1 row)
+
+Output format is unaligned.
+Field separator is "|".
+calls|exec_ms|blks
+3938407|97891|19015625
+(1 row)
+calls|total_ms|mean_ms|rows|blks|q
+6529|12250|1.876|6529|545995|update "workflow_execution" set "execution" = $1, "context" = $2, "state" = $3, "updated_at" = $4 where "workflow_id" = $5 and "transaction_id" = $6 and "run_id" = $7
+6529|2919|0.447|6529|242957|insert into "workflow_execution" ("workflow_id", "transaction_id", "run_id", "id", "execution", "context", "state", "retention_time", "created_at", "updated_at", "deleted_at") values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 
+132913|2912|0.022|111061|509800|select "l0".*, "l0"."cart_id" as "cart_id" from "cart_line_item" as "l0" where "l0"."deleted_at" is null and "l0"."cart_id" in ($1)
+251999|2838|0.011|0|517155|select "w0"."workflow_id", "w0"."transaction_id", "w0"."run_id", "w0"."execution", "w0"."context" from "workflow_execution" as "w0" where "w0"."deleted_at" is null and "w0"."workflow_id" = $1 and "w0"."transaction_id" = 
+4901|2738|0.559|44499|920723|select "o0".*, "o0".shipping_address_id as "shipping_address_id", "o0".billing_address_id as "billing_address_id", "c1"."id" as "c1__id", "c1"."version" as "c1__version", "c1"."reference" as "c1__reference", "c1"."refere
+132913|1795|0.014|52234|450974|select "s0".*, "s0"."cart_id" as "cart_id" from "cart_shipping_method" as "s0" where "s0"."deleted_at" is null and "s0"."cart_id" in ($1)
+13058|1672|0.128|6529|74853|select "w0".* from "workflow_execution" as "w0" where "w0"."deleted_at" is null and "w0"."workflow_id" = $1 and "w0"."transaction_id" = $2 and "w0"."run_id" = $3
+8157|1408|0.173|8157|167986|INSERT INTO "publication_intent" ("id", "event_id", "business_event_id", "topic", "kind", "envelope", "status", "last_error", "failed_at") VALUES ($1, $2, $3, $4, $5, CAST($6 AS jsonb), $7, $8, CASE WHEN $9::boolean THEN
+7284|1364|0.187|7284|286193|select "o0".*, "o0".shipping_address_id as "shipping_address_id", "o0".billing_address_id as "billing_address_id", "b1"."id" as "b1__id", "b1"."customer_id" as "b1__customer_id", "b1"."company" as "b1__company", "b1"."fi
+92316|1320|0.014|92316|184674|select "a0"."id", "a0"."token", "a0"."revoked_at" from "api_key" as "a0" where "a0"."deleted_at" is null and "a0"."token" = $1 and "a0"."type" = $2 order by "a0"."id" asc
+61026|1259|0.021|61026|427182|select "p0"."product_category_id", "p0"."product_id", "p1"."id" as "p1__id" from "product_category_product" as "p0" inner join "product_category" as "p1" on "p0"."product_category_id" = "p1"."id" where "p0"."product_id" 
+59774|1224|0.020|59774|239096|select "c0".* from "customer" as "c0" where "c0"."deleted_at" is null and "c0"."id" in ($1) order by "c0"."id" asc
+6529|1212|0.186|6529|248178|select "o0"."created_at", "o0"."currency_code", "o0"."custom_display_id", "o0"."display_id", "o0"."email", "o0"."id", "o0"."region_id", "o0"."status", "o0"."updated_at", "b1"."id" as "b1__id", "b1"."customer_id" as "b1__
+6529|1202|0.184|6529|259316|insert into "order" ("id", "region_id", "customer_id", "sales_channel_id", "status", "email", "currency_code", "locale", "no_notification", "metadata", "shipping_address_id", "billing_address_id", "created_at", "updated_
+7284|1143|0.157|7284|219186|insert into "cart" ("id", "region_id", "customer_id", "sales_channel_id", "email", "currency_code", "metadata", "shipping_address_id", "billing_address_id", "created_at", "updated_at", "locale", "completed_at", "deleted_
+(15 rows)
