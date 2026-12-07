@@ -1,7 +1,7 @@
-import {
+import type {
   AuthenticatedMedusaRequest,
   MedusaResponse,
-} from "@medusajs/framework";
+} from "@medusajs/framework/http";
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
 import { ApprovalType } from "../../../types/approval";
 import { StoreGetApprovalsType } from "./validators";
@@ -33,40 +33,22 @@ export const GET = async (
     data: [company],
   } = await query.graph({
     entity: "company",
-    fields: [
-      "carts.*",
-      "carts.approval_status.*",
-      "carts.company.approval_settings.*",
-      "carts.company.*",
-      "carts.items.*",
-      "carts.completed_at",
-    ],
+    fields: ["carts.id"],
     filters: { id: companyId },
   });
 
-  if (!company?.carts) {
+  const cartIds = company?.carts?.flatMap((cart) => (cart ? [cart.id] : []));
+  if (!cartIds?.length) {
     return res.json({ carts_with_approvals: [], count: 0 });
   }
 
   const { status } = req.validatedQuery || {};
 
-  const cartIds = company.carts
-    .filter((cart) => cart !== undefined && cart !== null)
-    .map((cart) => cart.id);
-
-  let approvalStatusFilters: any = {
-    cart_id: cartIds,
-  };
-
-  if (status) {
-    approvalStatusFilters.status = status;
-  }
-
   const { data: approvalStatuses, metadata } = await query.graph({
     entity: "approval_status",
-    ...req.queryConfig,
+    pagination: req.queryConfig.pagination,
     fields: ["*", "cart.approvals.id"],
-    filters: approvalStatusFilters,
+    filters: { cart_id: cartIds, ...(status ? { status } : {}) },
   });
 
   const approvalIds = approvalStatuses
@@ -74,6 +56,10 @@ export const GET = async (
       approvalStatus.cart?.approvals?.map((approval) => approval?.id)
     )
     .filter(Boolean) as string[];
+
+  if (!approvalIds.length) {
+    return res.json({ carts_with_approvals: [], count: 0 });
+  }
 
   const { data: approvals } = await query.graph({
     entity: "approval",
@@ -84,18 +70,36 @@ export const GET = async (
     },
   });
 
-  const cartsWithAdminApprovals = company.carts
-    .map((cart) => {
-      const cartApprovals = approvals.filter(
-        (approval) => approval.cart_id === cart?.id
-      );
-      if (cartApprovals.length > 0) {
-        cart && (cart.approvals = cartApprovals);
-        return cart;
-      }
-      return null;
-    })
-    .filter(Boolean);
+  const approvalsByCart = new Map<string, typeof approvals>();
+  for (const approval of approvals) {
+    const cartApprovals = approvalsByCart.get(approval.cart_id) ?? [];
+    cartApprovals.push(approval);
+    approvalsByCart.set(approval.cart_id, cartApprovals);
+  }
+
+  const matchingCartIds = cartIds.filter((id) => approvalsByCart.has(id));
+  if (!matchingCartIds.length) {
+    return res.json({ carts_with_approvals: [], count: 0 });
+  }
+
+  const { data: carts } = await query.graph({
+    entity: "cart",
+    fields: [
+      "*",
+      "approval_status.*",
+      "company.approval_settings.*",
+      "company.*",
+      "items.*",
+    ],
+    filters: { id: matchingCartIds },
+  });
+
+  // Keep the company cart order exposed by the approval list.
+  const cartsById = new Map(carts.map((cart) => [cart.id, cart]));
+  const cartsWithAdminApprovals = matchingCartIds.flatMap((id) => {
+    const cart = cartsById.get(id);
+    return cart ? [{ ...cart, approvals: approvalsByCart.get(id) }] : [];
+  });
 
   if (!cartsWithAdminApprovals.length) {
     return res.json({ carts_with_approvals: [], count: 0 });
