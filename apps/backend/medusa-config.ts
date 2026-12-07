@@ -4,6 +4,7 @@ import { COMPANY_MODULE } from "./src/modules/company";
 import { PUBLICATION_MODULE } from "./src/modules/publication";
 import { PRODUCT_MEDIA_MODULE } from "./src/modules/product-media";
 import { SEARCH_REFRESH_MODULE } from "./src/modules/search-refresh";
+import { buildCachingConfig } from "./src/utils/caching-config";
 import { buildCloudStorageConfig } from "./src/utils/cloud-storage";
 import { buildDatabasePoolOptions } from "./src/utils/database-pool";
 import { buildDatabaseDriverOptions } from "./src/utils/database-tls";
@@ -17,6 +18,11 @@ loadEnv(process.env.NODE_ENV || "development", process.cwd());
 // Sessions, event bus, workflow engine and locks use Redis only when REDIS_URL
 // is set. See src/utils/redis-config.ts.
 const redis = buildRedisConfig();
+
+// The Caching Module keeps Medusa's cached reads in a separate Redis server
+// when CACHE_REDIS_URL is set. It never shares the Redis of REDIS_URL. See
+// src/utils/caching-config.ts.
+const caching = buildCachingConfig();
 
 // MEDUSA_WORKER_MODE selects the process role: server (API), worker or shared
 // (both, the default). The worker serves no Admin. Every role reads the same
@@ -53,6 +59,7 @@ const databaseDriverOptions =
 
 module.exports = defineConfig({
   admin: role.admin,
+  featureFlags: caching.featureFlags,
   projectConfig: {
     databaseUrl: process.env.DATABASE_URL,
     ...(databaseDriverOptions ? { databaseDriverOptions } : {}),
@@ -68,6 +75,7 @@ module.exports = defineConfig({
   },
   modules: {
     ...redis.modules,
+    ...caching.modules,
     [COMPANY_MODULE]: {
       resolve: "./modules/company",
     },
