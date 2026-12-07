@@ -410,14 +410,33 @@ def _summarize_placement(pods: dict, deployments: dict[str, str]) -> dict:
         if metadata.get("deletionTimestamp") or status.get("phase") in ("Succeeded", "Failed"):
             continue
         name = metadata["name"]
+        deployment = deployment_of(name, deployments) or pod_deployment(name)
         placement[name] = {
-            "deployment": deployment_of(name, deployments) or pod_deployment(name),
+            "deployment": deployment,
             "node": pod.get("spec", {}).get("nodeName"),
             "ip": status.get("podIP"),
             "phase": status.get("phase"),
             "ready": _condition(status.get("conditions"), "Ready") == "True",
             "priority": pod.get("spec", {}).get("priority") or 0,
         }
+        if deployment == "api":
+            conditions = {
+                condition.get("type"): condition.get("lastTransitionTime")
+                for condition in status.get("conditions") or []
+                if condition.get("status") == "True"
+            }
+            lifecycle = {
+                key: value
+                for key, value in {
+                    "uid": metadata.get("uid"),
+                    "created": metadata.get("creationTimestamp"),
+                    "scheduled": conditions.get("PodScheduled"),
+                    "ready": conditions.get("Ready"),
+                }.items()
+                if value
+            }
+            if lifecycle:
+                placement[name]["lifecycle"] = lifecycle
     return placement
 
 
