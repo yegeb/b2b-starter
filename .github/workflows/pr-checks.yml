@@ -245,6 +245,23 @@ jobs:
           done
           echo "Redis did not become ready" >&2
           exit 1
+      - name: Start the cache Redis
+        # The Caching Module needs its own Redis server, as on the Redis VM
+        # (#305): the same password, no persistence, a memory limit and
+        # noeviction. Later steps of this job run with the cache on.
+        run: |
+          echo "CACHE_REDIS_URL=redis://:${REDIS_PASSWORD}@localhost:6380" >> "$GITHUB_ENV"
+          docker run --detach --name redis-cache --publish 127.0.0.1:6380:6379 \
+            --env REDIS_PASSWORD="$REDIS_PASSWORD" redis:7 \
+            sh -c 'exec redis-server --requirepass "$REDIS_PASSWORD" --save "" --appendonly no --maxmemory 64mb --maxmemory-policy noeviction' > /dev/null
+          for attempt in $(seq 1 30); do
+            if docker exec --env REDISCLI_AUTH="$REDIS_PASSWORD" redis-cache redis-cli ping 2>/dev/null | grep -q PONG; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "The cache Redis did not become ready" >&2
+          exit 1
       - name: Run the Redis provider tests
         env:
           # The test runner builds a TLS-free URL only for the host name `localhost`.
