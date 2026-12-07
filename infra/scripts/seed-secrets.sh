@@ -56,7 +56,7 @@ PG_HOST="$(terraform -chdir="$PERSISTENT" output -raw postgres_host)"
 REDIS_HOST="$(terraform -chdir="$PERSISTENT" output -raw redis_host)"
 
 for name in b2b-postgres-owner-password b2b-postgres-app-password \
-  b2b-redis-password b2b-jwt-secret b2b-cookie-secret; do
+  b2b-redis-password b2b-jwt-secret b2b-cookie-secret b2b-revalidate-secret; do
   seed_random "$name"
 done
 

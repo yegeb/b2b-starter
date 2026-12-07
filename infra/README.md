@@ -531,13 +531,16 @@ Read the values with `terraform -chdir=infra/terraform/persistent output`.
 | Output | Use |
 | --- | --- |
 | `registry` | Docker repository of the release images |
-| `kubernetes_service_accounts` | Namespace `b2b`, Kubernetes service accounts `api`, `worker` and `migration`, and the Google service account of each for the `iam.gke.io/gcp-service-account` annotation |
+| `kubernetes_service_accounts` | Namespace `b2b`, Kubernetes service accounts `api`, `worker`, `migration` and `storefront`, and the Google service account of each for the `iam.gke.io/gcp-service-account` annotation |
 | `bucket_env`, `pubsub_env` | Application environment variables of the buckets and topics |
 | `secret_names` | Secret Manager secrets. The cluster has the Secret Manager add-on for the CSI driver |
 | `postgres_host`, `redis_host` | Private addresses of the data VMs |
 
 The API and the worker read `b2b-database-url`, `b2b-redis-url`, `b2b-jwt-secret`, `b2b-cookie-secret` and `b2b-ca-cert`.
 The migration Job reads `b2b-database-migration-url` and `b2b-ca-cert`.
+The worker and the storefront read `b2b-revalidate-secret`: the worker sends it to the catalog revalidation route of each storefront pod, which accepts only that secret ([issue 317](https://github.com/yegeb/b2b-starter/issues/317)).
+`seed-secrets.sh` adds a random value to it, as for `b2b-jwt-secret`.
+Apply the persistent root and run `seed-secrets.sh` before the first release that mounts it, or the storefront and worker pods wait for the missing secret.
 Mount the CA certificate as a file and set both `DATABASE_CA_CERT_FILE` and `REDIS_CA_CERT_FILE` to its path.
 Every database and Redis connection then verifies the server certificate ([database TLS](../apps/backend/src/utils/database-tls.ts), [Redis TLS](../apps/backend/src/utils/redis-config.ts)).
 Do not add `ssl`, `sslmode`, `sslcert`, `sslkey` or `sslrootcert` to a database URL. The Redis URL uses `rediss://`, because Redis accepts only TLS.

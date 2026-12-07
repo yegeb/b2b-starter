@@ -1,18 +1,9 @@
 # Next.js storefront (K4): the standalone server of the storefront image on
 # port 8000. The image holds the public build values of
 # https://b2b-starter-48a.site. At run time the server reaches the API through
-# its Service, inside the cluster. It reads no secret, so its service account
-# has no Google identity.
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: storefront
-  namespace: b2b
-  labels:
-    app.kubernetes.io/part-of: b2b-starter
-    app.kubernetes.io/component: storefront
-automountServiceAccountToken: false
----
+# its Service, inside the cluster. Its service account is in
+# service-accounts.yaml: it reads only the secret of the catalog revalidation
+# route (#317).
 # Storefront priority (#294). At the API's HPA maximum of the trial-max
 # profile every node slot runs an API pod, so a new storefront pod (the
 # third of its HPA, or the surge pod of a rollout) would wait without a
@@ -112,6 +103,11 @@ spec:
             # 600 s (#196). The standalone server reads it in milliseconds.
             - name: KEEP_ALIVE_TIMEOUT
               value: "620000"
+            # The worker calls POST /api/revalidate on each pod through the
+            # storefront-pods Service when the catalog changes (#317). The
+            # route accepts only this secret.
+            - name: REVALIDATE_SECRET_FILE
+              value: /var/run/b2b/secrets/revalidate-secret
           # CPU request of the sizing profile (#294): 500m in trial-max, the
           # use of a storefront pod at the f-cap plateau.
           resources:
@@ -152,3 +148,35 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
+          volumeMounts:
+            - name: secrets
+              mountPath: /var/run/b2b/secrets
+              readOnly: true
+      volumes:
+        - name: secrets
+          csi:
+            driver: secrets-store-gke.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: storefront
+---
+# Every ready storefront pod by its own address (#317). Each pod keeps its own
+# catalog cache, so the worker resolves this name and sends the revalidation
+# to each address. The gateway uses the storefront Service of gateway.yaml.
+apiVersion: v1
+kind: Service
+metadata:
+  name: storefront-pods
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+    app.kubernetes.io/component: storefront
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/part-of: b2b-starter
+    app.kubernetes.io/component: storefront
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
