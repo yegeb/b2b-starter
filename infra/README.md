@@ -250,6 +250,32 @@ The 30 s TIME_WAIT frees the port of a closed connection sooner: the API closes 
 `infra/scripts/test-manifests.sh` checks this arithmetic for each profile, from the profile files: the vCPU sum, the API pods on a node, the baseline, the nodes at the cap, the HPA trigger, the connections with the pool of the profile and the NAT ports.
 The `max_node_count` validation refuses more than 24 vCPU of nodes at the cap.
 
+### PostgreSQL settings and statement statistics
+
+The startup template of the PostgreSQL VM (`terraform/persistent/templates/postgres-startup.sh.tftpl`) sets these values in both profiles (#307):
+
+| Setting | Value | Reason |
+| --- | --- | --- |
+| `shared_preload_libraries` | `pg_stat_statements` | Statement statistics, in the view `monitoring.pg_stat_statements` of the `medusa` database |
+| `random_page_cost`, `effective_io_concurrency` | 1.1, 200 | The data disk is pd-balanced (SSD), and the data is mostly in memory |
+| `jit` | off | An API request sends many short statements; compiling one costs more CPU than it saves |
+| `checkpoint_timeout`, `max_wal_size` | 15min, 4GB | Fewer checkpoints write fewer full pages to the WAL; crash recovery replays at most about 15 minutes of WAL |
+
+`work_mem` keeps its default of 4MB: until 7 December no query wrote a temporary file (`temp_files` 0 in `pg_stat_database`).
+`synchronous_commit` and `fsync` stay on, so no committed order can be lost.
+The `monitoring` schema belongs to `postgres`, and the application roles have no access to it.
+Read the statistics as the `postgres` operating system user, and reset them before a measured run:
+
+```sh
+gcloud compute ssh b2b-postgres --tunnel-through-iap --zone us-central1-a --project b2b-starter-48a -- \
+  sudo -u postgres psql -d medusa -c "select monitoring.pg_stat_statements_reset()"
+gcloud compute ssh b2b-postgres --tunnel-through-iap --zone us-central1-a --project b2b-starter-48a -- \
+  sudo -u postgres psql -d medusa -c "select calls, round(total_exec_time) as ms, rows, left(query, 120) from monitoring.pg_stat_statements order by total_exec_time desc limit 10"
+```
+
+A change of the template reaches a running VM only when its startup script runs again.
+After `terraform apply` of the persistent root, run `sudo google_metadata_script_runner startup` on the VM: it restarts PostgreSQL, so the database is unavailable for a few seconds.
+
 ### Quota at the trial-max peak
 
 | Quota | Limit | Trial-max peak | Default peak |
