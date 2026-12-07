@@ -11,8 +11,19 @@ export default defineMiddlewares({
     ...adminMiddlewares,
     ...storeMiddlewares,
     {
+      // The storefront's spending limit check reads only the date and total
+      // of each order. Selecting these fields instead of `*orders` avoids
+      // reading and serializing every field of every order of the customer
+      // (#313).
       matcher: "/store/customers/me",
-      middlewares: [allowFields("employee")],
+      middlewares: [
+        allowFields(
+          "employee",
+          "orders.id",
+          "orders.created_at",
+          "orders.total"
+        ),
+      ],
     },
     {
       matcher: "/store/carts",

@@ -15,6 +15,9 @@ const passwords = generateDemoPasswords();
  * cart whose total exceeds the employee's spending limit. It reads the cart
  * total only for an employee with a spending limit (#313), so these cases
  * cover both paths.
+ *
+ * The storefront runs the same check before checkout. It reads the date and
+ * total of each order of the signed-in customer from GET /store/customers/me.
  */
 medusaIntegrationTestRunner({
   testSuite: ({ api, getContainer }) => {
@@ -109,6 +112,54 @@ medusaIntegrationTestRunner({
       await setSpendingLimit("buyer_b", prepared.total - 1);
 
       await expectRefused(cart.id, token, "Cart total exceeds spending limit");
+    });
+
+    it("returns the date and total of each order for the storefront's check", async () => {
+      await setSpendingLimit("buyer_b", 0);
+      const token = await store.token("buyer_b");
+      const cart = await store.createCart("buyer_b", token);
+      const completion = await store.completeCart(cart.id, token);
+      expect(completion.type).toBe("order");
+
+      const read = async (fields: string) =>
+        (
+          await api.get(
+            `/store/customers/me?fields=${encodeURIComponent(fields)}`,
+            store.headers(token)
+          )
+        ).data.customer;
+
+      const narrow = await read(
+        "*employee, orders.id, orders.created_at, orders.total"
+      );
+      const wide = await read("*employee, *orders");
+
+      expect(narrow.employee).toEqual(wide.employee);
+      expect(narrow.orders.length).toBeGreaterThan(0);
+      const dateAndTotal = (orders: any[]) =>
+        orders
+          .map(({ id, created_at, total }) => ({ id, created_at, total }))
+          .sort((a, b) => a.id.localeCompare(b.id));
+
+      expect(dateAndTotal(narrow.orders)).toEqual(dateAndTotal(wide.orders));
+      expect(dateAndTotal(narrow.orders)).toEqual(
+        expect.arrayContaining([
+          {
+            id: completion.order.id,
+            created_at: expect.any(String),
+            total: completion.order.total,
+          },
+        ])
+      );
+      // Only the selected fields and the link key, not every order field.
+      for (const order of narrow.orders) {
+        expect(Object.keys(order).sort()).toEqual([
+          "created_at",
+          "customer_id",
+          "id",
+          "total",
+        ]);
+      }
     });
 
     it("refuses a cart that waits for approval", async () => {
