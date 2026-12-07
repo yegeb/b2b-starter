@@ -11,7 +11,9 @@ for each sample:
 The PostgreSQL probe runs one read-only query as the ``postgres`` user
 over the local socket. The Redis probe reads the password from the server
 configuration on the VM, sends ``PING``, ``INFO`` and ``SLOWLOG LEN`` to
-the local TLS port and prints only the selected fields. No password or
+the local TLS port and prints only the selected fields. It also sends
+``INFO`` to the cache Redis server of the Caching Module on the same VM
+(#305) and prints its fields with the prefix ``cache_``. No password or
 query text leaves the VM.
 
 The module uses only the standard library, so the unit tests run without
@@ -71,6 +73,24 @@ REDIS_FIELDS = (
     "evicted_keys",
 )
 
+# The cache Redis server of the Caching Module on the Redis VM (#305).
+CACHE_PORT = 6380
+
+# Fields of the cache server. ``errorstat_OOM`` counts the writes that the
+# server refused because its memory was full (``noeviction``).
+CACHE_FIELDS = (
+    "used_memory",
+    "maxmemory",
+    "connected_clients",
+    "instantaneous_ops_per_sec",
+    "used_cpu_sys",
+    "used_cpu_user",
+    "keyspace_hits",
+    "keyspace_misses",
+    "evicted_keys",
+    "errorstat_OOM",
+)
+
 # The probe runs as root. A session without a terminal gets no hangup
 # signal when the caller goes away, so the loop waits on its standard
 # input, the SSH channel, instead of sleeping: the caller never writes to
@@ -102,10 +122,16 @@ _REDIS_BODY = """
     BEGIN { n = split(want, k, " "); for (i = 1; i <= n; i++) w[k[i]] = 1 }
     ($1 in w) { printf "%s\\"%s\\":%s", sep, $1, $2; sep = "," }')
   slowlog=$(rc SLOWLOG LEN 2>&1 | tr -d '\\r')
+  # A server without the cache answers nothing here, and the line has no
+  # cache_ fields. An error stat reads count=<n>,...: keep the count.
+  cache=$(rcc INFO 2>/dev/null | tr -d '\\r' | awk -F: -v want="$CACHE_FIELDS" '
+    BEGIN { n = split(want, k, " "); for (i = 1; i <= n; i++) w[k[i]] = 1 }
+    ($1 in w) { v = $2; sub(/^count=/, "", v); sub(/,.*/, "", v)
+      printf "%s\\"cache_%s\\":%s", sep, $1, v; sep = "," }')
   if [ "$pong" = PONG ]; then
     ms=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.1f", (b - a) / 1e6 }')
-    printf '%s\\t{"ping_ms":%s,"slowlog_len":%s,%s}\\n' "$start" "$ms" "$slowlog" "$info" \\
-      || exit 0
+    printf '%s\\t{"ping_ms":%s,"slowlog_len":%s,%s%s}\\n' "$start" "$ms" "$slowlog" "$info" \\
+      "${cache:+,$cache}" || exit 0
   else
     printf '%s\\t%s\\n' "$start" "$pong" || exit 0
   fi
@@ -139,8 +165,11 @@ def redis_script(interval: float, max_s: int = DEFAULT_MAX_S) -> str:
         _PREAMBLE + "REDISCLI_AUTH=$(sed -n 's/^requirepass //p' /etc/redis/b2b-secret.conf)\n"
         "export REDISCLI_AUTH\n"
         f'FIELDS="{" ".join(REDIS_FIELDS)}"\n'
+        f'CACHE_FIELDS="{" ".join(CACHE_FIELDS)}"\n'
         "rc() { redis-cli --no-auth-warning --tls --cacert /etc/redis/tls/ca.crt "
         '-h 127.0.0.1 -p 6379 "$@" </dev/null; }\n'
+        "rcc() { redis-cli --no-auth-warning --tls --cacert /etc/redis/tls/ca.crt "
+        f'-h 127.0.0.1 -p {CACHE_PORT} "$@" </dev/null; }}\n'
         f"{loop.lstrip()}"
     )
 
@@ -225,21 +254,31 @@ def derived_values(source: str, values: dict, previous: dict | None) -> dict:
     PostgreSQL: the connections as a percentage of ``max_connections``.
     Redis: the memory as a percentage of ``maxmemory`` (when it is set) and
     the CPU of the server process from the CPU seconds since the previous
-    sample.
+    sample. The same for the cache server, and the share of its reads since
+    the previous sample that found an entry.
     """
     result = {}
     if source == "postgres" and values.get("max_connections"):
         result["connections_percent"] = 100 * values["connections"] / values["max_connections"]
     if source == "redis":
-        if values.get("maxmemory"):
-            result["memory_percent"] = 100 * values["used_memory"] / values["maxmemory"]
-        if previous is not None:
+        for prefix in ("", "cache_"):
+            maxmemory = values.get(f"{prefix}maxmemory")
+            if maxmemory and f"{prefix}used_memory" in values:
+                result[f"{prefix}memory_percent"] = 100 * values[f"{prefix}used_memory"] / maxmemory
+            if previous is None:
+                continue
             seconds = values.get("ts", 0) - previous.get("ts", 0)
-            used = ("used_cpu_sys", "used_cpu_user")
+            used = (f"{prefix}used_cpu_sys", f"{prefix}used_cpu_user")
             if seconds > 0 and all(k in values and k in previous for k in used):
                 cpu = sum(values[k] - previous[k] for k in used)
                 if cpu >= 0:
-                    result["cpu_percent"] = 100 * cpu / seconds
+                    result[f"{prefix}cpu_percent"] = 100 * cpu / seconds
+        reads = ("cache_keyspace_hits", "cache_keyspace_misses")
+        if previous is not None and all(k in values and k in previous for k in reads):
+            hits = values[reads[0]] - previous[reads[0]]
+            total = hits + values[reads[1]] - previous[reads[1]]
+            if hits >= 0 and total > 0:
+                result["cache_hit_percent"] = 100 * hits / total
     return result
 
 
@@ -266,6 +305,16 @@ DATA_SERIES = (
     ("redis_slowlog_len", "count", "redis", "slowlog_len"),
     ("redis_rejected_connections_total", "count", "redis", "rejected_connections"),
     ("redis_evicted_keys_total", "count", "redis", "evicted_keys"),
+    ("redis_cache_memory_bytes", "bytes", "redis", "cache_used_memory"),
+    ("redis_cache_memory_percent", "percent", "redis", "cache_memory_percent"),
+    ("redis_cache_cpu_percent", "percent", "redis", "cache_cpu_percent"),
+    ("redis_cache_ops_per_s", "1/s", "redis", "cache_instantaneous_ops_per_sec"),
+    ("redis_cache_clients", "count", "redis", "cache_connected_clients"),
+    ("redis_cache_hits_total", "count", "redis", "cache_keyspace_hits"),
+    ("redis_cache_misses_total", "count", "redis", "cache_keyspace_misses"),
+    ("redis_cache_hit_percent", "percent", "redis", "cache_hit_percent"),
+    ("redis_cache_evicted_keys_total", "count", "redis", "cache_evicted_keys"),
+    ("redis_cache_oom_rejections_total", "count", "redis", "cache_errorstat_OOM"),
 )
 
 
