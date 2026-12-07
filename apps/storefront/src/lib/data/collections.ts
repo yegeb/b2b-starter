@@ -1,56 +1,36 @@
 "use server"
 
-import { sdk } from "@/lib/config"
+import { readCatalog } from "@/lib/data/catalog-cache"
 import { HttpTypes } from "@medusajs/types"
-import { getCacheOptions } from "./cookies"
 
 export const retrieveCollection = async (id: string) => {
-  const next = {
-    ...(await getCacheOptions("collections")),
-  }
-
-  return sdk.client
-    .fetch<{ collection: HttpTypes.StoreCollection }>(
-      `/store/collections/${id}`,
-      {
-        next,
-      }
-    )
-    .then(({ collection }) => collection)
+  return readCatalog<{ collection: HttpTypes.StoreCollection }>(
+    `/store/collections/${id}`,
+    {},
+    { priced: false }
+  ).then(({ collection }) => collection)
 }
 
 export const listCollections = async (
   queryParams: Record<string, string> = {}
 ): Promise<{ collections: HttpTypes.StoreCollection[]; count: number }> => {
-  const next = {
-    ...(await getCacheOptions("collections")),
-  }
-
   queryParams.limit = queryParams.limit || "100"
   queryParams.offset = queryParams.offset || "0"
 
-  return sdk.client
-    .fetch<{ collections: HttpTypes.StoreCollection[]; count: number }>(
-      "/store/collections",
-      {
-        query: queryParams,
-        next,
-      }
-    )
-    .then(({ collections }) => ({ collections, count: collections.length }))
+  return readCatalog<{
+    collections: HttpTypes.StoreCollection[]
+    count: number
+  }>("/store/collections", queryParams, { priced: false }).then(
+    ({ collections }) => ({ collections, count: collections.length })
+  )
 }
 
 export const getCollectionByHandle = async (
   handle: string
 ): Promise<HttpTypes.StoreCollection> => {
-  const next = {
-    ...(await getCacheOptions("collections")),
-  }
-
-  return sdk.client
-    .fetch<HttpTypes.StoreCollectionListResponse>(`/store/collections`, {
-      query: { handle },
-      next,
-    })
-    .then(({ collections }) => collections[0])
+  return readCatalog<HttpTypes.StoreCollectionListResponse>(
+    `/store/collections`,
+    { handle },
+    { priced: false }
+  ).then(({ collections }) => collections[0])
 }

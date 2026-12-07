@@ -6,7 +6,15 @@
 # The machine type changes in place: Terraform stops the VM when it runs,
 # changes the type and starts it. The boot disk and the data disk stay, and
 # so does the data.
-postgres_machine_type = "e2-standard-4"
+#
+# c2d-standard-4 (#309): the 4 vCPU and 16 GB of e2-standard-4, so the vCPU
+# budget of the trial quota and the memory settings below stay. Its vCPUs
+# are threads of AMD EPYC Milan cores at a fixed high clock, the core of the
+# t2d-standard-4 nodes, where an e2 vCPU can be an older core of a shared
+# pool. In the capacity run cf8cd38-balf2-hpa-capacity-u500-r1 the e2 VM
+# reached 95.3 % CPU at 500 users and was the first limit. C2D has its own
+# quota (100 vCPU in us-central1); the six t2d nodes use the 24 of T2D.
+postgres_machine_type = "c2d-standard-4"
 
 # The API pool of the profile (DATABASE_POOL_MAX=5 in
 # infra/kubernetes/sizing/trial-max.env) keeps the connections at the peak

@@ -126,6 +126,24 @@ password_encryption = 'scram-sha-256'
 max_connections = ${max_connections}
 shared_buffers = ${shared_buffers}
 effective_cache_size = ${effective_cache_size}
+# Statement statistics (#302). The view is monitoring.pg_stat_statements in
+# the medusa database; read it as the postgres user.
+shared_preload_libraries = 'pg_stat_statements'
+pg_stat_statements.track_utility = off
+# The data is on a pd-balanced (SSD) disk and mostly in memory, so a random
+# read costs about as much as a sequential one.
+random_page_cost = 1.1
+effective_io_concurrency = 200
+# Each API request sends many short statements. Compiling one costs more
+# than it saves, so no statement uses JIT.
+jit = off
+# Fewer checkpoints. The first change of a page after a checkpoint writes the
+# whole page to the WAL: by 7 December 0.95 million full pages (up to 7.8 GB)
+# made up much of the 12 GB of WAL. Crash recovery replays at most about 15
+# minutes of WAL. synchronous_commit and fsync stay on, so no committed order
+# is lost.
+checkpoint_timeout = '15min'
+max_wal_size = '4GB'
 EOF
 chown postgres:postgres "$CONF/conf.d/b2b.conf"
 
@@ -172,6 +190,11 @@ ALTER ROLE b2b_app PASSWORD :'app_pw';
 SELECT 'CREATE DATABASE medusa OWNER b2b_owner'
   WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'medusa') \gexec
 \c medusa
+-- Statement statistics (#302): a schema of its own, so the GRANT on the
+-- public schema below gives the application roles no access to them.
+CREATE SCHEMA IF NOT EXISTS monitoring AUTHORIZATION postgres;
+REVOKE ALL ON SCHEMA monitoring FROM PUBLIC;
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements WITH SCHEMA monitoring;
 REVOKE ALL ON DATABASE medusa FROM PUBLIC;
 GRANT CONNECT, TEMPORARY ON DATABASE medusa TO b2b_owner, b2b_app;
 ALTER SCHEMA public OWNER TO b2b_owner;

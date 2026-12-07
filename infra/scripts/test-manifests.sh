@@ -188,7 +188,7 @@ vars = lambda do |root|
   values.transform_values { |v| v.start_with?('"') ? v[1..-2] : v.to_i }
 end
 session, persistent = vars.call("session"), vars.call("persistent")
-vcpus = {"e2-medium" => 2, "e2-small" => 2, "e2-standard-2" => 2, "e2-standard-4" => 4, "t2d-standard-4" => 4}
+vcpus = {"e2-medium" => 2, "e2-small" => 2, "e2-standard-2" => 2, "e2-standard-4" => 4, "t2d-standard-4" => 4, "c2d-standard-4" => 4}
 alloc = {"e2-standard-2" => 1930, "e2-standard-4" => 3920, "t2d-standard-4" => 3920}
 peak_users = {"default" => 100, "trial-max" => 1500}.fetch(profile) { abort "no peak user count for #{profile}" }
 type, nodes = session["node_machine_type"], session["max_node_count"]

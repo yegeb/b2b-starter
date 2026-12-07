@@ -1,6 +1,6 @@
 # Load test results
 
-This directory holds the calibrated smoke results of P1, the [async check of P3](#async-check-p3), the [deployed P2 runs of 5 December 2026](#deployed-p2-runs-5-december-2026), the [final P2 session of 6 December 2026](#final-p2-session-6-december-2026) and the [balanced trial-max runs of 6 December 2026](#balanced-trial-max-runs-6-december-2026).
+This directory holds the calibrated smoke results of P1, the [async check of P3](#async-check-p3), the [deployed P2 runs of 5 December 2026](#deployed-p2-runs-5-december-2026), the [final P2 session of 6 December 2026](#final-p2-session-6-december-2026) the [balanced trial-max runs of 6 December 2026](#balanced-trial-max-runs-6-december-2026) and the [database capacity checks of 7 December 2026](#database-capacity-checks-7-december-2026).
 
 ## Calibrated smoke results
 
@@ -391,3 +391,91 @@ Its result is fail only because Locust exits with 1 when any request fails.
   The cause is open: [#300](https://github.com/yegeb/b2b-starter/issues/300).
 - **Two requests failed in the client.**
   `POST /store/carts` got no response after 2 to 3 ms twice (HTTP 0), once at 100 users and once 6 s after the recovery started.
+
+## Database capacity checks, 7 December 2026
+
+These short checks measure the changes of [#306](https://github.com/yegeb/b2b-starter/issues/306) (indexes), [#307](https://github.com/yegeb/b2b-starter/issues/307) (PostgreSQL settings) and [#309](https://github.com/yegeb/b2b-starter/issues/309) (PostgreSQL VM type).
+In the capacity run `cf8cd38-balf2-hpa-capacity-u500-r1` of the [balanced trial-max runs](#balanced-trial-max-runs-6-december-2026) the PostgreSQL VM reached 95.3 % CPU at 500 users and was the first limit.
+The checks ran against `https://b2b-starter-48a.site` from the `b2b-locust` VM (e2-standard-2, Locust 2.47.0), with the load test code of main b651016.
+[`db-capacity-20261207/session.json`](db-capacity-20261207/session.json) lists the runs.
+
+### Setup
+
+- Each check ran the `mix-write-heavy` scenario at `--capacity 429`: 301 users, a ramp of 60 s, 120 s of warm-up, 420 s of measurement and 120 s of cooldown.
+  The mix is browse 10, cart 60, approval 20 and quote 10, with a think time of 10 to 30 s and seed 48.
+  The write-heavy mix puts the most load on PostgreSQL.
+  It is a warm scenario, so a check can start after the previous one without waiting for the two-node baseline.
+- The notification and quote document triggers were paused.
+  Each check used a new fixture batch, seeded before its counters were reset.
+- The deployment of #294 on t2d-standard-4 nodes: API HPA 3 to 22 pods, a pool of 5 connections for each API and worker process, Redis on an e2-small VM.
+  All three checks ran on 5 nodes with 17 to 18 ready API pods in the measurement window.
+- **A, baseline:** release `cf8cd38` (`backend:cf8cd38deba4@sha256:82199c7ecc02cf52ea84cd19ef37ea12fb0d6ad215e06a13b9704c9c266fd7b9`), PostgreSQL on e2-standard-4 with the settings before #307.
+- **B, indexes and settings:** release `60fd3ce` (`backend:60fd3cef32ad@sha256:9bb3b4e97e9b2293a06a2c5c9da3d989da6c635a2eb51e5ed95848dbbece9fe2`, storefront unchanged), with the five indexes of #306 and the settings of #307, on the same e2-standard-4 VM.
+  The new startup template was applied first, and the release migration created the indexes.
+- **C, C2D VM:** as B, with the PostgreSQL VM changed to c2d-standard-4 by `terraform apply` with `sizing/trial-max.tfvars`.
+  The VM stopped and started in 1 min 23 s, and the data disk stayed.
+  The order and company counts and the newest order of B were the same after the start, and `verify-release.sh` passed.
+- The PostgreSQL VM CPU comes from Cloud Monitoring over the measurement window.
+  The backend CPU is the sum of the API and worker containers from `kubectl top` every 15 s.
+  HTTP requests a second leave out the journey rows of Locust.
+  The PostgreSQL counters (`pg_stat_*`, and `pg_stat_statements` in B and C) were reset before each check and read after its cooldown, so they also hold the ramp, the warm-up and the cooldown.
+
+### Runs
+
+| Run ID | PostgreSQL | HTTP req/s | p95 read / write (ms) | Errors | PostgreSQL CPU | PostgreSQL CPU a request | Backend CPU a request | Node pool CPU | Orders reconciled |
+| --- | --- | ---: | --- | --- | ---: | ---: | ---: | ---: | --- |
+| [`cf8cd38-dbca-hpa-mix-write-heavy-u301-r1`](db-capacity-20261207/cf8cd38-dbca-hpa-mix-write-heavy-u301-r1) | e2-standard-4, before | 109.0 | 520 / 1,070 | 2 of 65,496 | 93.9 % | 34.4 ms | 105.7 ms | 64.4 % | 6,999 of 6,999 |
+| [`60fd3ce-dbcb-hpa-mix-write-heavy-u301-r1`](db-capacity-20261207/60fd3ce-dbcb-hpa-mix-write-heavy-u301-r1) | e2-standard-4, indexes and settings | 110.5 | 455 / 975 | 0 of 66,487 | 88.8 % | 32.1 ms | 102.2 ms | 63.6 % | 7,103 of 7,103 |
+| [`60fd3ce-dbcd-hpa-mix-write-heavy-u301-r1`](db-capacity-20261207/60fd3ce-dbcd-hpa-mix-write-heavy-u301-r1) | c2d-standard-4, indexes and settings | 113.8 | 377 / 761 | 1 of 68,163 | 47.1 % | 16.6 ms | 97.0 ms | 62.4 % | 7,284 of 7,284 |
+
+Every check passed the limits of #239.
+The users ask for the same rate in each check, so the HTTP rate changes little and the CPU a request, the PostgreSQL CPU and the p95 show the effect.
+`check_outcomes.py` found every order of the journal once in the backend, with no unrecorded order, quote send or approval request.
+Its result is fail for A and C only because Locust exits with 1 when any request fails.
+The failed requests came from the load balancer, not from the backend: two HTTP 503 `upstream connect error ... connection timeout` in A at 16:18, and one HTTP 502 on `POST /auth/user/emailpass` in C ([#300](https://github.com/yegeb/b2b-starter/issues/300)).
+
+| PostgreSQL counter, reset to end of cooldown | A | B | C |
+| --- | ---: | ---: | ---: |
+| Transactions | 3.66 M | 3.70 M | 3.81 M |
+| Rows read by sequential scans and index scans (`tup_returned`) | 695.6 M | 15.2 M | 15.6 M |
+| Sequential scan rows of `approval_status`, `approval`, `order_cart`, `order_change_action`, `cart_cart_approval_approval` | 662.5 M | below 1,100 each | below 1,100 each |
+| Buffer hits | 45.9 M | 32.0 M | 32.8 M |
+| Checkpoints | 3 | 1 | 1 |
+| Full-page images in the WAL | 20,245 | 11,899 | 12,784 |
+| Statement calls, total execution time (`pg_stat_statements`) | not loaded | 3.83 M, 515 s | 3.94 M, 98 s |
+| Temporary files | 0 | 0 | 0 |
+
+### Findings
+
+- **The indexes removed the large scans, and the e2 VM still stayed busy.**
+  In A, five tables gave 662.5 million of the 696 million rows that PostgreSQL read, through full scans by `cart_id` and by the reconciliation pass.
+  With the indexes each of these tables read fewer than 1,100 rows by sequential scan in the whole check, and the rows read fell by 98 %.
+  The PostgreSQL CPU a request fell only from 34.4 to 32.1 ms (7 %), and the VM stayed at 89 %.
+  On a busy e2-standard-4 VM each statement waits for a share of a core, and the about 36 statements of a request (the local count of #302), not the rows, take most of the time.
+- **The C2D VM halved the PostgreSQL CPU a request.**
+  With the same statements (3.9 million calls), their total execution time fell from 515 s to 98 s, and the CPU a request from 32.1 to 16.6 ms.
+  At 301 users the VM used 47 % instead of 89 %.
+  The p95 fell from 455 to 377 ms for reads and from 975 to 761 ms for writes, and the mean active sessions from 4.9 to 1.7.
+  In A and B the busiest process had all 5 of its pool connections busy; in C at most 4.
+- **The settings of #307 changed the WAL, not the CPU.**
+  With a 15 min checkpoint the run had one checkpoint instead of three, and 41 % fewer full-page images.
+  No query used a temporary file, so `work_mem` stays at 4MB.
+  The settings and the indexes ran together in B, so this check does not measure their CPU effect apart.
+- **The backend CPU a request fell by 8 %, from 105.7 to 97.0 ms,** because the API waited less for PostgreSQL.
+- **The next limit.**
+  At 301 users of this mix no component was saturated in C.
+  The busiest machine was the Redis VM at 73 % of its reserved vCPU (e2-small, which can burst above it for short times); the `redis-server` process used 19 % of one core.
+  The node pool was at 62 %, the busiest node at 68 %, and PostgreSQL at 47 %.
+  If the CPU grows with the request rate, the Redis VM reaches its reserved vCPU at about 155 requests a second and the nodes at about 180; PostgreSQL would reach 100 % at about 240.
+  A capacity run on the C2D VM must confirm the order.
+  Of the remaining PostgreSQL time, the workflow engine writes most: the update of `workflow_execution` alone took 12.3 s of the 98 s in C.
+- **One sixth node could not start during C.**
+  At 17:06 the cluster autoscaler reported `scale.up.error.out.of.resources` for the node pool: the zone had no t2d-standard-4 capacity at that time.
+  The project used 27 of its 32 vCPU, so the quota was not the cause.
+  All three checks ran on 5 nodes in the measurement window, so the comparison holds.
+
+### Cost
+
+The checks used the cluster from 16:05 to 17:40 UTC: about 8.4 t2d-standard-4 node-hours at USD 0.169, the Locust VM and the data VMs for 1.6 hours, and the GKE cluster fee.
+The estimated cost is about USD 1.90.
+The c2d-standard-4 VM costs about USD 0.18 an hour, USD 0.05 more than e2-standard-4, and stays within the 32 vCPU of the trial.
