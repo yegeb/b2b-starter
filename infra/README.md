@@ -440,6 +440,7 @@ Settings of the workloads:
 | Setting | Source |
 | --- | --- |
 | `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `COOKIE_SECRET` | Secret Manager. The GKE Secret Manager add-on mounts each secret as a file, as the pod's own Google service account. The container command `/opt/b2b/entrypoint.sh` exports the files that `B2B_SECRETS` names and stops when one is missing or empty. No Kubernetes Secret holds a value |
+| `STOREFRONT_REVALIDATE_SECRET` of the worker | Secret `b2b-revalidate-secret`, exported by the entrypoint like the secrets above. The storefront pods mount the same secret and read it through `REVALIDATE_SECRET_FILE` |
 | CA certificate | Secret `b2b-ca-cert`, mounted at `/var/run/b2b/secrets/ca.crt`. `DATABASE_CA_CERT_FILE` and `REDIS_CA_CERT_FILE` name it, so every PostgreSQL and Redis connection verifies the server certificate |
 | Buckets, topics, `STORE_CORS`, `ADMIN_CORS`, `AUTH_CORS` | ConfigMap `backend-config`, from the `bucket_env` and `pubsub_env` outputs. The three CORS values are `https://b2b-starter-48a.site` |
 | Migration Job | Only `b2b-database-migration-url` and the CA certificate. Medusa needs a JWT and a cookie secret to load its configuration, so the Job makes random ones at start: it serves no request |
@@ -460,8 +461,9 @@ The network policies of namespace `b2b` refuse every connection that they do not
 | All | DNS to kube-dns and to the NodeLocal DNSCache pods (`node-local-dns`) |
 | API, worker, migration Job | PostgreSQL, TCP 5432 |
 | API, worker | Redis, TCP 6379. HTTPS to `private.googleapis.com`, `199.36.153.8/30`, only. The GKE metadata server (Workload Identity) |
+| Worker | Storefront pods, TCP 8000, for the catalog revalidation ([#317](https://github.com/yegeb/b2b-starter/issues/317)) |
 | API, incoming | TCP 9000 from storefront pods and from the Google load balancer ranges `130.211.0.0/22` and `35.191.0.0/16`. TCP 9001 (probes) from the load balancer ranges |
-| Storefront | The API, TCP 9000. Incoming TCP 8000 from the Google load balancer ranges |
+| Storefront | The API, TCP 9000. Incoming TCP 8000 from the Google load balancer ranges and from the worker |
 
 The VPC firewall lets the whole pods range reach the data VMs, so the policies of `b2b` protect that namespace only.
 Every application workload runs in `b2b`, and the release applies a default-deny egress policy to namespace `default` (`kubernetes/namespace-guards.yaml`).
@@ -531,13 +533,16 @@ Read the values with `terraform -chdir=infra/terraform/persistent output`.
 | Output | Use |
 | --- | --- |
 | `registry` | Docker repository of the release images |
-| `kubernetes_service_accounts` | Namespace `b2b`, Kubernetes service accounts `api`, `worker` and `migration`, and the Google service account of each for the `iam.gke.io/gcp-service-account` annotation |
+| `kubernetes_service_accounts` | Namespace `b2b`, Kubernetes service accounts `api`, `worker`, `migration` and `storefront`, and the Google service account of each for the `iam.gke.io/gcp-service-account` annotation |
 | `bucket_env`, `pubsub_env` | Application environment variables of the buckets and topics |
 | `secret_names` | Secret Manager secrets. The cluster has the Secret Manager add-on for the CSI driver |
 | `postgres_host`, `redis_host` | Private addresses of the data VMs |
 
 The API and the worker read `b2b-database-url`, `b2b-redis-url`, `b2b-jwt-secret`, `b2b-cookie-secret` and `b2b-ca-cert`.
 The migration Job reads `b2b-database-migration-url` and `b2b-ca-cert`.
+The worker and the storefront read `b2b-revalidate-secret`: the worker sends it to the catalog revalidation route of each storefront pod, which accepts only that secret ([issue 317](https://github.com/yegeb/b2b-starter/issues/317)).
+`seed-secrets.sh` adds a random value to it, as for `b2b-jwt-secret`.
+Apply the persistent root and run `seed-secrets.sh` before the first release that mounts it, or the storefront and worker pods wait for the missing secret.
 Mount the CA certificate as a file and set both `DATABASE_CA_CERT_FILE` and `REDIS_CA_CERT_FILE` to its path.
 Every database and Redis connection then verifies the server certificate ([database TLS](../apps/backend/src/utils/database-tls.ts), [Redis TLS](../apps/backend/src/utils/redis-config.ts)).
 Do not add `ssl`, `sslmode`, `sslcert`, `sslkey` or `sslrootcert` to a database URL. The Redis URL uses `rediss://`, because Redis accepts only TLS.

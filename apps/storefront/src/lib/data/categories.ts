@@ -1,32 +1,23 @@
 "use server"
 
-import { sdk } from "@/lib/config"
+import { readCatalog } from "@/lib/data/catalog-cache"
 import { HttpTypes } from "@medusajs/types"
-import { getCacheOptions } from "./cookies"
 
 export const listCategories = async (
   query?: Record<string, any>
 ): Promise<HttpTypes.StoreProductCategory[]> => {
-  const next = {
-    ...(await getCacheOptions("categories")),
-  }
-
   const limit = query?.limit || 100
 
-  return sdk.client
-    .fetch<{ product_categories: HttpTypes.StoreProductCategory[] }>(
-      "/store/product-categories",
-      {
-        query: {
-          fields:
-            "*category_children, *products, *parent_category, *parent_category.parent_category",
-          limit,
-          ...query,
-        },
-        next,
-      }
-    )
-    .then(({ product_categories }) => product_categories)
+  return readCatalog<{ product_categories: HttpTypes.StoreProductCategory[] }>(
+    "/store/product-categories",
+    {
+      fields:
+        "*category_children, *products, *parent_category, *parent_category.parent_category",
+      limit,
+      ...query,
+    },
+    { priced: false }
+  ).then(({ product_categories }) => product_categories)
 }
 
 export const getCategoryByHandle = async (
@@ -34,20 +25,12 @@ export const getCategoryByHandle = async (
 ): Promise<HttpTypes.StoreProductCategory> => {
   const handle = `${categoryHandle.join("/")}`
 
-  const next = {
-    ...(await getCacheOptions("categories")),
-  }
-
-  return sdk.client
-    .fetch<HttpTypes.StoreProductCategoryListResponse>(
-      `/store/product-categories`,
-      {
-        query: {
-          fields: "*category_children, *products",
-          handle,
-        },
-        next,
-      }
-    )
-    .then(({ product_categories }) => product_categories[0])
+  return readCatalog<HttpTypes.StoreProductCategoryListResponse>(
+    `/store/product-categories`,
+    {
+      fields: "*category_children, *products",
+      handle,
+    },
+    { priced: false }
+  ).then(({ product_categories }) => product_categories[0])
 }

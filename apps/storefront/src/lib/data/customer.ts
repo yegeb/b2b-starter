@@ -158,12 +158,10 @@ export async function login(_currentState: unknown, formData: FormData) {
         track("customer_logged_in")
         setAuthToken(token as string)
 
-        const [customerCacheTag, productsCacheTag, cartsCacheTag] =
-          await Promise.all([
-            getCacheTag("customers"),
-            getCacheTag("products"),
-            getCacheTag("carts"),
-          ])
+        const [customerCacheTag, cartsCacheTag] = await Promise.all([
+          getCacheTag("customers"),
+          getCacheTag("carts"),
+        ])
 
         revalidateTag(customerCacheTag, { expire: 0 })
 
@@ -179,7 +177,6 @@ export async function login(_currentState: unknown, formData: FormData) {
           })
         }
 
-        revalidateTag(productsCacheTag, { expire: 0 })
         revalidateTag(cartsCacheTag, { expire: 0 })
       })
   } catch (error: any) {
@@ -201,17 +198,14 @@ export async function signout(countryCode: string, customerId: string) {
   // remove next line if want the cart to persist after logout
   await removeCartId()
 
-  const [authCacheTag, customerCacheTag, productsCacheTag, cartsCacheTag] =
-    await Promise.all([
-      getCacheTag("auth"),
-      getCacheTag("customers"),
-      getCacheTag("products"),
-      getCacheTag("carts"),
-    ])
+  const [authCacheTag, customerCacheTag, cartsCacheTag] = await Promise.all([
+    getCacheTag("auth"),
+    getCacheTag("customers"),
+    getCacheTag("carts"),
+  ])
 
   revalidateTag(authCacheTag, { expire: 0 })
   revalidateTag(customerCacheTag, { expire: 0 })
-  revalidateTag(productsCacheTag, { expire: 0 })
   revalidateTag(cartsCacheTag, { expire: 0 })
 
   redirect(`/${countryCode}/account`)

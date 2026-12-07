@@ -10,6 +10,12 @@
 //      prerender product pages. The check then starts that build against the
 //      API and requests a seeded product page two times: the first request
 //      must render it on demand and the second must get it from the cache.
+//   4. With the same API and storefront, the shared catalog cache scenario of
+//      scripts/lib/catalog-cache-scenario.mjs (#317): buyers of two companies
+//      always see their own prices, repeated views send no catalog request to
+//      the API, and price changes reach the pages through the backend's
+//      revalidation of the storefront. A proxy between the storefront and the
+//      API counts the requests.
 // All builds set NEXT_PUBLIC_BASE_URL, as deployments do. Next.js then
 // prerenders more routes during the build than without it.
 //
@@ -36,12 +42,13 @@ import { spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { createWriteStream } from "node:fs"
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { createServer as createHttpServer } from "node:http"
+import { createServer as createHttpServer, request as httpRequest } from "node:http"
 import { createRequire } from "node:module"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { runCatalogCacheScenario } from "./lib/catalog-cache-scenario.mjs"
 
 const checkout = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 
@@ -283,10 +290,48 @@ function escapeHtml(text) {
     .replaceAll("'", "&#x27;")
 }
 
-// Start the last storefront build with `next start`, request a product page
-// two times and return the result of each response.
-async function checkProductPage(env, path, title) {
-  const port = await freePort()
+// Start an HTTP proxy to the API that records `METHOD /path` of each request,
+// so the check can count the requests that the storefront server sends.
+async function startCountingProxy(target) {
+  const upstream = new URL(target)
+  let routes = []
+  const server = createHttpServer((request, response) => {
+    routes.push(`${request.method} ${new URL(request.url, upstream).pathname}`)
+    const forwarded = httpRequest(
+      {
+        host: upstream.hostname,
+        port: upstream.port,
+        method: request.method,
+        path: request.url,
+        headers: { ...request.headers, host: upstream.host },
+      },
+      (answer) => {
+        response.writeHead(answer.statusCode ?? 502, answer.headers)
+        answer.pipe(response)
+      }
+    )
+    forwarded.on("error", (error) => {
+      response.writeHead(502)
+      response.end(String(error))
+    })
+    request.pipe(forwarded)
+  })
+  await new Promise((done, fail) => {
+    server.once("error", fail)
+    server.listen(0, "127.0.0.1", done)
+  })
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    reset: async () => {
+      routes = []
+    },
+    routes: async () => [...routes],
+    close: () => new Promise((done) => server.close(() => done())),
+  }
+}
+
+// Start the last storefront build with `next start` on `port`.
+async function startStorefront(env, port) {
   const url = `http://127.0.0.1:${port}`
   const log = createWriteStream(join(outputDir, "storefront-start.log"))
   const server = start(
@@ -305,36 +350,35 @@ async function checkProductPage(env, path, title) {
   )
   server.stdout.pipe(log)
   server.stderr.pipe(log)
-  try {
-    let ready = false
-    for (let attempt = 0; attempt < 120 && !ready; attempt++) {
-      if (server.exitCode !== null) {
-        throw new Error(`The storefront exited with status ${server.exitCode} before it started.`)
-      }
-      try {
-        await fetch(url)
-        ready = true
-      } catch {
-        await delay(500)
-      }
+  for (let attempt = 0; attempt < 120; attempt++) {
+    if (server.exitCode !== null) {
+      throw new Error(`The storefront exited with status ${server.exitCode} before it started.`)
     }
-    if (!ready) throw new Error("The storefront did not start within 60 seconds.")
-    const responses = []
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const started = performance.now()
-      const response = await fetch(`${url}${path}`)
-      const html = await response.text()
-      responses.push({
-        status: response.status,
-        cache: response.headers.get("x-nextjs-cache"),
-        hasTitle: html.includes(escapeHtml(title)),
-        milliseconds: Math.round(performance.now() - started),
-      })
+    try {
+      await fetch(url)
+      return { url, server }
+    } catch {
+      await delay(500)
     }
-    return { path, responses }
-  } finally {
-    await stop(server)
   }
+  throw new Error("The storefront did not start within 60 seconds.")
+}
+
+// Request a product page two times and return the result of each response.
+async function checkProductPage(url, path, title) {
+  const responses = []
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const started = performance.now()
+    const response = await fetch(`${url}${path}`)
+    const html = await response.text()
+    responses.push({
+      status: response.status,
+      cache: response.headers.get("x-nextjs-cache"),
+      hasTitle: html.includes(escapeHtml(title)),
+      milliseconds: Math.round(performance.now() - started),
+    })
+  }
+  return { path, responses }
 }
 
 async function seededProduct(url, key) {
@@ -363,14 +407,17 @@ async function waitForHealth(url, api) {
   throw new Error("The API did not become healthy within 120 seconds.")
 }
 
-async function publishableKey(url, email, password) {
+async function adminToken(url, email, password) {
   const login = await fetch(`${url}/auth/user/emailpass`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ email, password }),
   })
   if (!login.ok) throw new Error(`Admin login failed with HTTP ${login.status}.`)
-  const { token } = await login.json()
+  return (await login.json()).token
+}
+
+async function publishableKey(url, token) {
   const response = await fetch(`${url}/admin/api-keys?type=publishable&limit=1`, {
     headers: { authorization: `Bearer ${token}` },
   })
@@ -405,6 +452,7 @@ const results = []
 const errors = []
 let refusedRequests = null
 let productPage = null
+let catalogCache = null
 let databaseCreation = null
 let cleanup
 
@@ -498,12 +546,21 @@ try {
     env: backendEnv,
   })
 
+  // The storefront port is chosen now, so the API knows where to send the
+  // catalog revalidation (STOREFRONT_REVALIDATE_URL).
+  const storefrontPort = await freePort()
+  const revalidateSecret = randomBytes(32).toString("hex")
   const apiPort = await freePort()
   const apiUrl = `http://localhost:${apiPort}`
   const apiLog = createWriteStream(join(outputDir, "backend-start.log"))
   const api = start(medusaBin, ["start", "--port", String(apiPort)], {
     cwd: join(backendDir, ".medusa/server"),
-    env: { ...backendEnv, NODE_ENV: "production" },
+    env: {
+      ...backendEnv,
+      NODE_ENV: "production",
+      STOREFRONT_REVALIDATE_URL: `http://localhost:${storefrontPort}/api/revalidate`,
+      STOREFRONT_REVALIDATE_SECRET: revalidateSecret,
+    },
     stdio: ["ignore", "pipe", "pipe"],
   })
   const apiFailed = new Promise((_, fail) => api.once("error", fail))
@@ -512,21 +569,46 @@ try {
   api.stderr.pipe(apiLog)
   await Promise.race([waitForHealth(apiUrl, api), apiFailed])
 
+  const token = await adminToken(apiUrl, email, password)
   const availableEnv = {
     NEXT_PUBLIC_MEDUSA_BACKEND_URL: apiUrl,
-    NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: await publishableKey(apiUrl, email, password),
+    NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: await publishableKey(apiUrl, token),
     NEXT_PUBLIC_DEFAULT_REGION: region,
     NEXT_PUBLIC_BASE_URL: baseUrl,
   }
   const available = await buildStorefront("storefront-api-available", availableEnv)
   results.push(available)
   if (available.status === 0) {
-    const product = await seededProduct(apiUrl, availableEnv.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY)
-    productPage = await checkProductPage(
-      availableEnv,
-      `/${region}/products/${product.handle}`,
-      product.title
-    )
+    const proxy = await startCountingProxy(apiUrl)
+    let storefront = null
+    try {
+      storefront = await startStorefront(
+        {
+          ...availableEnv,
+          MEDUSA_BACKEND_URL: proxy.url,
+          REVALIDATE_SECRET: revalidateSecret,
+        },
+        storefrontPort
+      )
+      const product = await seededProduct(apiUrl, availableEnv.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY)
+      productPage = await checkProductPage(
+        storefront.url,
+        `/${region}/products/${product.handle}`,
+        product.title
+      )
+      catalogCache = await runCatalogCacheScenario({
+        apiUrl,
+        siteUrl: storefront.url,
+        publishableKey: availableEnv.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY,
+        adminToken: token,
+        country: region,
+        proxy,
+        log: (line) => console.log(`catalog cache: ${line}`),
+      })
+    } finally {
+      if (storefront) await stop(storefront.server)
+      await proxy.close()
+    }
   }
 } catch (error) {
   errors.push(error instanceof Error ? error.message : String(error))
@@ -584,7 +666,7 @@ for (const result of results) {
 }
 await writeFile(
   join(outputDir, "summary.json"),
-  `${JSON.stringify({ region, results, refusedRequests, productPage, errors }, null, 2)}\n`
+  `${JSON.stringify({ region, results, refusedRequests, productPage, catalogCache, errors }, null, 2)}\n`
 )
 if (refusedRequests) {
   console.log(`- requests to the refusing API during its build: ${refusedRequests.length}`)
@@ -597,6 +679,13 @@ if (productPage) {
     )
   }
 }
+if (catalogCache) {
+  console.log(
+    `- catalog cache: isolation in ${catalogCache.views.length} views, ` +
+      `freshness in ms ${JSON.stringify(catalogCache.freshness)}, ` +
+      `requests of repeated search views ${JSON.stringify(catalogCache.requests)}`
+  )
+}
 console.log(`Summary: ${join(outputDir, "summary.json")}`)
 
 if (errors.length) {
@@ -604,5 +693,6 @@ if (errors.length) {
   process.exit(1)
 }
 console.log(
-  "PASS: the storefront builds succeeded without reading the API, and product pages render on demand."
+  "PASS: the storefront builds succeeded without reading the API, product pages render on demand, " +
+    "and the shared catalog cache keeps prices apart and fresh."
 )

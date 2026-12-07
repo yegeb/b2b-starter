@@ -12,7 +12,9 @@ export default defineMiddlewares({
     ...storeMiddlewares,
     {
       matcher: "/store/customers/me",
-      middlewares: [allowFields("employee")],
+      // groups.id: the storefront keys its shared catalog cache by the
+      // customer groups that decide a buyer's prices.
+      middlewares: [allowFields("employee", "groups.id")],
     },
     {
       matcher: "/store/carts",
