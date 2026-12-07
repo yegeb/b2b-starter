@@ -217,6 +217,17 @@ The HPA stayed at its maximum of 20 from 100 users on, the 700m request let one 
   The second baseline node costs about USD 0.13 an hour.
   The load test preflight expects that node when the headroom has pods (`loadtest/b2b_load/preflight.py`).
   At the peak the six nodes hold the twenty-two API pods, and the placeholders stay pending: the API pods have the higher priority.
+- After a peak the placeholders go back to the storefront nodes, so the cluster rests on two nodes ([#301](https://github.com/yegeb/b2b-starter/issues/301)).
+  On 6 December the HPA removed API pods from any node, and the preempted placeholders came back on the first free slots: one API pod and the three placeholders on a third node, 3819m of 3920m.
+  The cluster autoscaler removes only a node below its utilization threshold, so it kept that node (about USD 4 a day) until a person drained it.
+  The placeholders now prefer a storefront node, as the worker does.
+  A preference does not move a running pod, so the CronJob of [`api-headroom-repack.yaml`](kubernetes/api-headroom-repack.yaml) runs [`api-headroom-repack.mjs`](kubernetes/api-headroom-repack.mjs) every five minutes.
+  It evicts each placeholder on a node without a storefront pod while a storefront node has room for it, and the new placeholder starts on the storefront node.
+  The emptied node then falls below the threshold, and the autoscaler removes it and moves any API pod left on it.
+  The Job changes nothing while a pod of the release is pending, so during a scale-out the placeholders on the new nodes keep the room for the next API pods.
+  It is the only pod of the release with a Kubernetes token: it may list the pods and the nodes and evict pods in `b2b`, and its network policy lets it reach the control plane only.
+  Its priority is below the autoscaler's cutoff, so the autoscaler never adds a node for it.
+  `deploy-release.sh` applies it when the profile keeps headroom and removes it otherwise.
 - The storefront HPA ([`storefront-autoscaling.yaml`](kubernetes/storefront-autoscaling.yaml)) adds a third pod when the two use about 0.8 cores each, near the 1.08 to 1.15 cores that two pods reached at 500 storefront users in the stress-storefront run of 6 December.
   In the mixed runs each pod used 0.41 to 0.57 cores, so the storefront keeps two pods and the API keeps their slots.
   The storefront's priority (1000) is above the API's, so at the API's maximum a third storefront pod takes the slot of one API pod.

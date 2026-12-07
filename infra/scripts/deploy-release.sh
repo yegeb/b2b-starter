@@ -17,7 +17,9 @@
 #    also runs in a backend release, so a new profile reaches the storefront.
 # 6. Apply the API autoscaler and the API headroom (api-headroom.yaml), or
 #    a fixed API replica count without them, with
-#    B2B_API_SCALING=fixed and B2B_API_REPLICAS (K5).
+#    B2B_API_SCALING=fixed and B2B_API_REPLICAS (K5). With headroom pods,
+#    also apply the Job that moves them back to the storefront nodes after
+#    a peak (api-headroom-repack.yaml, #301), and remove it otherwise.
 # 7. Apply the Gateway, its route and health checks, and wait until the
 #    Gateway is programmed. Before the storefront exists, only the API paths
 #    answer: the storefront build needs that public API (08-gke.md, step 3).
@@ -151,6 +153,16 @@ render() {
 [ "${B2B_SKIP_CREDENTIALS:-}" = 1 ] || kube_credentials
 kubectl config current-context > "$RECORD/context.txt"
 
+# The private IP endpoint of the control plane, the one address that the
+# headroom re-pack Job may reach (api-headroom-repack.yaml).
+KUBE_API_ENDPOINT="$(kubectl -n default get endpointslices -l kubernetes.io/service-name=kubernetes \
+  -o jsonpath='{.items[*].endpoints[*].addresses[*]}')"
+if ! [[ "$KUBE_API_ENDPOINT" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "Service default/kubernetes must have one IPv4 endpoint. Got: ${KUBE_API_ENDPOINT:-<none>}" >&2
+  exit 1
+fi
+export KUBE_API_ENDPOINT
+
 say "applying the namespace, identities, secret mounts, network policies, configuration and the kube-system budgets"
 render namespace.yaml | kubectl apply -f -
 for manifest in namespace-guards.yaml service-accounts.yaml secrets.yaml network-policies.yaml config.yaml kube-system-pdbs.yaml; do
@@ -227,17 +239,38 @@ if kubectl -n "$NS" get deployment storefront >/dev/null 2>&1; then
   kubectl -n "$NS" rollout status deployment/storefront --timeout="$ROLLOUT_TIMEOUT"
 fi
 
+# The headroom re-pack (#301): the script in its ConfigMap, then the Job and
+# its access. The ConfigMap holds no secret value.
+apply_headroom_repack() {
+  kubectl -n "$NS" create configmap api-headroom-repack \
+    --from-file=api-headroom-repack.mjs="$MANIFESTS/api-headroom-repack.mjs" --dry-run=client -o yaml |
+    kubectl label --local -f - app.kubernetes.io/part-of=b2b-starter app.kubernetes.io/component=api-headroom-repack -o yaml |
+    kubectl apply -f -
+  render api-headroom-repack.yaml | kubectl apply -f -
+}
+remove_headroom_repack() {
+  render api-headroom-repack.yaml | kubectl delete --ignore-not-found -f -
+  kubectl -n "$NS" delete configmap api-headroom-repack --ignore-not-found
+}
+
 # API scaling (K5), checked above before any change.
 if [ "$API_SCALING" = hpa ]; then
   say "applying the API autoscaler"
   render api-autoscaling.yaml | kubectl apply -f -
   say "applying the API headroom ($API_HEADROOM_PODS placeholder pods)"
   render api-headroom.yaml | kubectl apply -f -
+  if [ "$API_HEADROOM_PODS" -gt 0 ]; then
+    say "applying the headroom re-pack Job"
+    apply_headroom_repack
+  else
+    remove_headroom_repack
+  fi
 else
   say "fixed API scaling: removing the autoscaler and running $API_REPLICAS API pods"
   kubectl -n "$NS" delete horizontalpodautoscaler api --ignore-not-found
   # A fixed API count needs no room for new pods.
   kubectl -n "$NS" delete deployment api-headroom --ignore-not-found
+  remove_headroom_repack
   kubectl -n "$NS" scale deployment/api --replicas="$API_REPLICAS"
   kubectl -n "$NS" rollout status deployment/api --timeout="$ROLLOUT_TIMEOUT"
 fi

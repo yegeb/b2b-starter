@@ -1,0 +1,201 @@
+# Re-pack of the API headroom (#301). deploy-release.sh applies this file
+# with the placeholders of api-headroom.yaml when the sizing profile keeps
+# headroom, and removes it otherwise. The script is api-headroom-repack.mjs,
+# which deploy-release.sh puts in the ConfigMap api-headroom-repack.
+#
+# After the peak of 6 December the HPA removed API pods from any node, and
+# the preempted placeholders came back on the first free slots, on a node
+# without a storefront pod: one API pod and the three placeholders, 3819m of
+# 3920m. The cluster autoscaler removes only a node below its utilization
+# threshold, so it kept that third node (about USD 4 a day) until a person
+# drained it. Every five minutes the Job evicts each placeholder that runs on
+# a node without a storefront pod while a storefront node has room for it.
+# The new placeholder prefers a storefront node, so the emptied node falls
+# below the threshold and the autoscaler removes it. The Job changes nothing
+# while a pod of the release is pending, and it evicts no more placeholders
+# than the storefront nodes have room for. During a scale-out the API pods
+# fill the storefront nodes, so the placeholders on the new nodes stay there
+# and keep the room for the next API pods (#69).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: api-headroom-repack
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+    app.kubernetes.io/component: api-headroom-repack
+# The Job's pod mounts the token, and no other pod uses the account.
+automountServiceAccountToken: false
+---
+# Read access to the pods and the nodes: the Job counts the requests on each
+# storefront node, which include the system pods of kube-system.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: b2b-api-headroom-repack
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+    app.kubernetes.io/component: api-headroom-repack
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "nodes"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: b2b-api-headroom-repack
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+    app.kubernetes.io/component: api-headroom-repack
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: b2b-api-headroom-repack
+subjects:
+  - kind: ServiceAccount
+    name: api-headroom-repack
+    namespace: b2b
+---
+# Evictions only, and only in namespace b2b. The Job evicts placeholders
+# only: the script selects them by their labels.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: api-headroom-repack
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+    app.kubernetes.io/component: api-headroom-repack
+rules:
+  - apiGroups: [""]
+    resources: ["pods/eviction"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: api-headroom-repack
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+    app.kubernetes.io/component: api-headroom-repack
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: api-headroom-repack
+subjects:
+  - kind: ServiceAccount
+    name: api-headroom-repack
+    namespace: b2b
+---
+# The Job's pod reaches the control plane and nothing else. Its address is
+# the private IP endpoint of the cluster, which deploy-release.sh reads from
+# the EndpointSlice of Service default/kubernetes. GKE Dataplane V2 checks the
+# policy after it translates the Service address to that endpoint.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-api-headroom-repack-to-control-plane
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+    app.kubernetes.io/component: api-headroom-repack
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: b2b-starter
+      app.kubernetes.io/component: api-headroom-repack
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: ${KUBE_API_ENDPOINT}/32
+      ports:
+        - protocol: TCP
+          port: 443
+---
+# Below the cutoff of -10 under which the GKE cluster autoscaler ignores a
+# pending pod: a Job pod that finds no room waits, and no node is added for
+# it. It preempts no other pod.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: b2b-api-headroom-repack
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+value: -100
+preemptionPolicy: Never
+globalDefault: false
+description: The Job that moves the API placeholders back to the storefront nodes (#301).
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: api-headroom-repack
+  namespace: b2b
+  labels:
+    app.kubernetes.io/part-of: b2b-starter
+    app.kubernetes.io/component: api-headroom-repack
+spec:
+  # Every five minutes. The HPA waits five minutes of lower use before it
+  # removes API pods, so the cluster rests on two nodes within minutes of the
+  # last scale-down step.
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: b2b-starter
+        app.kubernetes.io/component: api-headroom-repack
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/part-of: b2b-starter
+            app.kubernetes.io/component: api-headroom-repack
+        spec:
+          serviceAccountName: api-headroom-repack
+          automountServiceAccountToken: true
+          priorityClassName: b2b-api-headroom-repack
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: repack
+              # The backend image, for its node: every node that runs an API
+              # pod or a placeholder has it.
+              image: ${BACKEND_IMAGE}
+              command: ["node", "/opt/b2b/repack/api-headroom-repack.mjs"]
+              # The script runs for about a second. The 10m fit next to the
+              # pods of a full baseline node (88m and 197m free on 7 December).
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 64Mi
+                limits:
+                  memory: 128Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: script
+                  mountPath: /opt/b2b/repack
+                  readOnly: true
+          volumes:
+            - name: script
+              configMap:
+                name: api-headroom-repack

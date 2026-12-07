@@ -24,7 +24,7 @@ done
 SIZING=default load_sizing
 BACKEND_IMAGE="us-central1-docker.pkg.dev/p/r/backend@sha256:$(printf '0%.0s' {1..64})"
 export BACKEND_IMAGE
-export POSTGRES_HOST=10.10.0.10 REDIS_HOST=10.10.0.11
+export POSTGRES_HOST=10.10.0.10 REDIS_HOST=10.10.0.11 KUBE_API_ENDPOINT=10.10.0.50
 
 # Shell variables of the entrypoint script and the migration command, as
 # literal text.
@@ -105,6 +105,51 @@ if ! ruby -ryaml -e '
 fi
 if ! grep -q '^  render api-headroom.yaml | kubectl apply -f -$' "$INFRA_DIR/scripts/deploy-release.sh"; then
   fail "deploy-release.sh does not apply api-headroom.yaml"
+fi
+# Headroom re-pack (#301): the release applies the Job with the placeholders
+# and the script in its ConfigMap, and removes both without placeholders.
+# shellcheck disable=SC2016 # the pattern is literal script text
+if ! grep -q '^  render api-headroom-repack.yaml | kubectl apply -f -$' "$INFRA_DIR/scripts/deploy-release.sh" ||
+  ! grep -q -- '--from-file=api-headroom-repack.mjs="$MANIFESTS/api-headroom-repack.mjs"' "$INFRA_DIR/scripts/deploy-release.sh" ||
+  ! grep -q '^  render api-headroom-repack.yaml | kubectl delete --ignore-not-found -f -$' "$INFRA_DIR/scripts/deploy-release.sh"; then
+  fail "deploy-release.sh does not apply and remove api-headroom-repack.yaml"
+fi
+# The Job reads and evicts only what it needs, reaches only the control
+# plane, never makes the cluster autoscaler add a node for itself, and runs
+# the script of the ConfigMap with the backend image under the restricted
+# Pod Security Standard.
+if ! ruby -ryaml -e '
+  docs = YAML.load_stream(File.read(ARGV[0])).compact
+  find = lambda { |kind| docs.select { |d| d["kind"] == kind }.tap { |l| abort "#{kind} count" unless l.size == 1 }[0] }
+  sa, cron, prio, policy = %w[ServiceAccount CronJob PriorityClass NetworkPolicy].map { |k| find.call(k) }
+  abort "service account" unless sa["metadata"]["namespace"] == "b2b" && sa["automountServiceAccountToken"] == false
+  abort "cluster role" unless find.call("ClusterRole")["rules"] == [{"apiGroups" => [""], "resources" => %w[pods nodes], "verbs" => %w[get list]}]
+  abort "role" unless find.call("Role")["rules"] == [{"apiGroups" => [""], "resources" => ["pods/eviction"], "verbs" => ["create"]}]
+  subject = [{"kind" => "ServiceAccount", "name" => sa["metadata"]["name"], "namespace" => "b2b"}]
+  abort "bindings" unless %w[ClusterRoleBinding RoleBinding].all? { |k| find.call(k)["subjects"] == subject } &&
+    find.call("ClusterRoleBinding")["roleRef"]["name"] == find.call("ClusterRole")["metadata"]["name"] &&
+    find.call("RoleBinding")["roleRef"]["name"] == find.call("Role")["metadata"]["name"]
+  abort "priority #{prio}" unless prio["value"] < -10 && prio["preemptionPolicy"] == "Never" && prio["globalDefault"] == false
+  abort "schedule" unless cron["spec"]["concurrencyPolicy"] == "Forbid" && cron["spec"]["jobTemplate"]["spec"]["backoffLimit"] == 0
+  template = cron["spec"]["jobTemplate"]["spec"]["template"]
+  pod = template["spec"]
+  abort "pod identity" unless pod["serviceAccountName"] == sa["metadata"]["name"] && pod["automountServiceAccountToken"] == true &&
+    pod["priorityClassName"] == prio["metadata"]["name"] && pod["restartPolicy"] == "Never"
+  abort "pod security" unless pod["securityContext"]["runAsNonRoot"] == true && pod["securityContext"]["seccompProfile"] == {"type" => "RuntimeDefault"}
+  c = pod["containers"][0]
+  abort "container security" unless c["securityContext"] == {"allowPrivilegeEscalation" => false, "readOnlyRootFilesystem" => true, "capabilities" => {"drop" => ["ALL"]}}
+  api_image = YAML.load_stream(File.read(ARGV[1])).compact.find { |d| d["kind"] == "Deployment" }["spec"]["template"]["spec"]["containers"][0]["image"]
+  abort "image" unless c["image"] == api_image
+  mount = c["volumeMounts"].find { |m| m["name"] == "script" }
+  volume = pod["volumes"].find { |v| v["name"] == "script" }
+  abort "script" unless c["command"] == ["node", "#{mount["mountPath"]}/api-headroom-repack.mjs"] && mount["readOnly"] == true &&
+    volume == {"name" => "script", "configMap" => {"name" => "api-headroom-repack"}}
+  abort "requests" unless c["resources"]["requests"]["cpu"].to_i <= 20 && c["resources"]["requests"]["cpu"].end_with?("m")
+  abort "network policy" unless policy["spec"]["podSelector"]["matchLabels"] == template["metadata"]["labels"] &&
+    policy["spec"]["policyTypes"] == ["Egress"] && !policy["spec"].key?("ingress") &&
+    policy["spec"]["egress"] == [{"to" => [{"ipBlock" => {"cidr" => "10.10.0.50/32"}}], "ports" => [{"protocol" => "TCP", "port" => 443}]}]' \
+  "$WORK/api-headroom-repack.yaml" "$WORK/api.yaml"; then
+  fail "api-headroom-repack.yaml: wrong access, priority or pod of the re-pack Job"
 fi
 if ! grep -q '^    render storefront-autoscaling.yaml | kubectl apply -f -$' "$INFRA_DIR/scripts/deploy-release.sh"; then
   fail "deploy-release.sh does not apply storefront-autoscaling.yaml"
@@ -282,8 +327,14 @@ abort "storefront priority" unless sf["priorityClassName"] == sf_prio["metadata"
   sf_prio["preemptionPolicy"] == "PreemptLowerPriority" && sf_prio["globalDefault"] == false
 abort "storefront HPA target" unless stores_max == stores || store_req * store_hpa["spec"]["metrics"][0]["resource"]["target"]["averageUtilization"] / 100 > 570 &&
   store_hpa["spec"]["scaleTargetRef"] == {"apiVersion" => "apps/v1", "kind" => "Deployment", "name" => "storefront"}
+store_term = {"topologyKey" => "kubernetes.io/hostname", "labelSelector" => {"matchLabels" => store_dep["spec"]["selector"]["matchLabels"]}}
 affinity = load.call("worker.yaml", "Deployment")[0]["spec"]["template"]["spec"].dig("affinity", "podAffinity", "preferredDuringSchedulingIgnoredDuringExecution", 0, "podAffinityTerm")
-abort "worker affinity" unless affinity == {"topologyKey" => "kubernetes.io/hostname", "labelSelector" => {"matchLabels" => store_dep["spec"]["selector"]["matchLabels"]}}
+abort "worker affinity" unless affinity == store_term
+# The placeholders prefer the storefront nodes too (#301), and only prefer
+# them: a hard rule would keep the evicted placeholders of a scale-out from
+# a new node, the room for the next API pods (#69).
+room_affinity = pod["affinity"]
+abort "headroom affinity #{room_affinity.inspect}" unless room_affinity == {"podAffinity" => {"preferredDuringSchedulingIgnoredDuringExecution" => [{"weight" => 100, "podAffinityTerm" => store_term}]}}
 # Node spread (#69): a hard rule, or a preference only where the request
 # alone keeps a full node within its CPU at the peak use of 700m a pod.
 spread = load.call("api.yaml", "Deployment")[0]["spec"]["template"]["spec"]["topologySpreadConstraints"][0]["whenUnsatisfiable"]
