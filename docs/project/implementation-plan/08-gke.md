@@ -33,7 +33,8 @@
 **Status, 2 December 2026.** K1 is done for local evidence. The images are not pushed yet: K3 pushes them after G2 creates the registry. Issue [#63](https://github.com/yegeb/b2b-starter/issues/63).
 
 The repository [`Dockerfile`](../../../Dockerfile) has two release targets.
-Both runtime stages start from `node:22.23.5-bookworm-slim`, pinned by digest, and run as the unprivileged `node` user.
+Both runtime stages start from `node:24.23.0-bookworm-slim`, pinned by digest, and run as the unprivileged `node` user.
+They used `node:22.23.5-bookworm-slim` until the Node.js 24 change of [#312](https://github.com/yegeb/b2b-starter/issues/312).
 They hold the production build and its runtime dependencies only, not the workspace sources, tests or development dependencies.
 They also remove `npm`, `yarn` and `corepack`, which no process needs at run time.
 
