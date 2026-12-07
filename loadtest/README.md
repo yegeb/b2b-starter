@@ -304,6 +304,38 @@ It samples PostgreSQL and Redis too, with the operator account of the workstatio
 Then give the file to the export with `--cluster-samples` if it is not in the run directory.
 The export then also reads `data_samples.jsonl` beside it.
 
+### Measure API scale-up (#315)
+
+Start the ramp from the same idle replica and node counts in each arm.
+Run with `--sample-cluster`. Record the API image digest and HPA settings.
+After the run, use its UTC window to export API pod events and the existing API Gateway request logs.
+Export only the pod identity, event reason, timestamps, backend address, and response status.
+The commands below use the deployed project and namespace.
+
+```sh
+# Set run_dir, window_start and window_end to the captured run and its UTC bounds.
+gcloud logging read \
+  "log_id(\"events\") AND resource.labels.cluster_name=\"b2b-gke\" AND jsonPayload.involvedObject.namespace=\"b2b\" AND jsonPayload.involvedObject.kind=\"Pod\" AND timestamp>=\"$window_start\" AND timestamp<=\"$window_end\"" \
+  --project=b2b-starter-48a --order=asc --limit=5000 \
+  --format='json(timestamp,jsonPayload.eventTime,jsonPayload.firstTimestamp,jsonPayload.involvedObject,jsonPayload.reason)' \
+  > "$run_dir/pod-events.json"
+gcloud logging read \
+  "resource.type=\"http_load_balancer\" AND resource.labels.backend_service_name=~\"^gkegw1-.*-b2b-api-9000-\" AND jsonPayload.statusDetails=\"response_sent_by_backend\" AND httpRequest.status>=200 AND httpRequest.status<400 AND timestamp>=\"$window_start\" AND timestamp<=\"$window_end\"" \
+  --project=b2b-starter-48a --order=asc --limit=100000 \
+  --format='json(timestamp,httpRequest.serverIp,httpRequest.status,jsonPayload.statusDetails)' \
+  > "$run_dir/gateway-requests.json"
+python3 loadtest/scale_up_timeline.py --run-dir "$run_dir" \
+  --pod-events "$run_dir/pod-events.json" --gateway-logs "$run_dir/gateway-requests.json"
+```
+
+If an export reaches its limit, split the time range and combine the JSON arrays.
+For a named traffic phase, pass `--phase` to restrict the report.
+The report records the first successful Gateway request it can associate with each new API pod.
+It accepts an address match only within that pod's sampled address interval.
+Missing events or requests leave gaps. Older samples can show when the sampler first saw a pod ready.
+New samples also record Kubernetes' exact transition time.
+Compare the stage timings and the ramp's request and journey errors before selecting a change.
+
 ### Export
 
 Cloud Monitoring shows a point a few minutes after its period ends.
