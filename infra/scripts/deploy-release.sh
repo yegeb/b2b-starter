@@ -11,7 +11,10 @@
 #    late Job stops the release: the API and the worker keep their earlier
 #    version.
 # 4. Roll out the API, then the worker, and wait for each rollout.
-# 5. Roll out the storefront when a storefront image is set.
+# 5. Roll out the storefront when a storefront image is set, then apply its
+#    autoscaler (storefront-autoscaling.yaml) when the sizing profile allows
+#    more storefront pods than its minimum, or else its fixed count. This
+#    also runs in a backend release, so a new profile reaches the storefront.
 # 6. Apply the API autoscaler and the API headroom (api-headroom.yaml), or
 #    a fixed API replica count without them, with
 #    B2B_API_SCALING=fixed and B2B_API_REPLICAS (K5).
@@ -20,8 +23,9 @@
 #    answer: the storefront build needs that public API (08-gke.md, step 3).
 #    Set B2B_SKIP_GATEWAY=1 to keep the release private.
 #
-# B2B_SIZING selects the sizing profile of the API: its CPU request and the
-# bounds and step of the HPA (infra/kubernetes/sizing/<profile>.env). The
+# B2B_SIZING selects the sizing profile: the CPU requests of the API and the
+# storefront and the bounds and step of their autoscalers
+# (infra/kubernetes/sizing/<profile>.env). The
 # default is "default"; "trial-max" needs the node pool of the same profile
 # (infra/README.md, "Sizing profiles").
 #
@@ -200,6 +204,28 @@ for workload in "${workloads[@]}"; do
   fi
 done
 
+# Storefront scaling (#294): its HPA when the profile allows more pods than
+# its minimum, otherwise a fixed count. The Deployment has no replicas
+# field, so a new Deployment starts with one pod and the HPA or the fixed
+# count sets the rest.
+if kubectl -n "$NS" get deployment storefront >/dev/null 2>&1; then
+  if [ "$STOREFRONT_MAX_REPLICAS" -gt "$STOREFRONT_MIN_REPLICAS" ]; then
+    say "applying the storefront autoscaler ($STOREFRONT_MIN_REPLICAS to $STOREFRONT_MAX_REPLICAS pods)"
+    render storefront-autoscaling.yaml | kubectl apply -f -
+    # The HPA raises a smaller count within a reading; this makes the
+    # release wait for the minimum instead.
+    replicas="$(kubectl -n "$NS" get deployment storefront -o jsonpath='{.spec.replicas}')"
+    if [ "${replicas:-0}" -lt "$STOREFRONT_MIN_REPLICAS" ]; then
+      kubectl -n "$NS" scale deployment/storefront --replicas="$STOREFRONT_MIN_REPLICAS"
+    fi
+  else
+    say "fixed storefront scaling: $STOREFRONT_MIN_REPLICAS pods"
+    kubectl -n "$NS" delete horizontalpodautoscaler storefront --ignore-not-found
+    kubectl -n "$NS" scale deployment/storefront --replicas="$STOREFRONT_MIN_REPLICAS"
+  fi
+  kubectl -n "$NS" rollout status deployment/storefront --timeout="$ROLLOUT_TIMEOUT"
+fi
+
 # API scaling (K5), checked above before any change.
 if [ "$API_SCALING" = hpa ]; then
   say "applying the API autoscaler"
@@ -230,7 +256,7 @@ if [ "${B2B_SKIP_GATEWAY:-}" != 1 ]; then
       exit 1
     fi
   done
-  kubectl -n "$NS" get gateway,httproute,gcpgatewaypolicy -o wide | tee "$RECORD/gateway.txt"
+  kubectl -n "$NS" get gateway,httproute,gcpgatewaypolicy,gcptrafficdistributionpolicy -o wide | tee "$RECORD/gateway.txt"
 fi
 
 kubectl -n "$NS" get deployments,pods -o wide | tee "$RECORD/workloads.txt"

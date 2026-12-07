@@ -4,10 +4,12 @@ variable "node_machine_type" {
   default     = "e2-standard-2"
 
   # The vCPU budget of max_node_count and the capacity test of
-  # test-manifests.sh know only these two types.
+  # test-manifests.sh know only these types. t2d-standard-4 has the vCPU and
+  # memory of e2-standard-4, one physical core for each vCPU, and its own T2D
+  # quota of 24 vCPU in us-central1 (#294).
   validation {
-    condition     = contains(["e2-standard-2", "e2-standard-4"], var.node_machine_type)
-    error_message = "The nodes are e2-standard-2, or e2-standard-4 in the trial-max profile. Another type needs its vCPU and allocatable CPU in the budget checks first (#69)."
+    condition     = contains(["e2-standard-2", "e2-standard-4", "t2d-standard-4"], var.node_machine_type)
+    error_message = "The nodes are e2-standard-2, or e2-standard-4 or t2d-standard-4 in the trial-max profile. Another type needs its vCPU and allocatable CPU in the budget checks first (#69)."
   }
 }
 
@@ -33,8 +35,8 @@ variable "max_node_count" {
   # nodes at the cap (infra/README.md, "Sizing profiles"). An unknown machine
   # type counts as 25 vCPU for each node, so it never passes.
   validation {
-    condition     = var.max_node_count >= 1 && var.max_node_count * lookup({ "e2-standard-2" = 2, "e2-standard-4" = 4 }, var.node_machine_type, 25) <= 24
-    error_message = "The node pool may use at most 24 vCPU at its cap, on e2-standard-2 or e2-standard-4 nodes (#69)."
+    condition     = var.max_node_count >= 1 && var.max_node_count * lookup({ "e2-standard-2" = 2, "e2-standard-4" = 4, "t2d-standard-4" = 4 }, var.node_machine_type, 25) <= 24
+    error_message = "The node pool may use at most 24 vCPU at its cap, on e2-standard-2, e2-standard-4 or t2d-standard-4 nodes (#69)."
   }
 }
 

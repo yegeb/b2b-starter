@@ -1,5 +1,6 @@
-# API autoscaling (K5). Only the API scales: the storefront and the worker
-# keep a fixed replica count. deploy-release.sh applies this file unless
+# API autoscaling (K5). The worker keeps a fixed replica count, and the
+# storefront has its own HPA in trial-max (storefront-autoscaling.yaml).
+# deploy-release.sh applies this file unless
 # B2B_API_SCALING=fixed, which removes it and runs a fixed API replica count
 # for the comparison runs.
 #
@@ -12,8 +13,11 @@
 #   node with the storefront and the cluster's single system pods takes one,
 #   so four nodes always hold seven API pods; the eighth runs only when the
 #   storefront is on another node, and otherwise stays Pending at the cap.
-# - trial-max: at most twenty pods on one to six e2-standard-4 nodes, four
-#   on a node, for a measurement session within the trial CPU quota.
+# - trial-max: at most twenty-two pods on one to six t2d-standard-4 nodes,
+#   for a measurement session within the trial CPU quota: four on a node,
+#   three on the two nodes with a storefront pod. The maximum equals these
+#   slots, so at the peak every node runs the API pods it has CPU for and
+#   no slot stays with a placeholder (#294).
 # The spread rule of api.yaml balances the pods, and the cluster autoscaler
 # adds a node when a new replica does not fit.
 #

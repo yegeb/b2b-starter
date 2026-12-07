@@ -36,6 +36,20 @@ spec:
       # No traffic reaches the worker, so it needs no preStop delay. Medusa
       # stops its queue workers within a few seconds of SIGTERM (K1).
       terminationGracePeriodSeconds: 30
+      # Prefer a node with a storefront pod (#294). Such a node takes one API
+      # pod less than a node with only API pods, and the worker fits in the
+      # rest of it, so the worker costs no API slot. On another node it
+      # would leave that node with three API pods too.
+      affinity:
+        podAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/part-of: b2b-starter
+                    app.kubernetes.io/component: storefront
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000

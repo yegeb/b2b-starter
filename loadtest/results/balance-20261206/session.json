@@ -1,0 +1,33 @@
+{
+  "title": "Balanced trial-max runs, 6 December 2026 (#294)",
+  "description": "The balanced trial-max deployment of #294: API request 800m, API HPA 3-22 at 26 %, three placeholder pods, two to three storefront pods at 500m on separate nodes, the worker beside a storefront pod, LEAST_REQUEST on the Gateway, a PostgreSQL pool of 5. PostgreSQL e2-standard-4, Redis e2-small, Locust 2.47.0 on the b2b-locust VM (e2-standard-2), load test code b651016. Runs 1 and 2 on up to six e2-standard-4 nodes, the others on up to six t2d-standard-4 nodes. Release e80c15c for run 1, cf8cd38 for the others (backend sha256:82199c7ecc02, storefront sha256:e29559e627fb). Triggers paused, think time 10-30 s, mix browse 50, cart 25, approval 15, quote 10, seed 48, a new fixture batch for each run. Compare with f-cap of #287.",
+  "realistic_think_time_s": [10, 30],
+  "evaluator": null,
+  "runs": [
+    {
+      "dir": "e80c15c-bal1-hpa-u420-r1",
+      "scenario": "Plateau 420 users, e2-standard-4, release e80c15c",
+      "series": "Balanced, e2-standard-4"
+    },
+    {
+      "dir": "cf8cd38-bal2-hpa-u420-r1",
+      "scenario": "Plateau 420 users, e2-standard-4, release cf8cd38",
+      "series": "Balanced, e2-standard-4"
+    },
+    {
+      "dir": "cf8cd38-bal3b-hpa-u420-r1",
+      "scenario": "Plateau 420 users, t2d-standard-4, release cf8cd38",
+      "series": "Balanced, t2d-standard-4"
+    },
+    {
+      "dir": "cf8cd38-balf-hpa-capacity-u500-r1",
+      "scenario": "Capacity steps 50-500, t2d-standard-4, stopped at 150 users by two load balancer 502 responses (#300)",
+      "series": "Balanced, t2d-standard-4"
+    },
+    {
+      "dir": "cf8cd38-balf2-hpa-capacity-u500-r1",
+      "scenario": "Capacity steps 50-500, t2d-standard-4",
+      "series": "Balanced, t2d-standard-4"
+    }
+  ]
+}

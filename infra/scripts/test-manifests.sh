@@ -78,6 +78,15 @@ if ! ruby -ryaml -e '
     policy["spec"]["targetRef"] == {"group" => "gateway.networking.k8s.io", "kind" => "Gateway", "name" => "b2b"}' "$WORK/gateway.yaml"; then
   fail "gateway.yaml: missing HSTS or TLS policy"
 fi
+# The load balancer sends each request to the less busy of two pods (#294).
+if ! ruby -ryaml -e '
+  docs = YAML.load_stream(File.read(ARGV[0])).compact
+  policy = docs.find { |d| d["kind"] == "GCPTrafficDistributionPolicy" }
+  refs = %w[api storefront].map { |name| {"group" => "", "kind" => "Service", "name" => name} }
+  abort "endpoint policy" unless policy && policy["spec"]["default"] == {"localityLbAlgorithm" => "LEAST_REQUEST"} &&
+    policy["spec"]["targetRefs"] == refs' "$WORK/gateway.yaml"; then
+  fail "gateway.yaml: missing LEAST_REQUEST policy"
+fi
 
 # kube-system budgets (#211, #69): one pod of each GKE system Deployment may
 # stop at a time, so the cluster autoscaler can drain a node, and the release
@@ -96,6 +105,9 @@ if ! ruby -ryaml -e '
 fi
 if ! grep -q '^  render api-headroom.yaml | kubectl apply -f -$' "$INFRA_DIR/scripts/deploy-release.sh"; then
   fail "deploy-release.sh does not apply api-headroom.yaml"
+fi
+if ! grep -q '^    render storefront-autoscaling.yaml | kubectl apply -f -$' "$INFRA_DIR/scripts/deploy-release.sh"; then
+  fail "deploy-release.sh does not apply storefront-autoscaling.yaml"
 fi
 if ! grep -qE '^for manifest in .* kube-system-pdbs\.yaml; do$' "$INFRA_DIR/scripts/deploy-release.sh"; then
   fail "deploy-release.sh does not apply kube-system-pdbs.yaml"
@@ -151,7 +163,7 @@ capacity() {
   mkdir -p "$dir"
   (
     SIZING="$profile" load_sizing
-    for base in api.yaml api-autoscaling.yaml api-headroom.yaml storefront.yaml worker.yaml migration-job.yaml config.yaml; do
+    for base in api.yaml api-autoscaling.yaml api-headroom.yaml storefront.yaml storefront-autoscaling.yaml worker.yaml migration-job.yaml config.yaml; do
       render_manifest "$base" > "$dir/$base"
     done
   ) || return 1
@@ -176,16 +188,18 @@ vars = lambda do |root|
   values.transform_values { |v| v.start_with?('"') ? v[1..-2] : v.to_i }
 end
 session, persistent = vars.call("session"), vars.call("persistent")
-vcpus = {"e2-medium" => 2, "e2-small" => 2, "e2-standard-2" => 2, "e2-standard-4" => 4}
-alloc = {"e2-standard-2" => 1930, "e2-standard-4" => 3920}
+vcpus = {"e2-medium" => 2, "e2-small" => 2, "e2-standard-2" => 2, "e2-standard-4" => 4, "t2d-standard-4" => 4}
+alloc = {"e2-standard-2" => 1930, "e2-standard-4" => 3920, "t2d-standard-4" => 3920}
 peak_users = {"default" => 100, "trial-max" => 1500}.fetch(profile) { abort "no peak user count for #{profile}" }
 type, nodes = session["node_machine_type"], session["max_node_count"]
 cpu = alloc.fetch(type) { abort "measure the allocatable CPU of #{type} first" }
 api = request.call(load.call("api.yaml", "Deployment")[0])
 store_dep = load.call("storefront.yaml", "Deployment")[0]
-stores = store_dep["spec"]["replicas"]
-abort "storefront replicas #{stores.inspect}" unless stores.is_a?(Integer) && stores >= 1
-store = stores * request.call(store_dep)
+abort "storefront replicas set" if store_dep["spec"].key?("replicas")
+store_hpa = load.call("storefront-autoscaling.yaml", "HorizontalPodAutoscaler")[0]
+stores, stores_max = store_hpa["spec"]["minReplicas"], store_hpa["spec"]["maxReplicas"]
+abort "storefront pods #{stores.inspect} to #{stores_max.inspect}" unless stores.is_a?(Integer) && stores >= 1 && stores_max.is_a?(Integer) && stores_max >= stores
+store_req = request.call(store_dep)
 worker = request.call(load.call("worker.yaml", "Deployment")[0])
 job = milli.call(load.call("migration-job.yaml", "Job")[0]["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]["cpu"])
 hpa = load.call("api-autoscaling.yaml", "HorizontalPodAutoscaler")[0]
@@ -199,11 +213,32 @@ abort "#{per_node} #{api}m API pods fit on a node and use #{per_node * mean_use}
 abort "no API pod fits on a node" if per_node < 1
 min = hpa["spec"]["minReplicas"]
 abort "HPA minimum #{min.inspect}" unless min.is_a?(Integer) && min >= 1 && min <= max
-base = system + single + min * api + store + worker
-abort "baseline of #{min} API pods #{base}m and the Job do not fit #{cpu}m" if base + job > cpu
-first = (free - single - store - worker) / api
-held = first + (nodes - 1) * per_node
-abort "#{nodes} nodes hold #{held} API pods, the HPA wants #{max}" if held < max - 1
+# The storefront pods are on different nodes (the spread rule, checked
+# below). The baseline node runs the HPA minimum of API pods, a storefront
+# pod and the single system pods; the worker prefers a storefront node, so
+# it runs on the second storefront node, or on the baseline node when the
+# profile has one storefront pod. The second baseline node holds the API
+# headroom. The migration Job fits next to one of them.
+abort "#{stores} storefront pods on #{nodes} nodes" if stores_max > nodes
+worker_node = stores >= 2 ? 1 : 0
+base = system + single + min * api + store_req + (worker_node == 0 ? worker : 0)
+abort "baseline of #{min} API pods #{base}m does not fit #{cpu}m" if base > cpu
+spare = load.call("api-headroom.yaml", "Deployment")[0]["spec"]["replicas"]
+second = system + (stores >= 2 ? store_req : 0) + (worker_node == 1 ? worker : 0) + spare.to_i * api
+abort "second baseline node #{second}m does not fit #{cpu}m" if (stores >= 2 || spare.to_i > 0) && second > cpu
+abort "the migration Job fits no baseline node" if [base, (stores >= 2 || spare.to_i > 0) ? second : cpu].min + job > cpu
+# API slots at the peak, node by node.
+used = Array.new(nodes, 0)
+used[0] += single
+stores.times { |i| used[i] += store_req }
+used[worker_node] += worker
+slots = used.map { |u| (free - u) / api }
+held = slots.sum
+abort "#{nodes} nodes hold #{held} API pods (#{slots.join(" + ")}), the HPA wants #{max}" if held < max - 1
+# Slots above the HPA maximum stay with sleeping placeholders at the peak,
+# and the API pods crowd the other nodes: in f-cap 20 API pods had 24 slots,
+# and the busiest node ran at 100 % CPU with the pool at 72.5 % (#294).
+abort "#{held - max} API slots (#{slots.join(" + ")}) stay idle above the HPA maximum #{max}" if held > max
 trigger = api * hpa["spec"]["metrics"][0]["resource"]["target"]["averageUtilization"] / 100.0
 abort "HPA trigger #{trigger}m" unless (200..220).cover?(trigger)
 steps = %w[scaleUp scaleDown].map { |k| hpa["spec"]["behavior"][k]["policies"][0]["value"] }
@@ -225,6 +260,27 @@ abort "headroom priority" unless pod["priorityClassName"] == prio["metadata"]["n
 abort "headroom pod" unless pod["automountServiceAccountToken"] == false && !pod.key?("volumes") && !pod.key?("serviceAccountName") &&
   pod["terminationGracePeriodSeconds"] == 0 && room["spec"]["template"]["metadata"]["labels"]["app.kubernetes.io/component"] == "api-headroom"
 abort "headroom strategy #{room["spec"]["strategy"].inspect}" unless room["spec"]["strategy"] == { "type" => "Recreate" }
+# Storefront (#294): its request keeps a node with a storefront pod below
+# the API slots of a full node, its pods spread hard over the nodes, its
+# priority lets a new storefront pod take an API slot at the peak, and its
+# HPA, where the profile has one, scales only above the use of a pod at the
+# f-cap plateau (570m).
+sf = store_dep["spec"]["template"]["spec"]
+sf_spread = [{"maxSkew" => 1, "topologyKey" => "kubernetes.io/hostname", "whenUnsatisfiable" => "DoNotSchedule",
+              "nodeTaintsPolicy" => "Honor", "labelSelector" => {"matchLabels" => store_dep["spec"]["selector"]["matchLabels"]},
+              "matchLabelKeys" => ["pod-template-hash"]}]
+abort "storefront spread" unless sf["topologySpreadConstraints"] == sf_spread
+# When the HPA maximum takes every slot of the model, the requests must
+# force that layout: a storefront pod must not fit next to a full node of
+# API pods. The default profile keeps a slot free and does not rely on it.
+abort "a storefront pod fits next to #{per_node} API pods" if held == max && per_node * api + store_req <= free
+sf_prio = load.call("storefront.yaml", "PriorityClass")[0]
+abort "storefront priority" unless sf["priorityClassName"] == sf_prio["metadata"]["name"] && sf_prio["value"] > 0 &&
+  sf_prio["preemptionPolicy"] == "PreemptLowerPriority" && sf_prio["globalDefault"] == false
+abort "storefront HPA target" unless stores_max == stores || store_req * store_hpa["spec"]["metrics"][0]["resource"]["target"]["averageUtilization"] / 100 > 570 &&
+  store_hpa["spec"]["scaleTargetRef"] == {"apiVersion" => "apps/v1", "kind" => "Deployment", "name" => "storefront"}
+affinity = load.call("worker.yaml", "Deployment")[0]["spec"]["template"]["spec"].dig("affinity", "podAffinity", "preferredDuringSchedulingIgnoredDuringExecution", 0, "podAffinityTerm")
+abort "worker affinity" unless affinity == {"topologyKey" => "kubernetes.io/hostname", "labelSelector" => {"matchLabels" => store_dep["spec"]["selector"]["matchLabels"]}}
 # Node spread (#69): a hard rule, or a preference only where the request
 # alone keeps a full node within its CPU at the peak use of 700m a pod.
 spread = load.call("api.yaml", "Deployment")[0]["spec"]["template"]["spec"]["topologySpreadConstraints"][0]["whenUnsatisfiable"]
@@ -242,7 +298,7 @@ abort "#{connections} PostgreSQL connections and #{headroom} for an operator, ma
 ports = session["nat_min_ports_per_vm"]
 abort "#{ports} NAT ports on #{nodes + 3} VMs exceed one address" if ports * (nodes + 3) > 64_512
 abort "#{ports} NAT ports for #{peak_users} users" if ports < 2 * peak_users
-puts "#{profile}: #{nodes} x #{type}, #{total_vcpu} vCPU at the peak, #{per_node} API pods a node, #{held} on #{nodes} nodes for #{max}, #{connections} connections"
+puts "#{profile}: #{nodes} x #{type}, #{total_vcpu} vCPU at the peak, #{per_node} API pods a node, #{held} (#{slots.join(" + ")}) on #{nodes} nodes for #{max}, #{stores} to #{stores_max} storefront pods, #{connections} connections"
 RUBY
 }
 # Each profile other than default has a variable file for the session and
