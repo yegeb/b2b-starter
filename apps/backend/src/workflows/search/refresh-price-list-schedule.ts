@@ -18,6 +18,7 @@ import {
   productIdsForPriceLists,
 } from "../../search/helpers/price-lists";
 import { ingestProductSearchEvent } from "../../search/helpers/serialized-ingestion";
+import { clearCachedProducts } from "../../utils/product-cache";
 import {
   PRICE_LIST_SCHEDULE_SOURCE,
   PriceListSchedulePassOptions,
@@ -102,12 +103,16 @@ export async function refreshPriceListScheduleSearch(
       productIdsForPriceLists: (priceListIds) =>
         productIdsForPriceLists(query, priceListIds),
       // The Search Module applies the event to each index that declares it,
-      // the same way it applies an event from the event bus.
-      refreshProducts: (productIds) =>
-        ingestProductSearchEvent(container, {
+      // the same way it applies an event from the event bus. No event reports
+      // the new prices to the Caching Module either, so the pass also clears
+      // the cache entries of the products.
+      refreshProducts: async (productIds) => {
+        await ingestProductSearchEvent(container, {
           name: ProductWorkflowEvents.UPDATED,
           data: productIds.map((id) => ({ id })),
-        }),
+        });
+        await clearCachedProducts(container, productIds);
+      },
     },
     options
   );
