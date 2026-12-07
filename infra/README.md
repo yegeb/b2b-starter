@@ -205,7 +205,8 @@ The HPA stayed at its maximum of 20 from 100 users on, the 700m request let one 
 - The HPA scales at 26 % of 800m, 208m, the same CPU use as the default profile.
   A new pod serves about two minutes after the HPA asks for it: about 45 s for a new node, 30 s for the retried secret mount on that node, 20 s for the image pull and 20 s for Medusa to start.
   At four pods a minute, the 100-user ramp of 5 December (one user every 3 s) failed 17 of 9718 journeys while the ready pods lagged the load, and twenty pods served only six minutes after the start (#69).
-  At eight pods a minute the HPA asks for its maximum about two minutes after the load starts, and the cluster autoscaler adds two nodes in each round.
+  At eight pods a minute the HPA asked for its maximum about two minutes after the load starts, and the cluster autoscaler added two nodes in each round.
+  At eight pods every 15 s the step still capped the first increase of the 200-user approval run (#313), so the HPA now adds up to sixteen pods every 15 s (#315): it can go from the three warm pods to 19 on one reading and to the maximum of 22 on the next.
   The step does not change the first two minutes, when only the three warm pods serve.
   10 of the 17 failed journeys of the ramp, and 68 of the 101 of the 100-user step, sent their failed request in that time.
 - The API headroom shortens those two minutes ([`api-headroom.yaml`](kubernetes/api-headroom.yaml)).

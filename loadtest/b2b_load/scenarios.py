@@ -189,8 +189,8 @@ def _scale_down(capacity: int) -> SegmentProfile:
             Segment("taper-50", share(capacity, 0.5), 180, 5.0, settle_s=30),
             Segment("taper-25", share(capacity, 0.25), 180, 5.0, settle_s=30),
             Segment("taper-10", share(capacity, 0.1), 180, 5.0, settle_s=30),
-            # The HPA waits 5 minutes and then removes API_SCALE_PODS pods a
-            # minute: 7 minutes from 8 pods to 1 in the default profile, and
+            # The HPA waits 5 minutes and then removes API_SCALE_DOWN_PODS
+            # pods a minute: 7 minutes from 8 pods to 1 in the default profile, and
             # 3 minutes from 20 pods to 3 in trial-max. The cluster
             # autoscaler then removes the empty nodes.
             Segment("idle", 0, 1800, 5.0, measured=False),
