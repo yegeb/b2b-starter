@@ -11,9 +11,15 @@ import { buildDatabaseDriverOptions } from "./src/utils/database-tls";
 import { buildPublicationPublisherConfig } from "./src/utils/pubsub-config";
 import { buildRedisConfig } from "./src/utils/redis-config";
 import { resolveRuntimeRole } from "./src/utils/runtime-role";
+import { installUnstoredWorkflowLoadSkip } from "./src/utils/unstored-workflow-load";
 import { loadEnv, defineConfig, Modules } from "@medusajs/framework/utils";
 
 loadEnv(process.env.NODE_ENV || "development", process.cwd());
+
+// A workflow without the `store` option never saves a checkpoint, so its
+// runs skip the checkpoint read (a workflow_execution query and a Redis GET
+// each). See src/utils/unstored-workflow-load.ts.
+installUnstoredWorkflowLoadSkip();
 
 // Sessions, event bus, workflow engine and locks use Redis only when REDIS_URL
 // is set. See src/utils/redis-config.ts.

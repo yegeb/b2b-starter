@@ -123,6 +123,14 @@ describe("medusa-config.ts", () => {
         options: expect.objectContaining({ waitLockingTimeout: 15 }),
       }),
     ]);
+     expect(config.modules.redis_check).toEqual({
+      resolve: "./modules/redis-check",
+      options: { redisUrl: REDIS_URL },
+    });
+  });
+
+  it("checks Redis at startup only when REDIS_URL is set", () => {
+    expect(loadConfig({ REDIS_URL: undefined }).modules.redis_check).toBeUndefined();
   });
 
   it("keeps the custom business modules registered next to the Redis providers", () => {
