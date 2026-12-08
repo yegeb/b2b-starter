@@ -43,7 +43,9 @@ export const retrieveCustomerOrThrow = async (): Promise<B2BCustomer | null> => 
     .fetch<{ customer: B2BCustomer }>(`/store/customers/me`, {
       method: "GET",
       query: {
-        fields: "*employee, *orders",
+        // The spending limit check reads only the date and total of each
+        // order (lib/util/check-spending-limit.ts).
+        fields: "*employee, orders.id, orders.created_at, orders.total",
       },
       headers,
       next,

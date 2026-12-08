@@ -10,7 +10,7 @@ updateCartWorkflow.hooks.validate(async ({ cart }, { container }) => {
     data: [queryCart],
   } = await query.graph({
     entity: "cart",
-    fields: ["approvals.*"],
+    fields: ["approvals.status"],
     filters: {
       id: cart.id,
     },
