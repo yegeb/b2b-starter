@@ -101,6 +101,7 @@ A `warm` start needs only the HPA and a finished rollout, at any replica and nod
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `capacity` | #239 | baseline | 500 | 10-30 | paused | 48.0 | 53.0 | 1.32 | 1 |
 | `ceiling` | #316 | warm | 1600 | 10-30 | paused | 75.0 | 80.0 | 2.00 | 1 |
+| `split-check` | #335 | warm | 312 | 10-30 | paused | 34.0 | 39.0 | 0.98 | 2 |
 | `overload` | #299 | warm | 360 | 10-30 | paused | 19.0 | 24.0 | 0.60 | 2 |
 | `plateau` | #314 | warm | 192 | 10-30 | paused | 12.6 | 17.6 | 0.44 | 4 |
 | `spike` | #239 | baseline | 240 | 10-30 | paused | 20.0 | 25.0 | 0.62 | 2 |
@@ -116,7 +117,7 @@ A `warm` start needs only the HPA and a finished rollout, at any replica and nod
 | `stress-storefront` | #240 | warm | 600 | 10-30 | paused | 28.0 | 33.0 | 0.83 | 2 |
 | `failures-under-load` | #240 | warm | 144 | 10-30 | paused | 30.5 | 35.5 | 0.89 | 2 |
 | `scale-down` | #239 | baseline | 240 | 10-30 | paused | 53.0 | 58.0 | 1.45 | 3 |
-| All | | | | | | 445.3 | 530.3 | 13.23 | |
+| All | | | | | | 479.3 | 569.3 | 14.21 | |
 
 ### `capacity`
 
@@ -135,6 +136,15 @@ Each step is judged on its last 4 minutes with the pass criteria above.
 The first failing step ends the steps, and a recovery of 6 minutes at 250 users and a cooldown of 2 minutes follow.
 The ceiling run of 8 December passed every step up to 1200 users, so the steps go on to 1600 users (#335).
 Seed a batch with 1605 slots, and run it with `--processes 2` (see [Limits](#limits)).
+
+### `split-check`
+
+Issue [#335](https://github.com/yegeb/b2b-starter/issues/335).
+A short stepped run that compares two deployments at the same load, one run for each change: a warm-up to half the capacity at two new users per second for 7 minutes, not measured, then steps of 80, 100, 110, 120 and 130 % of the capacity at the realistic pace, 5 minutes each at 5 new users per second, and a cooldown of 2 minutes.
+Use the capacity of the last ceiling run, so the steps cover the limit of the deployment before the change and past it.
+Each step is judged on its last 4 minutes with the pass criteria above, and the first failing step ends the steps.
+There is no recovery phase, so the next arm can start warm.
+Seed a batch with 1.3 times the capacity plus 5 slots, and run it with `--processes 2` (see [Limits](#limits)).
 
 ### `overload`
 

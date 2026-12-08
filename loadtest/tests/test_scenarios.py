@@ -191,6 +191,18 @@ class CatalogueTest(unittest.TestCase):
         self.assertEqual((ceiling.wait, ceiling.step_limits), ((10.0, 30.0), "slo"))
         self.assertFalse(ceiling.cold_start)
 
+    def test_the_split_check_warms_up_then_steps_around_the_capacity(self):
+        check = scenarios.get("split-check")
+        built = check.build(1200)
+        self.assertEqual((built.segments[0].name, built.segments[0].users), ("warm-up", 600))
+        self.assertFalse(built.segments[0].measured)
+        steps = [s for s in built.segments if s.step]
+        self.assertEqual([s.users for s in steps], [960, 1200, 1320, 1440, 1560])
+        self.assertTrue(all(s.duration_s == 300 and s.settle_s == 60 for s in steps))
+        self.assertEqual([(s.name, s.users) for s in built.segments[-1:]], [("cooldown", 0)])
+        self.assertEqual(check.load_s(1200), 420 + 5 * 300 + 120)
+        self.assertEqual((check.modes, check.checks, check.step_limits), (("hpa",), (), "slo"))
+
     def test_the_overload_jumps_past_the_capacity_and_recovers_at_half_of_it(self):
         built = scenarios.get("overload").build(800)
         self.assertEqual(

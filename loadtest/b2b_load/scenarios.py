@@ -173,6 +173,23 @@ def _ceiling(_capacity: int) -> SegmentProfile:
     return SegmentProfile((warm_up, *stepped.segments))
 
 
+# The split check steps as shares of the capacity (#335): one step below it,
+# the capacity, and three steps past it.
+SPLIT_CHECK_SHARES = (0.8, 1.0, 1.1, 1.2, 1.3)
+
+
+def _split_check(capacity: int) -> SegmentProfile:
+    # A short stepped run around a known capacity, one for each change of
+    # the deployment. The warm-up to half the capacity at two new users a
+    # second lets the HPA and the cluster autoscaler reach the maximum
+    # before the first judged step. No recovery: the next arm starts warm.
+    warm_up = Segment("warm-up", share(capacity, 0.5), 420, 2.0, measured=False)
+    counts = [share(capacity, factor) for factor in SPLIT_CHECK_SHARES]
+    cooldown = Segment("cooldown", 0, 120, 5.0, measured=False)
+    stepped = steps(counts, 300, 60, 5.0, [cooldown])
+    return SegmentProfile((warm_up, *stepped.segments))
+
+
 def _overload(capacity: int) -> SegmentProfile:
     # Two steps: half the capacity, then 1.5 times it within about a minute.
     # The overload step fails on purpose, and the recovery at half the
@@ -301,6 +318,22 @@ CATALOGUE: dict[str, Scenario] = {
                 "Run it with --processes 2: one Locust process uses one core and reaches "
                 "about 70 % of it at 600 to 700 users.",
                 "Seed 1605 slots. The capacity is the user count of the last passed step.",
+            ),
+        ),
+        Scenario(
+            "split-check",
+            "Short steps around the capacity",
+            "#335",
+            "Compare two deployments at the same load past the capacity: after a 7-minute "
+            "warm-up to half the capacity, steps of 80, 100, 110, 120 and 130 % of it hold 5 "
+            "minutes each and are judged on their last 4. The first failing step ends the "
+            "steps.",
+            _split_check,
+            modes=("hpa",),
+            drop_order=2,
+            notes=(
+                "Run it with --processes 2 and the capacity of the last ceiling run.",
+                "Seed 1.3 times the capacity plus 5 slots.",
             ),
         ),
         Scenario(
