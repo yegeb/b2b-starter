@@ -311,6 +311,29 @@ class RunLoadPreflightTest(unittest.TestCase):
             calls[1], ("kubectl", ["get", "nodes,hpa,deployments", "-n", "b2b", "-o", "json"])
         )
 
+    def test_the_preflight_waits_for_a_scale_in_to_end(self):
+        terminating = fixed(4)
+        item(terminating, "Deployment", "api")["status"]["terminatingReplicas"] = 2
+        # A scale-in in progress: one of the remaining pods is not ready yet.
+        scaling_in = fixed(4)
+        item(scaling_in, "Deployment", "api")["status"].update(
+            readyReplicas=3, terminatingReplicas=1
+        )
+        answers = [terminating, scaling_in, fixed(4)]
+        with (
+            mock.patch.object(run_load, "kubectl_json", lambda _a, _t: (answers.pop(0), None)),
+            mock.patch.object(run_load, "cluster_credentials", lambda _c, _p: None),
+            mock.patch.object(run_load, "current_context", lambda: "gke_test"),
+            mock.patch.object(run_load.time, "sleep", lambda _s: None),
+        ):
+            args, *_ = run_load.parse_args(
+                self.argv("fixed", "--api-replicas", "4", "--users", "4")
+            )
+            record, error = run_load.check_cluster(args)
+        self.assertIsNone(error)
+        self.assertTrue(record["passed"])
+        self.assertEqual(answers, [])
+
     def test_a_passed_preflight_goes_into_the_manifest(self):
         status, _calls, locust, out, _err = self.run_main(
             ["fixed", "--api-replicas", "4", "--users", "4"], fixed(4)

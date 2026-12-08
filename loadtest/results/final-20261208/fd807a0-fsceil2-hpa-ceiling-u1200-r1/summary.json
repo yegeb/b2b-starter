@@ -1,0 +1,290 @@
+{
+  "fixture_batch": "fsceil2",
+  "mode": "mix",
+  "seed": 48,
+  "mix_weights": {
+    "browse": 50,
+    "cart": 25,
+    "approval": 15,
+    "quote": 10
+  },
+  "wait_s": [
+    10.0,
+    30.0
+  ],
+  "test_start_utc": "2026-12-08T13:06:39.766Z",
+  "test_stop_utc": "2026-12-08T14:01:41.931Z",
+  "users": {
+    "planned": 1200,
+    "started": 1200,
+    "failed_to_start": 0,
+    "stopped": 1200
+  },
+  "journeys": {
+    "browse": {
+      "ok": 53876,
+      "failed": 1,
+      "interrupted": 0
+    },
+    "cart": {
+      "ok": 26353,
+      "failed": 481,
+      "interrupted": 0
+    },
+    "approval": {
+      "ok": 15734,
+      "failed": 301,
+      "interrupted": 0
+    },
+    "quote": {
+      "ok": 10496,
+      "failed": 243,
+      "interrupted": 0
+    }
+  },
+  "journey_failures": {
+    "cart: POST /store/payment-collections": 26,
+    "cart: POST /store/carts": 4,
+    "browse: GET /{country}": 1,
+    "cart: POST /store/payment-collections/{collection}/payment-sessions": 1,
+    "approval: POST /store/payment-collections/{collection}/payment-sessions": 1,
+    "approval: POST /store/carts": 1,
+    "quote: POST /admin/quotes/{quote}/send": 2,
+    "quote: GET /admin/quotes/{quote}/preview": 78,
+    "quote: POST /store/quotes/{quote}/accept": 4,
+    "approval: POST /store/payment-collections": 12,
+    "quote: POST /store/carts/{cart}/line-items": 155,
+    "cart: POST /store/carts/{cart}/shipping-methods": 126,
+    "approval: POST /store/carts/{cart}/line-items": 211,
+    "approval: POST /store/carts/{cart}/shipping-methods": 72,
+    "cart: POST /store/carts/{cart}/line-items": 324,
+    "quote: POST /admin/order-edits/{order}/items/item/{item}": 3,
+    "approval: POST /store/carts/{cart}/approvals": 3,
+    "approval: POST /store/carts/{cart}/complete": 1,
+    "quote: POST /store/carts": 1
+  },
+  "actual_mix_percent": {
+    "browse": 50.1,
+    "cart": 25.0,
+    "approval": 14.9,
+    "quote": 10.0
+  },
+  "side_effects": {
+    "orders": 52583,
+    "quote_sends": 10500
+  },
+  "generator_process_cpu_percent": {
+    "samples": 659,
+    "interval_s": 5,
+    "mean": 22.5,
+    "max": 58.3,
+    "of": "the busiest Locust worker process in each period",
+    "workers": [
+      {
+        "samples": 659,
+        "interval_s": 5,
+        "mean": 21.6,
+        "max": 56.4
+      },
+      {
+        "samples": 659,
+        "interval_s": 5,
+        "mean": 21.6,
+        "max": 58.3
+      }
+    ]
+  },
+  "phases_utc": [
+    {
+      "phase": "warm-up",
+      "start": "2026-12-08T13:06:39.766Z",
+      "end": "2026-12-08T13:13:39.766Z",
+      "measured_start": "2026-12-08T13:06:39.766Z",
+      "measured": false,
+      "step": false,
+      "users": 300
+    },
+    {
+      "phase": "step-500",
+      "start": "2026-12-08T13:13:39.766Z",
+      "end": "2026-12-08T13:18:39.766Z",
+      "measured_start": "2026-12-08T13:14:39.766Z",
+      "measured": true,
+      "step": true,
+      "users": 500
+    },
+    {
+      "phase": "step-600",
+      "start": "2026-12-08T13:18:39.766Z",
+      "end": "2026-12-08T13:23:39.766Z",
+      "measured_start": "2026-12-08T13:19:39.766Z",
+      "measured": true,
+      "step": true,
+      "users": 600
+    },
+    {
+      "phase": "step-700",
+      "start": "2026-12-08T13:23:39.766Z",
+      "end": "2026-12-08T13:28:39.766Z",
+      "measured_start": "2026-12-08T13:24:39.766Z",
+      "measured": true,
+      "step": true,
+      "users": 700
+    },
+    {
+      "phase": "step-800",
+      "start": "2026-12-08T13:28:39.766Z",
+      "end": "2026-12-08T13:33:39.766Z",
+      "measured_start": "2026-12-08T13:29:39.766Z",
+      "measured": true,
+      "step": true,
+      "users": 800
+    },
+    {
+      "phase": "step-900",
+      "start": "2026-12-08T13:33:39.766Z",
+      "end": "2026-12-08T13:38:39.766Z",
+      "measured_start": "2026-12-08T13:34:39.766Z",
+      "measured": true,
+      "step": true,
+      "users": 900
+    },
+    {
+      "phase": "step-1000",
+      "start": "2026-12-08T13:38:39.766Z",
+      "end": "2026-12-08T13:43:39.766Z",
+      "measured_start": "2026-12-08T13:39:39.766Z",
+      "measured": true,
+      "step": true,
+      "users": 1000
+    },
+    {
+      "phase": "step-1100",
+      "start": "2026-12-08T13:43:39.766Z",
+      "end": "2026-12-08T13:48:39.766Z",
+      "measured_start": "2026-12-08T13:44:39.766Z",
+      "measured": true,
+      "step": true,
+      "users": 1100
+    },
+    {
+      "phase": "step-1200",
+      "start": "2026-12-08T13:48:39.766Z",
+      "end": "2026-12-08T13:53:39.766Z",
+      "measured_start": "2026-12-08T13:49:39.766Z",
+      "measured": true,
+      "step": true,
+      "users": 1200
+    },
+    {
+      "phase": "recovery",
+      "start": "2026-12-08T13:53:39.766Z",
+      "end": "2026-12-08T13:59:39.766Z",
+      "measured_start": "2026-12-08T13:53:39.766Z",
+      "measured": true,
+      "step": false,
+      "users": 250
+    },
+    {
+      "phase": "cooldown",
+      "start": "2026-12-08T13:59:39.766Z",
+      "end": "2026-12-08T14:01:39.766Z",
+      "measured_start": "2026-12-08T13:59:39.766Z",
+      "measured": false,
+      "step": false,
+      "users": 0
+    }
+  ],
+  "steps": [
+    {
+      "step": "step-500",
+      "users": 500,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 0.0 (limit 0.001): 0 of 40792",
+        "PASS journey_failures 0.0 (limit 0.001): 0 of 5809",
+        "PASS p95_read_ms 121.7 (limit 2000.0): 21348 samples",
+        "PASS p95_write_ms 390.5 (limit 5000.0): 19444 samples"
+      ]
+    },
+    {
+      "step": "step-600",
+      "users": 600,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 2.1e-05 (limit 0.001): 1 of 48489",
+        "PASS journey_failures 0.000144 (limit 0.001): 1 of 6951",
+        "PASS p95_read_ms 126.4 (limit 2000.0): 25743 samples",
+        "PASS p95_write_ms 420.6 (limit 5000.0): 22746 samples"
+      ]
+    },
+    {
+      "step": "step-700",
+      "users": 700,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 8.9e-05 (limit 0.001): 5 of 56186",
+        "PASS journey_failures 0.00062 (limit 0.001): 5 of 8065",
+        "PASS p95_read_ms 154.9 (limit 2000.0): 29928 samples",
+        "PASS p95_write_ms 494.9 (limit 5000.0): 26258 samples"
+      ]
+    },
+    {
+      "step": "step-800",
+      "users": 800,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 0.0 (limit 0.001): 0 of 64316",
+        "PASS journey_failures 0.0 (limit 0.001): 0 of 9133",
+        "PASS p95_read_ms 174.3 (limit 2000.0): 33723 samples",
+        "PASS p95_write_ms 603.2 (limit 5000.0): 30593 samples"
+      ]
+    },
+    {
+      "step": "step-900",
+      "users": 900,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 1.4e-05 (limit 0.001): 1 of 71283",
+        "PASS journey_failures 9.8e-05 (limit 0.001): 1 of 10236",
+        "PASS p95_read_ms 216.7 (limit 2000.0): 37891 samples",
+        "PASS p95_write_ms 732.1 (limit 5000.0): 33392 samples"
+      ]
+    },
+    {
+      "step": "step-1000",
+      "users": 1000,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 0.0 (limit 0.001): 0 of 78065",
+        "PASS journey_failures 0.0 (limit 0.001): 0 of 11189",
+        "PASS p95_read_ms 267.0 (limit 2000.0): 41501 samples",
+        "PASS p95_write_ms 931.8 (limit 5000.0): 36564 samples"
+      ]
+    },
+    {
+      "step": "step-1100",
+      "users": 1100,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 0.0 (limit 0.001): 0 of 82938",
+        "PASS journey_failures 0.0 (limit 0.001): 0 of 11881",
+        "PASS p95_read_ms 435.6 (limit 2000.0): 43994 samples",
+        "PASS p95_write_ms 1659.4 (limit 5000.0): 38944 samples"
+      ]
+    },
+    {
+      "step": "step-1200",
+      "users": 1200,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 4.5e-05 (limit 0.001): 4 of 88977",
+        "PASS journey_failures 0.000314 (limit 0.001): 4 of 12732",
+        "PASS p95_read_ms 557.3 (limit 2000.0): 47322 samples",
+        "PASS p95_write_ms 1891.4 (limit 5000.0): 41655 samples"
+      ]
+    }
+  ],
+  "stopped_at_step": null,
+  "generator_processes": 2
+}

@@ -10,6 +10,7 @@ import csv
 import json
 import os
 import shutil
+import ssl
 import stat
 import subprocess
 import sys
@@ -1226,6 +1227,15 @@ class RetryTest(unittest.TestCase):
             ):
                 monitoring._https_get("https://x", {}, sleep=sleeps.append)
         self.assertEqual((urlopen.call_count, sleeps), (5, [1, 2, 4, 8]))
+
+    def test_a_missing_ca_bundle_stops_at_once_with_a_hint(self):
+        sleeps = []
+        reason = ssl.SSLCertVerificationError("unable to get local issuer certificate")
+        failure = urllib.error.URLError(reason)
+        with mock.patch("urllib.request.urlopen", side_effect=failure) as urlopen:
+            with self.assertRaisesRegex(TelemetryError, "SSL_CERT_FILE"):
+                monitoring._https_get("https://x", {}, sleep=sleeps.append)
+        self.assertEqual((urlopen.call_count, sleeps), (1, []))
 
 
 if __name__ == "__main__":

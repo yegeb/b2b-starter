@@ -1,0 +1,34 @@
+{
+  "run_id": "fd807a0-fsceil-hpa-ceiling-u1200-r1",
+  "fixture_batch": "fsceil",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 1200,
+    "started": 515,
+    "failed_to_start": 0,
+    "stopped": 515
+  },
+  "journeys": 10898,
+  "successful_journeys": 10884,
+  "checked_records": {
+    "order": 5430,
+    "approval": 1624,
+    "quote": 1047
+  },
+  "backend_orders": 5430,
+  "journal_orders": 5430,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 5430,
+    "quote_sends": 1048
+  },
+  "stock": null,
+  "problems": [
+    "Locust exited with 1.",
+    "515 of 1200 planned users started, 0 failed to start."
+  ],
+  "result": "fail"
+}

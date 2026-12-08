@@ -59,6 +59,20 @@ export const EVENT_BUS_JOB_OPTIONS = {
   removeOnFail: { age: 7 * 24 * 60 * 60, count: 1000 },
 } as const;
 
+/**
+ * Event bus jobs that the worker runs at the same time. BullMQ runs one job
+ * at a time by default. Since the Caching Module (#322) subscribes to every
+ * event, every event becomes a job, and one at a time the worker finished
+ * about 250 jobs a second. Above 700 users the API emitted more (about 560 a
+ * second at 1,200 users), so the queue grew until the shared Redis reached
+ * its maxmemory after about 30 minutes and writes failed with HTTP 500
+ * (fd807a0-fsceil2-hpa-ceiling-u1200-r1). The jobs wait mostly for Redis and
+ * PostgreSQL, so five at a time, the database pool of the worker process
+ * (DATABASE_POOL_MAX), keep up with that rate without queueing for a
+ * connection.
+ */
+export const EVENT_BUS_WORKER_CONCURRENCY = 5;
+
 /** ioredis options for a TLS connection that verifies the server certificate. */
 export type RedisTlsOptions = { tls: { ca: string; rejectUnauthorized: true } };
 
@@ -99,6 +113,7 @@ export function buildRedisConfig(
           redisUrl,
           ...tls,
           jobOptions: EVENT_BUS_JOB_OPTIONS,
+          workerOptions: { concurrency: EVENT_BUS_WORKER_CONCURRENCY },
         },
       },
       [Modules.WORKFLOW_ENGINE]: {

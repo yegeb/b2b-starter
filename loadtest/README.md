@@ -175,7 +175,14 @@ The `fixed` and `hpa` modes check the cluster first (see [Scaling mode preflight
 Locust checks the TLS certificate of the host.
 Use `--insecure-tls` only for a local stack with a self-signed certificate.
 The script refuses an existing run directory.
-Locust must run as one local process: the locustfile stops when it runs with `--processes` or as a worker, because slot numbers count the users of one process.
+One Locust process uses one CPU core, and it reaches about 70 % of its core at 600 to 700 realistic users.
+`--processes N` runs a Locust master and N local worker processes, for example one for each vCPU of the generator.
+The master runs the load shape and judges the steps with the request samples that the workers send it once a second.
+Each worker numbers its users `i`, `i + N`, `i + 2N`, ..., so the users of different workers get different fixture slots, and a run needs `N - 1` slots more than its users.
+Each worker writes its own `journeys-w<i>.jsonl`, `requests-w<i>.csv`, `generator_cpu-w<i>.csv` and `worker-w<i>.json`.
+After Locust exits, the script merges them into the files below (`b2b_load/workers.py`) and records the merge in `manifest.json` as `worker_merge`.
+The worker CPU files and summary parts stay, and `generator_cpu-master.csv` holds the CPU of the master.
+The locustfile refuses workers that `run_load.py` did not start, and a calibration run uses one process.
 
 Each run directory holds these files:
 
@@ -187,7 +194,7 @@ Each run directory holds these files:
 | `requests.csv` | Every request and journey sample: Unix timestamp of its end, type, name, response time in ms and result |
 | `journeys.jsonl` | One line for each journey, also an interrupted one: start time in UTC, duration, slot, result, failed step and record IDs |
 | `summary.json` | Started and failed users, journey counts by result, the actual mix, failures by step, orders and quote sends, the phase boundaries in UTC, the latency of each request name and journey in the measurement phase and the generator CPU |
-| `generator_cpu.csv` | CPU use of the Locust process and of the generator host, every 5 seconds |
+| `generator_cpu.csv` | CPU use of the Locust process and of the generator host, every 5 seconds. With `--processes`, the busiest worker process and the highest host value of each 5 seconds |
 | `report.html` | The Locust HTML report |
 | `outcomes.json` | The result of `check_outcomes.py` |
 | `cluster_samples.jsonl`, `cluster_sampler.log` | With `--sample-cluster`: the cluster status every 5 seconds (see [Telemetry](#telemetry)) |
@@ -768,5 +775,5 @@ See [results/README.md](results/README.md).
 - Locust sends the HTML and API requests of each step. It does not run JavaScript and does not load images, scripts or style sheets.
 - The browse journey sends the listing search request that the browser sends, with the term as the query. It does not send the facet requests of the listing.
 - The sign-ins of each user happen when the user starts, so they fall in the ramp phase.
-- One Locust process runs all users. In the local runs, 50 users needed less than one core.
+- One Locust process uses one CPU core. In the local runs, 50 users needed less than one core; on the e2-standard-2 generator, 500 realistic users needed up to 57 % of it. Use `--processes` past about 600 realistic users.
 - Locust sends no `Origin` header, so the runs do not check CORS. With one hostname the browser sends same-origin requests, so the load is still representative, and the browser end-to-end tests stay the CORS evidence.
