@@ -37,6 +37,7 @@ Variables:
 from __future__ import annotations
 
 import functools
+import heapq
 import itertools
 import json
 import os
@@ -46,6 +47,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import gevent
+import locust.runners
 import psutil
 from locust import FastHttpUser, LoadTestShape, argument_parser, between, events, task
 from locust.exception import StopUser
@@ -56,6 +58,7 @@ from b2b_load.journeys import Journeys, Outcome, Session
 from b2b_load.plan import (
     DEFAULT_MIX,
     JourneyPicker,
+    PlanError,
     SegmentProfile,
     StagedProfile,
     calibration_journey,
@@ -123,6 +126,13 @@ if PROCESSES > 1:
     # warm-up of fd807a0-fsceil-hpa-ceiling-u1200-r1, 75 % of it in this
     # parse. The defaults do not change during a run, so parse them once.
     argument_parser.default_args_dict = functools.cache(argument_parser.default_args_dict)
+    # The master sets a worker missing after HEARTBEAT_LIVENESS seconds
+    # without a heartbeat (3 by default) and stops the run when none is
+    # left. A worker that spawns 20 users a second on the 2-vCPU generator
+    # sends its heartbeats late: both workers went missing at 15:53:26Z in
+    # the 1,800-user ramp of d7896c1-fsov-hpa-overload-u1800-r1 although
+    # they still ran. A worker that really stops is still found in 30 s.
+    locust.runners.HEARTBEAT_LIVENESS = 30
 
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 # local: one process runs the users and the shape. master and worker: a run
@@ -131,6 +141,12 @@ OUT_DIR.mkdir(parents=True, exist_ok=True)
 _role = "local"
 _worker_index = 0
 _user_numbers = itertools.count()
+# The numbers of users that failed to start or stopped. Locust starts a
+# new user in place of one that ended at its next spawn message, so a new
+# number for each would pass the fixture slots: in the overload ramp of
+# d7896c1-fsov-hpa-overload-u1800-r1 one worker reached user 1,815 of 1,805
+# slots, and every user after it failed. The lowest free number is used first.
+_free_numbers: list[int] = []
 _active_users = 0
 _users = {"planned": USERS, "started": 0, "failed_to_start": 0, "stopped": 0}
 _tally = JourneyTally()
@@ -166,10 +182,15 @@ class B2BUser(FastHttpUser):
 
     def on_start(self):
         self.started = False
-        number = next(_user_numbers)
+        self.local_number = heapq.heappop(_free_numbers) if _free_numbers else next(_user_numbers)
+        number = self.local_number
         if _role == "worker":
             number = global_user_number(number, _worker_index, PROCESSES)
-        self.slot = slot_for(number, len(FIXTURES["slots"]))
+        try:
+            self.slot = slot_for(number, len(FIXTURES["slots"]))
+        except PlanError:
+            heapq.heappush(_free_numbers, self.local_number)
+            raise
         self.done = 0
         api_url = os.environ.get("LOAD_API_URL") or self.host
         self.api = Api(self.client, self.host, api_url, FIXTURES["publishable_key"])
@@ -189,9 +210,11 @@ class B2BUser(FastHttpUser):
                 merchant_token=self._sign_in("user", merchant),
             )
         except JourneyFailure:
-            # Locust does not replace a user that fails to start, so the run
-            # has fewer users than planned. summary.json records it, and the
-            # outcome check rejects the run.
+            # Locust starts a new user in its place at the next spawn message
+            # while the user count changes; a user that fails at a steady
+            # count is not replaced. summary.json records each failure, and
+            # the outcome check rejects the run.
+            heapq.heappush(_free_numbers, self.local_number)
             _users["failed_to_start"] += 1
             _quit_finished_calibration(self.environment)
             raise StopUser() from None
@@ -206,6 +229,7 @@ class B2BUser(FastHttpUser):
         if not getattr(self, "started", False):
             return
         self.started = False
+        heapq.heappush(_free_numbers, self.local_number)
         _active_users -= 1
         _users["stopped"] += 1
         _quit_finished_calibration(self.environment)
