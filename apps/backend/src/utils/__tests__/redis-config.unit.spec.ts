@@ -17,7 +17,7 @@ describe("buildRedisConfig", () => {
     expect(buildRedisConfig({ REDIS_URL }).projectConfig).toEqual({ redisUrl: REDIS_URL });
   });
 
-  it("registers the Redis event bus with bounded retries", () => {
+  it("registers the Redis event bus with bounded retries and five parallel jobs", () => {
     const { event_bus } = buildRedisConfig({ REDIS_URL }).modules;
 
     expect(event_bus).toEqual({
@@ -30,6 +30,7 @@ describe("buildRedisConfig", () => {
           removeOnComplete: true,
           removeOnFail: { age: 604800, count: 1000 },
         },
+        workerOptions: { concurrency: 5 },
       },
     });
   });
