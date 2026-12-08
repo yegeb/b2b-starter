@@ -144,8 +144,43 @@ jit = off
 # is lost.
 checkpoint_timeout = '15min'
 max_wal_size = '4GB'
+# Planning (#334). Medusa sends every statement with its values inlined, so
+# PostgreSQL plans each call; in the local profile of the load mix, planning
+# took about four times as long as execution. The order, shipping option and
+# promotion reads join 6 to 11 tables. Up to 8, PostgreSQL searches every
+# join order; with 4 it keeps the written order of larger groups, which
+# starts at the filtered row and follows the relations. That halved the
+# planning of those reads, with the same execution time and plan shapes.
+join_collapse_limit = 4
+from_collapse_limit = 4
+# Compression of large values (#334). Each cart completion writes its
+# workflow execution, about 85 kB of JSON, twice; pglz compression made that
+# UPDATE the statement with the most execution time (4 ms a call at 960
+# users). lz4 compresses several times faster; existing pglz values stay
+# readable.
+default_toast_compression = 'lz4'
+# Shared memory in 2 MB huge pages (#334): about 115 backends map the shared
+# buffers, and huge pages cut the page tables and TLB misses of each buffer
+# access. The pages are reserved below, before the start; if the kernel
+# cannot reserve them all, try starts PostgreSQL on normal pages.
+huge_pages = try
 EOF
 chown postgres:postgres "$CONF/conf.d/b2b.conf"
+
+# Huge pages for the shared memory (#334). PostgreSQL computes the number of
+# pages its configuration needs only while it is stopped. The reservation is
+# repeated at each boot (sysctl.d) and before each start by this script.
+DATA_DIR=$(sed -n "s/^data_directory = '\([^']*\)'.*/\1/p" "$CONF/postgresql.conf")
+systemctl stop "postgresql@$PGV-main"
+HUGE_PAGES=$(runuser -u postgres -- "/usr/lib/postgresql/$PGV/bin/postgres" -D "$DATA_DIR" \
+  -c config_file="$CONF/postgresql.conf" -C shared_memory_size_in_huge_pages 2>/dev/null || true)
+if [[ "$HUGE_PAGES" =~ ^[0-9]+$ ]] && [ "$HUGE_PAGES" -gt 0 ]; then
+  echo "vm.nr_hugepages = $HUGE_PAGES" > /etc/sysctl.d/60-b2b-postgres-huge-pages.conf
+  sysctl -q -w vm.nr_hugepages="$HUGE_PAGES"
+  log "huge pages: $(awk '/HugePages_Total/ {print $2}' /proc/meminfo) of $HUGE_PAGES reserved"
+else
+  log "huge pages: PostgreSQL did not report the page count; normal pages"
+fi
 
 # Only TLS connections from the GKE pods range, with a password. Everything
 # else on the network is rejected.
@@ -173,6 +208,7 @@ fi
 systemctl enable postgresql >/dev/null
 systemctl restart "postgresql@$PGV-main"
 retry runuser -u postgres -- psql -qtAc 'select 1' >/dev/null
+log "huge pages in use: $(awk '/HugePages_Total/ {t=$2} /HugePages_Free/ {f=$2} /HugePages_Rsvd/ {r=$2} END {print t-f+r " of " t}' /proc/meminfo)"
 
 # Roles: b2b_owner owns the schema and runs migrations. b2b_app has DML only.
 # Neither is a superuser or can create databases or roles. The passwords go
