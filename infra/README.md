@@ -8,7 +8,7 @@ The tasks, the decisions and the recorded results are in [07 · Foundation](../d
 | Path | Content | Scope |
 | --- | --- | --- |
 | `terraform/bootstrap/` | Project budget with five alerts, required APIs and the Terraform state bucket (G2) | Persistent |
-| `terraform/persistent/` | VPC, subnet, firewall rules, service accounts and grants, buckets, topics, registry, secret containers, PostgreSQL and Redis VMs with their data disks, the snapshot schedule of the data disks and the egress deny rule of the restore VM (G2, G3, G4, G5) | Persistent |
+| `terraform/persistent/` | VPC, subnet, firewall rules, service accounts and grants, buckets, topics, registry, secret containers, PostgreSQL and Redis VMs with their data disks, the snapshot schedule of the data disks, the egress deny rule of the restore VM (G2, G3, G4, G5) and the [shared Redis alerts](#shared-redis-alerts) | Persistent |
 | `terraform/persistent/templates/` | Startup scripts of the data VMs | Persistent |
 | [`terraform/functions/`](terraform/functions/README.md) | Three Cloud Run functions and their Eventarc triggers (I2, N4, Q5) | Persistent |
 | `terraform/session/` | Cloud Router, Cloud NAT, the GKE cluster and its node pool (K2) | Session |
@@ -568,6 +568,55 @@ The storefront image holds the public values of the domain and the publishable k
 `verify-public.sh` signs in with a new Admin user and registers a new customer, `k4-check-<time>@b2b-starter.invalid`, through the public URL.
 At the end, also after a failure, it removes both with the quotes, carts and draft orders of the check customers.
 If it cannot delete a draft order, it prints its ID: delete it with `DELETE /admin/draft-orders/<ID>` and an Admin session.
+
+## Shared Redis alerts
+
+The shared Redis on port 6379 holds the sessions, events, workflows and locks, with a fixed `maxmemory` and `noeviction`.
+When it is full, it refuses those writes and the API answers HTTP 500 (#338).
+A backlog of the event bus queue fills it: in the final ceiling run the queue grew to 925,000 jobs and filled 1 GiB after 30 minutes.
+Healthy runs stay below about 2,700 queued jobs and 12 MiB.
+
+The timer `b2b-redis-metrics.timer` on the Redis VM writes two custom metrics to Cloud Monitoring once a minute:
+
+| Metric | Value |
+| --- | --- |
+| `custom.googleapis.com/b2b/redis/memory_used_fraction` | `used_memory` of the shared Redis divided by its `maxmemory` |
+| `custom.googleapis.com/b2b/redis/event_queue_jobs` | Jobs of the event bus queue that wait, wait by priority, wait for a retry or run |
+
+Two alert policies of `terraform/persistent/monitoring.tf` watch them.
+Each opens an incident when its value stays above the threshold for five minutes:
+
+| Policy | Threshold | Variable |
+| --- | --- | --- |
+| `b2b: shared Redis memory above 50 % of maxmemory` | 50 % | `redis_memory_alert_percent` |
+| `b2b: event bus backlog above 25000 jobs` | 25,000 jobs, about 28 MiB | `redis_event_queue_alert_jobs` |
+
+The incidents appear in the Cloud Monitoring console.
+To also get a notification, create a notification channel, for example an email channel, and pass its ID in `alert_notification_channels`.
+
+To install the alerts, apply the policies and the startup script, then run the startup script once on the running VM:
+
+```sh
+terraform -chdir=infra/terraform/persistent apply \
+  -target=google_monitoring_metric_descriptor.redis_memory_used_fraction \
+  -target=google_monitoring_metric_descriptor.redis_event_queue_jobs \
+  -target=google_monitoring_alert_policy.redis_memory \
+  -target=google_monitoring_alert_policy.redis_event_queue \
+  -target=google_compute_instance.redis
+gcloud compute ssh b2b-redis --zone us-central1-a --project b2b-starter-48a --tunnel-through-iap -- sudo google_metadata_script_runner startup
+```
+
+The plan must change only the Redis VM metadata in place and create the descriptors and the policies.
+The startup script restarts both Redis servers, so run it only when no load test or release runs.
+Check the reporter on the VM with `systemctl status b2b-redis-metrics.timer` and `journalctl -u b2b-redis-metrics`, and its values in Metrics Explorer.
+
+When an alert fires:
+
+1. Read the queue depth and the memory: `python3 loadtest/sample_data.py --out <file> --duration 30`.
+2. If the backlog grows, check that the worker runs and consumes: `kubectl -n b2b get pods -l app.kubernetes.io/component=worker` and `kubectl -n b2b logs deployment/worker`.
+3. Stop the load test that drives the backlog, if one runs.
+4. If the memory keeps growing towards `maxmemory`, scale the worker or stop the writers before the server refuses writes.
+   Never delete queue keys or flush the shared Redis: it holds sessions, workflows and locks.
 
 ## Cluster access
 
