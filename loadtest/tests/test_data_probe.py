@@ -164,6 +164,62 @@ class LoopTest(unittest.TestCase):
         self.assertNotIn("role", record["values"])
         self.assertNotIn("secret", lines[0])
 
+    def test_the_redis_loop_adds_the_cache_server_fields(self):
+        self.stub("sed", "echo secret")
+        self.stub(
+            "redis-cli",
+            'case "$*" in\n'
+            "  *PING*) echo PONG ;;\n"
+            "  *SLOWLOG*) echo 0 ;;\n"
+            '  *6380*INFO*) printf "used_memory:30\\r\\nmaxmemory:300\\r\\nkeyspace_hits:9\\r\\n'
+            'errorstat_OOM:count=4,rejected_calls=0\\r\\nrole:master\\r\\n" ;;\n'
+            '  *INFO*) printf "used_memory:100\\r\\nmaxmemory:400\\r\\n" ;;\n'
+            "esac",
+        )
+        lines, _ = self.run_script(data_probe.redis_script(0.2, 60), 0.6)
+        record = data_probe.parse_line("redis", lines[0])
+        self.assertNotIn("error", record)
+        self.assertEqual(record["values"]["used_memory"], 100.0)
+        self.assertEqual(record["values"]["cache_used_memory"], 30.0)
+        self.assertEqual(record["values"]["cache_keyspace_hits"], 9.0)
+        self.assertEqual(record["values"]["cache_errorstat_OOM"], 4.0)
+        self.assertNotIn("cache_role", record["values"])
+
+    def test_the_redis_loop_adds_the_event_queue_depth(self):
+        self.stub("sed", "echo secret")
+        self.stub(
+            "redis-cli",
+            'case "$*" in\n'
+            "  *PING*) echo PONG ;;\n"
+            "  *SLOWLOG*) echo 0 ;;\n"
+            "  *EVAL*) printf '3\\r\\n1\\r\\n0\\r\\n0\\r\\n2\\r\\n812\\r\\n' ;;\n"
+            '  *INFO*) printf "used_memory:100\\r\\n" ;;\n'
+            "esac",
+        )
+        lines, _ = self.run_script(data_probe.redis_script(0.2, 60), 0.6)
+        values = data_probe.parse_line("redis", lines[0])["values"]
+        self.assertEqual(values["events_waiting"], 3.0)
+        self.assertEqual(values["events_active"], 1.0)
+        self.assertEqual(values["events_failed"], 2.0)
+        self.assertEqual(values["events_total"], 812.0)
+
+    def test_the_redis_loop_works_without_a_cache_server(self):
+        self.stub("sed", "echo secret")
+        self.stub(
+            "redis-cli",
+            'case "$*" in\n'
+            "  *PING*) echo PONG ;;\n"
+            "  *SLOWLOG*) echo 0 ;;\n"
+            '  *6380*) echo "Could not connect to Redis at 127.0.0.1:6380" >&2; exit 1 ;;\n'
+            '  *INFO*) printf "used_memory:100\\r\\n" ;;\n'
+            "esac",
+        )
+        lines, _ = self.run_script(data_probe.redis_script(0.2, 60), 0.6)
+        record = data_probe.parse_line("redis", lines[0])
+        self.assertNotIn("error", record)
+        self.assertEqual(record["values"]["used_memory"], 100.0)
+        self.assertFalse([key for key in record["values"] if key.startswith("cache_")])
+
     def test_the_loop_ends_at_its_deadline_with_its_input_open(self):
         self.stub("runuser", "echo '{}'")
         process = subprocess.Popen(
@@ -363,6 +419,38 @@ class SeriesTest(unittest.TestCase):
         self.assertNotIn(
             "memory_percent",
             data_probe.derived_values("redis", {**second, "maxmemory": 0}, first),
+        )
+
+    def test_the_cache_server_ratios_and_hit_rate(self):
+        first = {
+            "ts": 100.0,
+            "cache_used_cpu_sys": 1.0,
+            "cache_used_cpu_user": 1.0,
+            "cache_keyspace_hits": 10,
+            "cache_keyspace_misses": 10,
+        }
+        second = {
+            "ts": 110.0,
+            "cache_used_cpu_sys": 1.5,
+            "cache_used_cpu_user": 1.5,
+            "cache_used_memory": 25,
+            "cache_maxmemory": 100,
+            "cache_keyspace_hits": 40,
+            "cache_keyspace_misses": 20,
+        }
+        self.assertEqual(
+            data_probe.derived_values("redis", second, first),
+            {"cache_memory_percent": 25.0, "cache_cpu_percent": 10.0, "cache_hit_percent": 75.0},
+        )
+        self.assertEqual(
+            data_probe.derived_values(
+                "redis", {"ts": 110.0, "events_total": 300}, {"ts": 100.0, "events_total": 100}
+            ),
+            {"events_per_s": 20.0},
+        )
+        # No read since the previous sample: no hit rate.
+        self.assertNotIn(
+            "cache_hit_percent", data_probe.derived_values("redis", {**first, "ts": 101.0}, first)
         )
 
     def test_samples_become_series_that_expire_and_skip_failed_samples(self):

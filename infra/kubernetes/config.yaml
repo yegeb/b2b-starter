@@ -18,6 +18,12 @@ data:
   # certificate at this path.
   DATABASE_CA_CERT_FILE: /var/run/b2b/secrets/ca.crt
   REDIS_CA_CERT_FILE: /var/run/b2b/secrets/ca.crt
+  # The cache Redis server of the Medusa Caching Module (#305). It runs on the
+  # Redis VM on this port, with the password and TLS of REDIS_URL, and has its
+  # own memory limit. The port matches local.redis_cache_port of the
+  # persistent Terraform and the allow-redis network policy. Set
+  # MEDUSA_FF_CACHING=false in a workload to turn the cache off.
+  CACHE_REDIS_PORT: "6380"
   CLOUD_STORAGE_ORIGINALS_BUCKET: "${CLOUD_STORAGE_ORIGINALS_BUCKET}"
   CLOUD_STORAGE_CATALOG_BUCKET: "${CLOUD_STORAGE_CATALOG_BUCKET}"
   CLOUD_STORAGE_FILES_BUCKET: "${CLOUD_STORAGE_FILES_BUCKET}"

@@ -1,5 +1,5 @@
 # Default-deny egress in namespace default (K3). The VPC firewall lets the
-# whole pods range reach PostgreSQL 5432 and Redis 6379, so every namespace
+# whole pods range reach PostgreSQL 5432 and Redis 6379 and 6380, so every namespace
 # that is not a GKE system namespace denies egress by default. Application
 # workloads run in namespace b2b, which has its own policies.
 # verify-release.sh fails when a namespace has no such policy.

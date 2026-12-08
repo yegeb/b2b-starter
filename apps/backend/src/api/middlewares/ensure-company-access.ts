@@ -17,7 +17,7 @@ import {
   with `is_admin` changes the company, its employees, or its approval settings.
 */
 
-type ActorEmployee = { id: string; is_admin: boolean; company_id: string };
+export type ActorEmployee = { id: string; is_admin: boolean; company_id: string };
 
 const companyNotFound = (id: string) =>
   new MedusaError(MedusaError.Types.NOT_FOUND, `Company id not found: ${id}`);
@@ -28,7 +28,15 @@ const notCompanyAdmin = () =>
     "Only a company admin can perform this action"
   );
 
-const getActorEmployee = async (
+// The employee record of each request's actor. A guard and the route behind
+// it read the same record, so the request reads it once. It is never shared
+// between requests, so a change to the employee applies to the next request.
+const actorEmployees = new WeakMap<
+  AuthenticatedMedusaRequest,
+  Promise<ActorEmployee | undefined>
+>();
+
+const readActorEmployee = async (
   req: AuthenticatedMedusaRequest
 ): Promise<ActorEmployee | undefined> => {
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY);
@@ -42,6 +50,22 @@ const getActorEmployee = async (
   });
 
   return (customer?.employee ?? undefined) as ActorEmployee | undefined;
+};
+
+/* The employee record of the authenticated customer, read once per request. */
+export const getActorEmployee = (
+  req: AuthenticatedMedusaRequest
+): Promise<ActorEmployee | undefined> => {
+  let employee = actorEmployees.get(req);
+
+  if (!employee) {
+    employee = readActorEmployee(req);
+    actorEmployees.set(req, employee);
+    // A failed read is not kept, so a retry of the guard reads again.
+    employee.catch(() => actorEmployees.delete(req));
+  }
+
+  return employee;
 };
 
 const assertCompanyEmployee = (

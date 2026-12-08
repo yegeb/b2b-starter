@@ -194,6 +194,8 @@ Neither role is a superuser or can create databases or roles.
 `seed-secrets.sh` issued the server certificate for `10.10.0.10` from a team CA.
 The CA private key stays on the operator's machine outside the repository, and clients receive only the CA certificate.
 Redis 7 accepts only TLS 1.2 or 1.3 on port 6379, requires a password, keeps an append-only file with `everysec` fsync and uses `noeviction`, because Medusa keeps locks and workflow state in it.
+A second Redis server on the same VM holds the cache of the Medusa Caching Module (#305).
+It accepts only TLS on port 6380 with the same certificate and password, keeps no data on disk, and has its own `maxmemory` (`redis_cache_maxmemory_mb`, 256 MiB by default) with `noeviction`, so the cache never takes memory from locks, workflow state, events or sessions.
 Both startup scripts read every secret before they change the disk or the service. A failed or empty read stops the script, and the ready attribute stays 0.
 `infra/scripts/test-startup-fail-closed.sh` runs both rendered scripts with stub commands that fail or return empty values: all four cases stop without a change. The same test fails on the earlier templates, which formatted the disk before they read a secret. CI runs it.
 `seed-secrets.sh` also reads each password into a variable and stops when the read fails or the value is empty, before it builds a connection string.

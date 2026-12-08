@@ -63,19 +63,26 @@ resource "google_compute_firewall" "postgres_from_pods" {
   }
 }
 
+# Port of the cache Redis server on the Redis VM (#305). The backend config map
+# (infra/kubernetes/config.yaml, CACHE_REDIS_PORT) and the network policies
+# (infra/kubernetes/network-policies.yaml) name the same port.
+locals {
+  redis_cache_port = 6380
+}
+
 resource "google_compute_firewall" "redis_from_pods" {
   name        = "b2b-allow-redis-from-pods"
   network     = google_compute_network.vpc.id
   direction   = "INGRESS"
   priority    = 1000
-  description = "Redis from the GKE pods range only."
+  description = "Redis and the cache Redis from the GKE pods range only."
 
   source_ranges = [var.pods_cidr]
   target_tags   = ["b2b-redis"]
 
   allow {
     protocol = "tcp"
-    ports    = ["6379"]
+    ports    = ["6379", tostring(local.redis_cache_port)]
   }
 }
 

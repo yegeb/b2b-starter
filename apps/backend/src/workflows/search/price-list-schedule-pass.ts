@@ -40,7 +40,10 @@ export type PriceListSchedulePassDependencies = {
   /** The active price lists that started or ended in the window. */
   listPriceListsInWindow: (window: PriceListScheduleWindow) => Promise<string[]>;
   productIdsForPriceLists: (priceListIds: string[]) => Promise<string[]>;
-  /** Re-indexes the products from their current prices. */
+  /**
+   * Re-indexes the products from their current prices and clears their cache
+   * entries.
+   */
   refreshProducts: (productIds: string[]) => Promise<unknown>;
 };
 

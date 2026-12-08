@@ -2,8 +2,9 @@
 # GKE Dataplane V2 enforces them. The VPC firewall lets the whole pods range
 # reach the data VMs, so these policies decide which pods reach them:
 # only the API, the worker and the migration Job reach PostgreSQL 5432, and
-# only the API and the worker reach Redis 6379. Every other connection of a
-# pod in this namespace is refused unless a policy below allows it.
+# only the API and the worker reach Redis 6379 and the cache Redis 6380.
+# Every other connection of a pod in this namespace is refused unless a policy
+# below allows it.
 # The policies cover namespace b2b only. Check namespaces, such as b2b-verify
 # of verify-data-services.sh, are deleted after use.
 
@@ -73,7 +74,8 @@ spec:
         - protocol: TCP
           port: 5432
 ---
-# Redis: the API and the worker. The migration Job runs without Redis.
+# Redis and the cache Redis (#305): the API and the worker. The migration Job
+# runs without Redis.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -94,6 +96,8 @@ spec:
       ports:
         - protocol: TCP
           port: 6379
+        - protocol: TCP
+          port: 6380
 ---
 # Google APIs (Cloud Storage, Pub/Sub, IAM Credentials) over HTTPS, and the
 # GKE metadata server that gives a pod the tokens of its Google service

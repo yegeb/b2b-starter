@@ -200,6 +200,8 @@ for workload in api worker; do
     'require("dns").lookup("storage.googleapis.com",e=>process.exit(e?1:0))'
   expect "$workload reaches PostgreSQL $PG_HOST:5432" k exec "deployment/$workload" -- node -e "$(tcp_probe "$PG_HOST" 5432)"
   expect "$workload reaches Redis $REDIS_HOST:6379" k exec "deployment/$workload" -- node -e "$(tcp_probe "$REDIS_HOST" 6379)"
+  # The cache Redis server of the Caching Module (#305).
+  expect "$workload reaches the cache Redis $REDIS_HOST:6380" k exec "deployment/$workload" -- node -e "$(tcp_probe "$REDIS_HOST" 6380)"
 done
 probe_pod() {
   # probe_pod <name> <labels as JSON>: a pod with the backend image, no
@@ -220,7 +222,7 @@ probe_pod k3-probe-storefront '{"app.kubernetes.io/component": "storefront"}'
 probe_pod k3-probe-unlabeled '{"b2b-starter/check": "k3"}'
 k wait --for=condition=Ready pod/k3-probe-storefront pod/k3-probe-unlabeled --timeout=5m >/dev/null
 for pod in k3-probe-storefront k3-probe-unlabeled; do
-  for target in "$PG_HOST 5432" "$REDIS_HOST 6379"; do
+  for target in "$PG_HOST 5432" "$REDIS_HOST 6379" "$REDIS_HOST 6380"; do
     # shellcheck disable=SC2086
     result="$(k exec "$pod" -- node -e "$(tcp_probe $target)" 2>/dev/null || true)"
     # Only a probe result proves a refused connection: a failed exec prints

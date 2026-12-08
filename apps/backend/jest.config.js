@@ -23,6 +23,12 @@ if (process.env.TEST_TYPE === "integration:redis" && !process.env.REDIS_URL) {
   throw new Error("Redis integration tests require REDIS_URL to point at a disposable password-protected Redis instance");
 }
 
+if (process.env.TEST_TYPE === "integration:redis" && !process.env.CACHE_REDIS_URL) {
+  // The caching suite proves the Caching Module on its own Redis server, as in the cluster.
+  // eslint-disable-next-line @medusajs/use-medusa-error-not-generic-error
+  throw new Error("Redis integration tests require CACHE_REDIS_URL to point at a second disposable Redis server for the cache");
+}
+
 const { loadEnv } = require("@medusajs/framework/utils");
 loadEnv("test", process.cwd());
 
@@ -45,6 +51,7 @@ module.exports = {
   // The build output holds compiled copies of the specs.
   testPathIgnorePatterns: ["/node_modules/", "/.medusa/"],
   setupFiles: ["./integration-tests/setup.js"],
+  setupFilesAfterEnv: ["./integration-tests/setup-cache.js"],
 };
 
 if (process.env.TEST_TYPE === "integration:http") {
