@@ -22,8 +22,10 @@ import { buildRedisTlsOptions, type RedisTlsOptions } from "./redis-config";
  * of this backend pass no `cache` option, so they always read PostgreSQL.
  *
  * The module clears entries by entity tags on every module event, in the
- * process that emits the event and again in the worker. The Redis provider
- * keeps the entries in one Redis, so a clear reaches every API pod.
+ * process that emits the event: at once and again two seconds later. It
+ * queues no event bus job for that (#338): see
+ * src/modules/caching/in-process-invalidation.ts. The Redis provider keeps
+ * the entries in one Redis, so a clear reaches every API pod.
  *
  * Memory: the cache must never fill the Redis of sessions, events, workflows
  * and locks, which refuses writes when it is full (`noeviction`). So the cache
@@ -37,9 +39,13 @@ import { buildRedisTlsOptions, type RedisTlsOptions } from "./redis-config";
  * configuration: Medusa reads that variable before the project's flags.
  */
 
-/** Package names Medusa resolves for the Caching Module and its Redis provider. */
+/**
+ * What Medusa resolves for the Caching Module and its Redis provider. The
+ * module is Medusa's Caching Module with in-process invalidation: see
+ * src/modules/caching/index.ts.
+ */
 export const CACHING_PACKAGES = {
-  module: "@medusajs/medusa/caching",
+  module: "./src/modules/caching",
   redisProvider: "@medusajs/medusa/caching-redis",
 } as const;
 

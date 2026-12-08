@@ -26,7 +26,7 @@ describe("buildCachingConfig", () => {
       featureFlags: { caching: true },
       modules: {
         caching: {
-          resolve: "@medusajs/medusa/caching",
+          resolve: "./src/modules/caching",
           options: {
             ttl: DEFAULT_CACHE_TTL_SECONDS,
             providers: [
@@ -217,7 +217,7 @@ describe("medusa-config.ts", () => {
     const config = loadConfig({ REDIS_URL, CACHE_REDIS_URL });
 
     expect(config.featureFlags.caching).toBe(true);
-    expect(config.modules.caching.resolve).toBe("@medusajs/medusa/caching");
+    expect(config.modules.caching.resolve).toBe("./src/modules/caching");
     expect(config.modules.caching.options.providers[0].options.redisUrl).toBe(CACHE_REDIS_URL);
     // The shared Redis keeps sessions, events, workflows and locks.
     expect(config.projectConfig.redisUrl).toBe(REDIS_URL);

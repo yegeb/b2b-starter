@@ -94,8 +94,10 @@ CACHE_FIELDS = (
 
 # The BullMQ queue of Medusa's Redis event bus (BullMQ 5): its job lists and
 # sets, and its job counter. Completed jobs are removed, so the lists hold
-# the backlog of the worker. The Caching Module subscribes to every event,
-# so with the cache every event becomes a job (#305).
+# the backlog of the worker. Until #338 the Caching Module subscribed to
+# every event, so with the cache every event became a job (#305). It now
+# clears the cache in the emitting process, and only events with a
+# subscriber become jobs.
 EVENT_QUEUE_PREFIX = "RedisEventBusService:events-queue:"
 EVENT_QUEUE_FIELDS = (
     ("events_waiting", "LLEN", "wait"),
