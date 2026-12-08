@@ -130,6 +130,7 @@ REDIS_HOST="$(out .redis_host.value)"
 API_GSA="$(out '.kubernetes_service_accounts.value["b2b/api"]')"
 WORKER_GSA="$(out '.kubernetes_service_accounts.value["b2b/worker"]')"
 MIGRATION_GSA="$(out '.kubernetes_service_accounts.value["b2b/migration"]')"
+STOREFRONT_GSA="$(out '.kubernetes_service_accounts.value["b2b/storefront"]')"
 for name in CLOUD_STORAGE_ORIGINALS_BUCKET CLOUD_STORAGE_CATALOG_BUCKET CLOUD_STORAGE_FILES_BUCKET \
   CLOUD_STORAGE_IMAGE_RESULTS_BUCKET CLOUD_STORAGE_QUOTE_DOCUMENTS_BUCKET; do
   value="$(out ".bucket_env.value.$name")"

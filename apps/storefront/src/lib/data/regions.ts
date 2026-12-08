@@ -1,37 +1,28 @@
 "use server"
 
-import { sdk } from "@/lib/config"
+import { readCatalog } from "@/lib/data/catalog-cache"
 import medusaError from "@/lib/util/medusa-error"
 import { HttpTypes } from "@medusajs/types"
-import { getCacheOptions } from "./cookies"
 
 export const listRegions = async (): Promise<HttpTypes.StoreRegion[]> => {
-  const next = {
-    ...(await getCacheOptions("regions")),
-  }
-
-  return sdk.client
-    .fetch<{ regions: HttpTypes.StoreRegion[] }>(`/store/regions`, {
-      method: "GET",
-      next,
-    })
-    .then(({ regions }: { regions: HttpTypes.StoreRegion[] }) => regions)
+  return readCatalog<{ regions: HttpTypes.StoreRegion[] }>(
+    `/store/regions`,
+    {},
+    { priced: false }
+  )
+    .then(({ regions }) => regions)
     .catch(medusaError)
 }
 
 export const retrieveRegion = async (
   id: string
 ): Promise<HttpTypes.StoreRegion> => {
-  const next = {
-    ...(await getCacheOptions(["regions", id].join("-"))),
-  }
-
-  return sdk.client
-    .fetch<{ region: HttpTypes.StoreRegion }>(`/store/regions/${id}`, {
-      method: "GET",
-      next,
-    })
-    .then(({ region }: { region: HttpTypes.StoreRegion }) => region)
+  return readCatalog<{ region: HttpTypes.StoreRegion }>(
+    `/store/regions/${id}`,
+    {},
+    { priced: false }
+  )
+    .then(({ region }) => region)
     .catch(medusaError)
 }
 

@@ -1,7 +1,6 @@
 "use server"
 
-import { sdk } from "@/lib/config"
-import { getAuthHeaders, getCacheOptions } from "@/lib/data/cookies"
+import { readCatalog } from "@/lib/data/catalog-cache"
 import { getRegion } from "@/lib/data/regions"
 import { sortProducts } from "@/lib/util/sort-products"
 import { SortOptions } from "@/modules/store/components/refinement-list/sort-products"
@@ -14,53 +13,28 @@ export const getProductsById = async ({
   ids: string[]
   regionId: string
 }) => {
-  const headers = {
-    ...(await getAuthHeaders()),
-  }
-
-  const next = {
-    ...(await getCacheOptions("products")),
-  }
-
-  return sdk.client
-    .fetch<{ products: HttpTypes.StoreProduct[] }>(`/store/products`, {
-      credentials: "include",
-      method: "GET",
-      query: {
-        id: ids,
-        region_id: regionId,
-        fields:
-          "*variants,*variants.calculated_price,*variants.inventory_quantity",
-      },
-      headers,
-      next,
-    })
-    .then(({ products }) => products)
+  return readCatalog<{ products: HttpTypes.StoreProduct[] }>(
+    `/store/products`,
+    {
+      id: ids,
+      region_id: regionId,
+      fields: "*variants,*variants.calculated_price,*variants.inventory_quantity",
+    },
+    { priced: true }
+  ).then(({ products }) => products)
 }
 
 export const getProductByHandle = async (handle: string, regionId: string) => {
-  const headers = {
-    ...(await getAuthHeaders()),
-  }
-
-  const next = {
-    ...(await getCacheOptions("products")),
-  }
-
-  return sdk.client
-    .fetch<{ products: HttpTypes.StoreProduct[] }>(`/store/products`, {
-      credentials: "include",
-      method: "GET",
-      query: {
-        handle,
-        region_id: regionId,
-        fields:
-          "*variants.calculated_price,+variants.inventory_quantity,+variants.manage_inventory,+variants.allow_backorder,+metadata,+tags",
-      },
-      headers,
-      next,
-    })
-    .then(({ products }) => products[0])
+  return readCatalog<{ products: HttpTypes.StoreProduct[] }>(
+    `/store/products`,
+    {
+      handle,
+      region_id: regionId,
+      fields:
+        "*variants.calculated_price,+variants.inventory_quantity,+variants.manage_inventory,+variants.allow_backorder,+metadata,+tags",
+    },
+    { priced: true }
+  ).then(({ products }) => products[0])
 }
 
 export const listProducts = async ({
@@ -90,32 +64,17 @@ export const listProducts = async ({
     }
   }
 
-  const headers = {
-    ...(await getAuthHeaders()),
-  }
-
-  const next = {
-    ...(await getCacheOptions("products")),
-  }
-
-  return sdk.client
-    .fetch<{ products: HttpTypes.StoreProduct[]; count: number }>(
-      `/store/products`,
-      {
-        credentials: "include",
-        method: "GET",
-        query: {
-          limit,
-          offset,
-          region_id: region.id,
-          fields: "*variants.calculated_price,*variants.options",
-          ...queryParams,
-        },
-        headers,
-        next,
-      }
-    )
-    .then(({ products, count }) => {
+  return readCatalog<{ products: HttpTypes.StoreProduct[]; count: number }>(
+    `/store/products`,
+    {
+      limit,
+      offset,
+      region_id: region.id,
+      fields: "*variants.calculated_price,*variants.options",
+      ...queryParams,
+    },
+    { priced: true }
+  ).then(({ products, count }) => {
       const nextPage = count > offset + limit ? pageParam + 1 : null
 
       return {

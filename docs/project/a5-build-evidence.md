@@ -141,6 +141,11 @@ These routes set `dynamicParams = true`, so their pages then render on demand.
 4. It migrates and seeds that database, builds the backend and creates a generated admin user.
 5. It starts the API, waits for its health endpoint and reads the seeded publishable key through the Admin API.
 6. It builds the storefront again against that API.
+   It starts that build behind a proxy that counts the requests to the API and runs the shared catalog cache scenario of `scripts/lib/catalog-cache-scenario.mjs` ([issue 317](https://github.com/yegeb/b2b-starter/issues/317)).
+   The scenario creates two companies with their own customer groups, price lists and buyers.
+   Each buyer and a visitor who is not signed in must always see their own price on the search page.
+   A repeated view must send no catalog request to the API.
+   A price list change, a base price change and the removal of a company from its customer group must reach the pages within 15 seconds.
 7. It stops the processes it started, drops the database it created and removes the temporary copy.
    It also does this when a step fails or when it receives SIGINT, SIGTERM or SIGHUP.
 8. It writes each log and `summary.json` to `BUILD_CHECK_OUTPUT_DIR` or a temporary directory.

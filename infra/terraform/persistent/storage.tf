@@ -116,6 +116,7 @@ locals {
     "b2b-redis-url"               = "REDIS_URL of the API and the worker"
     "b2b-jwt-secret"              = "JWT_SECRET of the API and the worker"
     "b2b-cookie-secret"           = "COOKIE_SECRET of the API and the worker"
+    "b2b-revalidate-secret"       = "Secret of the storefront revalidation route, which the worker calls (#317)"
   }
 }
 
