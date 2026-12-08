@@ -63,6 +63,7 @@ from b2b_load.preflight import (  # noqa: E402
     FIXED_REPLICAS,
     PREFLIGHT_MODES,
     PreflightError,
+    only_terminating,
     preflight,
 )
 from b2b_load.workers import (  # noqa: E402
@@ -406,6 +407,11 @@ def current_context() -> str | None:
     return done.stdout.strip() or None
 
 
+# The longest wait for terminating API pods before a run: their grace
+# period of 90 s (infra/kubernetes/api.yaml) and a margin.
+TERMINATING_WAIT_S = 120
+
+
 def check_cluster(args) -> tuple[dict | None, str | None]:
     """Run the scaling mode preflight of a fixed or hpa run.
 
@@ -419,24 +425,31 @@ def check_cluster(args) -> tuple[dict | None, str | None]:
         error = cluster_credentials(cluster, targets["project"])
         if error:
             return None, f"the cluster credentials are not available ({error})"
-    objects, error = kubectl_json(
-        ["get", "nodes,hpa,deployments", "-n", cluster["namespace"], "-o", "json"],
-        KUBECTL_TIMEOUT_S,
-    )
-    if error:
-        return None, f"kubectl cannot read the cluster ({error})"
-    try:
-        record = preflight(
-            objects,
-            args.mode,
-            args.api_replicas,
-            cluster["namespace"],
-            targets["deployments"]["api"],
-            targets["hpa"],
-            warm_start(args),
+    deadline = time.monotonic() + TERMINATING_WAIT_S
+    while True:
+        objects, error = kubectl_json(
+            ["get", "nodes,hpa,deployments", "-n", cluster["namespace"], "-o", "json"],
+            KUBECTL_TIMEOUT_S,
         )
-    except PreflightError as error:
-        return None, f"the cluster answer is not usable ({error})"
+        if error:
+            return None, f"kubectl cannot read the cluster ({error})"
+        try:
+            record = preflight(
+                objects,
+                args.mode,
+                args.api_replicas,
+                cluster["namespace"],
+                targets["deployments"]["api"],
+                targets["hpa"],
+                warm_start(args),
+            )
+        except PreflightError as error:
+            return None, f"the cluster answer is not usable ({error})"
+        # A pod that the HPA removed keeps serving through its preStop delay
+        # and grace period (#333): wait for it instead of refusing the run.
+        if not only_terminating(record["differences"]) or time.monotonic() >= deadline:
+            break
+        time.sleep(5)
     record["context"] = current_context()
     record["credentials"] = "current context" if args.skip_credentials else "gcloud dns endpoint"
     record["checked_utc"] = datetime.now(UTC).isoformat(timespec="seconds")

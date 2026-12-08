@@ -235,6 +235,11 @@ def differences(
     return found
 
 
+def only_terminating(differences: list[str]) -> bool:
+    """Whether the only differences are API pods that still terminate."""
+    return bool(differences) and all("terminating pod" in item for item in differences)
+
+
 def preflight(
     objects: dict,
     mode: str,

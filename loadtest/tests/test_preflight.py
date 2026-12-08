@@ -311,6 +311,24 @@ class RunLoadPreflightTest(unittest.TestCase):
             calls[1], ("kubectl", ["get", "nodes,hpa,deployments", "-n", "b2b", "-o", "json"])
         )
 
+    def test_the_preflight_waits_for_terminating_api_pods(self):
+        terminating = fixed(4)
+        item(terminating, "Deployment", "api")["status"]["terminatingReplicas"] = 2
+        answers = [terminating, fixed(4)]
+        with (
+            mock.patch.object(run_load, "kubectl_json", lambda _a, _t: (answers.pop(0), None)),
+            mock.patch.object(run_load, "cluster_credentials", lambda _c, _p: None),
+            mock.patch.object(run_load, "current_context", lambda: "gke_test"),
+            mock.patch.object(run_load.time, "sleep", lambda _s: None),
+        ):
+            args, *_ = run_load.parse_args(
+                self.argv("fixed", "--api-replicas", "4", "--users", "4")
+            )
+            record, error = run_load.check_cluster(args)
+        self.assertIsNone(error)
+        self.assertTrue(record["passed"])
+        self.assertEqual(answers, [])
+
     def test_a_passed_preflight_goes_into_the_manifest(self):
         status, _calls, locust, out, _err = self.run_main(
             ["fixed", "--api-replicas", "4", "--users", "4"], fixed(4)
