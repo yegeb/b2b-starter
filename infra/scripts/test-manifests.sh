@@ -410,6 +410,18 @@ if ! ruby -ryaml -e '
   fail "api.yaml, worker.yaml, gateway.yaml or network-policies.yaml: probes"
 fi
 
+# An API pod keeps serving for 60 s after it starts to terminate, because the
+# load balancer still sends requests to a detached pod (#323), and Medusa has
+# 30 s after that to stop.
+if ! ruby -ryaml -e '
+  pod = YAML.load_stream(File.read(ARGV[0])).find { |d| d && d["kind"] == "Deployment" }["spec"]["template"]["spec"]
+  api = pod["containers"].find { |c| c["name"] == "api" }
+  abort "preStop #{api["lifecycle"]}" unless api["lifecycle"] == {"preStop" => {"sleep" => {"seconds" => 60}}}
+  abort "grace #{pod["terminationGracePeriodSeconds"]}" unless pod["terminationGracePeriodSeconds"] == 90' \
+  "$WORK/api.yaml"; then
+  fail "api.yaml: shutdown delay"
+fi
+
 # The entrypoint script, run outside a container with a temporary directory.
 ruby -ryaml -e 'puts YAML.load_stream(File.read(ARGV[0])).find { |d| d["metadata"]["name"] == "backend-entrypoint" }["data"]["entrypoint.sh"]' \
   "$WORK/config.yaml" > "$WORK/entrypoint.sh"
