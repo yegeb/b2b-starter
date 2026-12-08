@@ -478,6 +478,21 @@ if ! ruby -ryaml -e '
   fail "api.yaml: shutdown delay"
 fi
 
+# An API pod on a node that has run for less than 300 s is not ready, because
+# the load balancer cannot connect to some of its connections yet (#336). The
+# worker serves no traffic and keeps the check off.
+if ! ruby -ryaml -e '
+  env = lambda do |file, name|
+    pod = YAML.load_stream(File.read(file)).find { |d| d && d["kind"] == "Deployment" }["spec"]["template"]["spec"]
+    pod["containers"].find { |c| c["name"] == name }["env"].find { |e| e["name"] == "B2B_READY_MIN_NODE_UPTIME_SECONDS" }
+  end
+  api = env.call(ARGV[0], "api")
+  abort "api #{api.inspect}" unless api == {"name" => "B2B_READY_MIN_NODE_UPTIME_SECONDS", "value" => "300"}
+  abort "worker" unless env.call(ARGV[1], "worker").nil?' \
+  "$WORK/api.yaml" "$WORK/worker.yaml"; then
+  fail "api.yaml or worker.yaml: new node readiness"
+fi
+
 # The entrypoint script, run outside a container with a temporary directory.
 ruby -ryaml -e 'puts YAML.load_stream(File.read(ARGV[0])).find { |d| d["metadata"]["name"] == "backend-entrypoint" }["data"]["entrypoint.sh"]' \
   "$WORK/config.yaml" > "$WORK/entrypoint.sh"
