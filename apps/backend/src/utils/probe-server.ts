@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import http from "node:http"
 import { Worker, isMainThread, workerData } from "node:worker_threads"
 
@@ -17,7 +18,7 @@ import { Worker, isMainThread, workerData } from "node:worker_threads"
  *
  * | Path     | HTTP 200 when                                               |
  * | -------- | ----------------------------------------------------------- |
- * | `/ready` | the HTTP server listens and the heartbeat is at most 30 s old |
+ * | `/ready` | the HTTP server listens, the heartbeat is at most 30 s old and the node is old enough |
  * | `/live`  | the heartbeat is at most 120 s old                          |
  *
  * A busy main thread still runs its timers between requests, so the heartbeat
@@ -31,6 +32,15 @@ import { Worker, isMainThread, workerData } from "node:worker_threads"
  *
  * Kubernetes removes a terminating pod from the Service and the load balancer
  * itself, so the probes do not track the shutdown.
+ *
+ * `B2B_READY_MIN_NODE_UPTIME_SECONDS` keeps `/ready` failing until the node has
+ * run that long (#336). For the first minutes of a new node, the load balancer
+ * cannot connect to its pods on some connections, although its health check
+ * passes: in the scale-ups of 7 and 8 December, 234 of the 240 connection
+ * timeouts to serving pods went to pods on nodes less than 300 s old, while
+ * these pods answered every other request within 1 s. New pods on older nodes
+ * had none. GKE makes the readiness of a pod wait for the load balancer health
+ * check, so the pod also stays out of the Service until then.
  */
 
 /** Default port of the probe server. `B2B_PROBE_PORT` overrides it. */
@@ -52,6 +62,56 @@ export const READY_MAX_STALL_MS = 30_000
  */
 export const LIVE_MAX_STALL_MS = 120_000
 
+/**
+ * Time of the node's boot, in milliseconds since the epoch, from
+ * `/proc/uptime`. A container shares the uptime of its node. Undefined where
+ * the file does not exist, such as on macOS.
+ */
+export function nodeBootTime(
+  now: number = Date.now(),
+  read: () => string = () => readFileSync("/proc/uptime", "utf8")
+): number | undefined {
+  let uptime: number
+  try {
+    uptime = Number.parseFloat(read().split(" ")[0])
+  } catch {
+    return undefined
+  }
+  return Number.isFinite(uptime) && uptime >= 0 ? now - Math.round(uptime * 1000) : undefined
+}
+
+/**
+ * Reads the smallest node uptime for `/ready`, in milliseconds. A missing or
+ * blank `B2B_READY_MIN_NODE_UPTIME_SECONDS` gives 0, which turns the check off.
+ */
+export function minNodeUptime(env: Record<string, string | undefined> = process.env): number {
+  const value = env.B2B_READY_MIN_NODE_UPTIME_SECONDS?.trim()
+  if (!value) {
+    return 0
+  }
+  if (!/^\d+$/.test(value)) {
+    // Startup configuration error before Medusa loads: no HTTP response maps to it.
+    // eslint-disable-next-line @medusajs/use-medusa-error-not-generic-error
+    throw new Error(
+      `B2B_READY_MIN_NODE_UPTIME_SECONDS must be a whole number of seconds. Received "${value}".`
+    )
+  }
+  return Number(value) * 1000
+}
+
+/**
+ * The node age check of `/ready`. Without a boot time the check passes: a
+ * pod that cannot read its node uptime serves as it did before the check.
+ */
+export type NodeAgeCheck = {
+  /** Smallest node uptime, in milliseconds. 0 turns the check off. */
+  minUptimeMs: number
+  /** Time of the node's boot, in milliseconds since the epoch. */
+  bootAt?: number
+}
+
+const noNodeAgeCheck: NodeAgeCheck = { minUptimeMs: 0 }
+
 /** Layout of the shared memory: the heartbeat time, then the serving flag. */
 const HEARTBEAT_INDEX = 0
 const SERVING_INDEX = 2
@@ -70,17 +130,30 @@ export type ProbeState = {
 export type ProbeAnswer = { status: number; body: string }
 
 /** The answer of one probe request. */
-export function probeAnswer(path: string, state: ProbeState, now: number): ProbeAnswer {
+export function probeAnswer(
+  path: string,
+  state: ProbeState,
+  now: number,
+  nodeAge: NodeAgeCheck = noNodeAgeCheck
+): ProbeAnswer {
   const stall = Math.max(0, now - state.heartbeatAt)
   const stallText = `heartbeat ${(stall / 1000).toFixed(1)} s ago`
   switch (path.split("?")[0]) {
-    case "/ready":
+    case "/ready": {
       if (!state.serving) {
         return { status: 503, body: "starting" }
+      }
+      const uptime = nodeAge.bootAt === undefined ? undefined : now - nodeAge.bootAt
+      if (uptime !== undefined && uptime < nodeAge.minUptimeMs) {
+        return {
+          status: 503,
+          body: `new node, up ${(uptime / 1000).toFixed(1)} s of ${(nodeAge.minUptimeMs / 1000).toFixed(0)} s`,
+        }
       }
       return stall <= READY_MAX_STALL_MS
         ? { status: 200, body: `ready, ${stallText}` }
         : { status: 503, body: `main thread stalled, ${stallText}` }
+    }
     case "/live":
       return stall <= LIVE_MAX_STALL_MS
         ? { status: 200, body: `live, ${stallText}` }
@@ -119,11 +192,15 @@ export class ProbeMemory {
 }
 
 /** Creates the HTTP server of the probe thread. */
-export function createProbeServer(memory: ProbeMemory, now: () => number = Date.now): http.Server {
+export function createProbeServer(
+  memory: ProbeMemory,
+  now: () => number = Date.now,
+  nodeAge: NodeAgeCheck = noNodeAgeCheck
+): http.Server {
   return http.createServer((request, response) => {
     const answer =
       request.method === "GET" || request.method === "HEAD"
-        ? probeAnswer(request.url ?? "/", memory.read(), now())
+        ? probeAnswer(request.url ?? "/", memory.read(), now(), nodeAge)
         : { status: 405, body: "method not allowed" }
     response.writeHead(answer.status, {
       "Content-Type": "text/plain; charset=utf-8",
@@ -152,7 +229,9 @@ export function probePort(env: Record<string, string | undefined> = process.env)
   return port
 }
 
-type ThreadData = { [threadMarker]: { port: number; buffer: SharedArrayBuffer } }
+type ThreadData = {
+  [threadMarker]: { port: number; buffer: SharedArrayBuffer; nodeAge: NodeAgeCheck }
+}
 
 /**
  * Starts the heartbeat, marks the process as serving while an HTTP server of
@@ -162,7 +241,7 @@ type ThreadData = { [threadMarker]: { port: number; buffer: SharedArrayBuffer } 
  * probe thread, or nothing when it did not install.
  */
 export function installProbes(
-  options: { port?: number; serverClass?: typeof http.Server } = {}
+  options: { port?: number; serverClass?: typeof http.Server; nodeAge?: NodeAgeCheck } = {}
 ): { memory: ProbeMemory; thread: Worker } | undefined {
   const serverClass = options.serverClass ?? http.Server
   const prototype = serverClass.prototype as http.Server & { [installed]?: true }
@@ -182,7 +261,14 @@ export function installProbes(
     return listen.apply(this, args as Parameters<typeof listen>)
   } as typeof listen
 
-  const data: ThreadData = { [threadMarker]: { port: options.port ?? probePort(), buffer: memory.buffer } }
+  const minUptimeMs = minNodeUptime()
+  const nodeAge = options.nodeAge ?? {
+    minUptimeMs,
+    bootAt: minUptimeMs > 0 ? nodeBootTime() : undefined,
+  }
+  const data: ThreadData = {
+    [threadMarker]: { port: options.port ?? probePort(), buffer: memory.buffer, nodeAge },
+  }
   const thread = new Worker(__filename, { workerData: data })
   // The probe thread must not keep a stopping process alive.
   thread.unref()
@@ -196,7 +282,7 @@ export function installProbes(
 
 /** Entry point of the probe thread. */
 function runProbeThread(data: ThreadData[typeof threadMarker]): void {
-  const server = createProbeServer(new ProbeMemory(data.buffer))
+  const server = createProbeServer(new ProbeMemory(data.buffer), Date.now, data.nodeAge)
   server.on("error", (error) => {
     throw error
   })

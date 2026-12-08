@@ -127,6 +127,17 @@ spec:
             # stopped server.
             - name: B2B_SERVER_NODE_OPTIONS
               value: --require=/app/src/preload/http-keep-alive.js --require=/app/src/preload/probes.js --require=/app/src/preload/store-admission.js --max-semi-space-size=64
+            # /ready fails until the node has run for 300 s (#336). For the
+            # first minutes of a new node, the load balancer cannot connect
+            # to its pods on some connections although its health check
+            # passes: in the scale-ups of 7 and 8 December, 234 of 240
+            # connection timeouts to serving pods (HTTP 503 after 4.5 s)
+            # went to pods on nodes less than 300 s old, the last at 276 s
+            # after the VM was created. New pods on older nodes had none.
+            # GKE's load balancer readiness gate keeps such a pod out of the
+            # Service as well. A pod on an older node is ready as before.
+            - name: B2B_READY_MIN_NODE_UPTIME_SECONDS
+              value: "300"
             - name: B2B_SECRETS
               value: database-url=DATABASE_URL redis-url=REDIS_URL jwt-secret=JWT_SECRET cookie-secret=COOKIE_SECRET
           envFrom:
@@ -159,7 +170,8 @@ spec:
           # Service within 40 s of its last heartbeat beyond 30 s, and a stuck
           # one restarts within 150 s. The startup probe still asks Medusa on
           # port 9000, so a pod starts to receive traffic only after Medusa
-          # itself answered.
+          # itself answered. On a node that has run for less than
+          # B2B_READY_MIN_NODE_UPTIME_SECONDS, /ready also fails (#336).
           startupProbe:
             httpGet:
               path: /health

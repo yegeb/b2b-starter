@@ -350,7 +350,9 @@ expect "the new worker processed the event emitted while it was stopped" wait_pr
 record_processed "$SINCE" worker-restart.txt
 
 k rollout restart deployment/api
-k rollout status deployment/api --timeout=5m
+# A new pod on a node that has run for less than 300 s is ready only after
+# that (#336), so a rollout that adds a node takes up to about 7 minutes.
+k rollout status deployment/api --timeout=10m
 forward_api
 expect "API /health after the restart" curl -fsS -o /dev/null "$API/health"
 expect "the Admin session token works after the API restart" \
