@@ -5,8 +5,9 @@
 # of the variables of each root, without its resources, providers or backend:
 # - the default and every profile file pass the validations;
 # - six t2d-standard-4 nodes pass (#294);
+# - a dedicated e2-standard-2 Redis VM passes (#309);
 # - a node pool above 24 vCPU at its cap, an unknown node machine type and an
-#   unknown PostgreSQL machine type are refused.
+#   unknown PostgreSQL or Redis machine type are refused.
 set -euo pipefail
 # shellcheck source=lib.sh source-path=SCRIPTDIR
 B2B_SESSION_LOG_DIR="$(mktemp -d)" source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -57,6 +58,8 @@ plan_refused session "an unknown node machine type" -var node_machine_type=e2-st
 plan_refused session "no node" -var max_node_count=0
 plan_ok persistent "a c2d-standard-4 PostgreSQL VM" -var postgres_machine_type=c2d-standard-4
 plan_refused persistent "an unknown PostgreSQL machine type" -var postgres_machine_type=e2-standard-8
+plan_ok persistent "a dedicated e2-standard-2 Redis VM" -var redis_machine_type=e2-standard-2
+plan_refused persistent "an unknown Redis machine type" -var redis_machine_type=e2-standard-4
 
 echo "sizing validation failures=$failures"
 exit "$failures"
