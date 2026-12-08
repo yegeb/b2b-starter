@@ -16,6 +16,7 @@
 # - the plan scope test of function-triggers.sh and the function archive test
 # - the acknowledgement deadline test of function-ack-deadlines.sh
 # - that every log read with a label selector sets --tail (#241)
+# - the decision tests of the API headroom re-pack Job (#301)
 set -euo pipefail
 
 INFRA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -75,4 +76,5 @@ fi
 "$INFRA_DIR/scripts/test-function-ack-deadlines.sh"
 "$INFRA_DIR/scripts/test-verify-release.sh"
 python3 "$INFRA_DIR/scripts/test-package-functions.py"
+node --test "$INFRA_DIR/scripts/test-api-headroom-repack.mjs"
 echo "infrastructure static checks passed"
