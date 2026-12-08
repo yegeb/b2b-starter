@@ -205,6 +205,13 @@ class CatalogueTest(unittest.TestCase):
         self.assertGreaterEqual(built.segments[1].spawn_rate, 20.0)
         self.assertIn("recovery", scenarios.get("overload").checks)
 
+    def test_the_plateau_holds_80_percent_after_a_slow_ramp(self):
+        plateau = scenarios.get("plateau")
+        built = plateau.build(800)
+        self.assertEqual((built.users, built.spawn_rate), (640, 2.0))
+        self.assertEqual((built.warmup_s, built.measure_s, built.cooldown_s), (180, 420, 60))
+        self.assertEqual((plateau.modes, plateau.mix), (("hpa",), scenarios.DEFAULT_MIX))
+
     def test_the_spike_jumps_from_a_quarter_to_the_capacity_at_a_high_rate(self):
         spike = scenarios.get("spike").build(240).segments
         self.assertEqual([(s.name, s.users) for s in spike[:2]], [("baseline", 60), ("spike", 240)])

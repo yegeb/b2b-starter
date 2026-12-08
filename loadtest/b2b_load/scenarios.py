@@ -199,9 +199,15 @@ def _spike(capacity: int) -> SegmentProfile:
     )
 
 
-def _staged(factor: float, measure_s: int, warmup_s: int = 120, cooldown_s: int = 120):
+def _staged(
+    factor: float,
+    measure_s: int,
+    warmup_s: int = 120,
+    cooldown_s: int = 120,
+    spawn_rate: float = 5.0,
+):
     def build(capacity: int) -> StagedProfile:
-        return StagedProfile(share(capacity, factor), 5.0, warmup_s, measure_s, cooldown_s)
+        return StagedProfile(share(capacity, factor), spawn_rate, warmup_s, measure_s, cooldown_s)
 
     return build
 
@@ -306,6 +312,22 @@ CATALOGUE: dict[str, Scenario] = {
             modes=("hpa",),
             drop_order=2,
             notes=("Seed 1.5 times the capacity plus 5 slots.",),
+        ),
+        Scenario(
+            "plateau",
+            "Plateau for the HPA target sweep",
+            "#314",
+            "The default mix at 80 % of the capacity, reached at 2 new users a second, then "
+            "3 minutes of warm-up and 7 measured minutes. Run it once for each HPA CPU target "
+            "from the same rest state: the target that meets the limits with the fewest API "
+            "pods wins.",
+            _staged(0.8, 420, warmup_s=180, cooldown_s=60, spawn_rate=2.0),
+            modes=("hpa",),
+            drop_order=4,
+            notes=(
+                "Wait for the HPA minimum of API pods before each arm, so each target scales "
+                "out from the same state.",
+            ),
         ),
         Scenario(
             "spike",
