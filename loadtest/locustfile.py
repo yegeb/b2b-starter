@@ -36,6 +36,7 @@ Variables:
 
 from __future__ import annotations
 
+import functools
 import itertools
 import json
 import os
@@ -46,7 +47,7 @@ from pathlib import Path
 
 import gevent
 import psutil
-from locust import FastHttpUser, LoadTestShape, between, events, task
+from locust import FastHttpUser, LoadTestShape, argument_parser, between, events, task
 from locust.exception import StopUser
 from locust.runners import LocalRunner, MasterRunner, WorkerRunner
 
@@ -111,6 +112,17 @@ elif os.environ.get("LOAD_PROFILE") == "segments":
         raise SystemExit(f"LOAD_STEP_LIMITS must be one of {', '.join(STEP_LIMITS)}.")
     if SEGMENTS.users != USERS:
         raise SystemExit("LOAD_USERS must be the peak user count of LOAD_SEGMENTS.")
+
+if PROCESSES > 1:
+    # A Locust 2.47 worker handles each spawn message of the master with a
+    # full argument parse for every option in the message
+    # (WorkerRunner.handle_message calls argument_parser.default_args_dict()
+    # in a comprehension). The master sends one such message a second while
+    # the user count changes, so a worker spent about 0.6 s of CPU on each
+    # and blocked its users meanwhile: 63 % of a core at 90 users in the
+    # warm-up of fd807a0-fsceil-hpa-ceiling-u1200-r1, 75 % of it in this
+    # parse. The defaults do not change during a run, so parse them once.
+    argument_parser.default_args_dict = functools.cache(argument_parser.default_args_dict)
 
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 # local: one process runs the users and the shape. master and worker: a run
