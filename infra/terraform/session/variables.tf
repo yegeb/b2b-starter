@@ -25,6 +25,23 @@ variable "initial_node_count" {
   default     = 1
 }
 
+variable "min_node_count" {
+  description = "Lower bound of the cluster autoscaler. The trial-max profile keeps its cap (#341)."
+  type        = number
+  default     = 1
+
+  # The cluster autoscaler does not count a node that it drains toward the
+  # cap, and that VM keeps its vCPU until GKE deletes it. When the cap uses
+  # the whole quota, a scale-up during a drain fails with "GCE quota
+  # exceeded", and the node pool then waits in a backoff of 20 to 30 minutes
+  # (#341). Such a profile sets the minimum to the cap, so the autoscaler
+  # never removes a node. test-manifests.sh checks that.
+  validation {
+    condition     = var.min_node_count >= 1 && var.min_node_count <= var.max_node_count
+    error_message = "The node pool keeps at least one node and at most max_node_count nodes."
+  }
+}
+
 variable "max_node_count" {
   description = "Upper bound of the cluster autoscaler. PDF section 3.1 plans two nodes; the P2 runs of 5 December 2026 need four for the HPA maximum of eight API pods, and the trial-max profile uses six e2-standard-4 nodes (#69)."
   type        = number

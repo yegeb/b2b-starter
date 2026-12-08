@@ -7,7 +7,8 @@
 # 3. Start both data VMs and wait until their startup scripts report ready
 #    from the current boot. A VM that still runs, as after an interrupted
 #    teardown, keeps its readiness.
-# 4. Write the kubectl credentials of the cluster.
+# 4. Write the kubectl credentials of the cluster, and add the nodes that the
+#    node pool lacks below its minimum (#341).
 # 5. Check that a repeat plan of both roots shows no changes.
 # 6. Deploy the recorded backend release (infra/kubernetes/release.env) with
 #    deploy-release.sh: the migration Job, then the API and the worker. Set
@@ -72,6 +73,27 @@ for vm in "${DATA_VMS[@]}"; do
 done
 
 kube_credentials
+
+# A new pool starts with initial_node_count nodes, but GKE does not add nodes
+# to a running pool when the apply raises its minimum: the cluster autoscaler
+# waits until pods need them. A pool that keeps its cap (trial-max, #341)
+# then grows only under load, so the release and the next load test would
+# start on fewer nodes than the profile plans.
+pool_min="$(gcloud container node-pools describe "$NODE_POOL" --cluster="$CLUSTER" --zone="$ZONE" --project="$PROJECT" --format='value(autoscaling.minNodeCount)')"
+pool_nodes="$(kubectl get nodes -l "cloud.google.com/gke-nodepool=$NODE_POOL" --no-headers | wc -l | tr -d ' ')"
+if [ "${pool_min:-0}" -gt "$pool_nodes" ]; then
+  say "the node pool has $pool_nodes nodes, below its minimum of $pool_min: resizing it"
+  gcloud container clusters resize "$CLUSTER" --node-pool="$NODE_POOL" --num-nodes="$pool_min" --zone="$ZONE" --project="$PROJECT" --quiet
+  for _ in $(seq 1 60); do
+    ready="$(kubectl get nodes -l "cloud.google.com/gke-nodepool=$NODE_POOL" --no-headers | awk '$2 == "Ready"' | wc -l | tr -d ' ')"
+    [ "$ready" -ge "$pool_min" ] && break
+    sleep 10
+  done
+  if [ "$ready" -lt "$pool_min" ]; then
+    say "ERROR: $ready of $pool_min nodes are ready after 10 minutes"
+    exit 1
+  fi
+fi
 kubectl get nodes -o wide | tee "$RECORD/nodes.txt"
 
 say "checking that a repeat plan of both roots shows no changes"

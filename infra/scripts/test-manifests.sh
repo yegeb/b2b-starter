@@ -187,6 +187,10 @@ fi
 # - the nodes at the cap, the PostgreSQL VM, the Redis VM and the Locust VM
 #   (2) fit the 32 vCPU of CPUS_ALL_REGIONS, and the T2D machines among them
 #   fit the 24 vCPU of the T2D quota (#309);
+# - a node pool whose cap leaves less than one node of either quota free
+#   keeps its cap as its minimum: the cluster autoscaler does not count a
+#   node that it drains, so a scale-up during a drain would exceed the quota
+#   and leave the pool in a backoff of 20 to 30 minutes (#341);
 # - the API pods that fit on a node by request, at the mean use of 600m
 #   under load, fit the CPU of the node, so the cluster autoscaler adds a
 #   node before the pods of a node need more CPU than it has;
@@ -254,6 +258,10 @@ total_vcpu = nodes * vcpus.fetch(type) + vcpus.fetch(persistent["postgres_machin
 abort "#{total_vcpu} vCPU at the peak, above 32" if total_vcpu > 32
 t2d_vcpu = [[type, nodes], [persistent["postgres_machine_type"], 1], [persistent["redis_machine_type"], 1]].sum { |t, n| t.start_with?("t2d-") ? n * vcpus.fetch(t) : 0 }
 abort "#{t2d_vcpu} T2D vCPU at the peak, above 24" if t2d_vcpu > 24
+spare = [32 - total_vcpu, type.start_with?("t2d-") ? 24 - t2d_vcpu : 32].min
+if spare < vcpus.fetch(type) && session["min_node_count"] != nodes
+  abort "#{spare} vCPU of quota left at the cap of #{nodes} nodes, less than one #{type} node: set min_node_count to #{nodes} (#341)"
+end
 system, single, mean_use = 613, 206, 600
 free = cpu - system
 per_node = free / api

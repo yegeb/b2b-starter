@@ -15,6 +15,16 @@
 node_machine_type = "t2d-standard-4"
 max_node_count    = 6
 
+# The six nodes stay up for the whole session (#341). At the cap the project
+# has no vCPU left, and the cluster autoscaler does not count a node that it
+# drains: in the overload runs of 8 December it removed nodes after a run,
+# asked for new ones when the next load started, and the new VM failed with
+# "GCE quota exceeded" while the old VMs still ran. The node pool then waited
+# in a backoff of 20 and 30 minutes, and 5 and 9 API pods stayed pending. A
+# node that is never removed never holds quota for a new one.
+min_node_count     = 6
+initial_node_count = 6
+
 # The Locust VM keeps two connections to the Gateway address for each user:
 # 1,500 users need about 3,000 ports to that address. 4096 ports on each of
 # the nine VMs at the peak use 36,864 of the 64,512 ports of the one NAT

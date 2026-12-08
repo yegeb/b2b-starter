@@ -4,10 +4,11 @@
 # terraform validate does not read variable files, so this test plans a copy
 # of the variables of each root, without its resources, providers or backend:
 # - the default and every profile file pass the validations;
-# - six t2d-standard-4 nodes pass (#294);
+# - six t2d-standard-4 nodes pass (#294), also as a fixed pool (#341);
 # - a dedicated e2-standard-2 Redis VM passes (#309);
 # - a node pool above 24 vCPU at its cap, an unknown node machine type and an
-#   unknown PostgreSQL or Redis machine type are refused.
+#   unknown PostgreSQL or Redis machine type are refused, and so is a node
+#   pool minimum of zero or above the cap.
 set -euo pipefail
 # shellcheck source=lib.sh source-path=SCRIPTDIR
 B2B_SESSION_LOG_DIR="$(mktemp -d)" source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -56,6 +57,9 @@ plan_refused session "seven t2d-standard-4 nodes (28 vCPU)" -var node_machine_ty
 plan_refused session "thirteen e2-standard-2 nodes (26 vCPU)" -var max_node_count=13
 plan_refused session "an unknown node machine type" -var node_machine_type=e2-standard-8 -var max_node_count=1
 plan_refused session "no node" -var max_node_count=0
+plan_ok session "a fixed pool of six t2d-standard-4 nodes" -var node_machine_type=t2d-standard-4 -var max_node_count=6 -var min_node_count=6
+plan_refused session "a node pool minimum above the cap" -var max_node_count=4 -var min_node_count=5
+plan_refused session "a node pool minimum of zero" -var min_node_count=0
 plan_ok persistent "a c2d-standard-4 PostgreSQL VM" -var postgres_machine_type=c2d-standard-4
 plan_refused persistent "an unknown PostgreSQL machine type" -var postgres_machine_type=e2-standard-8
 plan_ok persistent "a dedicated e2-standard-2 Redis VM" -var redis_machine_type=e2-standard-2

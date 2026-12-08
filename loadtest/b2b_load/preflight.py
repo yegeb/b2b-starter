@@ -10,7 +10,9 @@ the run when the cluster is not at the start state of that mode:
   its minimum replica count, all ready, on one node. This is the baseline
   that ``infra/scripts/k5-ramp.sh`` waits for. When the sizing profile keeps
   API headroom (``infra/kubernetes/api-headroom.yaml``), its placeholder
-  pods are all ready on one more node.
+  pods are all ready on one more node. A node pool that keeps more nodes
+  as its minimum (the trial-max profile keeps its cap, #341) rests on that
+  many nodes instead.
 - ``fixed``: no HPA exists, and the API runs the fixed replica count that
   the operator gives, all ready.
 - ``hpa`` with a warm start: the HPA exists and can compute a replica count,
@@ -19,11 +21,14 @@ the run when the cluster is not at the start state of that mode:
   use it, so they need not wait for the cluster to scale down.
 
 The helpers use only the standard library and take the parsed answer of
-``kubectl get nodes,hpa,deployments -n <namespace> -o json``, so the unit
-tests run on recorded answers.
+``kubectl get nodes,hpa,deployments -n <namespace> -o json`` and of the
+cluster autoscaler status ConfigMap, so the unit tests run on recorded
+answers.
 """
 
 from __future__ import annotations
+
+import re
 
 PREFLIGHT_MODES = ("fixed", "hpa")
 
@@ -42,6 +47,11 @@ HPA_BASELINE_NODES = 1
 # node, which the run is meant to have.
 HEADROOM_DEPLOYMENT = "api-headroom"
 
+# GKE writes the state of the cluster autoscaler, with the minimum and the
+# maximum of each node pool, into this ConfigMap.
+AUTOSCALER_STATUS = ("kube-system", "cluster-autoscaler-status")
+_MIN_SIZE = re.compile(r"^\s*minSize:\s*(\d+)\s*$", re.MULTILINE)
+
 
 class PreflightError(ValueError):
     """The kubectl answer does not have the expected form."""
@@ -58,11 +68,28 @@ def _condition(conditions: list | None, kind: str) -> str | None:
     return None
 
 
-def observe(objects: dict, deployment: str, hpa: str) -> dict:
-    """Summarize the scaling state from the kubectl answer.
+def pool_min_nodes(status: dict | None) -> int | None:
+    """The nodes that the cluster autoscaler keeps: the sum of the pool minimums.
+
+    ``status`` is the parsed ``cluster-autoscaler-status`` ConfigMap. Its
+    ``data.status`` is YAML text with a ``minSize`` for each node pool.
+    Return ``None`` when the answer is missing or names no minimum.
+    """
+    text = ((status or {}).get("data") or {}).get("status")
+    if not isinstance(text, str):
+        return None
+    sizes = [int(size) for size in _MIN_SIZE.findall(text)]
+    return sum(sizes) if sizes else None
+
+
+def observe(
+    objects: dict, deployment: str, hpa: str, autoscaler_status: dict | None = None
+) -> dict:
+    """Summarize the scaling state from the kubectl answers.
 
     Return the HPA (``None`` when it does not exist), the API Deployment
-    (``None`` when it does not exist) and the node counts.
+    (``None`` when it does not exist), the node counts and the node pool
+    minimum (``None`` when the autoscaler status is not available).
     """
     if not isinstance(objects, dict) or not isinstance(objects.get("items"), list):
         raise PreflightError("the kubectl answer is not a list of objects")
@@ -76,6 +103,7 @@ def observe(objects: dict, deployment: str, hpa: str) -> dict:
         "ready_nodes": sum(
             1 for n in nodes if _condition(n.get("status", {}).get("conditions"), "Ready") == "True"
         ),
+        "pool_min_nodes": pool_min_nodes(autoscaler_status),
     }
     for item in items:
         name = item.get("metadata", {}).get("name")
@@ -132,10 +160,11 @@ def expected_state(
         return {"hpa": True, "api_replicas": None, "nodes": None}
     if mode == "hpa":
         replicas = observed["hpa"]["min_replicas"] if observed["hpa"] else None
+        baseline = HPA_BASELINE_NODES + _headroom_nodes(observed)
         return {
             "hpa": True,
             "api_replicas": replicas,
-            "nodes": HPA_BASELINE_NODES + _headroom_nodes(observed),
+            "nodes": max(baseline, observed.get("pool_min_nodes") or 0),
         }
     if mode == "fixed":
         return {"hpa": False, "api_replicas": fixed_replicas, "nodes": None}
@@ -228,9 +257,18 @@ def differences(
                 f"{_count(headroom['spec_replicas'], 'placeholder pod')} ready. Wait for its node."
             )
     if expected["nodes"] is not None and observed["nodes"] != expected["nodes"]:
+        if observed["nodes"] < (observed.get("pool_min_nodes") or 0):
+            hint = (
+                "The node pool keeps that many nodes, and infra/scripts/session-recreate.sh "
+                "adds the missing ones."
+            )
+        else:
+            hint = (
+                "The cluster autoscaler removes an unused node about ten minutes after the "
+                "load ends."
+            )
         found.append(
-            f"the cluster has {_count(observed['nodes'], 'node')}, not {expected['nodes']}. "
-            "The cluster autoscaler removes an unused node about ten minutes after the load ends."
+            f"the cluster has {_count(observed['nodes'], 'node')}, not {expected['nodes']}. {hint}"
         )
     return found
 
@@ -256,6 +294,7 @@ def preflight(
     deployment: str,
     hpa: str,
     warm: bool = False,
+    autoscaler_status: dict | None = None,
 ) -> dict:
     """Check the cluster for a run of the mode and return the record for the manifest.
 
@@ -264,7 +303,7 @@ def preflight(
     """
     if warm and mode != "hpa":
         raise ValueError("only an hpa run has a warm start")
-    observed = observe(objects, deployment, hpa)
+    observed = observe(objects, deployment, hpa, autoscaler_status)
     found = differences(mode, observed, fixed_replicas, namespace, deployment, hpa, warm)
     return {
         "mode": mode,
