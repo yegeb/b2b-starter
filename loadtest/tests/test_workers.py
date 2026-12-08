@@ -18,6 +18,7 @@ from b2b_load.workers import (  # noqa: E402
     global_user_number,
     merge_worker_records,
     slots_needed,
+    wait_for_worker_parts,
     worker_path,
 )
 
@@ -130,6 +131,39 @@ class MergeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "1 of 2 Locust workers"):
             merge_worker_records(self.dir, 2, 5)
         self.assertTrue((self.dir / "requests-w1.csv").exists())
+
+
+class WaitForPartsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.now = 0.0
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def clock(self):
+        return self.now
+
+    def test_waits_for_a_worker_that_writes_its_part_late(self):
+        (self.dir / "worker-w0.json").write_text("{}")
+
+        def sleep(seconds):
+            self.now += seconds
+            if self.now >= 3:
+                (self.dir / "worker-w1.json").write_text("{}")
+
+        found = wait_for_worker_parts(self.dir, 2, 90, sleep=sleep, clock=self.clock)
+        self.assertEqual(found, 2)
+        self.assertEqual(self.now, 3)
+
+    def test_gives_up_after_the_timeout(self):
+        def sleep(seconds):
+            self.now += seconds
+
+        found = wait_for_worker_parts(self.dir, 2, 5, sleep=sleep, clock=self.clock)
+        self.assertEqual(found, 0)
+        self.assertEqual(self.now, 5)
 
 
 class LaggedJudgeTest(unittest.TestCase):

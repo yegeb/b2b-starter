@@ -65,7 +65,11 @@ from b2b_load.preflight import (  # noqa: E402
     PreflightError,
     preflight,
 )
-from b2b_load.workers import merge_worker_records, slots_needed  # noqa: E402
+from b2b_load.workers import (  # noqa: E402
+    merge_worker_records,
+    slots_needed,
+    wait_for_worker_parts,
+)
 from sample_cluster import kubectl_json  # noqa: E402
 
 CALIBRATION_USERS = 4
@@ -768,6 +772,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Run {rid}: {manifest['cluster_sampler']['warning']}", file=sys.stderr)
 
     if args.processes > 1:
+        wait_for_worker_parts(run_dir, args.processes, args.stop_timeout + 30)
         try:
             manifest["worker_merge"] = merge_worker_records(run_dir, args.processes, CPU_SAMPLE_S)
         except (OSError, ValueError, KeyError) as error:

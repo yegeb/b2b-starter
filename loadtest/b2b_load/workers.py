@@ -25,6 +25,8 @@ from __future__ import annotations
 import csv
 import heapq
 import json
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 from .records import JourneyTally
@@ -175,6 +177,28 @@ def merge_summary(run_dir: Path, workers: int, period_s: int, busiest: list[floa
     )
     path.write_text(json.dumps(summary, indent=2) + "\n")
     return summary
+
+
+def wait_for_worker_parts(
+    run_dir: Path,
+    workers: int,
+    timeout_s: float,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> int:
+    """Wait until every worker has written its summary part; return how many did.
+
+    The master waits for its workers when it ends a run. When it loses them
+    instead (a missed heartbeat), it exits at once, and each worker writes
+    its part only after it has stopped its users, which takes up to the stop
+    timeout: 54 s in fd807a0-fsceil-hpa-ceiling-u1200-r1.
+    """
+    deadline = clock() + timeout_s
+    while True:
+        found = len(_parts(run_dir, "worker.json"))
+        if found >= workers or clock() >= deadline:
+            return found
+        sleep(1.0)
 
 
 def merge_worker_records(run_dir: Path, workers: int, period_s: int) -> dict:
