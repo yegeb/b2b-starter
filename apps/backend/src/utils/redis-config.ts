@@ -1,6 +1,9 @@
 import { MedusaError, Modules } from "@medusajs/framework/utils";
 import { readCaCertificate } from "./ca-certificate";
 
+/** Key of the Redis startup check module (src/modules/redis-check). */
+export const REDIS_CHECK_MODULE = "redis_check";
+
 /**
  * Redis-backed runtime configuration for Medusa 2.22.7.
  *
@@ -106,6 +109,13 @@ export function buildRedisConfig(
         options: {
           redis: { redisUrl, ...tls },
         },
+      },
+      // Stops startup when this Redis refuses the connection, for example
+      // without its password: the providers above only log that. See
+      // src/modules/redis-check/loaders/authenticate.ts.
+      [REDIS_CHECK_MODULE]: {
+        resolve: "./modules/redis-check",
+        options: { redisUrl, ...tls },
       },
       [Modules.LOCKING]: {
         resolve: REDIS_PROVIDER_PACKAGES.locking,
