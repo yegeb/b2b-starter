@@ -594,10 +594,11 @@ Each opens an incident when its value stays above the threshold for five minutes
 The incidents appear in the Cloud Monitoring console.
 To also get a notification, create a notification channel, for example an email channel, and pass its ID in `alert_notification_channels`.
 
-To install the alerts, apply the policies and the startup script, then run the startup script once on the running VM:
+To install the alerts, apply the policies and the startup script with the sizing file of the live profile, then run the startup script once on the running VM.
+Without that file, the plan also changes the Redis VM to the default machine type.
 
 ```sh
-terraform -chdir=infra/terraform/persistent apply \
+terraform -chdir=infra/terraform/persistent apply -var-file=sizing/trial-max.tfvars \
   -target=google_monitoring_metric_descriptor.redis_memory_used_fraction \
   -target=google_monitoring_metric_descriptor.redis_event_queue_jobs \
   -target=google_monitoring_alert_policy.redis_memory \
