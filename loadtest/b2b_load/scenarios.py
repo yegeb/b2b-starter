@@ -179,7 +179,8 @@ def _overload(capacity: int) -> SegmentProfile:
     peak = share(capacity, 1.5)
     return SegmentProfile(
         (
-            Segment(f"step-{half}", half, 300, 2.0, settle_s=60, step=True),
+            # 10 users a second: 600 users at 2 a second took the whole step.
+            Segment(f"step-{half}", half, 360, 10.0, settle_s=120, step=True),
             Segment(f"step-{peak}", peak, 300, 20.0, settle_s=60, step=True),
             *recovery(half),
         )

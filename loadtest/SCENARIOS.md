@@ -101,7 +101,7 @@ A `warm` start needs only the HPA and a finished rollout, at any replica and nod
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `capacity` | #239 | baseline | 500 | 10-30 | paused | 48.0 | 53.0 | 1.32 | 1 |
 | `ceiling` | #316 | warm | 1200 | 10-30 | paused | 55.0 | 60.0 | 1.50 | 1 |
-| `overload` | #299 | warm | 360 | 10-30 | paused | 18.0 | 23.0 | 0.58 | 2 |
+| `overload` | #299 | warm | 360 | 10-30 | paused | 19.0 | 24.0 | 0.60 | 2 |
 | `plateau` | #314 | warm | 192 | 10-30 | paused | 12.6 | 17.6 | 0.44 | 4 |
 | `spike` | #239 | baseline | 240 | 10-30 | paused | 20.0 | 25.0 | 0.62 | 2 |
 | `soak` | #239 | warm | 168 | 10-30 | paused | 35.6 | 40.6 | 1.01 | 3 |
@@ -116,7 +116,7 @@ A `warm` start needs only the HPA and a finished rollout, at any replica and nod
 | `stress-storefront` | #240 | warm | 600 | 10-30 | paused | 28.0 | 33.0 | 0.83 | 2 |
 | `failures-under-load` | #240 | warm | 144 | 10-30 | paused | 30.5 | 35.5 | 0.89 | 2 |
 | `scale-down` | #239 | baseline | 240 | 10-30 | paused | 53.0 | 58.0 | 1.45 | 3 |
-| All | | | | | | 424.3 | 509.3 | 12.71 | |
+| All | | | | | | 425.3 | 510.3 | 12.73 | |
 
 ### `capacity`
 
@@ -138,7 +138,7 @@ Seed a batch with 1205 slots, and run it with `--processes 2` (see [Limits](#lim
 ### `overload`
 
 Issue [#299](https://github.com/yegeb/b2b-starter/issues/299).
-Half the capacity for 5 minutes at 2 new users per second, then 1.5 times the capacity at 20 new users per second for 5 minutes, then the recovery of 6 minutes at half the capacity and a cooldown of 2 minutes.
+Half the capacity for 6 minutes at 10 new users per second (the first 2 minutes not measured), then 1.5 times the capacity at 20 new users per second for 5 minutes, then the recovery of 6 minutes at half the capacity and a cooldown of 2 minutes.
 Both loads are steps, so the evaluator reports the overload step as failed and judges the recovery with the `recovery` criteria, as after the failed step of a capacity run.
 Seed a batch with 1.5 times the capacity plus 5 slots.
 
