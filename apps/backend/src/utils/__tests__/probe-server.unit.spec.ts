@@ -9,6 +9,8 @@ import {
   READY_MAX_STALL_MS,
   createProbeServer,
   installProbes,
+  minNodeUptime,
+  nodeBootTime,
   probeAnswer,
   probePort,
 } from "../probe-server"
@@ -102,8 +104,65 @@ describe("probe answers", () => {
     expect(probeAnswer("/live", { ...serving, heartbeatAt: now - LIVE_MAX_STALL_MS - 1 }, now).status).toBe(503)
   })
 
+  it("is not ready on a node that has run for less than the smallest uptime", () => {
+    const nodeAge = { minUptimeMs: 300_000, bootAt: now - 299_900 }
+    const state = { heartbeatAt: now, serving: true }
+    expect(probeAnswer("/ready", state, now, nodeAge)).toEqual({
+      status: 503,
+      body: "new node, up 299.9 s of 300 s",
+    })
+    expect(probeAnswer("/ready", state, now + 100, nodeAge).status).toBe(200)
+    expect(probeAnswer("/live", state, now, nodeAge).status).toBe(200)
+  })
+
+  it("reports a starting server before a new node, and a stall only on an old node", () => {
+    const nodeAge = { minUptimeMs: 300_000, bootAt: now - 1_000 }
+    expect(probeAnswer("/ready", { heartbeatAt: now, serving: false }, now, nodeAge).body).toBe("starting")
+    const stalled = { heartbeatAt: now - READY_MAX_STALL_MS - 1, serving: true }
+    expect(probeAnswer("/ready", stalled, now, nodeAge).body).toMatch(/^new node/)
+    expect(probeAnswer("/ready", stalled, now, { ...nodeAge, bootAt: now - 300_000 }).body).toMatch(
+      /^main thread stalled/
+    )
+  })
+
+  it("is ready on any node when the node uptime is unknown or the check is off", () => {
+    const state = { heartbeatAt: now, serving: true }
+    expect(probeAnswer("/ready", state, now, { minUptimeMs: 300_000 }).status).toBe(200)
+    expect(probeAnswer("/ready", state, now, { minUptimeMs: 0, bootAt: now }).status).toBe(200)
+  })
+
   it("answers 404 for other paths", () => {
     expect(probeAnswer("/health", { heartbeatAt: now, serving: true }, now).status).toBe(404)
+  })
+})
+
+describe("node age", () => {
+  it("reads the boot time from the node uptime", () => {
+    expect(nodeBootTime(1_000_000, () => "123.45 456.78\n")).toBe(1_000_000 - 123_450)
+  })
+
+  it("has no boot time where the uptime cannot be read", () => {
+    expect(
+      nodeBootTime(1_000_000, () => {
+        throw new Error("ENOENT")
+      })
+    ).toBeUndefined()
+    expect(nodeBootTime(1_000_000, () => "")).toBeUndefined()
+    expect(nodeBootTime(1_000_000, () => "-1 0")).toBeUndefined()
+  })
+
+  it("reads the smallest node uptime in seconds and is off by default", () => {
+    expect(minNodeUptime({})).toBe(0)
+    expect(minNodeUptime({ B2B_READY_MIN_NODE_UPTIME_SECONDS: " " })).toBe(0)
+    expect(minNodeUptime({ B2B_READY_MIN_NODE_UPTIME_SECONDS: "300" })).toBe(300_000)
+  })
+
+  it("refuses a value that is not a whole number of seconds", () => {
+    for (const value of ["-1", "5m", "1.5", "300s"]) {
+      expect(() => minNodeUptime({ B2B_READY_MIN_NODE_UPTIME_SECONDS: value })).toThrow(
+        "B2B_READY_MIN_NODE_UPTIME_SECONDS"
+      )
+    }
   })
 })
 
@@ -129,6 +188,18 @@ describe("probe server", () => {
     expect(await get(port, "/ready")).toEqual({ status: 200, body: "ready, heartbeat 1.0 s ago" })
     expect(await get(port, "/live", "HEAD")).toEqual({ status: 200, body: "" })
     expect((await get(port, "/ready", "POST")).status).toBe(405)
+  })
+
+  it("keeps a pod on a new node out of the load balancer until the node is old enough", async () => {
+    const memory = new ProbeMemory()
+    memory.beat(5_000)
+    memory.setServing(true)
+    let now = 6_000
+    const port = await listen(createProbeServer(memory, () => now, { minUptimeMs: 300_000, bootAt: 0 }))
+    expect(await get(port, "/ready")).toEqual({ status: 503, body: "new node, up 6.0 s of 300 s" })
+    now = 300_000
+    memory.beat(299_500)
+    expect((await get(port, "/ready")).status).toBe(200)
   })
 })
 

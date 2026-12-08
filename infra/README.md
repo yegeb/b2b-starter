@@ -507,7 +507,7 @@ Settings of the workloads:
 
 | Workload | Service account | Requests | Memory limit | Probes and shutdown |
 | --- | --- | --- | --- | --- |
-| API | `api` → `b2b-api` | 450m (700m in trial-max), 768Mi | 1536Mi | Startup on Medusa's `/health`. Readiness (`/ready`) and liveness (`/live`) on port 9001, from a probe thread that reports the age of the main-thread heartbeat, so a busy pod stays in the load balancer (#248). A 60 s `preStop` delay, because the load balancer still sends requests to a detached pod for up to about a minute (#323), and a 90 s grace period. One to eight replicas (HPA), three to twenty in trial-max |
+| API | `api` → `b2b-api` | 450m (700m in trial-max), 768Mi | 1536Mi | Startup on Medusa's `/health`. Readiness (`/ready`) and liveness (`/live`) on port 9001, from a probe thread that reports the age of the main-thread heartbeat, so a busy pod stays in the load balancer (#248). On a node that has run for less than 300 s, `/ready` fails, because the load balancer cannot connect to some connections to a new node yet (#336). A 60 s `preStop` delay, because the load balancer still sends requests to a detached pod for up to about a minute (#323), and a 90 s grace period. One to eight replicas (HPA), three to twenty in trial-max |
 | Worker | `worker` → `b2b-worker` | 200m, 512Mi | 1Gi | The same probes. A 30 s grace period. No Service |
 | Migration Job | `migration` → `b2b-migration` | 200m, 512Mi | 1Gi | No retry. Deadline 900 s |
 
