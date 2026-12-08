@@ -25,6 +25,7 @@ Example:
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import secrets
@@ -42,6 +43,10 @@ SEARCH_TERM = "webcam"
 
 class SeedError(RuntimeError):
     pass
+
+
+class TransientSeedError(SeedError):
+    """A write lost its connection, so the backend may or may not have done it."""
 
 
 class Client:
@@ -74,6 +79,15 @@ class Client:
                 if attempt == 3:
                     raise SeedError(
                         f"{method} {path.split('?')[0]} failed: {error.reason}"
+                    ) from None
+            except (ConnectionError, http.client.HTTPException, TimeoutError) as error:
+                # The connection broke after the request went out, for example
+                # when the load balancer drops an API pod during a scale-in. A
+                # read is safe to repeat; a write may have happened, so the
+                # caller decides (create_slot starts the slot again).
+                if method != "GET" or attempt == 3:
+                    raise TransientSeedError(
+                        f"{method} {path.split('?')[0]} lost its connection: {error!r}"
                     ) from None
             time.sleep(1 + attempt)
         raise AssertionError("unreachable")
@@ -154,8 +168,27 @@ def create_company(
     return company["id"]
 
 
+# Attempts of one slot. A slot whose write lost its connection is created
+# again under a new tag, so no account or company clashes with the half-made
+# one, which stays unused.
+SLOT_ATTEMPTS = 3
+
+
 def create_slot(client: Client, token: str, batch: str, index: int, currency: str) -> dict:
-    tag = f"{index}-{batch}"
+    for attempt in range(SLOT_ATTEMPTS):
+        try:
+            return create_slot_once(client, token, batch, index, currency, attempt)
+        except TransientSeedError as error:
+            if attempt == SLOT_ATTEMPTS - 1:
+                raise
+            print(f"Slot {index}: {error}; creating it again.", file=sys.stderr)
+    raise AssertionError("unreachable")
+
+
+def create_slot_once(
+    client: Client, token: str, batch: str, index: int, currency: str, attempt: int = 0
+) -> dict:
+    tag = f"{index}-{batch}" + (f"-r{attempt}" if attempt else "")
     open_id = create_company(
         client, token, f"Load Open {tag}", f"load-open-{tag}@load.example.test", currency, False
     )

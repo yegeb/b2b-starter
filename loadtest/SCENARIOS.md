@@ -100,6 +100,9 @@ A `warm` start needs only the HPA and a finished rollout, at any replica and nod
 | Scenario | Issue | Start | Peak users | Think time (s) | Triggers | Load (min) | With overhead (min) | Cost (USD) | Drop order |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `capacity` | #239 | baseline | 500 | 10-30 | paused | 48.0 | 53.0 | 1.32 | 1 |
+| `ceiling` | #316 | warm | 1200 | 10-30 | paused | 55.0 | 60.0 | 1.50 | 1 |
+| `overload` | #299 | warm | 360 | 10-30 | paused | 19.0 | 24.0 | 0.60 | 2 |
+| `plateau` | #314 | warm | 192 | 10-30 | paused | 12.6 | 17.6 | 0.44 | 4 |
 | `spike` | #239 | baseline | 240 | 10-30 | paused | 20.0 | 25.0 | 0.62 | 2 |
 | `soak` | #239 | warm | 168 | 10-30 | paused | 35.6 | 40.6 | 1.01 | 3 |
 | `mix-read-heavy` | #239 | warm | 168 | 10-30 | paused | 11.6 | 16.6 | 0.41 | 4 |
@@ -113,7 +116,7 @@ A `warm` start needs only the HPA and a finished rollout, at any replica and nod
 | `stress-storefront` | #240 | warm | 600 | 10-30 | paused | 28.0 | 33.0 | 0.83 | 2 |
 | `failures-under-load` | #240 | warm | 144 | 10-30 | paused | 30.5 | 35.5 | 0.89 | 2 |
 | `scale-down` | #239 | baseline | 240 | 10-30 | paused | 53.0 | 58.0 | 1.45 | 3 |
-| All | | | | | | 338.7 | 408.7 | 10.19 | |
+| All | | | | | | 425.3 | 510.3 | 12.73 | |
 
 ### `capacity`
 
@@ -121,6 +124,30 @@ Steps of 50, 100, 150, 200, 250, 300, 400 and 500 users at the realistic pace, 5
 Each step is judged on its last 4 minutes.
 The first failing step ends the steps, and a recovery of 6 minutes at 50 users and a cooldown of 2 minutes follow.
 Seed a batch with 505 slots.
+
+### `ceiling`
+
+Issue [#316](https://github.com/yegeb/b2b-starter/issues/316).
+The capacity run of 6 December passed all its steps up to 500 users, so its capacity is only a lower bound.
+This scenario continues past it: a warm-up to 300 users at one new user a second for 7 minutes, not measured, then steps of 500, 600, 700, 800, 900, 1000, 1100 and 1200 users at the realistic pace, 5 minutes each at 5 new users per second.
+The warm-up lets the HPA scale out before the first judged step, so the run starts warm and needs no two-node baseline.
+Each step is judged on its last 4 minutes with the pass criteria above.
+The first failing step ends the steps, and a recovery of 6 minutes at 250 users and a cooldown of 2 minutes follow.
+Seed a batch with 1205 slots, and run it with `--processes 2` (see [Limits](#limits)).
+
+### `overload`
+
+Issue [#299](https://github.com/yegeb/b2b-starter/issues/299).
+Half the capacity for 6 minutes at 10 new users per second (the first 2 minutes not measured), then 1.5 times the capacity at 20 new users per second for 5 minutes, then the recovery of 6 minutes at half the capacity and a cooldown of 2 minutes.
+Both loads are steps, so the evaluator reports the overload step as failed and judges the recovery with the `recovery` criteria, as after the failed step of a capacity run.
+Seed a batch with 1.5 times the capacity plus 5 slots.
+
+### `plateau`
+
+Issue [#314](https://github.com/yegeb/b2b-starter/issues/314).
+The default mix at 80 % of the capacity, reached at 2 new users per second, then 3 minutes of warm-up, 7 measured minutes and 1 minute of cooldown.
+Run it once for each HPA CPU target, and start each arm at the HPA minimum of API pods, so every target scales out from the same state.
+The target that meets the pass criteria with the fewest API pods in the measured window wins.
 
 ### `spike`
 
@@ -347,6 +374,6 @@ Do not drop `capacity`, `stock`, `async-active` or `breakpoint`: the other scena
 ## Limits
 
 - The capacity estimate and the realistic-pace request rate come from the runs of 5 December on smaller nodes. The capacity run replaces the estimate.
-- One Locust process runs all users. At the realistic pace 500 users send about as many requests as 50 fast users, which one process sustained on 5 December. Check the generator CPU in each run.
+- One Locust process uses one CPU core. At the realistic pace 500 users sent about 160 requests a second at up to 57 % of the core of the e2-standard-2 generator (`cf8cd38-balf2-hpa-capacity-u500-r1`), so one process reaches about 70 % of its core at 600 to 700 users. `run_load.py --processes N` runs a Locust master and N local worker processes and merges their records after the run (`b2b_load/workers.py`); `generator_cpu.csv` then holds the busiest worker process. Check the generator CPU in each run.
 - The evaluator judges a run after it ends. Only a stepped run judges its steps during the run.
 - The stock journey depends on the Medusa refusal for missing stock. The unit tests cover both refusal forms. Check the first `stock` run for failures in the other steps of the journey.

@@ -40,6 +40,9 @@ class FakeBackend:
         self.quotes = quotes or {}
         self.revisions = revisions or {}  # quote ID -> committed revision numbers
         self.cart_approvals: dict[str, list[str]] = {}  # cart ID -> committed approval IDs
+        # Draft orders: the listing leaves them out and the detail read shows the draft.
+        self.unlisted: set[str] = set()
+        self.detail_reads: list[str] = []
 
     def call(self, method, path, body=None, token=None):
         if path.startswith("/auth/"):
@@ -49,15 +52,26 @@ class FakeBackend:
             offset = int(path.split("offset=")[1])
             ids = sorted(o for o, (c, _cart) in self.orders.items() if c == customer)
             page = ids[offset : offset + check_outcomes.PAGE]
-            orders = [{"id": i, "cart": {"id": self.orders[i][1]}} for i in page]
+            orders = [
+                {
+                    "id": i,
+                    "customer_id": customer,
+                    "is_draft_order": False,
+                    "cart": {"id": self.orders[i][1]},
+                    "items": [{}],
+                }
+                for i in page
+                if i not in self.unlisted
+            ]
             return {"orders": orders, "count": len(ids)}
         if path.startswith("/admin/orders/"):
             order_id = path.split("/")[3].split("?")[0]
+            self.detail_reads.append(order_id)
             return {
                 "order": {
                     "id": order_id,
                     "customer_id": self.orders[order_id][0],
-                    "is_draft_order": False,
+                    "is_draft_order": order_id in self.unlisted,
                     "items": [{}],
                 }
             }
@@ -87,28 +101,28 @@ class FakeBackend:
 
 
 class FailingOrderBackend(FakeBackend):
-    """Fail the detail read of order o2 as Client.call fails after its retries."""
+    """Fail the order listing of the buyer of o2 as Client.call fails after its retries."""
 
     def call(self, method, path, body=None, token=None):
-        if path.startswith("/admin/orders/o2?"):
-            raise SeedError("GET /admin/orders/o2 returned 503: unavailable")
+        if path.startswith("/admin/orders?customer_id=cus_gated&"):
+            raise SeedError("GET /admin/orders?customer_id=cus_gated returned 503: unavailable")
         return super().call(method, path, body, token)
 
 
 class OverlapBackend(FakeBackend):
-    """Answer the first two order detail reads only when both are in flight."""
+    """Answer the first two order listings only when both are in flight."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.barrier = threading.Barrier(2, timeout=5)
         self.lock = threading.Lock()
-        self.detail_reads = 0
+        self.listings = 0
 
     def call(self, method, path, body=None, token=None):
-        if path.startswith("/admin/orders/"):
+        if path.startswith("/admin/orders?"):
             with self.lock:
-                self.detail_reads += 1
-                first_two = self.detail_reads <= 2
+                self.listings += 1
+                first_two = self.listings <= 2
             if first_two:
                 self.barrier.wait()
         return super().call(method, path, body, token)
@@ -158,6 +172,7 @@ class OutcomeCheckTest(unittest.TestCase):
         cart_approvals=None,
         workers=1,
         backend_type=FakeBackend,
+        unlisted=(),
     ):
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp) / "run-1"
@@ -181,11 +196,15 @@ class OutcomeCheckTest(unittest.TestCase):
                 revisions=revisions,
             )
             backend.cart_approvals = cart_approvals or {}
+            backend.unlisted = set(unlisted)
+            self.backend = backend
             return check_outcomes.evaluate(run_dir, FIXTURES, backend, workers=workers)
 
     def test_a_complete_run_passes_and_reports_side_effects(self):
         report = self.run_check(GOOD, GOOD_ORDERS)
         self.assertEqual(report["problems"], [])
+        # The buyers' order listings carry every order: no order is read on its own.
+        self.assertEqual(self.backend.detail_reads, [])
         self.assertEqual(report["result"], "pass")
         self.assertEqual(report["side_effects"], {"orders": 3, "quote_sends": 1})
         self.assertEqual(report["checked_records"], {"order": 3, "approval": 1, "quote": 1})
@@ -202,13 +221,19 @@ class OutcomeCheckTest(unittest.TestCase):
         self.assertEqual(parallel["result"], "fail")
         self.assertEqual(len(parallel["problems"]), 2)
 
+    def test_an_order_that_the_listing_leaves_out_is_read_on_its_own(self):
+        report = self.run_check(GOOD, GOOD_ORDERS, unlisted={"o2"})
+        self.assertEqual(self.backend.detail_reads, ["o2"])
+        self.assertIn("order o2 is still a draft", " ".join(report["problems"]))
+        self.assertEqual(report["result"], "fail")
+
     def test_parallel_order_reads_overlap(self):
         report = self.run_check(GOOD, GOOD_ORDERS, workers=2, backend_type=OverlapBackend)
         self.assertEqual(report["result"], "pass")
 
     def test_a_failed_order_read_stops_the_check_with_any_worker_count(self):
         for workers in (1, 4):
-            with self.subTest(workers=workers), self.assertRaisesRegex(SeedError, "o2"):
+            with self.subTest(workers=workers), self.assertRaisesRegex(SeedError, "cus_gated"):
                 self.run_check(GOOD, GOOD_ORDERS, workers=workers, backend_type=FailingOrderBackend)
 
     def test_a_worker_count_outside_1_to_16_is_rejected(self):

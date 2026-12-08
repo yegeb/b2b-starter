@@ -243,11 +243,22 @@ for workload in api worker; do
 done
 
 echo "== Worker consumption"
-# kubectl itself in the background, not the k function: $! of a function is
-# a subshell, and killing it would leave kubectl forwarding the port.
-kubectl -n "$NS" port-forward service/api "$PORT:9000" > "$RECORD/port-forward.log" 2>&1 &
-PF_PID=$!
-for _ in $(seq 1 30); do curl -fsS "$API/health" >/dev/null 2>&1 && break; sleep 1; done
+# forward_api: forward the API port again and wait for /health. A port-forward
+# to the Service stays on one pod, so it breaks when that pod goes away, for
+# example when the HPA removes it after a load run.
+forward_api() {
+  if [ -n "$PF_PID" ]; then
+    kill "$PF_PID" 2>/dev/null || true
+    # Reap the old forward, so the shell does not report it as terminated.
+    wait "$PF_PID" 2>/dev/null || true
+  fi
+  # kubectl itself in the background, not the k function: $! of a function is
+  # a subshell, and killing it would leave kubectl forwarding the port.
+  kubectl -n "$NS" port-forward service/api "$PORT:9000" >> "$RECORD/port-forward.log" 2>&1 &
+  PF_PID=$!
+  for _ in $(seq 1 30); do curl -fsS "$API/health" >/dev/null 2>&1 && break; sleep 1; done
+}
+forward_api
 expect "API /health through the Service" curl -fsS -o /dev/null "$API/health"
 
 EMAIL="k3-check-$(date +%s)@b2b-starter.invalid"
@@ -267,9 +278,17 @@ USER_ID="$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "$API/admin/users/m
 PRODUCT="$(curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "$API/admin/products?limit=1&fields=id,title" | jq -er '.products[0].id')"
 echo "check Admin user $USER_ID updates product $PRODUCT"
 
-update_product() {
+update_product_once() {
   curl -fsS -o /dev/null -H "Authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
     -d "{\"metadata\": {\"k3_check\": \"$1\"}}" "$API/admin/products/$PRODUCT"
+}
+# The update sets a value, so it is safe to send again through a new
+# port-forward when the pod of the first one went away.
+update_product() {
+  update_product_once "$1" && return 0
+  echo "the port-forward broke; forwarding the API port again"
+  forward_api
+  update_product_once "$1"
 }
 # processed_lines <since> <component>: the product.updated lines in the logs
 # of the component's pods since the time.
@@ -280,8 +299,16 @@ update_product() {
 # logs.
 processed_lines() {
   local logs
-  logs="$(k logs -l "app.kubernetes.io/component=$2" --since-time="$1" --tail=-1 --prefix)" || return 1
-  grep 'Processing product.updated' <<<"$logs" || true
+  # The read fails when the HPA removes one of the pods while kubectl reads
+  # them ("pods ... not found"), so read the logs again.
+  for _ in 1 2 3; do
+    if logs="$(k logs -l "app.kubernetes.io/component=$2" --since-time="$1" --tail=-1 --prefix)"; then
+      grep 'Processing product.updated' <<<"$logs" || true
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
 }
 # processed <since> <component>: count of those lines.
 processed() {
@@ -324,10 +351,7 @@ record_processed "$SINCE" worker-restart.txt
 
 k rollout restart deployment/api
 k rollout status deployment/api --timeout=5m
-kill "$PF_PID" 2>/dev/null || true
-kubectl -n "$NS" port-forward service/api "$PORT:9000" >> "$RECORD/port-forward.log" 2>&1 &
-PF_PID=$!
-for _ in $(seq 1 30); do curl -fsS "$API/health" >/dev/null 2>&1 && break; sleep 1; done
+forward_api
 expect "API /health after the restart" curl -fsS -o /dev/null "$API/health"
 expect "the Admin session token works after the API restart" \
   curl -fsS -o /dev/null -H "Authorization: Bearer $ADMIN_TOKEN" "$API/admin/users/me"

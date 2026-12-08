@@ -155,6 +155,38 @@ def _capacity(_capacity: int) -> SegmentProfile:
     return steps(list(CAPACITY_STEPS), 300, 60, 5.0, recovery(50))
 
 
+# The ceiling steps past the largest capacity step (#316). The capacity run
+# of 6 December passed all its steps up to 500 users, so its capacity is a
+# lower bound.
+CEILING_STEPS = (500, 600, 700, 800, 900, 1000, 1100, 1200)
+CEILING_WARM_UP_USERS = 300
+
+
+def _ceiling(_capacity: int) -> SegmentProfile:
+    # A warm-up at one new user a second lets the HPA scale out before the
+    # first judged step, as the low capacity steps do, in 7 instead of 25
+    # minutes. It is not measured, and the steps judge only their windows.
+    warm_up = Segment("warm-up", CEILING_WARM_UP_USERS, 420, 1.0, measured=False)
+    stepped = steps(list(CEILING_STEPS), 300, 60, 5.0, recovery(250))
+    return SegmentProfile((warm_up, *stepped.segments))
+
+
+def _overload(capacity: int) -> SegmentProfile:
+    # Two steps: half the capacity, then 1.5 times it within about a minute.
+    # The overload step fails on purpose, and the recovery at half the
+    # capacity shows how fast the latency returns within the limits (#299).
+    half = share(capacity, 0.5)
+    peak = share(capacity, 1.5)
+    return SegmentProfile(
+        (
+            # 10 users a second: 600 users at 2 a second took the whole step.
+            Segment(f"step-{half}", half, 360, 10.0, settle_s=120, step=True),
+            Segment(f"step-{peak}", peak, 300, 20.0, settle_s=60, step=True),
+            *recovery(half),
+        )
+    )
+
+
 def _spike(capacity: int) -> SegmentProfile:
     base = share(capacity, 0.25)
     return SegmentProfile(
@@ -168,9 +200,15 @@ def _spike(capacity: int) -> SegmentProfile:
     )
 
 
-def _staged(factor: float, measure_s: int, warmup_s: int = 120, cooldown_s: int = 120):
+def _staged(
+    factor: float,
+    measure_s: int,
+    warmup_s: int = 120,
+    cooldown_s: int = 120,
+    spawn_rate: float = 5.0,
+):
     def build(capacity: int) -> StagedProfile:
-        return StagedProfile(share(capacity, factor), 5.0, warmup_s, measure_s, cooldown_s)
+        return StagedProfile(share(capacity, factor), spawn_rate, warmup_s, measure_s, cooldown_s)
 
     return build
 
@@ -244,6 +282,53 @@ CATALOGUE: dict[str, Scenario] = {
             checks=("recovery",),
             cold_start=True,
             notes=("The capacity of this run is the --capacity of the other scenarios.",),
+        ),
+        Scenario(
+            "ceiling",
+            "Ceiling steps past 500 users",
+            "#316",
+            "Find the request ceiling past the 500-user capacity step at a realistic pace: "
+            "after a 7-minute warm-up to 300 users, steps of 500 to 1200 users hold 5 "
+            "minutes each and are judged on their last 4. The first failing step ends the "
+            "steps; a recovery phase at 250 users follows.",
+            _ceiling,
+            checks=("recovery",),
+            modes=("hpa",),
+            drop_order=1,
+            notes=(
+                "Run it with --processes 2: one Locust process uses one core and reaches "
+                "about 70 % of it at 600 to 700 users.",
+                "Seed 1205 slots. The capacity is the user count of the last passed step.",
+            ),
+        ),
+        Scenario(
+            "overload",
+            "Overload and recovery",
+            "#299",
+            "Half the capacity for 5 minutes, then 1.5 times the capacity within about a "
+            "minute for 5 minutes, then 6 minutes back at half the capacity. The overload "
+            "step fails on purpose; the recovery criteria judge the return to the limits.",
+            _overload,
+            checks=("recovery",),
+            modes=("hpa",),
+            drop_order=2,
+            notes=("Seed 1.5 times the capacity plus 5 slots.",),
+        ),
+        Scenario(
+            "plateau",
+            "Plateau for the HPA target sweep",
+            "#314",
+            "The default mix at 80 % of the capacity, reached at 2 new users a second, then "
+            "3 minutes of warm-up and 7 measured minutes. Run it once for each HPA CPU target "
+            "from the same rest state: the target that meets the limits with the fewest API "
+            "pods wins.",
+            _staged(0.8, 420, warmup_s=180, cooldown_s=60, spawn_rate=2.0),
+            modes=("hpa",),
+            drop_order=4,
+            notes=(
+                "Wait for the HPA minimum of API pods before each arm, so each target scales "
+                "out from the same state.",
+            ),
         ),
         Scenario(
             "spike",

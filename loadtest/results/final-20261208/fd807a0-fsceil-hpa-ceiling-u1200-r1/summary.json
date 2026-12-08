@@ -1,0 +1,201 @@
+{
+  "fixture_batch": "fsceil",
+  "mode": "mix",
+  "seed": 48,
+  "mix_weights": {
+    "browse": 50,
+    "cart": 25,
+    "approval": 15,
+    "quote": 10
+  },
+  "wait_s": [
+    10.0,
+    30.0
+  ],
+  "test_start_utc": "2026-12-08T12:24:14.792Z",
+  "test_stop_utc": "2026-12-08T12:36:23.062Z",
+  "users": {
+    "planned": 1200,
+    "started": 515,
+    "failed_to_start": 0,
+    "stopped": 515
+  },
+  "journeys": {
+    "browse": {
+      "ok": 5454,
+      "failed": 4,
+      "interrupted": 0
+    },
+    "cart": {
+      "ok": 2759,
+      "failed": 6,
+      "interrupted": 1
+    },
+    "approval": {
+      "ok": 1624,
+      "failed": 2,
+      "interrupted": 0
+    },
+    "quote": {
+      "ok": 1047,
+      "failed": 1,
+      "interrupted": 0
+    }
+  },
+  "journey_failures": {
+    "quote: GET /store/quotes/{quote}/preview": 1,
+    "browse: POST /store/search": 4,
+    "cart: POST /store/carts": 4,
+    "cart: GET /store/shipping-options": 2,
+    "approval: POST /store/carts/{cart}/complete": 1,
+    "approval: POST /store/carts/{cart}/approvals": 1,
+    "cart: interrupted": 1
+  },
+  "actual_mix_percent": {
+    "browse": 50.1,
+    "cart": 25.4,
+    "approval": 14.9,
+    "quote": 9.6
+  },
+  "side_effects": {
+    "orders": 5430,
+    "quote_sends": 1048
+  },
+  "generator_process_cpu_percent": {
+    "samples": 154,
+    "interval_s": 5,
+    "mean": 36.7,
+    "max": 88.1,
+    "of": "the busiest Locust worker process in each period",
+    "workers": [
+      {
+        "samples": 154,
+        "interval_s": 5,
+        "mean": 36.2,
+        "max": 88.1
+      },
+      {
+        "samples": 154,
+        "interval_s": 5,
+        "mean": 36.2,
+        "max": 86.9
+      }
+    ]
+  },
+  "phases_utc": [
+    {
+      "phase": "warm-up",
+      "start": "2026-12-08T12:24:14.792Z",
+      "end": "2026-12-08T12:31:14.792Z",
+      "measured_start": "2026-12-08T12:24:14.792Z",
+      "measured": false,
+      "step": false,
+      "users": 300
+    },
+    {
+      "phase": "step-500",
+      "start": "2026-12-08T12:31:14.792Z",
+      "end": "2026-12-08T12:36:14.792Z",
+      "measured_start": "2026-12-08T12:32:14.792Z",
+      "measured": true,
+      "step": true,
+      "users": 500
+    },
+    {
+      "phase": "step-600",
+      "start": "2026-12-08T12:36:14.792Z",
+      "end": "2026-12-08T12:41:14.792Z",
+      "measured_start": "2026-12-08T12:37:14.792Z",
+      "measured": true,
+      "step": true,
+      "users": 600
+    },
+    {
+      "phase": "step-700",
+      "start": "2026-12-08T12:41:14.792Z",
+      "end": "2026-12-08T12:46:14.792Z",
+      "measured_start": "2026-12-08T12:42:14.792Z",
+      "measured": true,
+      "step": true,
+      "users": 700
+    },
+    {
+      "phase": "step-800",
+      "start": "2026-12-08T12:46:14.792Z",
+      "end": "2026-12-08T12:51:14.792Z",
+      "measured_start": "2026-12-08T12:47:14.792Z",
+      "measured": true,
+      "step": true,
+      "users": 800
+    },
+    {
+      "phase": "step-900",
+      "start": "2026-12-08T12:51:14.792Z",
+      "end": "2026-12-08T12:56:14.792Z",
+      "measured_start": "2026-12-08T12:52:14.792Z",
+      "measured": true,
+      "step": true,
+      "users": 900
+    },
+    {
+      "phase": "step-1000",
+      "start": "2026-12-08T12:56:14.792Z",
+      "end": "2026-12-08T13:01:14.792Z",
+      "measured_start": "2026-12-08T12:57:14.792Z",
+      "measured": true,
+      "step": true,
+      "users": 1000
+    },
+    {
+      "phase": "step-1100",
+      "start": "2026-12-08T13:01:14.792Z",
+      "end": "2026-12-08T13:06:14.792Z",
+      "measured_start": "2026-12-08T13:02:14.792Z",
+      "measured": true,
+      "step": true,
+      "users": 1100
+    },
+    {
+      "phase": "step-1200",
+      "start": "2026-12-08T13:06:14.792Z",
+      "end": "2026-12-08T13:11:14.792Z",
+      "measured_start": "2026-12-08T13:07:14.792Z",
+      "measured": true,
+      "step": true,
+      "users": 1200
+    },
+    {
+      "phase": "recovery",
+      "start": "2026-12-08T13:11:14.792Z",
+      "end": "2026-12-08T13:17:14.792Z",
+      "measured_start": "2026-12-08T13:11:14.792Z",
+      "measured": true,
+      "step": false,
+      "users": 250
+    },
+    {
+      "phase": "cooldown",
+      "start": "2026-12-08T13:17:14.792Z",
+      "end": "2026-12-08T13:19:14.792Z",
+      "measured_start": "2026-12-08T13:17:14.792Z",
+      "measured": false,
+      "step": false,
+      "users": 0
+    }
+  ],
+  "steps": [
+    {
+      "step": "step-500",
+      "users": 500,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 0.0 (limit 0.001): 0 of 40420",
+        "PASS journey_failures 0.0 (limit 0.001): 0 of 5787",
+        "PASS p95_read_ms 119.8 (limit 2000.0): 21392 samples",
+        "PASS p95_write_ms 389.2 (limit 5000.0): 19028 samples"
+      ]
+    }
+  ],
+  "stopped_at_step": null,
+  "generator_processes": 2
+}

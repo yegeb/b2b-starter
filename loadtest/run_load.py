@@ -24,6 +24,11 @@ Examples:
         --async-triggers paused --sample-cluster --host https://shop.example \
         --fixtures ~/load/fixtures-b3.json --revision 3a14382 --out-dir ~/load/runs
 
+A run past about 600 realistic users needs more than the one CPU core of one
+Locust process: --processes N runs a Locust master and N local worker
+processes, and the script merges their records after the run
+(b2b_load/workers.py).
+
 Before a fixed or hpa run, the script checks that the cluster runs that API
 scaling mode at its start state (b2b_load/preflight.py). It starts no load
 and creates no run directory when the check fails.
@@ -58,11 +63,19 @@ from b2b_load.preflight import (  # noqa: E402
     FIXED_REPLICAS,
     PREFLIGHT_MODES,
     PreflightError,
+    only_transient,
     preflight,
+)
+from b2b_load.workers import (  # noqa: E402
+    merge_worker_records,
+    slots_needed,
+    wait_for_worker_parts,
 )
 from sample_cluster import kubectl_json  # noqa: E402
 
 CALIBRATION_USERS = 4
+# The sampling period of generator_cpu.csv in the locustfile.
+CPU_SAMPLE_S = 5
 ASYNC_TRIGGERS = ("paused", "active", "absent")
 
 # The options that a scenario sets. A scenario run refuses them.
@@ -141,6 +154,14 @@ def parse_args(argv: list[str] | None):
     parser.add_argument("--cooldown", type=int, help="seconds (default 120)")
     parser.add_argument("--iterations", type=int, default=1, help="journeys per calibration user")
     parser.add_argument("--seed", type=int, default=48)
+    parser.add_argument(
+        "--processes",
+        type=int,
+        default=1,
+        help="Locust worker processes on this machine (default 1: one local process). "
+        "One process uses one CPU core; use one for each core of the generator when "
+        "its process CPU nears 70 %% of a core.",
+    )
     parser.add_argument("--mix", help=f"journey weights (default {DEFAULT_MIX})")
     parser.add_argument("--wait-min", type=float, help="think time, seconds (default 1)")
     parser.add_argument("--wait-max", type=float, help="think time, seconds (default 3)")
@@ -256,8 +277,16 @@ def parse_args(argv: list[str] | None):
     except PlanError as error:
         parser.error(str(error))
     args.capacity = capacity if scenario else None
-    if users > len(fixtures["slots"]):
-        parser.error(f"{users} users need {users} slots. The batch has {len(fixtures['slots'])}.")
+    if args.processes < 1:
+        parser.error("--processes must be at least 1.")
+    if calibration and args.processes != 1:
+        parser.error("A calibration run stops when its users finish, so it runs one process.")
+    needed = slots_needed(users, args.processes)
+    if needed > len(fixtures["slots"]):
+        parser.error(
+            f"{users} users over {args.processes} processes need {needed} slots. "
+            f"The batch has {len(fixtures['slots'])}."
+        )
     if args.wait_min < 0 or args.wait_max < args.wait_min:
         parser.error("Use 0 <= --wait-min <= --wait-max.")
     if args.stop_timeout < 0:
@@ -322,6 +351,7 @@ def locust_env(args, users: int, run_dir: Path, inherited) -> dict[str, str]:
         "LOAD_WAIT_MAX": str(args.wait_max),
         "LOAD_ITERATIONS": str(args.iterations),
         "LOAD_USERS": str(users),
+        "LOAD_PROCESSES": str(args.processes),
     }
     if args.insecure_tls:
         env["LOAD_INSECURE_TLS"] = "1"
@@ -377,6 +407,11 @@ def current_context() -> str | None:
     return done.stdout.strip() or None
 
 
+# The longest wait for a scale-in to end before a run: the grace period of
+# an API pod, 90 s (infra/kubernetes/api.yaml), and a margin.
+TERMINATING_WAIT_S = 120
+
+
 def check_cluster(args) -> tuple[dict | None, str | None]:
     """Run the scaling mode preflight of a fixed or hpa run.
 
@@ -390,24 +425,32 @@ def check_cluster(args) -> tuple[dict | None, str | None]:
         error = cluster_credentials(cluster, targets["project"])
         if error:
             return None, f"the cluster credentials are not available ({error})"
-    objects, error = kubectl_json(
-        ["get", "nodes,hpa,deployments", "-n", cluster["namespace"], "-o", "json"],
-        KUBECTL_TIMEOUT_S,
-    )
-    if error:
-        return None, f"kubectl cannot read the cluster ({error})"
-    try:
-        record = preflight(
-            objects,
-            args.mode,
-            args.api_replicas,
-            cluster["namespace"],
-            targets["deployments"]["api"],
-            targets["hpa"],
-            warm_start(args),
+    deadline = time.monotonic() + TERMINATING_WAIT_S
+    while True:
+        objects, error = kubectl_json(
+            ["get", "nodes,hpa,deployments", "-n", cluster["namespace"], "-o", "json"],
+            KUBECTL_TIMEOUT_S,
         )
-    except PreflightError as error:
-        return None, f"the cluster answer is not usable ({error})"
+        if error:
+            return None, f"kubectl cannot read the cluster ({error})"
+        try:
+            record = preflight(
+                objects,
+                args.mode,
+                args.api_replicas,
+                cluster["namespace"],
+                targets["deployments"]["api"],
+                targets["hpa"],
+                warm_start(args),
+            )
+        except PreflightError as error:
+            return None, f"the cluster answer is not usable ({error})"
+        # A pod that the HPA removed keeps serving through its preStop delay
+        # and grace period (#333), and the Deployment counts it until then:
+        # wait for the scale-in to end instead of refusing the run.
+        if not only_transient(record["differences"]) or time.monotonic() >= deadline:
+            break
+        time.sleep(5)
     record["context"] = current_context()
     record["credentials"] = "current context" if args.skip_credentials else "gcloud dns endpoint"
     record["checked_utc"] = datetime.now(UTC).isoformat(timespec="seconds")
@@ -647,6 +690,8 @@ def main(argv: list[str] | None = None) -> int:
         "--stop-timeout",
         str(args.stop_timeout),
     ]
+    if args.processes > 1:
+        command += ["--processes", str(args.processes)]
     if calibration:
         # Each user stops after its journeys and the last one ends the run.
         # The run time is only a limit for a journey that hangs.
@@ -697,6 +742,7 @@ def main(argv: list[str] | None = None) -> int:
         "python": platform.python_version(),
         "generator_platform": platform.platform(),
         "generator_cpus": os.cpu_count(),
+        "generator_processes": args.processes,
         "generator_machine_type": generator_machine_type(),
         "csv_stats_interval_s": 1,
         "cluster_sampler": (
@@ -739,6 +785,14 @@ def main(argv: list[str] | None = None) -> int:
             if manifest["cluster_sampler"]["warning"]:
                 print(f"Run {rid}: {manifest['cluster_sampler']['warning']}", file=sys.stderr)
 
+    if args.processes > 1:
+        wait_for_worker_parts(run_dir, args.processes, args.stop_timeout + 30)
+        try:
+            manifest["worker_merge"] = merge_worker_records(run_dir, args.processes, CPU_SAMPLE_S)
+        except (OSError, ValueError, KeyError) as error:
+            manifest["worker_merge"] = {"error": str(error)}
+            print(f"Run {rid}: the worker records did not merge: {error}", file=sys.stderr)
+            status = status or 3
     manifest["finished_utc"] = datetime.now(UTC).isoformat(timespec="seconds")
     manifest["locust_exit_code"] = status
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")

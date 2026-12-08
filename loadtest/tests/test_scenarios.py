@@ -178,6 +178,40 @@ class CatalogueTest(unittest.TestCase):
         self.assertIn("recovery", capacity.checks)
         self.assertTrue(capacity.cold_start)
 
+    def test_the_ceiling_warms_up_then_steps_past_the_capacity_steps(self):
+        ceiling = scenarios.get("ceiling")
+        built = ceiling.build(240)
+        self.assertEqual(built.segments[0].name, "warm-up")
+        self.assertFalse(built.segments[0].measured)
+        steps = [s for s in built.segments if s.step]
+        self.assertEqual([s.users for s in steps], list(scenarios.CEILING_STEPS))
+        self.assertGreater(steps[0].users, max(scenarios.CAPACITY_STEPS) - 1)
+        self.assertTrue(all(s.duration_s == 300 and s.settle_s == 60 for s in steps))
+        self.assertEqual([s.name for s in built.segments[-2:]], ["recovery", "cooldown"])
+        self.assertEqual((ceiling.wait, ceiling.step_limits), ((10.0, 30.0), "slo"))
+        self.assertFalse(ceiling.cold_start)
+
+    def test_the_overload_jumps_past_the_capacity_and_recovers_at_half_of_it(self):
+        built = scenarios.get("overload").build(800)
+        self.assertEqual(
+            [(s.name, s.users, s.step) for s in built.segments],
+            [
+                ("step-400", 400, True),
+                ("step-1200", 1200, True),
+                ("recovery", 400, False),
+                ("cooldown", 0, False),
+            ],
+        )
+        self.assertGreaterEqual(built.segments[1].spawn_rate, 20.0)
+        self.assertIn("recovery", scenarios.get("overload").checks)
+
+    def test_the_plateau_holds_80_percent_after_a_slow_ramp(self):
+        plateau = scenarios.get("plateau")
+        built = plateau.build(800)
+        self.assertEqual((built.users, built.spawn_rate), (640, 2.0))
+        self.assertEqual((built.warmup_s, built.measure_s, built.cooldown_s), (180, 420, 60))
+        self.assertEqual((plateau.modes, plateau.mix), (("hpa",), scenarios.DEFAULT_MIX))
+
     def test_the_spike_jumps_from_a_quarter_to_the_capacity_at_a_high_rate(self):
         spike = scenarios.get("spike").build(240).segments
         self.assertEqual([(s.name, s.users) for s in spike[:2]], [("baseline", 60), ("spike", 240)])

@@ -1,0 +1,137 @@
+run_id,scenario,criterion,status,observed,threshold,passed,detail
+fd807a0-fssmk-smoke-u20-r1,"Smoke 20 users, release fd807a0",users_started,PASS,20,20,True,0 failed to start
+fd807a0-fssmk-smoke-u20-r1,"Smoke 20 users, release fd807a0",measurement_complete,PASS,1,1,True,every measured phase ended
+fd807a0-fssmk-smoke-u20-r1,"Smoke 20 users, release fd807a0",request_errors,PASS,0.0,0.001,True,"0 of 844, http_5xx 0, timeout 0, connection 0, business 0"
+fd807a0-fssmk-smoke-u20-r1,"Smoke 20 users, release fd807a0",journey_failures,PASS,0.0,0.001,True,"0 of 108, 0 interrupted at the stop"
+fd807a0-fssmk-smoke-u20-r1,"Smoke 20 users, release fd807a0",p95_read_ms,PASS,124.8,2000.0,True,203 samples
+fd807a0-fssmk-smoke-u20-r1,"Smoke 20 users, release fd807a0",p95_write_ms,PASS,299.3,5000.0,True,226 samples
+fd807a0-fssmk-smoke-u20-r1,"Smoke 20 users, release fd807a0",orders_reconciled,PASS,58 journal / 58 backend,,True,
+fd807a0-fssmk-smoke-u20-r1,"Smoke 20 users, release fd807a0",orders_not_duplicated,PASS,0,0,True,
+fd807a0-fsceil-hpa-ceiling-u1200-r1,"Ceiling, stopped after step-500 (workers lost)",request_errors,PASS,0.0,0.001,True,0 of 40420
+fd807a0-fsceil-hpa-ceiling-u1200-r1,"Ceiling, stopped after step-500 (workers lost)",journey_failures,PASS,0.0,0.001,True,0 of 5787
+fd807a0-fsceil-hpa-ceiling-u1200-r1,"Ceiling, stopped after step-500 (workers lost)",p95_read_ms,PASS,119.8,2000.0,True,21392 samples
+fd807a0-fsceil-hpa-ceiling-u1200-r1,"Ceiling, stopped after step-500 (workers lost)",p95_write_ms,PASS,389.2,5000.0,True,19028 samples
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-500,"Ceiling steps 500-1,200 users, release fd807a0, step-500",request_errors,PASS,0.0,0.001,True,0 of 40791
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-500,"Ceiling steps 500-1,200 users, release fd807a0, step-500",journey_failures,PASS,0.0,0.001,True,0 of 5809
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-500,"Ceiling steps 500-1,200 users, release fd807a0, step-500",p95_read_ms,PASS,121.7,2000.0,True,21348 samples
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-500,"Ceiling steps 500-1,200 users, release fd807a0, step-500",p95_write_ms,PASS,390.5,5000.0,True,19443 samples
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-600,"Ceiling steps 500-1,200 users, release fd807a0, step-600",request_errors,PASS,2.1e-05,0.001,True,1 of 48488
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-600,"Ceiling steps 500-1,200 users, release fd807a0, step-600",journey_failures,PASS,0.000144,0.001,True,1 of 6951
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-600,"Ceiling steps 500-1,200 users, release fd807a0, step-600",p95_read_ms,PASS,126.4,2000.0,True,25742 samples
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-600,"Ceiling steps 500-1,200 users, release fd807a0, step-600",p95_write_ms,PASS,420.6,5000.0,True,22746 samples
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-700,"Ceiling steps 500-1,200 users, release fd807a0, step-700",request_errors,PASS,8.9e-05,0.001,True,5 of 56186
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-700,"Ceiling steps 500-1,200 users, release fd807a0, step-700",journey_failures,PASS,0.00062,0.001,True,5 of 8065
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-700,"Ceiling steps 500-1,200 users, release fd807a0, step-700",p95_read_ms,PASS,154.9,2000.0,True,29928 samples
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-700,"Ceiling steps 500-1,200 users, release fd807a0, step-700",p95_write_ms,PASS,494.9,5000.0,True,26258 samples
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-800,"Ceiling steps 500-1,200 users, release fd807a0, step-800",request_errors,PASS,0.0,0.001,True,0 of 64315
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-800,"Ceiling steps 500-1,200 users, release fd807a0, step-800",journey_failures,PASS,0.0,0.001,True,0 of 9133
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-800,"Ceiling steps 500-1,200 users, release fd807a0, step-800",p95_read_ms,PASS,174.3,2000.0,True,33722 samples
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-800,"Ceiling steps 500-1,200 users, release fd807a0, step-800",p95_write_ms,PASS,603.2,5000.0,True,30593 samples
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-900,"Ceiling steps 500-1,200 users, release fd807a0, step-900",request_errors,PASS,1.4e-05,0.001,True,1 of 71284
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-900,"Ceiling steps 500-1,200 users, release fd807a0, step-900",journey_failures,PASS,9.8e-05,0.001,True,1 of 10236
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-900,"Ceiling steps 500-1,200 users, release fd807a0, step-900",p95_read_ms,PASS,216.7,2000.0,True,37891 samples
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-900,"Ceiling steps 500-1,200 users, release fd807a0, step-900",p95_write_ms,PASS,732.1,5000.0,True,33393 samples
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-1000,"Ceiling steps 500-1,200 users, release fd807a0, step-1000",request_errors,PASS,0.0,0.001,True,0 of 78063
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-1000,"Ceiling steps 500-1,200 users, release fd807a0, step-1000",journey_failures,PASS,0.0,0.001,True,0 of 11189
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-1000,"Ceiling steps 500-1,200 users, release fd807a0, step-1000",p95_read_ms,PASS,267.0,2000.0,True,41500 samples
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-1000,"Ceiling steps 500-1,200 users, release fd807a0, step-1000",p95_write_ms,PASS,931.8,5000.0,True,36563 samples
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-1100,"Ceiling steps 500-1,200 users, release fd807a0, step-1100",request_errors,PASS,0.0,0.001,True,0 of 82938
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-1100,"Ceiling steps 500-1,200 users, release fd807a0, step-1100",journey_failures,PASS,0.0,0.001,True,0 of 11881
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-1100,"Ceiling steps 500-1,200 users, release fd807a0, step-1100",p95_read_ms,PASS,435.6,2000.0,True,43994 samples
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-1100,"Ceiling steps 500-1,200 users, release fd807a0, step-1100",p95_write_ms,PASS,1659.4,5000.0,True,38944 samples
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-1200,"Ceiling steps 500-1,200 users, release fd807a0, step-1200",request_errors,PASS,4.5e-05,0.001,True,4 of 88977
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-1200,"Ceiling steps 500-1,200 users, release fd807a0, step-1200",journey_failures,PASS,0.000314,0.001,True,4 of 12732
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-1200,"Ceiling steps 500-1,200 users, release fd807a0, step-1200",p95_read_ms,PASS,557.3,2000.0,True,47322 samples
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/step-1200,"Ceiling steps 500-1,200 users, release fd807a0, step-1200",p95_write_ms,PASS,1891.4,5000.0,True,41655 samples
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/recovery,"Ceiling steps 500-1,200 users, release fd807a0, recovery",users_started,PASS,1200,1200,True,0 failed to start
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/recovery,"Ceiling steps 500-1,200 users, release fd807a0, recovery",measurement_complete,PASS,9,9,True,every measured phase ended
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/recovery,"Ceiling steps 500-1,200 users, release fd807a0, recovery",request_errors,INFO,0.001367,0.001,True,"1026 of 750503, http_5xx 1017, timeout 0, connection 0, business 9"
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/recovery,"Ceiling steps 500-1,200 users, release fd807a0, recovery",journey_failures,INFO,0.009546,0.001,True,"1026 of 107485, 0 interrupted at the stop"
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/recovery,"Ceiling steps 500-1,200 users, release fd807a0, recovery",p95_read_ms,INFO,284.4,2000.0,True,311660 samples
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/recovery,"Ceiling steps 500-1,200 users, release fd807a0, recovery",p95_write_ms,INFO,1174.3,5000.0,True,275076 samples
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/recovery,"Ceiling steps 500-1,200 users, release fd807a0, recovery",steps,PASS,"8 passed, 0 failed",,True,"capacity 1200 users, no step failed"
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/recovery,"Ceiling steps 500-1,200 users, release fd807a0, recovery",orders_reconciled,PASS,52583 journal / 52583 backend,,True,
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/recovery,"Ceiling steps 500-1,200 users, release fd807a0, recovery",orders_not_duplicated,PASS,0,0,True,
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/recovery,"Ceiling steps 500-1,200 users, release fd807a0, recovery",overload_recovery_errors,FAIL,861,0,False,"861 failed requests in the recovery phase, the last 359 s after its start"
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/recovery,"Ceiling steps 500-1,200 users, release fd807a0, recovery",overload_recovery_p95_read_ms,PASS,113.7,2000.0,True,11555 samples
+fd807a0-fsceil2-hpa-ceiling-u1200-r1/recovery,"Ceiling steps 500-1,200 users, release fd807a0, recovery",overload_recovery_p95_write_ms,PASS,2127.8,5000.0,True,8039 samples
+d7896c1-fsp26-hpa-plateau-u960-r1,"Plateau 960 users, HPA target 26 %, backend d7896c1",users_started,FAIL,960,960,False,3 failed to start
+d7896c1-fsp26-hpa-plateau-u960-r1,"Plateau 960 users, HPA target 26 %, backend d7896c1",measurement_complete,PASS,1,1,True,every measured phase ended
+d7896c1-fsp26-hpa-plateau-u960-r1,"Plateau 960 users, HPA target 26 %, backend d7896c1",request_errors,PASS,0.00017,0.001,True,"59 of 347444, http_5xx 56, timeout 0, connection 0, business 3"
+d7896c1-fsp26-hpa-plateau-u960-r1,"Plateau 960 users, HPA target 26 %, backend d7896c1",journey_failures,PASS,0.00061,0.001,True,"30 of 49148, 0 interrupted at the stop"
+d7896c1-fsp26-hpa-plateau-u960-r1,"Plateau 960 users, HPA target 26 %, backend d7896c1",p95_read_ms,PASS,381.3,2000.0,True,69692 samples
+d7896c1-fsp26-hpa-plateau-u960-r1,"Plateau 960 users, HPA target 26 %, backend d7896c1",p95_write_ms,PASS,1017.7,5000.0,True,60571 samples
+d7896c1-fsp26-hpa-plateau-u960-r1,"Plateau 960 users, HPA target 26 %, backend d7896c1",orders_reconciled,FAIL,24513 journal / 24515 backend,,False,"960 of 960 planned users started, 3 failed to start."
+d7896c1-fsp26-hpa-plateau-u960-r1,"Plateau 960 users, HPA target 26 %, backend d7896c1",orders_not_duplicated,PASS,0,0,True,
+d7896c1-fsp40b-hpa-plateau-u960-r1,"Plateau 960 users, HPA target 40 %, backend d7896c1",users_started,PASS,960,960,True,0 failed to start
+d7896c1-fsp40b-hpa-plateau-u960-r1,"Plateau 960 users, HPA target 40 %, backend d7896c1",measurement_complete,PASS,1,1,True,every measured phase ended
+d7896c1-fsp40b-hpa-plateau-u960-r1,"Plateau 960 users, HPA target 40 %, backend d7896c1",request_errors,PASS,1.7e-05,0.001,True,"6 of 348676, http_5xx 6, timeout 0, connection 0, business 0"
+d7896c1-fsp40b-hpa-plateau-u960-r1,"Plateau 960 users, HPA target 40 %, backend d7896c1",journey_failures,PASS,0.000122,0.001,True,"6 of 49329, 0 interrupted at the stop"
+d7896c1-fsp40b-hpa-plateau-u960-r1,"Plateau 960 users, HPA target 40 %, backend d7896c1",p95_read_ms,PASS,262.5,2000.0,True,70275 samples
+d7896c1-fsp40b-hpa-plateau-u960-r1,"Plateau 960 users, HPA target 40 %, backend d7896c1",p95_write_ms,PASS,875.4,5000.0,True,61506 samples
+d7896c1-fsp40b-hpa-plateau-u960-r1,"Plateau 960 users, HPA target 40 %, backend d7896c1",orders_reconciled,PASS,24579 journal / 24579 backend,,True,
+d7896c1-fsp40b-hpa-plateau-u960-r1,"Plateau 960 users, HPA target 40 %, backend d7896c1",orders_not_duplicated,PASS,0,0,True,
+d7896c1-fsov-hpa-overload-u1800-r1/step-600,"Overload, stopped in its ramp (load tool defects), step-600",request_errors,PASS,0.0,0.001,True,0 of 48528
+d7896c1-fsov-hpa-overload-u1800-r1/step-600,"Overload, stopped in its ramp (load tool defects), step-600",journey_failures,PASS,0.0,0.001,True,0 of 6903
+d7896c1-fsov-hpa-overload-u1800-r1/step-600,"Overload, stopped in its ramp (load tool defects), step-600",p95_read_ms,PASS,149.6,2000.0,True,25441 samples
+d7896c1-fsov-hpa-overload-u1800-r1/step-600,"Overload, stopped in its ramp (load tool defects), step-600",p95_write_ms,PASS,535.4,5000.0,True,23087 samples
+d7896c1-fsov-hpa-overload-u1800-r1/step-1800,"Overload, stopped in its ramp (load tool defects), step-1800",request_errors,PASS,0.0,0.001,True,0 of 1088
+d7896c1-fsov-hpa-overload-u1800-r1/step-1800,"Overload, stopped in its ramp (load tool defects), step-1800",journey_failures,PASS,0.0,0.001,True,0 of 93
+d7896c1-fsov-hpa-overload-u1800-r1/step-1800,"Overload, stopped in its ramp (load tool defects), step-1800",p95_read_ms,FAIL,14966.1,2000.0,False,382 samples
+d7896c1-fsov-hpa-overload-u1800-r1/step-1800,"Overload, stopped in its ramp (load tool defects), step-1800",p95_write_ms,FAIL,26090.1,5000.0,False,706 samples
+d7896c1-fsovb-hpa-overload-u1800-r1/step-600,"Overload on four nodes (scale-up hit the quota), step-600",request_errors,PASS,0.0,0.001,True,0 of 47483
+d7896c1-fsovb-hpa-overload-u1800-r1/step-600,"Overload on four nodes (scale-up hit the quota), step-600",journey_failures,PASS,0.0,0.001,True,0 of 6775
+d7896c1-fsovb-hpa-overload-u1800-r1/step-600,"Overload on four nodes (scale-up hit the quota), step-600",p95_read_ms,PASS,234.8,2000.0,True,24833 samples
+d7896c1-fsovb-hpa-overload-u1800-r1/step-600,"Overload on four nodes (scale-up hit the quota), step-600",p95_write_ms,PASS,1013.9,5000.0,True,22650 samples
+d7896c1-fsovb-hpa-overload-u1800-r1/step-1800,"Overload on four nodes (scale-up hit the quota), step-1800",request_errors,FAIL,0.001888,0.001,False,107 of 56663
+d7896c1-fsovb-hpa-overload-u1800-r1/step-1800,"Overload on four nodes (scale-up hit the quota), step-1800",journey_failures,FAIL,0.013932,0.001,False,107 of 7680
+d7896c1-fsovb-hpa-overload-u1800-r1/step-1800,"Overload on four nodes (scale-up hit the quota), step-1800",p95_read_ms,FAIL,11499.8,2000.0,False,29492 samples
+d7896c1-fsovb-hpa-overload-u1800-r1/step-1800,"Overload on four nodes (scale-up hit the quota), step-1800",p95_write_ms,FAIL,14622.9,5000.0,False,27171 samples
+d7896c1-fsovb-hpa-overload-u1800-r1/recovery,"Overload on four nodes (scale-up hit the quota), recovery",users_started,PASS,1800,1800,True,0 failed to start
+d7896c1-fsovb-hpa-overload-u1800-r1/recovery,"Overload on four nodes (scale-up hit the quota), recovery",measurement_complete,PASS,3,3,True,every measured phase ended
+d7896c1-fsovb-hpa-overload-u1800-r1/recovery,"Overload on four nodes (scale-up hit the quota), recovery",request_errors,INFO,0.000555,0.001,True,"124 of 223508, http_5xx 117, timeout 0, connection 0, business 7"
+d7896c1-fsovb-hpa-overload-u1800-r1/recovery,"Overload on four nodes (scale-up hit the quota), recovery",journey_failures,INFO,0.004,0.001,True,"124 of 30999, 0 interrupted at the stop"
+d7896c1-fsovb-hpa-overload-u1800-r1/recovery,"Overload on four nodes (scale-up hit the quota), recovery",p95_read_ms,INFO,7923.7,2000.0,True,96707 samples
+d7896c1-fsovb-hpa-overload-u1800-r1/recovery,"Overload on four nodes (scale-up hit the quota), recovery",p95_write_ms,INFO,9512.3,5000.0,True,89633 samples
+d7896c1-fsovb-hpa-overload-u1800-r1/recovery,"Overload on four nodes (scale-up hit the quota), recovery",steps,PASS,"1 passed, 1 failed",,True,"capacity 600 users, first failed step step-1800"
+d7896c1-fsovb-hpa-overload-u1800-r1/recovery,"Overload on four nodes (scale-up hit the quota), recovery",orders_reconciled,FAIL,15348 journal / 15349 backend,,False,
+d7896c1-fsovb-hpa-overload-u1800-r1/recovery,"Overload on four nodes (scale-up hit the quota), recovery",orders_not_duplicated,PASS,0,0,True,
+d7896c1-fsovb-hpa-overload-u1800-r1/recovery,"Overload on four nodes (scale-up hit the quota), recovery",overload_recovery_errors,FAIL,1,0,False,"14 failed requests in the recovery phase, the last 158 s after its start"
+d7896c1-fsovb-hpa-overload-u1800-r1/recovery,"Overload on four nodes (scale-up hit the quota), recovery",overload_recovery_p95_read_ms,FAIL,2340.5,2000.0,False,27310 samples
+d7896c1-fsovb-hpa-overload-u1800-r1/recovery,"Overload on four nodes (scale-up hit the quota), recovery",overload_recovery_p95_write_ms,PASS,4848.9,5000.0,True,25368 samples
+d7896c1-fsspk-hpa-spike-u960-r1/baseline,"Spike 240 to 960 users from rest, backend d7896c1, baseline",users_started,PASS,960,960,True,0 failed to start
+d7896c1-fsspk-hpa-spike-u960-r1/baseline,"Spike 240 to 960 users from rest, backend d7896c1, baseline",measurement_complete,PASS,3,3,True,every measured phase ended
+d7896c1-fsspk-hpa-spike-u960-r1/baseline,"Spike 240 to 960 users from rest, backend d7896c1, baseline",request_errors,PASS,0.0003,0.001,True,"57 of 190062, http_5xx 26, timeout 0, connection 0, business 31"
+d7896c1-fsspk-hpa-spike-u960-r1/baseline,"Spike 240 to 960 users from rest, backend d7896c1, baseline",journey_failures,FAIL,0.001013,0.001,False,"27 of 26648, 0 interrupted at the stop"
+d7896c1-fsspk-hpa-spike-u960-r1/baseline,"Spike 240 to 960 users from rest, backend d7896c1, baseline",p95_read_ms,PASS,229.5,2000.0,True,83961 samples
+d7896c1-fsspk-hpa-spike-u960-r1/baseline,"Spike 240 to 960 users from rest, backend d7896c1, baseline",p95_write_ms,PASS,774.4,5000.0,True,75104 samples
+d7896c1-fsspk-hpa-spike-u960-r1/baseline,"Spike 240 to 960 users from rest, backend d7896c1, baseline",orders_reconciled,PASS,13268 journal / 13268 backend,,True,
+d7896c1-fsspk-hpa-spike-u960-r1/baseline,"Spike 240 to 960 users from rest, backend d7896c1, baseline",orders_not_duplicated,PASS,0,0,True,
+d7896c1-fsspk-hpa-spike-u960-r1/baseline,"Spike 240 to 960 users from rest, backend d7896c1, baseline",overload_recovery_errors,FAIL,1,0,False,"1 failed requests in the recovery phase, the last 310 s after its start"
+d7896c1-fsspk-hpa-spike-u960-r1/baseline,"Spike 240 to 960 users from rest, backend d7896c1, baseline",overload_recovery_p95_read_ms,PASS,108.0,2000.0,True,10401 samples
+d7896c1-fsspk-hpa-spike-u960-r1/baseline,"Spike 240 to 960 users from rest, backend d7896c1, baseline",overload_recovery_p95_write_ms,PASS,314.7,5000.0,True,9163 samples
+d7896c1-fsspk-hpa-spike-u960-r1/baseline,"Spike 240 to 960 users from rest, backend d7896c1, baseline",autoscaler_reaction,INFO,,,True,"first_scale_up_s None, peak_ready_pods 22, peak_ready_s 2, first_new_node_s None, max_unschedulable_api_pods 0"
+d7896c1-fsspk-hpa-spike-u960-r1/spike,"Spike 240 to 960 users from rest, backend d7896c1, spike",users_started,PASS,960,960,True,0 failed to start
+d7896c1-fsspk-hpa-spike-u960-r1/spike,"Spike 240 to 960 users from rest, backend d7896c1, spike",measurement_complete,PASS,3,3,True,every measured phase ended
+d7896c1-fsspk-hpa-spike-u960-r1/spike,"Spike 240 to 960 users from rest, backend d7896c1, spike",request_errors,PASS,0.0003,0.001,True,"57 of 190062, http_5xx 26, timeout 0, connection 0, business 31"
+d7896c1-fsspk-hpa-spike-u960-r1/spike,"Spike 240 to 960 users from rest, backend d7896c1, spike",journey_failures,FAIL,0.001013,0.001,False,"27 of 26648, 0 interrupted at the stop"
+d7896c1-fsspk-hpa-spike-u960-r1/spike,"Spike 240 to 960 users from rest, backend d7896c1, spike",p95_read_ms,PASS,229.5,2000.0,True,83961 samples
+d7896c1-fsspk-hpa-spike-u960-r1/spike,"Spike 240 to 960 users from rest, backend d7896c1, spike",p95_write_ms,PASS,774.4,5000.0,True,75104 samples
+d7896c1-fsspk-hpa-spike-u960-r1/spike,"Spike 240 to 960 users from rest, backend d7896c1, spike",orders_reconciled,PASS,13268 journal / 13268 backend,,True,
+d7896c1-fsspk-hpa-spike-u960-r1/spike,"Spike 240 to 960 users from rest, backend d7896c1, spike",orders_not_duplicated,PASS,0,0,True,
+d7896c1-fsspk-hpa-spike-u960-r1/spike,"Spike 240 to 960 users from rest, backend d7896c1, spike",overload_recovery_errors,FAIL,1,0,False,"1 failed requests in the recovery phase, the last 310 s after its start"
+d7896c1-fsspk-hpa-spike-u960-r1/spike,"Spike 240 to 960 users from rest, backend d7896c1, spike",overload_recovery_p95_read_ms,PASS,108.0,2000.0,True,10401 samples
+d7896c1-fsspk-hpa-spike-u960-r1/spike,"Spike 240 to 960 users from rest, backend d7896c1, spike",overload_recovery_p95_write_ms,PASS,314.7,5000.0,True,9163 samples
+d7896c1-fsspk-hpa-spike-u960-r1/spike,"Spike 240 to 960 users from rest, backend d7896c1, spike",autoscaler_reaction,INFO,,,True,"first_scale_up_s None, peak_ready_pods 22, peak_ready_s 2, first_new_node_s None, max_unschedulable_api_pods 0"
+d7896c1-fsspk-hpa-spike-u960-r1/recovery,"Spike 240 to 960 users from rest, backend d7896c1, recovery",users_started,PASS,960,960,True,0 failed to start
+d7896c1-fsspk-hpa-spike-u960-r1/recovery,"Spike 240 to 960 users from rest, backend d7896c1, recovery",measurement_complete,PASS,3,3,True,every measured phase ended
+d7896c1-fsspk-hpa-spike-u960-r1/recovery,"Spike 240 to 960 users from rest, backend d7896c1, recovery",request_errors,PASS,0.0003,0.001,True,"57 of 190062, http_5xx 26, timeout 0, connection 0, business 31"
+d7896c1-fsspk-hpa-spike-u960-r1/recovery,"Spike 240 to 960 users from rest, backend d7896c1, recovery",journey_failures,FAIL,0.001013,0.001,False,"27 of 26648, 0 interrupted at the stop"
+d7896c1-fsspk-hpa-spike-u960-r1/recovery,"Spike 240 to 960 users from rest, backend d7896c1, recovery",p95_read_ms,PASS,229.5,2000.0,True,83961 samples
+d7896c1-fsspk-hpa-spike-u960-r1/recovery,"Spike 240 to 960 users from rest, backend d7896c1, recovery",p95_write_ms,PASS,774.4,5000.0,True,75104 samples
+d7896c1-fsspk-hpa-spike-u960-r1/recovery,"Spike 240 to 960 users from rest, backend d7896c1, recovery",orders_reconciled,PASS,13268 journal / 13268 backend,,True,
+d7896c1-fsspk-hpa-spike-u960-r1/recovery,"Spike 240 to 960 users from rest, backend d7896c1, recovery",orders_not_duplicated,PASS,0,0,True,
+d7896c1-fsspk-hpa-spike-u960-r1/recovery,"Spike 240 to 960 users from rest, backend d7896c1, recovery",overload_recovery_errors,FAIL,1,0,False,"1 failed requests in the recovery phase, the last 310 s after its start"
+d7896c1-fsspk-hpa-spike-u960-r1/recovery,"Spike 240 to 960 users from rest, backend d7896c1, recovery",overload_recovery_p95_read_ms,PASS,108.0,2000.0,True,10401 samples
+d7896c1-fsspk-hpa-spike-u960-r1/recovery,"Spike 240 to 960 users from rest, backend d7896c1, recovery",overload_recovery_p95_write_ms,PASS,314.7,5000.0,True,9163 samples
+d7896c1-fsspk-hpa-spike-u960-r1/recovery,"Spike 240 to 960 users from rest, backend d7896c1, recovery",autoscaler_reaction,INFO,,,True,"first_scale_up_s None, peak_ready_pods 22, peak_ready_s 2, first_new_node_s None, max_unschedulable_api_pods 0"

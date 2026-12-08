@@ -1,0 +1,7 @@
+scenario,run_id,event,kind,at_s,span_s,failures_before,failures_after,recovery_s,recovered
+"Ceiling, stopped after step-500 (workers lost)",fd807a0-fsceil-hpa-ceiling-u1200-r1,first failed request (overload),overload,174.0,554.2,0,15,46.7,True
+"Ceiling steps 500-1,200 users, release fd807a0",fd807a0-fsceil2-hpa-ceiling-u1200-r1,first failed request (overload),overload,895.9,2406.3,0,1026,2332.9,True
+"Plateau 960 users, HPA target 26 %, backend d7896c1",d7896c1-fsp26-hpa-plateau-u960-r1,first failed request (overload),overload,106.8,1473.7,0,59,1313.6,True
+"Plateau 960 users, HPA target 40 %, backend d7896c1",d7896c1-fsp40b-hpa-plateau-u960-r1,first failed request (overload),overload,227.6,1348.0,0,6,948.5,True
+Overload on four nodes (scale-up hit the quota),d7896c1-fsovb-hpa-overload-u1800-r1,first failed request (overload),overload,13.6,1132.4,0,124,804.3,True
+"Spike 240 to 960 users from rest, backend d7896c1",d7896c1-fsspk-hpa-spike-u960-r1,first failed request (overload),overload,109.8,1092.1,0,57,920.7,True
