@@ -26,6 +26,12 @@
 # this script; the repeat plan of step 5 reports a persistent root that does
 # not match the profile.
 #
+# B2B_FIXED_NODE_POOL=0 or 1 overrides the fixed_node_pool value of the
+# profile in both plans (#341). The trial-max measurement layout keeps its
+# six nodes; after the measurements, return to the resting layout, where the
+# autoscaler removes the unused nodes:
+#   B2B_SIZING=trial-max B2B_FIXED_NODE_POOL=0 B2B_ENABLE_LOCUST=1 B2B_SKIP_RELEASE=1 infra/scripts/session-recreate.sh
+#
 # K4 adds the storefront, the DNS update and the public smoke checks.
 set -euo pipefail
 # shellcheck source=lib.sh source-path=SCRIPTDIR
@@ -33,18 +39,29 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 check_sizing || exit 2
 
+POOL_VARS=()
+case "${B2B_FIXED_NODE_POOL:-}" in
+  "") ;;
+  0) POOL_VARS=(-var fixed_node_pool=false) ;;
+  1) POOL_VARS=(-var fixed_node_pool=true) ;;
+  *)
+    echo "B2B_FIXED_NODE_POOL must be 0 or 1. Got: $B2B_FIXED_NODE_POOL" >&2
+    exit 2
+    ;;
+esac
+
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RECORD="$LOG_DIR/recreate-$STAMP"
 mkdir -p "$RECORD"
 START=$(date +%s)
-say "recreate started, sizing $SIZING; records in $RECORD"
+say "recreate started, sizing $SIZING${B2B_FIXED_NODE_POOL:+, fixed node pool $B2B_FIXED_NODE_POOL}; records in $RECORD"
 LOCUST=false
 [ "${B2B_ENABLE_LOCUST:-}" = 1 ] && LOCUST=true
 
 say "applying the session root"
 tf "$SESSION_ROOT" init -input=false >/dev/null
 sizing="$(sizing_var_file "$SESSION_ROOT")"
-tf "$SESSION_ROOT" plan -input=false -no-color -var enable_locust="$LOCUST" ${sizing:+"$sizing"} -out="$RECORD/session.tfplan" > "$RECORD/session-plan.txt"
+tf "$SESSION_ROOT" plan -input=false -no-color -var enable_locust="$LOCUST" ${sizing:+"$sizing"} ${POOL_VARS[@]+"${POOL_VARS[@]}"} -out="$RECORD/session.tfplan" > "$RECORD/session-plan.txt"
 grep -E '^Plan:|^No changes' "$RECORD/session-plan.txt" || true
 # A failed show or read stops the script: it is never taken for a plan that
 # keeps the VM.
@@ -76,9 +93,10 @@ kube_credentials
 
 # A new pool starts with initial_node_count nodes, but GKE does not add nodes
 # to a running pool when the apply raises its minimum: the cluster autoscaler
-# waits until pods need them. A pool that keeps its cap (trial-max, #341)
-# then grows only under load, so the release and the next load test would
-# start on fewer nodes than the profile plans.
+# waits until pods need them. A fixed pool (the trial-max measurement layout,
+# #341) would then grow only under load, so the release and the next load
+# test would start on fewer nodes than the profile plans. A lowered minimum
+# needs nothing: the autoscaler removes the unused nodes.
 pool_min="$(gcloud container node-pools describe "$NODE_POOL" --cluster="$CLUSTER" --zone="$ZONE" --project="$PROJECT" --format='value(autoscaling.minNodeCount)')"
 pool_nodes="$(kubectl get nodes -l "cloud.google.com/gke-nodepool=$NODE_POOL" --no-headers | wc -l | tr -d ' ')"
 if [ "${pool_min:-0}" -gt "$pool_nodes" ]; then
@@ -104,6 +122,7 @@ for root in "$PERSISTENT_ROOT" "$SESSION_ROOT"; do
   [ "$root" = "$SESSION_ROOT" ] && vars=(-var enable_locust="$LOCUST")
   sizing="$(sizing_var_file "$root")"
   [ -z "$sizing" ] || vars+=("$sizing")
+  [ "$root" = "$SESSION_ROOT" ] && vars+=(${POOL_VARS[@]+"${POOL_VARS[@]}"})
   set +e
   tf "$root" plan -input=false -no-color -detailed-exitcode ${vars[@]+"${vars[@]}"} > "$RECORD/replan-$(basename "$root").txt"
   code=$?
@@ -136,6 +155,7 @@ inventory "$RECORD/inventory.txt"
   echo "recreate_finished=$(now)"
   echo "recreate_seconds=$((END - START))"
   echo "sizing=$SIZING"
+  echo "fixed_node_pool_override=${B2B_FIXED_NODE_POOL:-none}"
   echo "repeat_plans_clean=$plans_clean"
   echo "release_deployed=$released"
 } | tee "$RECORD/summary.txt"

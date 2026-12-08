@@ -152,13 +152,13 @@ The trial-max profile is in three files:
 
 | File | Values |
 | --- | --- |
-| `terraform/session/sizing/trial-max.tfvars` | Node pool of six t2d-standard-4 nodes (#294) that the cluster autoscaler keeps at six (#341). Cloud NAT: 4096 ports for each VM and a 30 s TIME_WAIT |
+| `terraform/session/sizing/trial-max.tfvars` | Node pool of six t2d-standard-4 nodes (#294), all six kept for measurements (`fixed_node_pool = true`, #341). Cloud NAT: 4096 ports for each VM and a 30 s TIME_WAIT |
 | `terraform/persistent/sizing/trial-max.tfvars` | PostgreSQL VM c2d-standard-4 (4 vCPU, 16 GB, #309), `shared_buffers` 4GB, `effective_cache_size` 12GB. `max_connections` stays 150. Redis VM e2-standard-2 (2 dedicated vCPU, 8 GB, #309) |
 | `kubernetes/sizing/trial-max.env` | Storefront HPA two to three pods at 160 % of a 500m request, API CPU request 800m, API HPA three to twenty-two pods at 26 %, sixteen pods every 15 s up and eight a minute down, three placeholder pods of API headroom, the node spread of the API pods as a preference, five PostgreSQL connections for each API and worker process |
 
 | Setting | default | trial-max |
 | --- | --- | --- |
-| Nodes | 1 to 4 e2-standard-2 | 6 t2d-standard-4 at all times (#341) |
+| Nodes | 1 to 4 e2-standard-2 | 6 t2d-standard-4, kept for measurements (#341); 1 to 6 in the resting layout |
 | API pods (HPA) | 1 to 8 | 3 to 22 |
 | Storefront pods, CPU request | 1, 250m | 2 to 3 (HPA at 160 %, `storefront-autoscaling.yaml`), 500m |
 | API CPU request, HPA target | 450m, 47 % (212m) | 800m, 26 % (208m) |
@@ -229,14 +229,26 @@ The HPA stayed at its maximum of 20 from 100 users on, the 700m request let one 
   It is the only pod of the release with a Kubernetes token: it may list the pods and the nodes and evict pods in `b2b`, and its network policy lets it reach the control plane only.
   Its priority is below the autoscaler's cutoff, so the autoscaler never adds a node for it.
   `deploy-release.sh` applies it when the profile keeps headroom and removes it otherwise.
-- The node pool keeps its six nodes ([#341](https://github.com/yegeb/b2b-starter/issues/341)): `min_node_count` is the cap, so the cluster autoscaler never removes a node.
+- For measurements the node pool keeps its six nodes ([#341](https://github.com/yegeb/b2b-starter/issues/341)): with `fixed_node_pool = true` the autoscaler minimum is the cap, so the cluster autoscaler never removes a node.
   At the cap the project uses its whole quota, and the autoscaler does not count a node that it drains toward the cap.
   In the two overload runs of 8 December the next load started while the autoscaler still drained one and then two nodes of a scale-down; it asked for new nodes, and they failed with `scale.up.error.quota.exceeded` because the drained VMs still held their vCPU.
   The node pool then waited in a backoff of about 20 and 30 minutes (15:46:56 to 16:07 and 16:20 to 16:50 UTC), and 5 and 9 API pods stayed pending, so the second overload ran on four nodes.
   A smaller cap that leaves room for one new node would lose a sixth of the node CPU, and a drain of two nodes would still exceed it.
   With six nodes from the start a new API pod also waits for no node, and not for the 300 s that `/ready` gives a new node ([#336](https://github.com/yegeb/b2b-starter/issues/336)).
   A running pool does not grow when its minimum rises, so `session-recreate.sh` resizes it to the minimum.
-  `test-manifests.sh` refuses a profile whose cap leaves less than one node of quota free unless the pool keeps its cap.
+  `test-manifests.sh` refuses a profile whose cap leaves less than one node of quota free unless its pool is fixed.
+  Six resting nodes cost about USD 20 a day more than the two-node rest, so the fixed pool is for measurement days only.
+  After the measurements, return to the resting layout with one command:
+
+  ```sh
+  B2B_SIZING=trial-max B2B_FIXED_NODE_POOL=0 B2B_ENABLE_LOCUST=1 B2B_SKIP_RELEASE=1 infra/scripts/session-recreate.sh
+  ```
+
+  It lowers the autoscaler minimum to one node and restores the surge upgrade, changes nothing else, and keeps the release that runs.
+  The autoscaler then removes the unused nodes, and the cluster rests on the two baseline nodes after about 10 to 20 minutes.
+  Drop `B2B_ENABLE_LOCUST=1` once the Locust VM is removed ([locust.md](terraform/session/locust.md)).
+  Run no load test in the resting layout: a scale-up during a drain can exceed the quota again.
+  `B2B_FIXED_NODE_POOL=1`, or the same command without the variable, fixes the pool again.
 - The storefront HPA ([`storefront-autoscaling.yaml`](kubernetes/storefront-autoscaling.yaml)) adds a third pod when the two use about 0.8 cores each, near the 1.08 to 1.15 cores that two pods reached at 500 storefront users in the stress-storefront run of 6 December.
   In the mixed runs each pod used 0.41 to 0.57 cores, so the storefront keeps two pods and the API keeps their slots.
   The storefront's priority (1000) is above the API's, so at the API's maximum a third storefront pod takes the slot of one API pod.
@@ -318,7 +330,7 @@ The trial-max peak uses the full 32 vCPU, so nothing else may run then.
 `CPUS_ALL_REGIONS` is the binding limit: a free-trial project cannot ask for more, so every profile must fit its 32 vCPU.
 The six nodes also use the whole T2D quota of 24 vCPU, so a T2D data VM cannot run next to them.
 `test-manifests.sh` checks both limits.
-The node pool keeps its six nodes for the same reason: a new node during a drain would exceed the quota ([#341](https://github.com/yegeb/b2b-starter/issues/341)).
+For measurements the node pool keeps its six nodes for the same reason: a new node during a drain would exceed the quota ([#341](https://github.com/yegeb/b2b-starter/issues/341)).
 A surge upgrade has no quota for its extra node either, so the pool upgrades without one (`maxSurge 0`, `maxUnavailable 1`): GKE takes one node away at a time.
 Start a run only when `gcloud container operations list --filter="status=RUNNING"` shows no upgrade.
 
@@ -329,12 +341,13 @@ The GKE cluster fee, Cloud NAT, the load balancer and the persistent disks of th
 
 | State | default | trial-max |
 | --- | ---: | ---: |
-| Idle: the resting nodes (one in default, six in trial-max), the data VMs | USD 0.12 | USD 1.27 |
+| Idle: one node, the data VMs | USD 0.12 | USD 0.42 |
+| Idle with the six fixed nodes of the measurement layout | | USD 1.27 |
 | Peak: all nodes, the data VMs, the Locust VM | USD 0.41 | USD 1.37 |
 
 The trial-max column uses USD 0.169 an hour for a t2d-standard-4 node, USD 0.182 for the c2d-standard-4 PostgreSQL VM and USD 0.067 for the e2-standard-2 Redis VM (0.017 for e2-small), the list prices of the Cloud Billing catalog on 7 December 2026.
 With the USD 0.10 GKE cluster fee and the network the trial-max peak is about USD 1.50 per hour.
-Switch back after the run: the trial-max idle cost is about ten times the default, because its six nodes stay up.
+Switch back after the run: the trial-max idle cost is more than twice the default, and about ten times with the six fixed nodes; leave the measurement layout first (see the capacity arithmetic above).
 
 ### Switch to trial-max
 
@@ -374,7 +387,7 @@ Switch back after the run: the trial-max idle cost is about ten times the defaul
 
 If a session already runs with the default profile, step 5 changes the running node pool instead.
 Terraform updates the pool in place, and GKE replaces every node of it with a t2d-standard-4 node, one at a time.
-The recreate then resizes the pool to its minimum of six nodes.
+The recreate then resizes the pool to its minimum of six nodes (the measurement layout).
 Expect about five to ten minutes for each node.
 GKE drains each old node, so its pods restart on the new node; the one API pod of the baseline is unavailable until its new pod is ready, about one minute.
 Run this switch only while no load test runs.

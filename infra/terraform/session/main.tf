@@ -190,11 +190,12 @@ resource "google_container_node_pool" "main" {
 
   # One node for normal use. At most four for the HPA peak of eight API pods
   # (#69); the PDF section 3.1 estimate plans two. The trial-max profile
-  # (sizing/trial-max.tfvars) keeps six t2d-standard-4 nodes at all times:
-  # its cap uses the whole vCPU quota, so it has no room for a new node while
-  # the autoscaler drains an old one (#341).
+  # (sizing/trial-max.tfvars) has six t2d-standard-4 nodes. For its
+  # measurements it keeps all six (fixed_node_pool): its cap uses the whole
+  # vCPU quota, so it has no room for a new node while the autoscaler drains
+  # an old one (#341). Without fixed_node_pool it rests on fewer nodes.
   autoscaling {
-    min_node_count = var.min_node_count
+    min_node_count = var.fixed_node_pool ? var.max_node_count : 1
     max_node_count = var.max_node_count
   }
 
@@ -203,13 +204,13 @@ resource "google_container_node_pool" "main" {
     auto_upgrade = true
   }
 
-  # A surge upgrade adds one node before it removes an old one. A pool that
-  # keeps its cap (min_node_count = max_node_count, #341) has no quota for
-  # that node, so GKE replaces its nodes one at a time without a surge node.
+  # A surge upgrade adds one node before it removes an old one. A fixed pool
+  # at its cap (#341) has no quota for that node, so GKE replaces its nodes
+  # one at a time without a surge node.
   upgrade_settings {
     strategy        = "SURGE"
-    max_surge       = var.min_node_count == var.max_node_count ? 0 : 1
-    max_unavailable = var.min_node_count == var.max_node_count ? 1 : 0
+    max_surge       = var.fixed_node_pool ? 0 : 1
+    max_unavailable = var.fixed_node_pool ? 1 : 0
   }
 
   node_config {

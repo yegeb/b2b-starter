@@ -25,21 +25,18 @@ variable "initial_node_count" {
   default     = 1
 }
 
-variable "min_node_count" {
-  description = "Lower bound of the cluster autoscaler. The trial-max profile keeps its cap (#341)."
-  type        = number
-  default     = 1
+variable "fixed_node_pool" {
+  description = "Keep max_node_count nodes at all times: the cluster autoscaler minimum is the cap (#341). The trial-max measurement layout sets it; B2B_FIXED_NODE_POOL=0 infra/scripts/session-recreate.sh turns it off."
+  type        = bool
+  default     = false
 
   # The cluster autoscaler does not count a node that it drains toward the
   # cap, and that VM keeps its vCPU until GKE deletes it. When the cap uses
   # the whole quota, a scale-up during a drain fails with "GCE quota
   # exceeded", and the node pool then waits in a backoff of 20 to 30 minutes
-  # (#341). Such a profile sets the minimum to the cap, so the autoscaler
-  # never removes a node. test-manifests.sh checks that.
-  validation {
-    condition     = var.min_node_count >= 1 && var.min_node_count <= var.max_node_count
-    error_message = "The node pool keeps at least one node and at most max_node_count nodes."
-  }
+  # (#341). A fixed pool never removes a node, so no drain holds quota.
+  # test-manifests.sh requires it for a profile whose cap leaves less than
+  # one node of quota free.
 }
 
 variable "max_node_count" {
