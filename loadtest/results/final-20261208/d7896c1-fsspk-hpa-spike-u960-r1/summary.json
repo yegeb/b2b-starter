@@ -1,0 +1,130 @@
+{
+  "fixture_batch": "fsspk",
+  "mode": "mix",
+  "seed": 48,
+  "mix_weights": {
+    "browse": 50,
+    "cart": 25,
+    "approval": 15,
+    "quote": 10
+  },
+  "wait_s": [
+    10.0,
+    30.0
+  ],
+  "test_start_utc": "2026-12-08T17:09:40.820Z",
+  "test_stop_utc": "2026-12-08T17:29:42.679Z",
+  "users": {
+    "planned": 960,
+    "started": 960,
+    "failed_to_start": 0,
+    "stopped": 960
+  },
+  "journeys": {
+    "browse": {
+      "ok": 13353,
+      "failed": 10,
+      "interrupted": 0
+    },
+    "cart": {
+      "ok": 6659,
+      "failed": 6,
+      "interrupted": 0
+    },
+    "approval": {
+      "ok": 4021,
+      "failed": 4,
+      "interrupted": 0
+    },
+    "quote": {
+      "ok": 2588,
+      "failed": 7,
+      "interrupted": 0
+    }
+  },
+  "journey_failures": {
+    "quote: GET /admin/quotes/{quote}/preview": 1,
+    "approval: POST /store/carts/{cart}/line-items": 1,
+    "quote: POST /admin/order-edits/{order}/items/item/{item}": 1,
+    "browse: POST /store/search": 10,
+    "quote: POST /store/carts/{cart}/line-items": 4,
+    "cart: POST /store/carts": 4,
+    "approval: POST /store/carts": 2,
+    "cart: POST /store/carts/{cart}/line-items": 1,
+    "approval: POST /store/carts/{cart}/approvals": 1,
+    "cart: GET /store/shipping-options": 1,
+    "quote: POST /store/carts": 1
+  },
+  "actual_mix_percent": {
+    "browse": 50.1,
+    "cart": 25.0,
+    "approval": 15.1,
+    "quote": 9.7
+  },
+  "side_effects": {
+    "orders": 13268,
+    "quote_sends": 2588
+  },
+  "generator_process_cpu_percent": {
+    "samples": 238,
+    "interval_s": 5,
+    "mean": 18.3,
+    "max": 90.3,
+    "of": "the busiest Locust worker process in each period",
+    "workers": [
+      {
+        "samples": 237,
+        "interval_s": 5,
+        "mean": 17.1,
+        "max": 90.3
+      },
+      {
+        "samples": 238,
+        "interval_s": 5,
+        "mean": 17.7,
+        "max": 88.1
+      }
+    ]
+  },
+  "phases_utc": [
+    {
+      "phase": "baseline",
+      "start": "2026-12-08T17:09:40.820Z",
+      "end": "2026-12-08T17:13:40.820Z",
+      "measured_start": "2026-12-08T17:10:40.820Z",
+      "measured": true,
+      "step": false,
+      "users": 240
+    },
+    {
+      "phase": "spike",
+      "start": "2026-12-08T17:13:40.820Z",
+      "end": "2026-12-08T17:21:40.820Z",
+      "measured_start": "2026-12-08T17:15:40.820Z",
+      "measured": true,
+      "step": false,
+      "users": 960
+    },
+    {
+      "phase": "recovery",
+      "start": "2026-12-08T17:21:40.820Z",
+      "end": "2026-12-08T17:27:40.820Z",
+      "measured_start": "2026-12-08T17:21:40.820Z",
+      "measured": true,
+      "step": false,
+      "users": 240
+    },
+    {
+      "phase": "cooldown",
+      "start": "2026-12-08T17:27:40.820Z",
+      "end": "2026-12-08T17:29:40.820Z",
+      "measured_start": "2026-12-08T17:27:40.820Z",
+      "measured": false,
+      "step": false,
+      "users": 0
+    }
+  ],
+  "steps": [],
+  "stopped_at_step": null,
+  "generator_processes": 2
+}

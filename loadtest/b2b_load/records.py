@@ -78,23 +78,35 @@ class StepJudge:
     ``b2b_load.slo``. The first failed step stops the step sequence: the
     profile then continues with its segments after the steps, such as a
     recovery segment and a cooldown.
+
+    ``lag_s`` delays the verdict of a step after its end, for samples that
+    arrive late: the master of a multi-process run gets them from its
+    workers about once a second (b2b_load.workers).
     """
 
-    def __init__(self, profile: SegmentProfile, start_ts: float, limits: Thresholds):
+    def __init__(
+        self, profile: SegmentProfile, start_ts: float, limits: Thresholds, lag_s: float = 0.0
+    ):
         self.profile = profile
         self.start_ts = start_ts
         self.limits = limits
+        self.lag_s = lag_s
         self.stopped_at: str | None = None
         self.results: list[dict] = []
         self._judged: set[str] = set()
         self._samples: list[Sample] = []
+        # The step timeline changes only when a step fails, so add() does not
+        # rebuild it for each of the hundreds of samples a second.
+        self._steps_cache: list[dict] | None = None
 
     def _steps(self) -> list[dict]:
         return [part for part in self.profile.timeline(self.stopped_at) if part["step"]]
 
     def add(self, now: float, request_type: str, name: str, response_time: float, ok: bool):
         run_time = now - self.start_ts
-        for part in self._steps():
+        if self._steps_cache is None:
+            self._steps_cache = self._steps()
+        for part in self._steps_cache:
             if (
                 part["name"] not in self._judged
                 and part["measured_start"] <= run_time < part["end"]
@@ -108,6 +120,10 @@ class StepJudge:
         for part in self._steps():
             if part["name"] in self._judged or run_time < part["end"]:
                 continue
+            if run_time < part["end"] + self.lag_s:
+                # Hold the users of the step until its verdict, so a failed
+                # step does not start the users of the next one.
+                return (part["users"], part["spawn_rate"])
             window = [s for s in self._samples if part["measured_start"] <= s.ts < part["end"]]
             criteria = judge_window(window, self.limits)
             failed = any(c.status == FAIL for c in criteria)
@@ -123,5 +139,6 @@ class StepJudge:
             self._samples = [s for s in self._samples if s.ts >= part["end"]]
             if failed and self.stopped_at is None:
                 self.stopped_at = part["name"]
+                self._steps_cache = None
                 break
         return self.profile.tick(run_time, self.stopped_at)

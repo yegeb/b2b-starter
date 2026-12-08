@@ -60,19 +60,26 @@ def read_json(path: Path) -> dict | None:
     return json.loads(path.read_text()) if path.exists() else None
 
 
-def orders_of(client, token: str, customer_id: str) -> dict[str, str | None]:
-    """Return the order IDs of one customer with the ID of each order's cart."""
-    orders: dict[str, str | None] = {}
+# The order fields that the check compares. The listing of a customer's
+# orders carries them, so one paged listing per buyer replaces a read per
+# order: the 52,583 orders of a 1,200-user ceiling run took over 2 hours as
+# single reads at 16 workers.
+ORDER_FIELDS = "id,customer_id,is_draft_order,cart.id,items.id"
+
+
+def orders_of(client, token: str, customer_id: str) -> dict[str, dict]:
+    """Return the orders of one customer by ID, with the fields of ORDER_FIELDS."""
+    orders: dict[str, dict] = {}
     offset = 0
     while True:
         listing = client.call(
             "GET",
-            f"/admin/orders?customer_id={customer_id}&fields=id,cart.id"
+            f"/admin/orders?customer_id={customer_id}&fields={ORDER_FIELDS}"
             f"&limit={PAGE}&offset={offset}",
             token=token,
         )
         for order in listing["orders"]:
-            orders[order["id"]] = (order.get("cart") or {}).get("id")
+            orders[order["id"]] = order
         offset += PAGE
         if offset >= listing["count"]:
             return orders
@@ -226,23 +233,47 @@ def evaluate(run_dir: Path, fixtures: dict, client, *, workers: int = 1) -> dict
     )
     get_order = partial(order_of, client, merchant)
     get_orders = partial(orders_of, client, merchant)
-    executor = ThreadPoolExecutor(max_workers=workers)
-    try:
-        order_details = dict(zip(order_ids, executor.map(get_order, order_ids), strict=True))
-        orders_by_customer = dict(zip(customers, executor.map(get_orders, customers), strict=True))
-    finally:
-        executor.shutdown(cancel_futures=True)
 
     def approvals_of(slot: int) -> dict[str, str]:
-        if slot not in approvals_by_slot:
-            token = sign_in(client, "customer", slots[slot]["gated"]["approver"])
-            listing = client.call("GET", "/store/approvals?status=approved&limit=1000", token=token)
-            approvals_by_slot[slot] = {
-                approval["id"]: approval["status"]
-                for cart in listing.get("carts_with_approvals") or []
-                for approval in cart.get("approvals") or []
-            }
-        return approvals_by_slot[slot]
+        token = sign_in(client, "customer", slots[slot]["gated"]["approver"])
+        listing = client.call("GET", "/store/approvals?status=approved&limit=1000", token=token)
+        return {
+            approval["id"]: approval["status"]
+            for cart in listing.get("carts_with_approvals") or []
+            for approval in cart.get("approvals") or []
+        }
+
+    def quote_of(quote_id: str) -> dict:
+        return client.call("GET", f"/admin/quotes/{quote_id}", token=merchant)["quote"]
+
+    approval_slots = sorted(
+        {entry["slot"] for entry in entries if entry["ok"] and entry["journey"] == "approval"}
+    )
+    quote_ids = list(
+        dict.fromkeys(
+            entry["ids"]["quote"]
+            for entry in entries
+            if entry["ok"] and entry["journey"] == "quote"
+        )
+    )
+    executor = ThreadPoolExecutor(max_workers=workers)
+    try:
+        orders_by_customer = dict(zip(customers, executor.map(get_orders, customers), strict=True))
+        order_details = {
+            order_id: order
+            for orders in orders_by_customer.values()
+            for order_id, order in orders.items()
+        }
+        # An order that the listing leaves out, for example a draft, is read
+        # on its own, so the check still reports what is wrong with it.
+        unlisted = [order_id for order_id in order_ids if order_id not in order_details]
+        order_details.update(zip(unlisted, executor.map(get_order, unlisted), strict=True))
+        approvals_by_slot.update(
+            zip(approval_slots, executor.map(approvals_of, approval_slots), strict=True)
+        )
+        quotes = dict(zip(quote_ids, executor.map(quote_of, quote_ids), strict=True))
+    finally:
+        executor.shutdown(cancel_futures=True)
 
     for entry in entries:
         if not entry["ok"]:
@@ -269,11 +300,11 @@ def evaluate(run_dir: Path, fixtures: dict, client, *, workers: int = 1) -> dict
                 )
         if name == "approval":
             checked["approval"] += 1
-            status = approvals_of(entry["slot"]).get(ids["approval"])
+            status = approvals_by_slot[entry["slot"]].get(ids["approval"])
             if status != "approved":
                 problems.append(f"{where}: approval {ids['approval']} is {status}")
         if name == "quote":
-            quote = client.call("GET", f"/admin/quotes/{ids['quote']}", token=merchant)["quote"]
+            quote = quotes[ids["quote"]]
             checked["quote"] += 1
             if quote.get("status") != "accepted":
                 problems.append(f"{where}: quote {ids['quote']} is {quote.get('status')}")
@@ -292,7 +323,9 @@ def evaluate(run_dir: Path, fixtures: dict, client, *, workers: int = 1) -> dict
     backend: dict[str, str | None] = {}
     buyers: dict[str, str] = {}
     for customer, orders in orders_by_customer.items():
-        backend.update(orders)
+        backend.update(
+            {order_id: (order.get("cart") or {}).get("id") for order_id, order in orders.items()}
+        )
         buyers.update(dict.fromkeys(orders, customer))
     missing = recorded_ids - backend.keys()
     if missing:

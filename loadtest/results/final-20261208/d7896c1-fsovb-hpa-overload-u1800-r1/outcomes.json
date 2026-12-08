@@ -1,0 +1,36 @@
+{
+  "run_id": "d7896c1-fsovb-hpa-overload-u1800-r1",
+  "fixture_batch": "fsovb",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 1800,
+    "started": 1800,
+    "failed_to_start": 0,
+    "stopped": 1800
+  },
+  "journeys": 30999,
+  "successful_journeys": 30875,
+  "checked_records": {
+    "order": 15348,
+    "approval": 4668,
+    "quote": 3038
+  },
+  "backend_orders": 15349,
+  "journal_orders": 15348,
+  "orders_of_unfinished_journeys": 1,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [
+    {
+      "order": "order_01M9B7WQEJQY1ZY518B6CCN9SC",
+      "cart": "cart_01M9B7V4XRHC3YTGDVGA7B4PK9",
+      "customer_id": "cus_01M9B6ETXXEBXKQ9R5V4SKA7DJ"
+    }
+  ],
+  "side_effects": {
+    "orders": 15349,
+    "quote_sends": 3041
+  },
+  "stock": null,
+  "result": "fail"
+}

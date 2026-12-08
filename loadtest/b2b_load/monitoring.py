@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import math
+import ssl
 import subprocess
 import time
 import urllib.error
@@ -846,6 +847,15 @@ def _https_get(url: str, headers: dict, sleep: Callable[[float], None] = time.sl
             if error.code not in RETRY_STATUS:
                 raise TelemetryError(failure) from None
         except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            if isinstance(getattr(error, "reason", None), ssl.SSLCertVerificationError):
+                # Not a network failure: this Python finds no CA certificates.
+                # The python.org build on macOS has none until its Install
+                # Certificates command runs.
+                raise TelemetryError(
+                    f"Cannot verify the certificate of Cloud Monitoring: {error.reason}. "
+                    "Python finds no CA certificates: set SSL_CERT_FILE to a CA bundle "
+                    "(for example /etc/ssl/cert.pem on macOS)."
+                ) from None
             failure = f"Cannot reach Cloud Monitoring: {error}"
         if attempt < len(RETRY_DELAYS_S):
             sleep(RETRY_DELAYS_S[attempt])

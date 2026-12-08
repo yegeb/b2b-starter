@@ -1,0 +1,2 @@
+utc,datname,numbackends,xact_commit,xact_rollback,blks_read,blks_hit,tup_returned,tup_fetched,tup_inserted,tup_updated,tup_deleted,deadlocks,temp_bytes
+2026-12-08 15:28:50.719037+00,medusa,116,93072226,5,3362333,932185782,429660066,182819278,7078615,1641515,337584,0,0

@@ -1,0 +1,33 @@
+{
+  "run_id": "d7896c1-fsspk-hpa-spike-u960-r1",
+  "fixture_batch": "fsspk",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 960,
+    "started": 960,
+    "failed_to_start": 0,
+    "stopped": 960
+  },
+  "journeys": 26648,
+  "successful_journeys": 26621,
+  "checked_records": {
+    "order": 13268,
+    "approval": 4021,
+    "quote": 2588
+  },
+  "backend_orders": 13268,
+  "journal_orders": 13268,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 13268,
+    "quote_sends": 2588
+  },
+  "stock": null,
+  "problems": [
+    "Locust exited with 1."
+  ],
+  "result": "fail"
+}

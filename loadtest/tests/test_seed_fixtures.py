@@ -6,6 +6,8 @@ options serve only the second one. A stock product on the first profile
 cannot complete a cart.
 """
 
+import contextlib
+import io
 import sys
 import unittest
 from pathlib import Path
@@ -78,6 +80,68 @@ class StockProductTest(unittest.TestCase):
         with self.assertRaisesRegex(seed_fixtures.SeedError, "2 shipping profiles"):
             seed_fixtures.create_stock_product(admin, "tok", "b1", 50, "eur", 59)
         self.assertFalse(any(path == "/admin/products" for _m, path, _b in admin.calls))
+
+
+class ResetResponse:
+    """A response whose body read fails as when the peer resets the connection."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        raise ConnectionResetError(54, "Connection reset by peer")
+
+
+class OkResponse(ResetResponse):
+    def read(self):
+        return b'{"ok": true}'
+
+
+class ConnectionResetTest(unittest.TestCase):
+    def setUp(self):
+        self.urlopen = seed_fixtures.urllib.request.urlopen
+        self.sleep = seed_fixtures.time.sleep
+        seed_fixtures.time.sleep = lambda _s: None
+        self.client = seed_fixtures.Client("https://shop.example")
+
+    def tearDown(self):
+        seed_fixtures.urllib.request.urlopen = self.urlopen
+        seed_fixtures.time.sleep = self.sleep
+
+    def answer(self, *responses):
+        queue = list(responses)
+        seed_fixtures.urllib.request.urlopen = lambda _request, timeout: queue.pop(0)
+
+    def test_a_read_is_repeated_after_a_reset(self):
+        self.answer(ResetResponse(), OkResponse())
+        self.assertEqual(self.client.call("GET", "/admin/companies"), {"ok": True})
+
+    def test_a_write_that_lost_its_connection_is_not_repeated(self):
+        self.answer(ResetResponse(), OkResponse())
+        with self.assertRaisesRegex(seed_fixtures.TransientSeedError, "POST /admin/customers"):
+            self.client.call("POST", "/admin/customers", {"email": "e"})
+
+    def test_a_slot_is_created_again_under_a_new_tag(self):
+        attempts = []
+
+        def once(_client, _token, _batch, index, _currency, attempt=0):
+            attempts.append(attempt)
+            if attempt == 0:
+                raise seed_fixtures.TransientSeedError("POST /admin/customers lost its connection")
+            return {"index": index}
+
+        original = seed_fixtures.create_slot_once
+        seed_fixtures.create_slot_once = once
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                slot = seed_fixtures.create_slot(None, "t", "b1", 7, "eur")
+        finally:
+            seed_fixtures.create_slot_once = original
+        self.assertEqual(slot, {"index": 7})
+        self.assertEqual(attempts, [0, 1])
 
 
 if __name__ == "__main__":

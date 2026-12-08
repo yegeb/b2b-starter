@@ -1,0 +1,104 @@
+utc,state,wait_event_type,wait_event,count
+2026-12-08T15:22:04Z,idle,Client,ClientRead,105
+2026-12-08T15:22:04Z,idle in transaction,Client,ClientRead,5
+2026-12-08T15:22:04Z,active,,,2
+2026-12-08T15:22:04Z,active,Client,ClientRead,2
+2026-12-08T15:22:04Z,idle,,,1
+2026-12-08T15:22:04Z,idle in transaction,,,1
+2026-12-08T15:22:24Z,idle,Client,ClientRead,108
+2026-12-08T15:22:24Z,active,,,3
+2026-12-08T15:22:24Z,idle in transaction,Client,ClientRead,3
+2026-12-08T15:22:24Z,active,Client,ClientRead,2
+2026-12-08T15:22:46Z,idle,Client,ClientRead,103
+2026-12-08T15:22:46Z,idle in transaction,Client,ClientRead,6
+2026-12-08T15:22:46Z,active,,,4
+2026-12-08T15:22:46Z,active,Client,ClientRead,2
+2026-12-08T15:22:46Z,idle,,,1
+2026-12-08T15:23:06Z,idle,Client,ClientRead,108
+2026-12-08T15:23:06Z,idle in transaction,Client,ClientRead,3
+2026-12-08T15:23:06Z,active,Client,ClientRead,2
+2026-12-08T15:23:06Z,idle,,,2
+2026-12-08T15:23:06Z,active,,,1
+2026-12-08T15:23:28Z,idle,Client,ClientRead,106
+2026-12-08T15:23:28Z,idle in transaction,Client,ClientRead,4
+2026-12-08T15:23:28Z,active,,,3
+2026-12-08T15:23:28Z,active,Client,ClientRead,2
+2026-12-08T15:23:28Z,idle in transaction,,,1
+2026-12-08T15:23:49Z,idle,Client,ClientRead,103
+2026-12-08T15:23:49Z,active,Client,ClientRead,3
+2026-12-08T15:23:49Z,idle,,,3
+2026-12-08T15:23:49Z,idle in transaction,Client,ClientRead,3
+2026-12-08T15:23:49Z,active,,,2
+2026-12-08T15:23:49Z,idle in transaction,,,2
+2026-12-08T15:24:11Z,idle,Client,ClientRead,104
+2026-12-08T15:24:11Z,active,Client,ClientRead,4
+2026-12-08T15:24:11Z,idle in transaction,Client,ClientRead,4
+2026-12-08T15:24:11Z,idle,,,3
+2026-12-08T15:24:11Z,active,,,1
+2026-12-08T15:24:32Z,idle,Client,ClientRead,108
+2026-12-08T15:24:32Z,active,,,3
+2026-12-08T15:24:32Z,idle,,,2
+2026-12-08T15:24:32Z,idle in transaction,Client,ClientRead,2
+2026-12-08T15:24:32Z,active,Client,ClientRead,1
+2026-12-08T15:24:52Z,idle,Client,ClientRead,107
+2026-12-08T15:24:52Z,idle in transaction,Client,ClientRead,4
+2026-12-08T15:24:52Z,active,Client,ClientRead,2
+2026-12-08T15:24:52Z,active,,,1
+2026-12-08T15:24:52Z,idle,,,1
+2026-12-08T15:24:52Z,idle in transaction,IO,WALSync,1
+2026-12-08T15:25:13Z,idle,Client,ClientRead,107
+2026-12-08T15:25:13Z,idle in transaction,Client,ClientRead,5
+2026-12-08T15:25:13Z,active,,,2
+2026-12-08T15:25:13Z,active,Client,ClientRead,1
+2026-12-08T15:25:13Z,idle,,,1
+2026-12-08T15:25:35Z,idle,Client,ClientRead,107
+2026-12-08T15:25:35Z,active,,,3
+2026-12-08T15:25:35Z,idle in transaction,Client,ClientRead,3
+2026-12-08T15:25:35Z,active,Client,ClientRead,2
+2026-12-08T15:25:35Z,idle,,,1
+2026-12-08T15:25:56Z,idle,Client,ClientRead,107
+2026-12-08T15:25:56Z,active,,,3
+2026-12-08T15:25:56Z,idle in transaction,Client,ClientRead,3
+2026-12-08T15:25:56Z,active,Client,ClientRead,1
+2026-12-08T15:25:56Z,idle,,,1
+2026-12-08T15:25:56Z,idle in transaction,,,1
+2026-12-08T15:26:18Z,idle,Client,ClientRead,106
+2026-12-08T15:26:18Z,active,,,4
+2026-12-08T15:26:18Z,idle in transaction,Client,ClientRead,2
+2026-12-08T15:26:18Z,idle,,,1
+2026-12-08T15:26:18Z,active,LWLock,WALWrite,1
+2026-12-08T15:26:18Z,active,Client,ClientRead,1
+2026-12-08T15:26:18Z,active,IO,WALSync,1
+2026-12-08T15:26:40Z,idle,Client,ClientRead,101
+2026-12-08T15:26:40Z,idle in transaction,Client,ClientRead,6
+2026-12-08T15:26:40Z,idle,,,4
+2026-12-08T15:26:40Z,active,Client,ClientRead,2
+2026-12-08T15:26:40Z,active,LWLock,WALWrite,1
+2026-12-08T15:26:40Z,active,IO,WALSync,1
+2026-12-08T15:26:40Z,active,,,1
+2026-12-08T15:27:00Z,idle,Client,ClientRead,104
+2026-12-08T15:27:00Z,active,,,4
+2026-12-08T15:27:00Z,idle in transaction,Client,ClientRead,3
+2026-12-08T15:27:00Z,active,Client,ClientRead,2
+2026-12-08T15:27:00Z,idle,,,1
+2026-12-08T15:27:00Z,idle in transaction,,,1
+2026-12-08T15:27:00Z,idle in transaction,IO,WALSync,1
+2026-12-08T15:27:21Z,idle,Client,ClientRead,106
+2026-12-08T15:27:21Z,active,Client,ClientRead,3
+2026-12-08T15:27:21Z,idle,,,3
+2026-12-08T15:27:21Z,idle in transaction,Client,ClientRead,3
+2026-12-08T15:27:21Z,active,,,1
+2026-12-08T15:27:42Z,idle,Client,ClientRead,103
+2026-12-08T15:27:42Z,idle in transaction,Client,ClientRead,4
+2026-12-08T15:27:42Z,active,,,3
+2026-12-08T15:27:42Z,active,Client,ClientRead,3
+2026-12-08T15:27:42Z,idle,,,3
+2026-12-08T15:28:02Z,idle,Client,ClientRead,99
+2026-12-08T15:28:02Z,idle in transaction,Client,ClientRead,9
+2026-12-08T15:28:02Z,active,,,3
+2026-12-08T15:28:02Z,active,Client,ClientRead,2
+2026-12-08T15:28:02Z,idle,,,2
+2026-12-08T15:28:02Z,idle in transaction,,,1
+2026-12-08T15:28:22Z,idle,Client,ClientRead,108
+2026-12-08T15:28:22Z,idle,,,7
+2026-12-08T15:28:22Z,active,,,1

@@ -1,0 +1,578 @@
+{
+  "window_utc": [
+    "2026-12-08T17:09:40.820Z",
+    "2026-12-08T17:13:40.820Z"
+  ],
+  "gateway_logs": {
+    "entries": 43902,
+    "first_utc": "2026-12-08T17:09:30.143Z",
+    "last_utc": "2026-12-08T17:16:29.998Z",
+    "unmatched_pods_after_last_entry": []
+  },
+  "pods": [
+    {
+      "pod": "api-7db544969d-4pkc5",
+      "node": "gke-b2b-gke-b2b-pool-3fefaf71-htxb",
+      "utc": {
+        "container_started": "2026-12-08T17:09:56.000Z",
+        "created": "2026-12-08T17:09:53.000Z",
+        "first_request": "2026-12-08T17:10:08.405Z",
+        "first_seen": "2026-12-08T17:09:55.359Z",
+        "image_ready": "2026-12-08T17:09:56.000Z",
+        "ready": "2026-12-08T17:10:07.000Z",
+        "ready_observed": "2026-12-08T17:10:10.359Z",
+        "scheduled": "2026-12-08T17:09:54.000Z",
+        "window_start": "2026-12-08T17:09:40.820Z"
+      },
+      "seconds": {
+        "creation_to_scheduled": 1.0,
+        "image_to_container_start": 0.0,
+        "container_start_to_ready": 11.0,
+        "container_start_to_ready_observed": 14.359,
+        "scheduled_to_first_request": 14.405,
+        "window_start_to_first_request": 27.585
+      }
+    },
+    {
+      "pod": "api-7db544969d-h2nbw",
+      "node": "gke-b2b-gke-b2b-pool-3fefaf71-rvpt",
+      "utc": {
+        "container_started": "2026-12-08T17:09:55.000Z",
+        "created": "2026-12-08T17:09:53.000Z",
+        "first_request": "2026-12-08T17:10:07.658Z",
+        "first_seen": "2026-12-08T17:09:55.359Z",
+        "image_ready": "2026-12-08T17:09:55.000Z",
+        "ready": "2026-12-08T17:10:06.000Z",
+        "ready_observed": "2026-12-08T17:10:10.359Z",
+        "scheduled": "2026-12-08T17:09:53.000Z",
+        "window_start": "2026-12-08T17:09:40.820Z"
+      },
+      "seconds": {
+        "creation_to_scheduled": 0.0,
+        "image_to_container_start": 0.0,
+        "container_start_to_ready": 11.0,
+        "container_start_to_ready_observed": 15.359,
+        "scheduled_to_first_request": 14.659,
+        "window_start_to_first_request": 26.839
+      }
+    },
+    {
+      "pod": "api-7db544969d-5prss",
+      "node": "gke-b2b-gke-b2b-pool-3fefaf71-7rkj",
+      "utc": {
+        "container_started": "2026-12-08T17:11:16.000Z",
+        "created": "2026-12-08T17:10:04.000Z",
+        "first_request": "2026-12-08T17:11:30.008Z",
+        "first_seen": "2026-12-08T17:10:10.359Z",
+        "image_ready": "2026-12-08T17:11:16.000Z",
+        "mount_failure": "2026-12-08T17:10:45.000Z",
+        "pull_started": "2026-12-08T17:11:02.000Z",
+        "ready": "2026-12-08T17:11:27.000Z",
+        "ready_observed": "2026-12-08T17:11:40.359Z",
+        "scheduled": "2026-12-08T17:10:45.000Z",
+        "window_start": "2026-12-08T17:09:40.820Z"
+      },
+      "seconds": {
+        "creation_to_scheduled": 41.0,
+        "first_seen_to_scheduled": 34.641,
+        "scheduled_to_pull": 17.0,
+        "image_pull": 14.0,
+        "image_to_container_start": 0.0,
+        "container_start_to_ready": 11.0,
+        "container_start_to_ready_observed": 24.359,
+        "scheduled_to_first_request": 45.008,
+        "window_start_to_first_request": 109.188
+      }
+    },
+    {
+      "pod": "api-7db544969d-67tqd",
+      "node": "gke-b2b-gke-b2b-pool-3fefaf71-6vfw",
+      "utc": {
+        "container_started": "2026-12-08T17:11:27.000Z",
+        "created": "2026-12-08T17:10:10.000Z",
+        "first_request": "2026-12-08T17:11:41.877Z",
+        "first_seen": "2026-12-08T17:10:10.359Z",
+        "image_ready": "2026-12-08T17:11:26.000Z",
+        "mount_failure": "2026-12-08T17:10:56.000Z",
+        "pull_started": "2026-12-08T17:11:13.000Z",
+        "ready": "2026-12-08T17:11:39.000Z",
+        "ready_observed": "2026-12-08T17:11:40.359Z",
+        "scheduled": "2026-12-08T17:10:56.000Z",
+        "window_start": "2026-12-08T17:09:40.820Z"
+      },
+      "seconds": {
+        "creation_to_scheduled": 46.0,
+        "first_seen_to_scheduled": 45.641,
+        "scheduled_to_pull": 17.0,
+        "image_pull": 13.0,
+        "image_to_container_start": 1.0,
+        "container_start_to_ready": 12.0,
+        "container_start_to_ready_observed": 13.359,
+        "scheduled_to_first_request": 45.878,
+        "window_start_to_first_request": 121.058
+      }
+    },
+    {
+      "pod": "api-7db544969d-74nmh",
+      "node": "gke-b2b-gke-b2b-pool-3fefaf71-6vfw",
+      "utc": {
+        "container_started": "2026-12-08T17:11:27.000Z",
+        "created": "2026-12-08T17:09:57.000Z",
+        "first_request": "2026-12-08T17:11:40.540Z",
+        "first_seen": "2026-12-08T17:10:10.359Z",
+        "image_ready": "2026-12-08T17:11:27.000Z",
+        "mount_failure": "2026-12-08T17:10:56.000Z",
+        "pull_started": "2026-12-08T17:11:13.000Z",
+        "ready": "2026-12-08T17:11:40.000Z",
+        "ready_observed": "2026-12-08T17:11:40.359Z",
+        "scheduled": "2026-12-08T17:10:56.000Z",
+        "window_start": "2026-12-08T17:09:40.820Z"
+      },
+      "seconds": {
+        "creation_to_scheduled": 59.0,
+        "first_seen_to_scheduled": 45.641,
+        "scheduled_to_pull": 17.0,
+        "image_pull": 14.0,
+        "image_to_container_start": 0.0,
+        "container_start_to_ready": 13.0,
+        "container_start_to_ready_observed": 13.359,
+        "scheduled_to_first_request": 44.54,
+        "window_start_to_first_request": 119.72
+      }
+    },
+    {
+      "pod": "api-7db544969d-bjzmx",
+      "node": "gke-b2b-gke-b2b-pool-3fefaf71-7rkj",
+      "utc": {
+        "container_started": "2026-12-08T17:11:16.000Z",
+        "created": "2026-12-08T17:10:04.000Z",
+        "first_request": "2026-12-08T17:11:30.434Z",
+        "first_seen": "2026-12-08T17:10:10.359Z",
+        "image_ready": "2026-12-08T17:11:16.000Z",
+        "mount_failure": "2026-12-08T17:10:45.000Z",
+        "pull_started": "2026-12-08T17:11:02.000Z",
+        "ready": "2026-12-08T17:11:29.000Z",
+        "ready_observed": "2026-12-08T17:11:40.359Z",
+        "scheduled": "2026-12-08T17:10:45.000Z",
+        "window_start": "2026-12-08T17:09:40.820Z"
+      },
+      "seconds": {
+        "creation_to_scheduled": 41.0,
+        "first_seen_to_scheduled": 34.641,
+        "scheduled_to_pull": 17.0,
+        "image_pull": 14.0,
+        "image_to_container_start": 0.0,
+        "container_start_to_ready": 13.0,
+        "container_start_to_ready_observed": 24.359,
+        "scheduled_to_first_request": 45.435,
+        "window_start_to_first_request": 109.615
+      }
+    },
+    {
+      "pod": "api-7db544969d-cfm4j",
+      "node": "gke-b2b-gke-b2b-pool-3fefaf71-htxb",
+      "utc": {
+        "container_started": "2026-12-08T17:09:58.000Z",
+        "created": "2026-12-08T17:09:56.000Z",
+        "first_request": "2026-12-08T17:10:12.105Z",
+        "first_seen": "2026-12-08T17:10:10.359Z",
+        "image_ready": "2026-12-08T17:09:58.000Z",
+        "ready": "2026-12-08T17:10:11.000Z",
+        "ready_observed": "2026-12-08T17:10:10.359Z",
+        "scheduled": "2026-12-08T17:09:57.000Z",
+        "window_start": "2026-12-08T17:09:40.820Z"
+      },
+      "seconds": {
+        "creation_to_scheduled": 1.0,
+        "image_to_container_start": 0.0,
+        "container_start_to_ready": 13.0,
+        "container_start_to_ready_observed": 12.359,
+        "scheduled_to_first_request": 15.105,
+        "window_start_to_first_request": 31.285
+      }
+    },
+    {
+      "pod": "api-7db544969d-crkpk",
+      "node": "gke-b2b-gke-b2b-pool-3fefaf71-6vfw",
+      "utc": {
+        "container_started": "2026-12-08T17:11:27.000Z",
+        "created": "2026-12-08T17:09:57.000Z",
+        "first_request": "2026-12-08T17:11:40.542Z",
+        "first_seen": "2026-12-08T17:10:10.359Z",
+        "image_ready": "2026-12-08T17:11:26.000Z",
+        "mount_failure": "2026-12-08T17:10:56.000Z",
+        "pull_started": "2026-12-08T17:11:13.000Z",
+        "ready": "2026-12-08T17:11:40.000Z",
+        "ready_observed": "2026-12-08T17:11:40.359Z",
+        "scheduled": "2026-12-08T17:10:56.000Z",
+        "window_start": "2026-12-08T17:09:40.820Z"
+      },
+      "seconds": {
+        "creation_to_scheduled": 59.0,
+        "first_seen_to_scheduled": 45.641,
+        "scheduled_to_pull": 17.0,
+        "image_pull": 13.0,
+        "image_to_container_start": 1.0,
+        "container_start_to_ready": 13.0,
+        "container_start_to_ready_observed": 13.359,
+        "scheduled_to_first_request": 44.543,
+        "window_start_to_first_request": 119.723
+      }
+    },
+    {
+      "pod": "api-7db544969d-l8nfq",
+      "node": "gke-b2b-gke-b2b-pool-3fefaf71-v5w6",
+      "utc": {
+        "container_started": "2026-12-08T17:11:24.000Z",
+        "created": "2026-12-08T17:10:03.000Z",
+        "first_request": "2026-12-08T17:11:38.923Z",
+        "first_seen": "2026-12-08T17:10:10.359Z",
+        "image_ready": "2026-12-08T17:11:23.000Z",
+        "mount_failure": "2026-12-08T17:10:53.000Z",
+        "pull_started": "2026-12-08T17:11:10.000Z",
+        "ready": "2026-12-08T17:11:36.000Z",
+        "ready_observed": "2026-12-08T17:11:40.359Z",
+        "scheduled": "2026-12-08T17:10:52.000Z",
+        "window_start": "2026-12-08T17:09:40.820Z"
+      },
+      "seconds": {
+        "creation_to_scheduled": 49.0,
+        "first_seen_to_scheduled": 41.641,
+        "scheduled_to_pull": 18.0,
+        "image_pull": 13.0,
+        "image_to_container_start": 1.0,
+        "container_start_to_ready": 12.0,
+        "container_start_to_ready_observed": 16.359,
+        "scheduled_to_first_request": 46.923,
+        "window_start_to_first_request": 118.103
+      }
+    },
+    {
+      "pod": "api-7db544969d-mlx66",
+      "node": "gke-b2b-gke-b2b-pool-3fefaf71-v5w6",
+      "utc": {
+        "container_started": "2026-12-08T17:11:23.000Z",
+        "created": "2026-12-08T17:10:10.000Z",
+        "first_request": "2026-12-08T17:11:39.307Z",
+        "first_seen": "2026-12-08T17:10:10.359Z",
+        "image_ready": "2026-12-08T17:11:23.000Z",
+        "mount_failure": "2026-12-08T17:10:53.000Z",
+        "pull_started": "2026-12-08T17:11:10.000Z",
+        "ready": "2026-12-08T17:11:36.000Z",
+        "ready_observed": "2026-12-08T17:11:40.359Z",
+        "scheduled": "2026-12-08T17:10:52.000Z",
+        "window_start": "2026-12-08T17:09:40.820Z"
+      },
+      "seconds": {
+        "creation_to_scheduled": 42.0,
+        "first_seen_to_scheduled": 41.641,
+        "scheduled_to_pull": 18.0,
+        "image_pull": 13.0,
+        "image_to_container_start": 0.0,
+        "container_start_to_ready": 13.0,
+        "container_start_to_ready_observed": 17.359,
+        "scheduled_to_first_request": 47.308,
+        "window_start_to_first_request": 118.488
+      }
+    },
+    {
+      "pod": "api-7db544969d-rzk4t",
+      "node": "gke-b2b-gke-b2b-pool-3fefaf71-gwrr",
+      "utc": {
+        "container_started": "2026-12-08T17:11:13.000Z",
+        "created": "2026-12-08T17:10:03.000Z",
+        "first_request": "2026-12-08T17:11:27.161Z",
+        "first_seen": "2026-12-08T17:10:10.359Z",
+        "image_ready": "2026-12-08T17:11:12.000Z",
+        "mount_failure": "2026-12-08T17:10:40.000Z",
+        "pull_started": "2026-12-08T17:10:57.000Z",
+        "ready": "2026-12-08T17:11:25.000Z",
+        "ready_observed": "2026-12-08T17:11:25.355Z",
+        "scheduled": "2026-12-08T17:10:40.000Z",
+        "window_start": "2026-12-08T17:09:40.820Z"
+      },
+      "seconds": {
+        "creation_to_scheduled": 37.0,
+        "first_seen_to_scheduled": 29.641,
+        "scheduled_to_pull": 17.0,
+        "image_pull": 15.0,
+        "image_to_container_start": 1.0,
+        "container_start_to_ready": 12.0,
+        "container_start_to_ready_observed": 12.355,
+        "scheduled_to_first_request": 47.162,
+        "window_start_to_first_request": 106.342
+      }
+    },
+    {
+      "pod": "api-7db544969d-xkxtp",
+      "node": "gke-b2b-gke-b2b-pool-3fefaf71-7rkj",
+      "utc": {
+        "container_started": "2026-12-08T17:11:16.000Z",
+        "created": "2026-12-08T17:10:03.000Z",
+        "first_request": "2026-12-08T17:11:29.328Z",
+        "first_seen": "2026-12-08T17:10:10.359Z",
+        "image_ready": "2026-12-08T17:11:16.000Z",
+        "mount_failure": "2026-12-08T17:10:45.000Z",
+        "pull_started": "2026-12-08T17:11:02.000Z",
+        "ready": "2026-12-08T17:11:27.000Z",
+        "ready_observed": "2026-12-08T17:11:40.359Z",
+        "scheduled": "2026-12-08T17:10:45.000Z",
+        "window_start": "2026-12-08T17:09:40.820Z"
+      },
+      "seconds": {
+        "creation_to_scheduled": 42.0,
+        "first_seen_to_scheduled": 34.641,
+        "scheduled_to_pull": 17.0,
+        "image_pull": 14.0,
+        "image_to_container_start": 0.0,
+        "container_start_to_ready": 11.0,
+        "container_start_to_ready_observed": 24.359,
+        "scheduled_to_first_request": 44.328,
+        "window_start_to_first_request": 108.508
+      }
+    },
+    {
+      "pod": "api-7db544969d-xxvjk",
+      "node": "gke-b2b-gke-b2b-pool-3fefaf71-6vfw",
+      "utc": {
+        "container_started": "2026-12-08T17:11:27.000Z",
+        "created": "2026-12-08T17:09:57.000Z",
+        "first_request": "2026-12-08T17:11:40.360Z",
+        "first_seen": "2026-12-08T17:10:10.359Z",
+        "image_ready": "2026-12-08T17:11:26.000Z",
+        "mount_failure": "2026-12-08T17:10:56.000Z",
+        "pull_started": "2026-12-08T17:11:13.000Z",
+        "ready": "2026-12-08T17:11:39.000Z",
+        "ready_observed": "2026-12-08T17:11:40.359Z",
+        "scheduled": "2026-12-08T17:10:56.000Z",
+        "window_start": "2026-12-08T17:09:40.820Z"
+      },
+      "seconds": {
+        "creation_to_scheduled": 59.0,
+        "first_seen_to_scheduled": 45.641,
+        "scheduled_to_pull": 17.0,
+        "image_pull": 13.0,
+        "image_to_container_start": 1.0,
+        "container_start_to_ready": 12.0,
+        "container_start_to_ready_observed": 13.359,
+        "scheduled_to_first_request": 44.36,
+        "window_start_to_first_request": 119.54
+      }
+    },
+    {
+      "pod": "api-7db544969d-7zp68",
+      "node": "gke-b2b-gke-b2b-pool-3fefaf71-gwrr",
+      "utc": {
+        "container_started": "2026-12-08T17:11:13.000Z",
+        "created": "2026-12-08T17:10:15.000Z",
+        "first_request": "2026-12-08T17:11:26.517Z",
+        "first_seen": "2026-12-08T17:10:25.359Z",
+        "image_ready": "2026-12-08T17:11:12.000Z",
+        "mount_failure": "2026-12-08T17:10:40.000Z",
+        "pull_started": "2026-12-08T17:10:57.000Z",
+        "ready": "2026-12-08T17:11:25.000Z",
+        "ready_observed": "2026-12-08T17:11:25.355Z",
+        "scheduled": "2026-12-08T17:10:40.000Z",
+        "window_start": "2026-12-08T17:09:40.820Z"
+      },
+      "seconds": {
+        "creation_to_scheduled": 25.0,
+        "first_seen_to_scheduled": 14.641,
+        "scheduled_to_pull": 17.0,
+        "image_pull": 15.0,
+        "image_to_container_start": 1.0,
+        "container_start_to_ready": 12.0,
+        "container_start_to_ready_observed": 12.355,
+        "scheduled_to_first_request": 46.518,
+        "window_start_to_first_request": 105.698
+      }
+    },
+    {
+      "pod": "api-7db544969d-dncn8",
+      "node": "gke-b2b-gke-b2b-pool-3fefaf71-7rkj",
+      "utc": {
+        "container_started": "2026-12-08T17:11:16.000Z",
+        "created": "2026-12-08T17:10:15.000Z",
+        "first_request": "2026-12-08T17:11:27.825Z",
+        "first_seen": "2026-12-08T17:10:25.359Z",
+        "image_ready": "2026-12-08T17:11:16.000Z",
+        "mount_failure": "2026-12-08T17:10:45.000Z",
+        "pull_started": "2026-12-08T17:11:02.000Z",
+        "ready": "2026-12-08T17:11:27.000Z",
+        "ready_observed": "2026-12-08T17:11:40.359Z",
+        "scheduled": "2026-12-08T17:10:45.000Z",
+        "window_start": "2026-12-08T17:09:40.820Z"
+      },
+      "seconds": {
+        "creation_to_scheduled": 30.0,
+        "first_seen_to_scheduled": 19.641,
+        "scheduled_to_pull": 17.0,
+        "image_pull": 14.0,
+        "image_to_container_start": 0.0,
+        "container_start_to_ready": 11.0,
+        "container_start_to_ready_observed": 24.359,
+        "scheduled_to_first_request": 42.826,
+        "window_start_to_first_request": 107.006
+      }
+    },
+    {
+      "pod": "api-7db544969d-h2kjc",
+      "node": "gke-b2b-gke-b2b-pool-3fefaf71-gwrr",
+      "utc": {
+        "container_started": "2026-12-08T17:11:13.000Z",
+        "created": "2026-12-08T17:10:14.000Z",
+        "first_request": "2026-12-08T17:11:25.895Z",
+        "first_seen": "2026-12-08T17:10:25.359Z",
+        "image_ready": "2026-12-08T17:11:12.000Z",
+        "mount_failure": "2026-12-08T17:10:40.000Z",
+        "pull_started": "2026-12-08T17:10:57.000Z",
+        "ready": "2026-12-08T17:11:23.000Z",
+        "ready_observed": "2026-12-08T17:11:25.355Z",
+        "scheduled": "2026-12-08T17:10:40.000Z",
+        "window_start": "2026-12-08T17:09:40.820Z"
+      },
+      "seconds": {
+        "creation_to_scheduled": 26.0,
+        "first_seen_to_scheduled": 14.641,
+        "scheduled_to_pull": 17.0,
+        "image_pull": 15.0,
+        "image_to_container_start": 1.0,
+        "container_start_to_ready": 10.0,
+        "container_start_to_ready_observed": 12.355,
+        "scheduled_to_first_request": 45.895,
+        "window_start_to_first_request": 105.075
+      }
+    },
+    {
+      "pod": "api-7db544969d-hnkdr",
+      "node": "gke-b2b-gke-b2b-pool-3fefaf71-v5w6",
+      "utc": {
+        "container_started": "2026-12-08T17:11:23.000Z",
+        "created": "2026-12-08T17:10:15.000Z",
+        "first_request": "2026-12-08T17:11:37.559Z",
+        "first_seen": "2026-12-08T17:10:25.359Z",
+        "image_ready": "2026-12-08T17:11:23.000Z",
+        "mount_failure": "2026-12-08T17:10:53.000Z",
+        "pull_started": "2026-12-08T17:11:10.000Z",
+        "ready": "2026-12-08T17:11:36.000Z",
+        "ready_observed": "2026-12-08T17:11:40.359Z",
+        "scheduled": "2026-12-08T17:10:52.000Z",
+        "window_start": "2026-12-08T17:09:40.820Z"
+      },
+      "seconds": {
+        "creation_to_scheduled": 37.0,
+        "first_seen_to_scheduled": 26.641,
+        "scheduled_to_pull": 18.0,
+        "image_pull": 13.0,
+        "image_to_container_start": 0.0,
+        "container_start_to_ready": 13.0,
+        "container_start_to_ready_observed": 17.359,
+        "scheduled_to_first_request": 45.56,
+        "window_start_to_first_request": 116.74
+      }
+    },
+    {
+      "pod": "api-7db544969d-vvgl5",
+      "node": "gke-b2b-gke-b2b-pool-3fefaf71-gwrr",
+      "utc": {
+        "container_started": "2026-12-08T17:11:13.000Z",
+        "created": "2026-12-08T17:10:15.000Z",
+        "first_request": "2026-12-08T17:11:27.338Z",
+        "first_seen": "2026-12-08T17:10:25.359Z",
+        "image_ready": "2026-12-08T17:11:13.000Z",
+        "mount_failure": "2026-12-08T17:10:40.000Z",
+        "pull_started": "2026-12-08T17:10:57.000Z",
+        "ready": "2026-12-08T17:11:25.000Z",
+        "ready_observed": "2026-12-08T17:11:25.355Z",
+        "scheduled": "2026-12-08T17:10:40.000Z",
+        "window_start": "2026-12-08T17:09:40.820Z"
+      },
+      "seconds": {
+        "creation_to_scheduled": 25.0,
+        "first_seen_to_scheduled": 14.641,
+        "scheduled_to_pull": 17.0,
+        "image_pull": 16.0,
+        "image_to_container_start": 0.0,
+        "container_start_to_ready": 12.0,
+        "container_start_to_ready_observed": 12.355,
+        "scheduled_to_first_request": 47.338,
+        "window_start_to_first_request": 106.518
+      }
+    },
+    {
+      "pod": "api-7db544969d-vx8k7",
+      "node": "gke-b2b-gke-b2b-pool-3fefaf71-v5w6",
+      "utc": {
+        "container_started": "2026-12-08T17:11:23.000Z",
+        "created": "2026-12-08T17:10:15.000Z",
+        "first_request": "2026-12-08T17:11:39.971Z",
+        "first_seen": "2026-12-08T17:10:25.359Z",
+        "image_ready": "2026-12-08T17:11:23.000Z",
+        "mount_failure": "2026-12-08T17:10:53.000Z",
+        "pull_started": "2026-12-08T17:11:10.000Z",
+        "ready": "2026-12-08T17:11:36.000Z",
+        "ready_observed": "2026-12-08T17:11:40.359Z",
+        "scheduled": "2026-12-08T17:10:52.000Z",
+        "window_start": "2026-12-08T17:09:40.820Z"
+      },
+      "seconds": {
+        "creation_to_scheduled": 37.0,
+        "first_seen_to_scheduled": 26.641,
+        "scheduled_to_pull": 18.0,
+        "image_pull": 13.0,
+        "image_to_container_start": 0.0,
+        "container_start_to_ready": 13.0,
+        "container_start_to_ready_observed": 17.359,
+        "scheduled_to_first_request": 47.971,
+        "window_start_to_first_request": 119.151
+      }
+    }
+  ],
+  "summary": {
+    "creation_to_scheduled": {
+      "observations": 19,
+      "median_s": 37.0,
+      "max_s": 59.0
+    },
+    "first_seen_to_scheduled": {
+      "observations": 16,
+      "median_s": 34.641,
+      "max_s": 45.641
+    },
+    "scheduled_to_pull": {
+      "observations": 16,
+      "median_s": 17.0,
+      "max_s": 18.0
+    },
+    "image_pull": {
+      "observations": 16,
+      "median_s": 14.0,
+      "max_s": 16.0
+    },
+    "image_to_container_start": {
+      "observations": 19,
+      "median_s": 0.0,
+      "max_s": 1.0
+    },
+    "container_start_to_ready": {
+      "observations": 19,
+      "median_s": 12.0,
+      "max_s": 13.0
+    },
+    "container_start_to_ready_observed": {
+      "observations": 19,
+      "median_s": 14.359,
+      "max_s": 24.359
+    },
+    "scheduled_to_first_request": {
+      "observations": 19,
+      "median_s": 45.435,
+      "max_s": 47.971
+    },
+    "window_start_to_first_request": {
+      "observations": 19,
+      "median_s": 109.188,
+      "max_s": 121.058
+    }
+  }
+}
