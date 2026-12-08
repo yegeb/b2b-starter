@@ -151,6 +151,31 @@ test("a tainted or cordoned storefront node gives no room", () => {
   assert.equal(plan(pods, preferOnly, NOW).evict.length, 1)
 })
 
+test("the layout of 8 December: a storefront node that the autoscaler plans to remove gives no room", () => {
+  const candidate = { taints: [{ key: "DeletionCandidateOfClusterAutoscaler", value: "1796703252", effect: "PreferNoSchedule" }] }
+  const ph = [placeholder("vbkx"), placeholder("vbkx")]
+  const pods = [
+    system("8jkt"), singles("8jkt"), api("8jkt"), placeholder("8jkt"), storefront("8jkt"),
+    system("nmw6"), api("nmw6"), storefront("nmw6"), worker("nmw6"),
+    system("vbkx"), api("vbkx"), ...ph,
+  ]
+  const result = plan(pods, [node("8jkt"), node("nmw6", candidate), node("vbkx")], NOW)
+  assert.deepEqual(names(result), [ph[0].metadata.name])
+  assert.match(result.reason, /room for 1/)
+})
+
+test("a placeholder on a node that the autoscaler removes stays", () => {
+  const pods = [system("n1"), storefront("n1"), system("n2"), placeholder("n2")]
+  for (const taint of [
+    { key: "DeletionCandidateOfClusterAutoscaler", effect: "PreferNoSchedule" },
+    { key: "ToBeDeletedByClusterAutoscaler", effect: "NoSchedule" },
+  ]) {
+    const result = plan(pods, [node("n1"), node("n2", { taints: [taint] })], NOW)
+    assert.deepEqual(result.evict, [])
+    assert.match(result.reason, /a node that the autoscaler removes/)
+  }
+})
+
 test("a terminating pod still holds its room, and a finished pod does not", () => {
   const base = [
     system("n1"), singles("n1"), storefront("n1"), api("n1"), api("n1"),

@@ -225,6 +225,7 @@ The HPA stayed at its maximum of 20 from 100 users on, the 700m request let one 
   It evicts each placeholder on a node without a storefront pod while a storefront node has room for it, and the new placeholder starts on the storefront node.
   The emptied node then falls below the threshold, and the autoscaler removes it and moves any API pod left on it.
   The Job changes nothing while a pod of the release is pending, so during a scale-out the placeholders on the new nodes keep the room for the next API pods.
+  It counts no room on a node that the autoscaler plans to remove or drains (taint `DeletionCandidateOfClusterAutoscaler` or `ToBeDeletedByClusterAutoscaler`), because the scheduler avoids that node, and it leaves the placeholders on such a node, because they leave with it.
   It is the only pod of the release with a Kubernetes token: it may list the pods and the nodes and evict pods in `b2b`, and its network policy lets it reach the control plane only.
   Its priority is below the autoscaler's cutoff, so the autoscaler never adds a node for it.
   `deploy-release.sh` applies it when the profile keeps headroom and removes it otherwise.

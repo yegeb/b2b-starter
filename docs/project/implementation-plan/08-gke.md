@@ -578,6 +578,22 @@ A new API pod serves about two minutes after the HPA asks for it on a new node (
 The trial-max profile now keeps four placeholder pods of the API's request and image at priority -1 ([`api-headroom.yaml`](../../../infra/kubernetes/api-headroom.yaml)), so the first new API pods preempt them and start on a running node with the image, and the HPA can add eight pods every 15 s.
 The baseline is two nodes, and the load test preflight expects the headroom node.
 
+**Headroom re-pack, 7 and 8 December 2026 ([#301](https://github.com/yegeb/b2b-starter/issues/301)).** After the load runs of 6 and 7 December the trial-max cluster rested on three nodes.
+On 7 December at 13:48Z (read-only) node `-g27v` held one API pod and the three placeholders, 3819m of 3920m, and the autoscaler reported `NoCandidates` from 13:10Z. At 22:43Z node `-tw4b` held the same layout.
+The placeholders now prefer a storefront node, and the CronJob of [`api-headroom-repack.yaml`](../../../infra/kubernetes/api-headroom-repack.yaml) moves a placeholder that runs on another node when a storefront node has room for it.
+Runtime result on 8 December, release `60fd3cef32ad` with this change:
+
+- A manual run of the Job reached the control plane through its network policy and decided `keep` (the placeholders were on the storefront nodes). `verify-public.sh` passed 63 of 63.
+- Scale-out and scale-in without load: at 04:05:22Z the API HPA minimum went from 3 to 12, and 12 API pods were ready on 5 nodes at 04:07Z. At 04:10:30Z the minimum went back to 3, with no other manual change.
+- At 04:13:45Z the HPA was at 3 pods, and node `-vbkx` held one API pod and two placeholders without a storefront pod (74 % CPU by the autoscaler's count), a smaller form of the #301 layout.
+- At 04:14:12Z the autoscaler marked storefront node `-nmw6` as a deletion candidate (taint `DeletionCandidateOfClusterAutoscaler:PreferNoSchedule`).
+- At 04:15:01Z the Job evicted the two placeholders of `-vbkx` (HTTP 201) for the room on `-8jkt` and `-nmw6`. One replacement started on `-8jkt`. The scheduler avoided the candidate `-nmw6`, so the other started on `-vbkx` again.
+- The autoscaler removed `-442z` and `-wwq2` (empty) and then `-nmw6`, and the storefront pod of `-nmw6` moved to `-vbkx`: 4 nodes at 04:15:36Z, 3 at 04:16:13Z and 2 at 04:19:49Z, about 9.5 minutes after the minimum went back to 3. No node was drained by hand.
+- The autoscaler had chosen `-nmw6` before the Job ran, so this run does not show that the Job was necessary. It shows that the Job runs in the cluster and evicts as planned, and that an eviction during a scale-down does no harm.
+  The layout of 6 and 7 December (three placeholders and one API pod on a node at 97 %) did not occur in this cycle.
+- After this run the Job counts no room on a node with an autoscaler taint and leaves the placeholders on such a node. The tests cover the layout of 04:15Z. This change has not run in the cluster yet.
+- The cycle cost about 0.53 t2d node-hours above the two resting nodes, about USD 0.09. No load test ran.
+
 **Server preloads, 5 December 2026 ([#248](https://github.com/yegeb/b2b-starter/issues/248)).** The release of `243bf7c` failed one check of `verify-release.sh`: `worker acts as Google service account`.
 `kubectl exec` runs a command with the environment of the container, so with `NODE_OPTIONS` in the container spec every `kubectl exec ... node` also loaded the probes preload of #254.
 That copy failed on the taken port 9001 and printed `Probe server stopped: listen EADDRINUSE` into the output that the check compared.

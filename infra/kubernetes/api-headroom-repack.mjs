@@ -104,11 +104,18 @@ const running = (pod) => active(pod) && pod.status?.phase === "Running" && Boole
 // terminates.
 const holdsNode = (pod) => Boolean(pod.spec?.nodeName) && !["Succeeded", "Failed"].includes(pod.status?.phase)
 
-// A node takes a placeholder only when it is schedulable and has no taint
-// that keeps new pods away: the placeholders tolerate none. The cluster
-// autoscaler taints a node that it removes.
+// The cluster autoscaler marks a node that it plans to remove with a
+// PreferNoSchedule taint, and a node that it drains with a NoSchedule taint.
+const AUTOSCALER_TAINTS = ["DeletionCandidateOfClusterAutoscaler", "ToBeDeletedByClusterAutoscaler"]
+const removing = (node) => (node.spec?.taints ?? []).some((taint) => AUTOSCALER_TAINTS.includes(taint.key))
+
+// A node takes a placeholder only when it is schedulable, has no taint that
+// keeps new pods away (the placeholders tolerate none) and the autoscaler
+// does not remove it. The scheduler avoids a deletion candidate, so its room
+// is not room: on 8 December 2026 a placeholder evicted for the room of a
+// candidate went back to the node it had left.
 function schedulable(node) {
-  if (node.spec?.unschedulable) {
+  if (node.spec?.unschedulable || removing(node)) {
     return false
   }
   return !(node.spec?.taints ?? []).some((taint) => ["NoSchedule", "NoExecute"].includes(taint.effect))
@@ -147,15 +154,18 @@ export function plan(pods, nodes, now = Date.now()) {
   if (storefrontNodes.size === 0) {
     return { evict: [], reason: "no storefront pod runs, no change" }
   }
+  // A placeholder on a node that the autoscaler removes leaves with the node.
+  const leaving = new Set(nodes.filter(removing).map((node) => node.metadata.name))
   const misplaced = release.filter(
     (pod) =>
       component(pod) === PLACEHOLDER &&
       running(pod) &&
       !storefrontNodes.has(pod.spec.nodeName) &&
+      !leaving.has(pod.spec.nodeName) &&
       (now - Date.parse(pod.status?.startTime ?? pod.metadata.creationTimestamp)) / 1000 >= MIN_AGE_SECONDS
   )
   if (misplaced.length === 0) {
-    return { evict: [], reason: "every placeholder runs on a storefront node, or started recently" }
+    return { evict: [], reason: "every placeholder runs on a storefront node, on a node that the autoscaler removes, or started recently" }
   }
   const request = podRequests(misplaced[0])
   const slots = nodes
