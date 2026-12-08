@@ -23,10 +23,11 @@ from dataclasses import dataclass, field
 from .plan import DEFAULT_MIX, PlanError, Segment, SegmentProfile, StagedProfile, parse_mix
 from .slo import STEP_LIMITS
 
-# The cost of the trial-maximum stack per hour of a session: about 6
-# e2-standard-4 nodes, 16-20 API pods, a 4-vCPU PostgreSQL VM, Redis, the
-# load balancer and the generator.
-USD_PER_HOUR = 1.20
+# The cost of the trial-maximum stack per hour of a session at its peak:
+# six t2d-standard-4 nodes, the c2d-standard-4 PostgreSQL VM, the
+# e2-standard-2 Redis and generator VMs, the GKE cluster fee and the network
+# (infra/README.md, "Cost per hour").
+USD_PER_HOUR = 1.50
 
 # Seeding a fresh fixture batch, copying it to the generator, the outcome
 # check and the copy of the run directory, per run.

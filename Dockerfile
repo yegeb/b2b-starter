@@ -16,9 +16,15 @@
 # image and run as the unprivileged `node` user. No stage reads a .env file or
 # a secret. The storefront build embeds only public NEXT_PUBLIC_* values.
 # Use scripts/build-release-images.mjs to build both for linux/amd64.
+#
+# Node.js 24 LTS (#312): a newer V8, and an AsyncLocalStorage that no longer
+# runs an async hook for each promise. Medusa and MikroORM use
+# AsyncLocalStorage in every request. The build and runtime
+# stages use the same major version, because the build compiles the native
+# addon msgpackr-extract for the Node.js that runs it.
 
-ARG NODE_BUILD_IMAGE=node:22.23.5-bookworm@sha256:7c400d78797d8cbe3f6bb21d2227b86af4cd24b0014cc9f62ff989cc16de988e
-ARG NODE_RUNTIME_IMAGE=node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+ARG NODE_BUILD_IMAGE=node:24.23.0-bookworm@sha256:9a870218441ce75f25e49dff2ab2a8eefd47004b77da810b4b51986adf4cffcc
+ARG NODE_RUNTIME_IMAGE=node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
 
 FROM ${NODE_BUILD_IMAGE} AS dependencies
 WORKDIR /workspace

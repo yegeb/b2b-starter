@@ -139,8 +139,9 @@ fi
 # GKE reservation: 1930m of e2-standard-2 (measured) and 3920m of
 # e2-standard-4. For each profile, with the node pool of its session
 # variables and the PostgreSQL VM of its persistent variables:
-# - the nodes at the cap, the PostgreSQL VM, the Redis VM (2) and the Locust
-#   VM (2) fit the 32 vCPU of CPUS_ALL_REGIONS;
+# - the nodes at the cap, the PostgreSQL VM, the Redis VM and the Locust VM
+#   (2) fit the 32 vCPU of CPUS_ALL_REGIONS, and the T2D machines among them
+#   fit the 24 vCPU of the T2D quota (#309);
 # - the API pods that fit on a node by request, at the mean use of 600m
 #   under load, fit the CPU of the node, so the cluster autoscaler adds a
 #   node before the pods of a node need more CPU than it has;
@@ -206,6 +207,8 @@ hpa = load.call("api-autoscaling.yaml", "HorizontalPodAutoscaler")[0]
 max = hpa["spec"]["maxReplicas"]
 total_vcpu = nodes * vcpus.fetch(type) + vcpus.fetch(persistent["postgres_machine_type"]) + vcpus.fetch(persistent["redis_machine_type"]) + 2
 abort "#{total_vcpu} vCPU at the peak, above 32" if total_vcpu > 32
+t2d_vcpu = [[type, nodes], [persistent["postgres_machine_type"], 1], [persistent["redis_machine_type"], 1]].sum { |t, n| t.start_with?("t2d-") ? n * vcpus.fetch(t) : 0 }
+abort "#{t2d_vcpu} T2D vCPU at the peak, above 24" if t2d_vcpu > 24
 system, single, mean_use = 613, 206, 600
 free = cpu - system
 per_node = free / api
@@ -410,6 +413,18 @@ if ! ruby -ryaml -e '
   "$WORK/api.yaml" "$WORK/worker.yaml" "$WORK/gateway.yaml" "$WORK/network-policies.yaml" \
   "$INFRA_DIR/../apps/backend/src/utils/probe-server.ts" "$INFRA_DIR/../apps/backend/src/preload/probes.ts"; then
   fail "api.yaml, worker.yaml, gateway.yaml or network-policies.yaml: probes"
+fi
+
+# An API pod keeps serving for 60 s after it starts to terminate, because the
+# load balancer still sends requests to a detached pod (#323), and Medusa has
+# 30 s after that to stop.
+if ! ruby -ryaml -e '
+  pod = YAML.load_stream(File.read(ARGV[0])).find { |d| d && d["kind"] == "Deployment" }["spec"]["template"]["spec"]
+  api = pod["containers"].find { |c| c["name"] == "api" }
+  abort "preStop #{api["lifecycle"]}" unless api["lifecycle"] == {"preStop" => {"sleep" => {"seconds" => 60}}}
+  abort "grace #{pod["terminationGracePeriodSeconds"]}" unless pod["terminationGracePeriodSeconds"] == 90' \
+  "$WORK/api.yaml"; then
+  fail "api.yaml: shutdown delay"
 fi
 
 # The entrypoint script, run outside a container with a temporary directory.

@@ -90,7 +90,7 @@ Before the capacity run, the catalogue uses an estimate of 240 users: on 5 Decem
 The table shows the catalogue at the estimate of 240 users.
 Print it for the measured capacity with `python3 loadtest/list_scenarios.py --capacity <users>`.
 The overhead is 5 minutes for each run: seeding, the fixture copy, the outcome check and the copy of the run directory.
-The cost uses USD 1.20 per hour for the trial-maximum stack.
+The cost uses USD 1.50 per hour for the trial-maximum stack.
 A stepped scenario shows the time of all its steps, so it is shorter when a step fails.
 A `baseline` start needs the HPA baseline: the HPA minimum of API pods on one node, and with API headroom (trial-max) its four placeholder pods ready on a second node.
 A `warm` start needs only the HPA and a finished rollout, at any replica and node count (see [Warm start](#warm-start)).
@@ -99,21 +99,21 @@ A `warm` start needs only the HPA and a finished rollout, at any replica and nod
 
 | Scenario | Issue | Start | Peak users | Think time (s) | Triggers | Load (min) | With overhead (min) | Cost (USD) | Drop order |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `capacity` | #239 | baseline | 500 | 10-30 | paused | 48.0 | 53.0 | 1.06 | 1 |
-| `spike` | #239 | baseline | 240 | 10-30 | paused | 20.0 | 25.0 | 0.50 | 2 |
-| `soak` | #239 | warm | 168 | 10-30 | paused | 35.6 | 40.6 | 0.81 | 3 |
-| `mix-read-heavy` | #239 | warm | 168 | 10-30 | paused | 11.6 | 16.6 | 0.33 | 4 |
-| `mix-write-heavy` | #239 | warm | 168 | 10-30 | paused | 11.6 | 16.6 | 0.33 | 3 |
-| `mix-approval-heavy` | #239 | warm | 168 | 10-30 | paused | 11.6 | 16.6 | 0.33 | 4 |
-| `mix-quote-heavy` | #239 | warm | 168 | 10-30 | paused | 11.6 | 16.6 | 0.33 | 4 |
-| `async-active` | #239 | warm | 48 | 10-30 | active | 9.2 | 14.2 | 0.28 | 1 |
-| `stock` | #239 | warm | 100 | 0-1 | paused | 4.0 | 9.0 | 0.18 | 1 |
-| `breakpoint` | #240 | warm | 600 | 10-30 | paused | 36.0 | 41.0 | 0.82 | 1 |
-| `stress-database` | #240 | warm | 600 | 10-30 | paused | 28.0 | 33.0 | 0.66 | 2 |
-| `stress-storefront` | #240 | warm | 600 | 10-30 | paused | 28.0 | 33.0 | 0.66 | 2 |
-| `failures-under-load` | #240 | warm | 144 | 10-30 | paused | 30.5 | 35.5 | 0.71 | 2 |
-| `scale-down` | #239 | baseline | 240 | 10-30 | paused | 53.0 | 58.0 | 1.16 | 3 |
-| All | | | | | | 338.7 | 408.7 | 8.16 | |
+| `capacity` | #239 | baseline | 500 | 10-30 | paused | 48.0 | 53.0 | 1.32 | 1 |
+| `spike` | #239 | baseline | 240 | 10-30 | paused | 20.0 | 25.0 | 0.62 | 2 |
+| `soak` | #239 | warm | 168 | 10-30 | paused | 35.6 | 40.6 | 1.01 | 3 |
+| `mix-read-heavy` | #239 | warm | 168 | 10-30 | paused | 11.6 | 16.6 | 0.41 | 4 |
+| `mix-write-heavy` | #239 | warm | 168 | 10-30 | paused | 11.6 | 16.6 | 0.41 | 3 |
+| `mix-approval-heavy` | #239 | warm | 168 | 10-30 | paused | 11.6 | 16.6 | 0.41 | 4 |
+| `mix-quote-heavy` | #239 | warm | 168 | 10-30 | paused | 11.6 | 16.6 | 0.41 | 4 |
+| `async-active` | #239 | warm | 48 | 10-30 | active | 9.2 | 14.2 | 0.35 | 1 |
+| `stock` | #239 | warm | 100 | 0-1 | paused | 4.0 | 9.0 | 0.23 | 1 |
+| `breakpoint` | #240 | warm | 600 | 10-30 | paused | 36.0 | 41.0 | 1.02 | 1 |
+| `stress-database` | #240 | warm | 600 | 10-30 | paused | 28.0 | 33.0 | 0.83 | 2 |
+| `stress-storefront` | #240 | warm | 600 | 10-30 | paused | 28.0 | 33.0 | 0.83 | 2 |
+| `failures-under-load` | #240 | warm | 144 | 10-30 | paused | 30.5 | 35.5 | 0.89 | 2 |
+| `scale-down` | #239 | baseline | 240 | 10-30 | paused | 53.0 | 58.0 | 1.45 | 3 |
+| All | | | | | | 338.7 | 408.7 | 10.19 | |
 
 ### `capacity`
 
@@ -313,25 +313,25 @@ Recompute them with the measured capacity after the first run.
 
 | Order | Scenario or step | Start | Minutes | Cumulative minutes | Cost (USD) |
 | ---: | --- | --- | ---: | ---: | ---: |
-| 1 | `capacity` | baseline | 53.0 | 53.0 | 1.06 |
-| 2 | `stock` | warm | 9.0 | 62.0 | 0.18 |
-| 3 | `mix-write-heavy` | warm | 16.6 | 78.6 | 0.33 |
-| 4 | `mix-read-heavy` | warm | 16.6 | 95.2 | 0.33 |
-| 5 | `mix-approval-heavy` | warm | 16.6 | 111.8 | 0.33 |
-| 6 | `mix-quote-heavy` | warm | 16.6 | 128.4 | 0.33 |
-| 7 | `soak` | warm | 40.6 | 169.0 | 0.81 |
-| 8 | Wait for the HPA baseline | - | 25.0 | 194.0 | 0.50 |
-| 9 | `scale-down` | baseline | 58.0 | 252.0 | 1.16 |
-| 10 | `spike` | baseline | 25.0 | 277.0 | 0.50 |
-| 11 | `breakpoint` | warm | 41.0 | 318.0 | 0.82 |
-| 12 | `stress-database` | warm | 33.0 | 351.0 | 0.66 |
-| 13 | `stress-storefront` | warm | 33.0 | 384.0 | 0.66 |
-| 14 | `failures-under-load` | warm | 35.5 | 419.5 | 0.71 |
-| 15 | Resume the function triggers | - | 10.0 | 429.5 | 0.20 |
-| 16 | `async-active` | warm | 14.2 | 443.7 | 0.28 |
-| 17 | Function burst | - | 20.0 | 463.7 | 0.40 |
+| 1 | `capacity` | baseline | 53.0 | 53.0 | 1.32 |
+| 2 | `stock` | warm | 9.0 | 62.0 | 0.23 |
+| 3 | `mix-write-heavy` | warm | 16.6 | 78.6 | 0.42 |
+| 4 | `mix-read-heavy` | warm | 16.6 | 95.2 | 0.42 |
+| 5 | `mix-approval-heavy` | warm | 16.6 | 111.8 | 0.42 |
+| 6 | `mix-quote-heavy` | warm | 16.6 | 128.4 | 0.42 |
+| 7 | `soak` | warm | 40.6 | 169.0 | 1.02 |
+| 8 | Wait for the HPA baseline | - | 25.0 | 194.0 | 0.62 |
+| 9 | `scale-down` | baseline | 58.0 | 252.0 | 1.45 |
+| 10 | `spike` | baseline | 25.0 | 277.0 | 0.62 |
+| 11 | `breakpoint` | warm | 41.0 | 318.0 | 1.02 |
+| 12 | `stress-database` | warm | 33.0 | 351.0 | 0.82 |
+| 13 | `stress-storefront` | warm | 33.0 | 384.0 | 0.82 |
+| 14 | `failures-under-load` | warm | 35.5 | 419.5 | 0.89 |
+| 15 | Resume the function triggers | - | 10.0 | 429.5 | 0.25 |
+| 16 | `async-active` | warm | 14.2 | 443.7 | 0.35 |
+| 17 | Function burst | - | 20.0 | 463.7 | 0.50 |
 
-The full order takes about 464 minutes (7.7 hours) of trial-maximum sizing and costs about USD 9.27.
+The full order takes about 464 minutes (7.7 hours) of trial-maximum sizing and costs about USD 11.59.
 The scale-up of the stack before the session and its scale-down after it are not included.
 The stress scenarios of [#240](https://github.com/yegeb/b2b-starter/issues/240) follow the SLO scenarios, because they overload the system on purpose.
 A stepped stress scenario that breaks early is shorter than the table shows.

@@ -153,7 +153,7 @@ The trial-max profile is in three files:
 | File | Values |
 | --- | --- |
 | `terraform/session/sizing/trial-max.tfvars` | Node pool of one to six t2d-standard-4 nodes (#294). Cloud NAT: 4096 ports for each VM and a 30 s TIME_WAIT |
-| `terraform/persistent/sizing/trial-max.tfvars` | PostgreSQL VM c2d-standard-4 (4 vCPU, 16 GB, #309), `shared_buffers` 4GB, `effective_cache_size` 12GB. `max_connections` stays 150 |
+| `terraform/persistent/sizing/trial-max.tfvars` | PostgreSQL VM c2d-standard-4 (4 vCPU, 16 GB, #309), `shared_buffers` 4GB, `effective_cache_size` 12GB. `max_connections` stays 150. Redis VM e2-standard-2 (2 dedicated vCPU, 8 GB, #309) |
 | `kubernetes/sizing/trial-max.env` | Storefront HPA two to three pods at 160 % of a 500m request, API CPU request 800m, API HPA three to twenty-two pods at 26 %, sixteen pods every 15 s up and eight a minute down, three placeholder pods of API headroom, the node spread of the API pods as a preference, five PostgreSQL connections for each API and worker process |
 
 | Setting | default | trial-max |
@@ -167,7 +167,8 @@ The trial-max profile is in three files:
 | API node spread (`API_NODE_SPREAD`, `api.yaml`) | hard (`DoNotSchedule`) | preference (`ScheduleAnyway`) |
 | PostgreSQL VM | e2-medium, `max_connections` 150, `shared_buffers` 1GB | c2d-standard-4, `max_connections` 150, `shared_buffers` 4GB |
 | PostgreSQL pool of each API and worker process (`DATABASE_POOL_MAX`) | 10 | 5 |
-| Redis VM, Locust VM | e2-small, e2-standard-2 | unchanged |
+| Redis VM | e2-small | e2-standard-2 |
+| Locust VM | e2-standard-2 | unchanged |
 | Cloud NAT ports for each VM, TIME_WAIT | 1024, 120 s | 4096, 30 s |
 
 ### Capacity arithmetic
@@ -290,6 +291,9 @@ After `terraform apply` of the persistent root, run `sudo google_metadata_script
 | External addresses | | unchanged: the NAT address and the Gateway address. The nodes have no external address | unchanged |
 
 The trial-max peak uses the full 32 vCPU, so nothing else may run then.
+`CPUS_ALL_REGIONS` is the binding limit: a free-trial project cannot ask for more, so every profile must fit its 32 vCPU.
+The six nodes also use the whole T2D quota of 24 vCPU, so a T2D data VM cannot run next to them.
+`test-manifests.sh` checks both limits.
 A GKE surge upgrade needs one more node and fails at the peak: start the run only when `gcloud container operations list --filter="status=RUNNING"` shows no upgrade.
 
 ### Cost per hour
@@ -299,11 +303,11 @@ The GKE cluster fee, Cloud NAT, the load balancer and the persistent disks of th
 
 | State | default | trial-max |
 | --- | ---: | ---: |
-| Idle: one node, the data VMs | USD 0.12 | USD 0.37 |
-| Peak: all nodes, the data VMs, the Locust VM | USD 0.41 | USD 1.32 |
+| Idle: one node, the data VMs | USD 0.12 | USD 0.42 |
+| Peak: all nodes, the data VMs, the Locust VM | USD 0.41 | USD 1.37 |
 
-The trial-max column uses USD 0.169 an hour for a t2d-standard-4 node and USD 0.182 for the c2d-standard-4 PostgreSQL VM.
-With the USD 0.10 GKE cluster fee and the network the trial-max peak is about USD 1.45 per hour.
+The trial-max column uses USD 0.169 an hour for a t2d-standard-4 node, USD 0.182 for the c2d-standard-4 PostgreSQL VM and USD 0.067 for the e2-standard-2 Redis VM (0.017 for e2-small), the list prices of the Cloud Billing catalog on 7 December 2026.
+With the USD 0.10 GKE cluster fee and the network the trial-max peak is about USD 1.50 per hour.
 Switch back after the run: the trial-max idle cost is more than twice the default.
 
 ### Switch to trial-max
@@ -329,9 +333,10 @@ Switch back after the run: the trial-max idle cost is more than twice the defaul
    terraform -chdir=infra/terraform/persistent apply trial-max.tfplan
    ```
 
-   The plan must change only `google_compute_instance.postgres` in place: the machine type and the startup script.
-   It adds and destroys nothing. The VM keeps its boot disk, its data disk and so its data.
-   On a running VM, Terraform stops it, changes the type and starts it again (`allow_stopping_for_update`): PostgreSQL is then down for one to two minutes.
+   The plan must change only `google_compute_instance.postgres` and `google_compute_instance.redis` in place: the machine types and the startup scripts.
+   It adds and destroys nothing. Each VM keeps its boot disk, its data disk and so its data.
+   On a running VM, Terraform stops it, changes the type and starts it again (`allow_stopping_for_update`): PostgreSQL or Redis is then down for one to two minutes.
+   To resize a data VM of a running session, follow [Resize the data VMs](#resize-the-data-vms) instead.
 5. Start the session with the profile and the Locust VM:
 
    ```sh
@@ -339,13 +344,52 @@ Switch back after the run: the trial-max idle cost is more than twice the defaul
    ```
 
    The recreate creates the node pool with t2d-standard-4 nodes, starts the data VMs, checks that the repeat plans of both roots with the profile files show no changes and deploys the release with the trial-max API values.
-   The startup script of the PostgreSQL VM writes the new settings at boot.
+   The startup scripts of the data VMs write the new settings at boot.
 
 If a session already runs with the default profile, step 5 changes the running node pool instead.
 Terraform updates the pool in place, and GKE replaces every node of it with a t2d-standard-4 node, one at a time (surge upgrade, `maxSurge 1`, `maxUnavailable 0`).
 Expect about five to ten minutes for each node.
 GKE drains each old node, so its pods restart on the new node; the one API pod of the baseline is unavailable until its new pod is ready, about one minute.
 Run this switch only while no load test runs.
+
+### Resize the data VMs
+
+Use this to change the type of a data VM while a session runs, for example the Redis VM of #309.
+The data stays on the data disks (`b2b-postgres-data`, `b2b-redis-data`, `prevent_destroy`): Terraform neither replaces nor detaches them, and changes only the machine type and the startup script.
+The API and the worker lose the resized service for one to two minutes, so run it only in an announced window without a load test.
+
+1. Announce the window on #319, and check that no load test or release runs.
+2. Check the quota (step 2 above): the new types must fit `CPUS_ALL_REGIONS` with the nodes that run.
+3. Snapshot the data disk of each VM that changes, in addition to the scheduled snapshots:
+
+   ```sh
+   for d in b2b-postgres-data b2b-redis-data; do
+     gcloud compute disks snapshot "$d" --zone us-central1-a --project b2b-starter-48a \
+       --snapshot-names "$d-resize-$(date -u +%Y%m%d%H%M)"
+   done
+   ```
+
+4. Record what must survive: run `infra/scripts/verify-session-persistence.sh write`, and count the rows of the main tables:
+
+   ```sh
+   gcloud compute ssh b2b-postgres --tunnel-through-iap --zone us-central1-a --project b2b-starter-48a -- \
+     sudo -u postgres psql -d medusa -tAc "select (select count(*) from public.order), (select count(*) from cart), (select count(*) from company), (select count(*) from quote)"
+   ```
+
+5. Plan and apply the persistent root (step 4 above). Check that the plan changes only the instances that you resize, in place.
+6. When `b2b/ready` of each resized VM shows a time after the start, check the services and the data:
+
+   ```sh
+   gcloud compute instances get-guest-attributes b2b-redis --zone us-central1-a --project b2b-starter-48a --query-path=b2b/ready
+   infra/scripts/verify-data-services.sh
+   infra/scripts/verify-session-persistence.sh check
+   ```
+
+   Count the rows again: the counts must be equal.
+   The API and the worker reconnect by themselves. Run `infra/scripts/verify-release.sh`, and check the API and worker logs for errors after the resize.
+7. Post `Free` on #319, with the cost of the window.
+
+To return, apply the earlier profile in the same way. The snapshots of step 3 stay until you delete them.
 
 ### Verify
 
@@ -358,10 +402,11 @@ kubectl -n b2b get deployment api -o jsonpath='{.spec.template.spec.containers[0
 kubectl -n b2b get configmap backend-config -o jsonpath='{.data.DATABASE_POOL_MAX}{"\n"}'
 gcloud compute ssh b2b-postgres --tunnel-through-iap --zone us-central1-a --project b2b-starter-48a -- \
   sudo -u postgres psql -tAc "select current_setting('max_connections'), current_setting('shared_buffers')"
+gcloud compute instances describe b2b-redis --zone us-central1-a --project b2b-starter-48a --format='value(machineType.basename())'
 infra/scripts/verify-release.sh
 ```
 
-Expect two t2d-standard-4 nodes with 3920m allocatable, three API pods, two storefront pods on different nodes and three placeholder pods, an HPA from 3 to 22 pods at 26 %, a storefront HPA from 2 to 3 pods at 160 %, an API request of 800m, a pool of 5 and PostgreSQL `150|4GB`.
+Expect two t2d-standard-4 nodes with 3920m allocatable, three API pods, two storefront pods on different nodes and three placeholder pods, an HPA from 3 to 22 pods at 26 %, a storefront HPA from 2 to 3 pods at 160 %, an API request of 800m, a pool of 5, PostgreSQL `150|4GB`, and the Redis VM on e2-standard-2.
 If the node has another allocatable CPU, or its system pods request more than 613m, correct the arithmetic and `test-manifests.sh` before the run.
 If PostgreSQL still shows `150|1GB`, the VM booted before its new startup script: run `sudo google_metadata_script_runner startup` on it.
 
@@ -379,6 +424,7 @@ Generator sizing for about 1,500 users:
   A journey sends about seven requests (local calibration: 18.7 requests a second for 2.68 journeys a second), so a user that waits 10 to 30 s sends about 0.3 requests a second, and 1,500 users offer about 450 requests a second.
   The local runs used 2.5 % of a laptop core for 19 requests a second, so one e2 vCPU, about half as fast, gives roughly 350 to 400 requests a second.
   One process is therefore enough up to about 1,000 to 1,200 users at this pace.
+  The capacity run `cf8cd38-balf2-hpa-capacity-u500-r1` confirms it: at 500 users and about 160 requests a second the Locust process used 28 to 31 % of one core and the VM 28 % of its two, so 1,000 users need about 60 % of a core and the e2-standard-2 VM stays (#309).
   The API is likely the limit first: the 5 December runs served 9 to 12 requests a second with 2.1 to 2.9 API cores, so twenty pods with about 13 cores serve roughly 50 to 70 requests a second, about 200 users at this pace.
   Read `generator_cpu.csv`: above 80 % of one core for the Locust process, the step measures the generator.
   For more users, run a second `run_load.py` on the same VM with its own fixture batch and output directory, so the two processes use both cores without a slot conflict.
@@ -448,7 +494,7 @@ Settings of the workloads:
 
 | Workload | Service account | Requests | Memory limit | Probes and shutdown |
 | --- | --- | --- | --- | --- |
-| API | `api` → `b2b-api` | 450m (700m in trial-max), 768Mi | 1536Mi | Startup on Medusa's `/health`. Readiness (`/ready`) and liveness (`/live`) on port 9001, from a probe thread that reports the age of the main-thread heartbeat, so a busy pod stays in the load balancer (#248). A 15 s `preStop` delay and a 45 s grace period. One to eight replicas (HPA), three to twenty in trial-max |
+| API | `api` → `b2b-api` | 450m (700m in trial-max), 768Mi | 1536Mi | Startup on Medusa's `/health`. Readiness (`/ready`) and liveness (`/live`) on port 9001, from a probe thread that reports the age of the main-thread heartbeat, so a busy pod stays in the load balancer (#248). A 60 s `preStop` delay, because the load balancer still sends requests to a detached pod for up to about a minute (#323), and a 90 s grace period. One to eight replicas (HPA), three to twenty in trial-max |
 | Worker | `worker` → `b2b-worker` | 200m, 512Mi | 1Gi | The same probes. A 30 s grace period. No Service |
 | Migration Job | `migration` → `b2b-migration` | 200m, 512Mi | 1Gi | No retry. Deadline 900 s |
 

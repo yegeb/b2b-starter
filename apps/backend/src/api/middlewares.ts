@@ -11,10 +11,22 @@ export default defineMiddlewares({
     ...adminMiddlewares,
     ...storeMiddlewares,
     {
-      matcher: "/store/customers/me",
       // groups.id: the storefront keys its shared catalog cache by the
       // customer groups that decide a buyer's prices.
-      middlewares: [allowFields("employee", "groups.id")],
+      // orders: the storefront's spending limit check reads only the date and
+      // total of each order. Selecting these fields instead of `*orders`
+      // avoids reading and serializing every field of every order of the
+      // customer (#313).
+      matcher: "/store/customers/me",
+      middlewares: [
+        allowFields(
+          "employee",
+          "groups.id",
+          "orders.id",
+          "orders.created_at",
+          "orders.total"
+        ),
+      ],
     },
     {
       matcher: "/store/carts",

@@ -33,7 +33,8 @@
 **Status, 2 December 2026.** K1 is done for local evidence. The images are not pushed yet: K3 pushes them after G2 creates the registry. Issue [#63](https://github.com/yegeb/b2b-starter/issues/63).
 
 The repository [`Dockerfile`](../../../Dockerfile) has two release targets.
-Both runtime stages start from `node:22.23.5-bookworm-slim`, pinned by digest, and run as the unprivileged `node` user.
+Both runtime stages start from `node:24.23.0-bookworm-slim`, pinned by digest, and run as the unprivileged `node` user.
+They used `node:22.23.5-bookworm-slim` until the Node.js 24 change of [#312](https://github.com/yegeb/b2b-starter/issues/312).
 They hold the production build and its runtime dependencies only, not the workspace sources, tests or development dependencies.
 They also remove `npm`, `yarn` and `corepack`, which no process needs at run time.
 
@@ -238,7 +239,7 @@ The manifests are in [`infra/kubernetes/`](../../../infra/kubernetes), and the [
 | Migration Job | `migrate-<first 12 digits of the digest>`, as `b2b_owner`, without Redis. No retry, deadline 900 s. It has only the migration URL and the CA certificate, and makes a random JWT and cookie secret at start, because Medusa needs them to load its configuration |
 | Requests | API 300m / 768Mi, worker 200m / 512Mi, migration Job 200m / 512Mi, as the K2 budget. Memory limits 1536Mi, 1Gi and 1Gi. No CPU limit |
 | Probes | Startup (up to 180 s), readiness and liveness on `/health` for the API and the worker |
-| Shutdown | API: 15 s `preStop` sleep and a 45 s grace period. Worker: 30 s grace period. Rollouts with `maxSurge 1`, `maxUnavailable 0`, the API before the worker |
+| Shutdown | API: 60 s `preStop` sleep and a 90 s grace period (#323: the load balancer still sends requests to a detached pod for up to about a minute). Worker: 30 s grace period. Rollouts with `maxSurge 1`, `maxUnavailable 0`, the API before the worker |
 | Pod security | Namespace `b2b` enforces Pod Security `restricted`. The containers run as `node` with a read-only root filesystem and no capability. `HOME=/tmp`, because the Medusa CLI writes `$HOME/.config` |
 | Network policies | Default deny in and out. DNS for all pods. PostgreSQL 5432 for the API, the worker and the migration Job. Redis 6379, HTTPS to public addresses and the GKE metadata server for the API and the worker. Port 9000 of the API from storefront pods and the Google load balancer ranges |
 

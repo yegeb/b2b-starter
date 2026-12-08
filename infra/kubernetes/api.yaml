@@ -66,8 +66,13 @@ spec:
             - pod-template-hash
       # The preStop delay keeps the process serving while the load balancer
       # removes the endpoint. Medusa then stops within a few seconds of
-      # SIGTERM (K1).
-      terminationGracePeriodSeconds: 45
+      # SIGTERM (K1). The NEG controller detaches a pod when it starts to
+      # terminate, but the load balancer sent new requests to detached pods
+      # for 16 to 34 s and once for 73 s (#323). A detached endpoint is no
+      # longer health checked, so after the process exits these requests
+      # wait 4.5 s for a connection and fail with HTTP 503. A 60 s delay keeps
+      # the pod serving through most of that time.
+      terminationGracePeriodSeconds: 90
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -179,7 +184,7 @@ spec:
           lifecycle:
             preStop:
               sleep:
-                seconds: 15
+                seconds: 60
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
