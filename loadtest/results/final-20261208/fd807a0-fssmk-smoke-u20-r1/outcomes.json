@@ -1,0 +1,31 @@
+{
+  "run_id": "fd807a0-fssmk-smoke-u20-r1",
+  "fixture_batch": "fssmk",
+  "locust_exit_code": 0,
+  "users": {
+    "planned": 20,
+    "started": 20,
+    "failed_to_start": 0,
+    "stopped": 20
+  },
+  "journeys": 108,
+  "successful_journeys": 108,
+  "checked_records": {
+    "order": 58,
+    "approval": 15,
+    "quote": 10
+  },
+  "backend_orders": 58,
+  "journal_orders": 58,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 58,
+    "quote_sends": 10
+  },
+  "stock": null,
+  "problems": [],
+  "result": "pass"
+}

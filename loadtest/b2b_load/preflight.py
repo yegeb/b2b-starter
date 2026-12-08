@@ -235,9 +235,17 @@ def differences(
     return found
 
 
-def only_terminating(differences: list[str]) -> bool:
-    """Whether the only differences are API pods that still terminate."""
-    return bool(differences) and all("terminating pod" in item for item in differences)
+# Differences that end on their own within the grace period of a pod: API
+# pods that still terminate, and a Deployment whose pods are not all ready
+# yet, as in a scale-in by the HPA.
+TRANSIENT = ("terminating pod", "Wait for the rollout to end")
+
+
+def only_transient(differences: list[str]) -> bool:
+    """Whether every difference ends on its own (see TRANSIENT)."""
+    return bool(differences) and all(
+        any(mark in item for mark in TRANSIENT) for item in differences
+    )
 
 
 def preflight(

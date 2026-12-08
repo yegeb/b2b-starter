@@ -311,10 +311,15 @@ class RunLoadPreflightTest(unittest.TestCase):
             calls[1], ("kubectl", ["get", "nodes,hpa,deployments", "-n", "b2b", "-o", "json"])
         )
 
-    def test_the_preflight_waits_for_terminating_api_pods(self):
+    def test_the_preflight_waits_for_a_scale_in_to_end(self):
         terminating = fixed(4)
         item(terminating, "Deployment", "api")["status"]["terminatingReplicas"] = 2
-        answers = [terminating, fixed(4)]
+        # A scale-in in progress: one of the remaining pods is not ready yet.
+        scaling_in = fixed(4)
+        item(scaling_in, "Deployment", "api")["status"].update(
+            readyReplicas=3, terminatingReplicas=1
+        )
+        answers = [terminating, scaling_in, fixed(4)]
         with (
             mock.patch.object(run_load, "kubectl_json", lambda _a, _t: (answers.pop(0), None)),
             mock.patch.object(run_load, "cluster_credentials", lambda _c, _p: None),

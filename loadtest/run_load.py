@@ -63,7 +63,7 @@ from b2b_load.preflight import (  # noqa: E402
     FIXED_REPLICAS,
     PREFLIGHT_MODES,
     PreflightError,
-    only_terminating,
+    only_transient,
     preflight,
 )
 from b2b_load.workers import (  # noqa: E402
@@ -407,8 +407,8 @@ def current_context() -> str | None:
     return done.stdout.strip() or None
 
 
-# The longest wait for terminating API pods before a run: their grace
-# period of 90 s (infra/kubernetes/api.yaml) and a margin.
+# The longest wait for a scale-in to end before a run: the grace period of
+# an API pod, 90 s (infra/kubernetes/api.yaml), and a margin.
 TERMINATING_WAIT_S = 120
 
 
@@ -446,8 +446,9 @@ def check_cluster(args) -> tuple[dict | None, str | None]:
         except PreflightError as error:
             return None, f"the cluster answer is not usable ({error})"
         # A pod that the HPA removed keeps serving through its preStop delay
-        # and grace period (#333): wait for it instead of refusing the run.
-        if not only_terminating(record["differences"]) or time.monotonic() >= deadline:
+        # and grace period (#333), and the Deployment counts it until then:
+        # wait for the scale-in to end instead of refusing the run.
+        if not only_transient(record["differences"]) or time.monotonic() >= deadline:
             break
         time.sleep(5)
     record["context"] = current_context()
