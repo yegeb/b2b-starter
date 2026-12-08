@@ -274,7 +274,12 @@ The startup template of the PostgreSQL VM (`terraform/persistent/templates/postg
 | `random_page_cost`, `effective_io_concurrency` | 1.1, 200 | The data disk is pd-balanced (SSD), and the data is mostly in memory |
 | `jit` | off | An API request sends many short statements; compiling one costs more CPU than it saves |
 | `checkpoint_timeout`, `max_wal_size` | 15min, 4GB | Fewer checkpoints write fewer full pages to the WAL; crash recovery replays at most about 15 minutes of WAL |
+| `join_collapse_limit`, `from_collapse_limit` | 4, 4 | Medusa inlines the values of each statement, so PostgreSQL plans every call; the order, shipping option and promotion reads join 6 to 11 tables, and a search of every join order took longer than running them (#334) |
+| `default_toast_compression` | lz4 | A cart completion writes its workflow execution (about 85 kB of JSON) twice; lz4 compresses it several times faster than pglz (#334) |
+| `huge_pages` | try | About 115 backends map the shared buffers; 2 MB pages cut the page tables and TLB misses of each buffer access (#334) |
 
+Before each start of PostgreSQL the template reserves the huge pages that PostgreSQL reports for its configuration (`postgres -C shared_memory_size_in_huge_pages`, 2109 pages for the trial-max values) and keeps the value in `/etc/sysctl.d/60-b2b-postgres-huge-pages.conf` for the next boot.
+If the kernel cannot reserve them all, PostgreSQL starts on normal pages, and the startup log shows the pages in use.
 `work_mem` keeps its default of 4MB: until 7 December no query wrote a temporary file (`temp_files` 0 in `pg_stat_database`).
 `synchronous_commit` and `fsync` stay on, so no committed order can be lost.
 The `monitoring` schema belongs to `postgres`, and the application roles have no access to it.
