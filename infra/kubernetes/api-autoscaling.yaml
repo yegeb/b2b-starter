@@ -24,10 +24,9 @@
 # The HPA compares CPU use with the request of the API container. Each
 # profile sets the target to about 210m, the trigger of the earlier 70 % of
 # 300m, so the HPA starts to scale at the same CPU use. Scale-up adds at most
-# API_SCALE_PODS pods every API_SCALE_UP_SECONDS (one a minute by default, so
-# a ramp shows each step; eight every 15 s in trial-max), and scale-down
-# waits five minutes of lower use and then removes at most API_SCALE_PODS
-# pods a minute. api-headroom.yaml keeps room for the new pods.
+# API_SCALE_UP_PODS pods every API_SCALE_UP_SECONDS. Scale-down waits five
+# minutes of lower use and then removes at most API_SCALE_DOWN_PODS pods a
+# minute. api-headroom.yaml keeps room for the new pods.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
@@ -56,12 +55,12 @@ spec:
       selectPolicy: Max
       policies:
         - type: Pods
-          value: ${API_SCALE_PODS}
+          value: ${API_SCALE_UP_PODS}
           periodSeconds: ${API_SCALE_UP_SECONDS}
     scaleDown:
       stabilizationWindowSeconds: 300
       selectPolicy: Max
       policies:
         - type: Pods
-          value: ${API_SCALE_PODS}
+          value: ${API_SCALE_DOWN_PODS}
           periodSeconds: 60

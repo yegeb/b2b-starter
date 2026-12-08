@@ -154,7 +154,7 @@ The trial-max profile is in three files:
 | --- | --- |
 | `terraform/session/sizing/trial-max.tfvars` | Node pool of one to six t2d-standard-4 nodes (#294). Cloud NAT: 4096 ports for each VM and a 30 s TIME_WAIT |
 | `terraform/persistent/sizing/trial-max.tfvars` | PostgreSQL VM c2d-standard-4 (4 vCPU, 16 GB, #309), `shared_buffers` 4GB, `effective_cache_size` 12GB. `max_connections` stays 150. Redis VM e2-standard-2 (2 dedicated vCPU, 8 GB, #309) |
-| `kubernetes/sizing/trial-max.env` | Storefront HPA two to three pods at 160 % of a 500m request, API CPU request 800m, API HPA three to twenty-two pods at 26 %, eight pods every 15 s up and a minute down, three placeholder pods of API headroom, the node spread of the API pods as a preference, five PostgreSQL connections for each API and worker process |
+| `kubernetes/sizing/trial-max.env` | Storefront HPA two to three pods at 160 % of a 500m request, API CPU request 800m, API HPA three to twenty-two pods at 26 %, sixteen pods every 15 s up and eight a minute down, three placeholder pods of API headroom, the node spread of the API pods as a preference, five PostgreSQL connections for each API and worker process |
 
 | Setting | default | trial-max |
 | --- | --- | --- |
@@ -162,7 +162,7 @@ The trial-max profile is in three files:
 | API pods (HPA) | 1 to 8 | 3 to 22 |
 | Storefront pods, CPU request | 1, 250m | 2 to 3 (HPA at 160 %, `storefront-autoscaling.yaml`), 500m |
 | API CPU request, HPA target | 450m, 47 % (212m) | 800m, 26 % (208m) |
-| HPA step | 1 pod a minute | 8 pods every 15 s up, 8 a minute down |
+| HPA step | 1 pod a minute | 16 pods every 15 s up, 8 a minute down |
 | API headroom (placeholder pods, `api-headroom.yaml`) | none | 3 (the API slots of the second baseline node) |
 | API node spread (`API_NODE_SPREAD`, `api.yaml`) | hard (`DoNotSchedule`) | preference (`ScheduleAnyway`) |
 | PostgreSQL VM | e2-medium, `max_connections` 150, `shared_buffers` 1GB | c2d-standard-4, `max_connections` 150, `shared_buffers` 4GB |
@@ -206,7 +206,8 @@ The HPA stayed at its maximum of 20 from 100 users on, the 700m request let one 
 - The HPA scales at 26 % of 800m, 208m, the same CPU use as the default profile.
   A new pod serves about two minutes after the HPA asks for it: about 45 s for a new node, 30 s for the retried secret mount on that node, 20 s for the image pull and 20 s for Medusa to start.
   At four pods a minute, the 100-user ramp of 5 December (one user every 3 s) failed 17 of 9718 journeys while the ready pods lagged the load, and twenty pods served only six minutes after the start (#69).
-  At eight pods a minute the HPA asks for its maximum about two minutes after the load starts, and the cluster autoscaler adds two nodes in each round.
+  At eight pods a minute the HPA asked for its maximum about two minutes after the load starts, and the cluster autoscaler added two nodes in each round.
+  At eight pods every 15 s the step still capped the first increase of the 200-user approval run (#313), so the HPA now adds up to sixteen pods every 15 s (#315): it can go from the three warm pods to 19 on one reading and to the maximum of 22 on the next.
   The step does not change the first two minutes, when only the three warm pods serve.
   10 of the 17 failed journeys of the ramp, and 68 of the 101 of the 100-user step, sent their failed request in that time.
 - The API headroom shortens those two minutes ([`api-headroom.yaml`](kubernetes/api-headroom.yaml)).

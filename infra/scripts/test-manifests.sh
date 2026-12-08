@@ -289,11 +289,13 @@ abort "#{nodes} nodes hold #{held} API pods (#{slots.join(" + ")}), the HPA want
 abort "#{held - max} API slots (#{slots.join(" + ")}) stay idle above the HPA maximum #{max}" if held > max
 trigger = api * hpa["spec"]["metrics"][0]["resource"]["target"]["averageUtilization"] / 100.0
 abort "HPA trigger #{trigger}m" unless (200..220).cover?(trigger)
-steps = %w[scaleUp scaleDown].map { |k| hpa["spec"]["behavior"][k]["policies"][0]["value"] }
-abort "HPA steps #{steps}" unless steps.uniq.size == 1 && steps[0].is_a?(Integer) && steps[0] >= 1
-up = hpa["spec"]["behavior"]["scaleUp"]["policies"][0]["periodSeconds"]
-abort "HPA scale-up period #{up.inspect}" unless up.is_a?(Integer) && (15..60).cover?(up)
-abort "HPA scale-down period" unless hpa["spec"]["behavior"]["scaleDown"]["policies"][0]["periodSeconds"] == 60
+up_pods, down_pods, up_period = {"default" => [1, 1, 60], "trial-max" => [16, 8, 15]}.fetch(profile)
+up = hpa["spec"]["behavior"]["scaleUp"]
+down = hpa["spec"]["behavior"]["scaleDown"]
+abort "HPA scale-up #{up}" unless up["stabilizationWindowSeconds"] == 0 &&
+  up["policies"] == [{"type" => "Pods", "value" => up_pods, "periodSeconds" => up_period}]
+abort "HPA scale-down #{down}" unless down["stabilizationWindowSeconds"] == 300 &&
+  down["policies"] == [{"type" => "Pods", "value" => down_pods, "periodSeconds" => 60}]
 # API headroom (#69): placeholders of exactly an API pod, at most one node of
 # them, below every other pod and above the autoscaler cutoff of -10.
 room = load.call("api-headroom.yaml", "Deployment")[0]
