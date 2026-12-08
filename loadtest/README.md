@@ -158,6 +158,9 @@ python3 loadtest/check_outcomes.py --run-dir ~/load/runs/<run id> \
   --fixtures ~/load/fixtures-b20261205b.json
 ```
 
+After a large run, add `--workers 8` to check orders with eight concurrent reads.
+Run the outcome check after Locust stops to keep its reads out of the measured traffic.
+
 Use the Python of the Locust virtual environment for `run_load.py`.
 The run ID contains the application revision, the fixture batch, the mode, the user count and the repeat number, for example `3a14382-b20261205b-hpa-u25-r1`.
 The modes are `calibration`, `smoke`, `fixed` and `hpa`.

@@ -76,9 +76,17 @@ variable "postgres_effective_cache_size" {
 }
 
 variable "redis_machine_type" {
-  description = "Machine type of the Redis VM (PDF section 3.1)."
+  description = "Machine type of the Redis VM (PDF section 3.1). The trial-max sizing profile sets e2-standard-2 (#309)."
   type        = string
   default     = "e2-small"
+
+  # Both types count 2 vCPU in the trial quota. e2-small reserves 0.5 vCPU
+  # and bursts above it only on its credits. e2-standard-2 has its 2 vCPU
+  # for itself (infra/README.md, "Sizing profiles").
+  validation {
+    condition     = contains(["e2-small", "e2-standard-2"], var.redis_machine_type)
+    error_message = "The Redis VM is e2-small, or e2-standard-2 in the trial-max profile. Another type changes the vCPU budget of the trial quota (infra/README.md, \"Sizing profiles\")."
+  }
 }
 
 variable "postgres_data_disk_gb" {

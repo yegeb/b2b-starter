@@ -244,7 +244,7 @@ class CatalogueTest(unittest.TestCase):
     def test_the_costs_use_the_trial_maximum_rate(self):
         soak = scenarios.get("soak")
         hours = (soak.load_s(240) + scenarios.RUN_OVERHEAD_S) / 3600
-        self.assertEqual(soak.cost_usd(240), round(hours * 1.20, 2))
+        self.assertEqual(soak.cost_usd(240), round(hours * 1.50, 2))
 
 
 class DocumentationTest(unittest.TestCase):

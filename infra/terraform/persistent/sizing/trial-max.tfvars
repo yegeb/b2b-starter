@@ -22,3 +22,13 @@ postgres_machine_type = "c2d-standard-4"
 # shared buffers.
 postgres_shared_buffers       = "4GB"
 postgres_effective_cache_size = "12GB"
+
+# Redis gets two dedicated vCPU (#309). With PostgreSQL on c2d-standard-4,
+# the e2-small Redis VM was the busiest machine of the write-heavy check
+# 60fd3ce-dbcd-hpa-mix-write-heavy-u301-r1: 73 % of the 0.5 vCPU that it
+# reserves at 114 requests a second, so it would run on burst credits from
+# about 155. e2-standard-2 counts the same 2 vCPU in the trial quota and has
+# 2 vCPU and 8 GiB for itself.
+# The memory settings stay: in the capacity run
+# cf8cd38-balf2-hpa-capacity-u500-r1 the whole e2-small VM used about 0.5 GiB.
+redis_machine_type = "e2-standard-2"
