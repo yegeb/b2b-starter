@@ -30,6 +30,8 @@ Variables:
                      sequence of a segmented profile
     LOAD_INSECURE_TLS
                      1 to skip TLS certificate checks (default: check them)
+    LOAD_PROCESSES   worker processes of a run with locust --processes N
+                     (default 1: one local process). See b2b_load/workers.py.
 """
 
 from __future__ import annotations
@@ -46,7 +48,7 @@ import gevent
 import psutil
 from locust import FastHttpUser, LoadTestShape, between, events, task
 from locust.exception import StopUser
-from locust.runners import LocalRunner
+from locust.runners import LocalRunner, MasterRunner, WorkerRunner
 
 from b2b_load.http import Api, JourneyFailure
 from b2b_load.journeys import Journeys, Outcome, Session
@@ -62,6 +64,12 @@ from b2b_load.plan import (
 )
 from b2b_load.records import INTERRUPTED, JourneyTally, MeasureWindow, StepJudge
 from b2b_load.slo import STEP_LIMITS
+from b2b_load.workers import (
+    MASTER_JUDGE_LAG_S,
+    SAMPLES_MESSAGE,
+    global_user_number,
+    worker_path,
+)
 
 
 def _env(name: str, default: str | None = None) -> str:
@@ -83,6 +91,7 @@ WAIT_MAX = float(_env("LOAD_WAIT_MAX", "3"))
 ITERATIONS = int(_env("LOAD_ITERATIONS", "1"))
 USERS = int(_env("LOAD_USERS"))
 INSECURE_TLS = os.environ.get("LOAD_INSECURE_TLS") == "1"
+PROCESSES = int(_env("LOAD_PROCESSES", "1"))
 SIGN_IN_ATTEMPTS = 4
 
 PROFILE = None
@@ -104,7 +113,11 @@ elif os.environ.get("LOAD_PROFILE") == "segments":
         raise SystemExit("LOAD_USERS must be the peak user count of LOAD_SEGMENTS.")
 
 OUT_DIR.mkdir(parents=True, exist_ok=True)
-JOURNAL = OUT_DIR / "journeys.jsonl"
+# local: one process runs the users and the shape. master and worker: a run
+# with locust --processes, where the master runs the shape and the step
+# judge and each worker runs its share of the users (b2b_load/workers.py).
+_role = "local"
+_worker_index = 0
 _user_numbers = itertools.count()
 _active_users = 0
 _users = {"planned": USERS, "started": 0, "failed_to_start": 0, "stopped": 0}
@@ -114,7 +127,20 @@ _cpu_samples: list[float] = []
 _samples_file = None
 _window: MeasureWindow | None = None
 _judge: StepJudge | None = None
+# Request samples that a worker has not yet sent to the master.
+_pending: list[tuple[float, str, str, float, bool]] = []
 CPU_SAMPLE_S = 5
+SEND_SAMPLES_S = 1.0
+
+
+def _record(name: str) -> Path:
+    """The path of a run record: a worker writes its own copy, merged after the run."""
+    if _role == "worker":
+        return worker_path(OUT_DIR, name, _worker_index)
+    if _role == "master" and name == "generator_cpu.csv":
+        # The merge writes generator_cpu.csv from the workers, which run the users.
+        return OUT_DIR / "generator_cpu-master.csv"
+    return OUT_DIR / name
 
 
 def _utc(moment: datetime) -> str:
@@ -128,7 +154,10 @@ class B2BUser(FastHttpUser):
 
     def on_start(self):
         self.started = False
-        self.slot = slot_for(next(_user_numbers), len(FIXTURES["slots"]))
+        number = next(_user_numbers)
+        if _role == "worker":
+            number = global_user_number(number, _worker_index, PROCESSES)
+        self.slot = slot_for(number, len(FIXTURES["slots"]))
         self.done = 0
         api_url = os.environ.get("LOAD_API_URL") or self.host
         self.api = Api(self.client, self.host, api_url, FIXTURES["publishable_key"])
@@ -238,7 +267,7 @@ class B2BUser(FastHttpUser):
 
 
 def _write_journal(entry: dict) -> None:
-    with JOURNAL.open("a") as journal:
+    with _record("journeys.jsonl").open("a") as journal:
         journal.write(json.dumps(entry) + "\n")
 
 
@@ -251,11 +280,21 @@ def _quit_finished_calibration(environment) -> None:
 
 @events.init.add_listener
 def _on_init(environment, **_kwargs):
-    # Slot numbers count the users of one process. Several processes would
-    # give one slot to two users, so refuse them.
-    if not isinstance(environment.runner, LocalRunner):
+    global _role
+    runner = environment.runner
+    if isinstance(runner, LocalRunner) and PROCESSES == 1:
+        _role = "local"
+    elif isinstance(runner, MasterRunner) and PROCESSES > 1 and MODE == "mix":
+        _role = "master"
+        runner.register_message(SAMPLES_MESSAGE, _on_samples)
+    elif isinstance(runner, WorkerRunner) and PROCESSES > 1 and MODE == "mix":
+        _role = "worker"
+    else:
+        # Slot numbers need the worker count, and the records are merged
+        # after the run, so only run_load.py --processes starts workers.
         raise SystemExit(
-            "Run Locust as one local process. --processes and workers are not supported."
+            "Start Locust with run_load.py. Its --processes N runs N local workers; "
+            "separate workers, other runners and calibration with workers are not supported."
         )
 
 
@@ -280,15 +319,45 @@ elif SEGMENTS is not None:
 
 @events.test_start.add_listener
 def _on_test_start(environment, **_kwargs):
-    global _started_at, _samples_file, _window, _judge
+    global _started_at, _samples_file, _window, _judge, _worker_index
     _started_at = datetime.now(UTC)
-    if PROFILE is not None:
-        _window = MeasureWindow(PROFILE, _started_at.timestamp())
-    if SEGMENTS is not None:
-        _judge = StepJudge(SEGMENTS, _started_at.timestamp(), STEP_LIMITS[STEP_LIMIT_NAME])
-    _samples_file = (OUT_DIR / "requests.csv").open("w")
-    _samples_file.write("timestamp,type,name,response_time_ms,ok\n")
+    if _role == "worker":
+        # The master sent the index before the first spawn message.
+        _worker_index = environment.runner.worker_index
+        if not 0 <= _worker_index < PROCESSES:
+            raise SystemExit(f"Worker index {_worker_index} is outside 0 to {PROCESSES - 1}.")
+        gevent.spawn(_send_samples, environment.runner)
+    else:
+        if PROFILE is not None:
+            _window = MeasureWindow(PROFILE, _started_at.timestamp())
+        if SEGMENTS is not None:
+            lag = MASTER_JUDGE_LAG_S if _role == "master" else 0.0
+            _judge = StepJudge(
+                SEGMENTS, _started_at.timestamp(), STEP_LIMITS[STEP_LIMIT_NAME], lag_s=lag
+            )
+    if _role != "master":
+        _samples_file = _record("requests.csv").open("w")
+        _samples_file.write("timestamp,type,name,response_time_ms,ok\n")
     gevent.spawn(_sample_generator_cpu)
+
+
+def _send_samples(runner):
+    """Send the request samples of this worker to the master once a second."""
+    global _pending
+    while True:
+        gevent.sleep(SEND_SAMPLES_S)
+        if _pending:
+            batch, _pending = _pending, []
+            runner.send_message(SAMPLES_MESSAGE, batch)
+
+
+def _on_samples(environment, msg, **_kwargs):
+    """Feed the samples of a worker to the measure window and the step judge."""
+    for now, request_type, name, response_time, ok in msg.data:
+        if _window is not None:
+            _window.add(now, request_type, name, response_time, ok)
+        if _judge is not None:
+            _judge.add(now, request_type, name, response_time, ok)
 
 
 @events.request.add_listener
@@ -304,6 +373,9 @@ def _on_request(request_type, name, response_time, exception, **_kwargs):
     now = time.time()
     ok = exception is None
     _samples_file.write(f"{now:.3f},{request_type},{name},{response_time:.1f},{int(ok)}\n")
+    if _role == "worker":
+        _pending.append((now, request_type, name, response_time, ok))
+        return
     if _window is not None:
         _window.add(now, request_type, name, response_time, ok)
     if _judge is not None:
@@ -319,7 +391,7 @@ def _sample_generator_cpu():
     process = psutil.Process()
     process.cpu_percent()
     psutil.cpu_percent()
-    with (OUT_DIR / "generator_cpu.csv").open("w") as csv:
+    with _record("generator_cpu.csv").open("w") as csv:
         csv.write("timestamp,process_cpu_percent,host_cpu_percent\n")
         while True:
             gevent.sleep(CPU_SAMPLE_S)
@@ -329,8 +401,31 @@ def _sample_generator_cpu():
             csv.flush()
 
 
+def _generator_cpu() -> dict:
+    return {
+        "samples": len(_cpu_samples),
+        "interval_s": CPU_SAMPLE_S,
+        "mean": round(statistics.fmean(_cpu_samples), 1) if _cpu_samples else None,
+        "max": max(_cpu_samples, default=None),
+    }
+
+
 @events.quitting.add_listener
 def _on_quitting(environment, **_kwargs):
+    if _samples_file is not None:
+        _samples_file.close()
+    if _role == "worker":
+        # run_load.py adds these counts to the summary of the master.
+        part = {
+            "worker_index": _worker_index,
+            "users": _users,
+            "journeys": _tally.counts,
+            "journey_failures": _tally.failures,
+            "side_effects": _tally.side_effects,
+            "generator_process_cpu_percent": _generator_cpu(),
+        }
+        _record("worker.json").write_text(json.dumps(part, indent=2) + "\n")
+        return
     started = _started_at or datetime.now(UTC)
     summary = {
         "fixture_batch": FIXTURES["batch"],
@@ -345,15 +440,8 @@ def _on_quitting(environment, **_kwargs):
         "journey_failures": _tally.failures,
         "actual_mix_percent": _tally.actual_mix(),
         "side_effects": _tally.side_effects,
-        "generator_process_cpu_percent": {
-            "samples": len(_cpu_samples),
-            "interval_s": CPU_SAMPLE_S,
-            "mean": round(statistics.fmean(_cpu_samples), 1) if _cpu_samples else None,
-            "max": max(_cpu_samples, default=None),
-        },
+        "generator_process_cpu_percent": _generator_cpu(),
     }
-    if _samples_file is not None:
-        _samples_file.close()
     if _window is not None:
         summary["measure_stats"] = _window.stats()
     if PROFILE is not None:

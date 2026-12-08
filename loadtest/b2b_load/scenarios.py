@@ -155,6 +155,37 @@ def _capacity(_capacity: int) -> SegmentProfile:
     return steps(list(CAPACITY_STEPS), 300, 60, 5.0, recovery(50))
 
 
+# The ceiling steps past the largest capacity step (#316). The capacity run
+# of 6 December passed all its steps up to 500 users, so its capacity is a
+# lower bound.
+CEILING_STEPS = (500, 600, 700, 800, 900, 1000, 1100, 1200)
+CEILING_WARM_UP_USERS = 300
+
+
+def _ceiling(_capacity: int) -> SegmentProfile:
+    # A warm-up at one new user a second lets the HPA scale out before the
+    # first judged step, as the low capacity steps do, in 7 instead of 25
+    # minutes. It is not measured, and the steps judge only their windows.
+    warm_up = Segment("warm-up", CEILING_WARM_UP_USERS, 420, 1.0, measured=False)
+    stepped = steps(list(CEILING_STEPS), 300, 60, 5.0, recovery(250))
+    return SegmentProfile((warm_up, *stepped.segments))
+
+
+def _overload(capacity: int) -> SegmentProfile:
+    # Two steps: half the capacity, then 1.5 times it within about a minute.
+    # The overload step fails on purpose, and the recovery at half the
+    # capacity shows how fast the latency returns within the limits (#299).
+    half = share(capacity, 0.5)
+    peak = share(capacity, 1.5)
+    return SegmentProfile(
+        (
+            Segment(f"step-{half}", half, 300, 2.0, settle_s=60, step=True),
+            Segment(f"step-{peak}", peak, 300, 20.0, settle_s=60, step=True),
+            *recovery(half),
+        )
+    )
+
+
 def _spike(capacity: int) -> SegmentProfile:
     base = share(capacity, 0.25)
     return SegmentProfile(
@@ -244,6 +275,37 @@ CATALOGUE: dict[str, Scenario] = {
             checks=("recovery",),
             cold_start=True,
             notes=("The capacity of this run is the --capacity of the other scenarios.",),
+        ),
+        Scenario(
+            "ceiling",
+            "Ceiling steps past 500 users",
+            "#316",
+            "Find the request ceiling past the 500-user capacity step at a realistic pace: "
+            "after a 7-minute warm-up to 300 users, steps of 500 to 1200 users hold 5 "
+            "minutes each and are judged on their last 4. The first failing step ends the "
+            "steps; a recovery phase at 250 users follows.",
+            _ceiling,
+            checks=("recovery",),
+            modes=("hpa",),
+            drop_order=1,
+            notes=(
+                "Run it with --processes 2: one Locust process uses one core and reaches "
+                "about 70 % of it at 600 to 700 users.",
+                "Seed 1205 slots. The capacity is the user count of the last passed step.",
+            ),
+        ),
+        Scenario(
+            "overload",
+            "Overload and recovery",
+            "#299",
+            "Half the capacity for 5 minutes, then 1.5 times the capacity within about a "
+            "minute for 5 minutes, then 6 minutes back at half the capacity. The overload "
+            "step fails on purpose; the recovery criteria judge the return to the limits.",
+            _overload,
+            checks=("recovery",),
+            modes=("hpa",),
+            drop_order=2,
+            notes=("Seed 1.5 times the capacity plus 5 slots.",),
         ),
         Scenario(
             "spike",
