@@ -1,0 +1,51 @@
+{
+  "title": "Final suite, 8 December 2026 (#316, #314, #299, #315)",
+  "description": "The trial-max deployment of main fd807a0 (#304, #322, #331, #333): API request 800m, API HPA 3-22 at 26 %, scale-up of 16 pods in 15 s, preStop 60 s and grace period 90 s, three placeholder pods, up to six t2d-standard-4 nodes. PostgreSQL c2d-standard-4, shared Redis and cache Redis on one e2-standard-2 VM, Locust 2.47.0 on the b2b-locust VM (e2-standard-2) with two worker processes. Release fd807a0 (backend sha256:f99d67ff7086, storefront sha256:02b47743e520) for the smoke and ceiling runs; backend d7896c1 (sha256:e0ad88105281, five event bus jobs at a time) with the fd807a0 storefront for the others. Triggers paused, think time 10-30 s, mix browse 50, cart 25, approval 15, quote 10, seed 48, a new fixture batch for each run. Compare with cf8cd38-balf2-hpa-capacity-u500-r1 of balance-20261206.",
+  "realistic_think_time_s": [
+    10,
+    30
+  ],
+  "evaluator": null,
+  "runs": [
+    {
+      "dir": "fd807a0-fssmk-smoke-u20-r1",
+      "scenario": "Smoke 20 users, release fd807a0",
+      "series": "Final, fd807a0"
+    },
+    {
+      "dir": "fd807a0-fsceil-hpa-ceiling-u1200-r1",
+      "scenario": "Ceiling, stopped after step-500 (workers lost)",
+      "series": "Final, fd807a0"
+    },
+    {
+      "dir": "fd807a0-fsceil2-hpa-ceiling-u1200-r1",
+      "scenario": "Ceiling steps 500-1,200 users, release fd807a0",
+      "series": "Final, fd807a0"
+    },
+    {
+      "dir": "d7896c1-fsp26-hpa-plateau-u960-r1",
+      "scenario": "Plateau 960 users, HPA target 26 %, backend d7896c1",
+      "series": "Final, d7896c1"
+    },
+    {
+      "dir": "d7896c1-fsp40b-hpa-plateau-u960-r1",
+      "scenario": "Plateau 960 users, HPA target 40 %, backend d7896c1",
+      "series": "Final, d7896c1"
+    },
+    {
+      "dir": "d7896c1-fsov-hpa-overload-u1800-r1",
+      "scenario": "Overload, stopped in its ramp (load tool defects)",
+      "series": "Final, d7896c1"
+    },
+    {
+      "dir": "d7896c1-fsovb-hpa-overload-u1800-r1",
+      "scenario": "Overload on four nodes (scale-up hit the quota)",
+      "series": "Final, d7896c1"
+    },
+    {
+      "dir": "d7896c1-fsspk-hpa-spike-u960-r1",
+      "scenario": "Spike 240 to 960 users from rest, backend d7896c1",
+      "series": "Final, d7896c1"
+    }
+  ]
+}

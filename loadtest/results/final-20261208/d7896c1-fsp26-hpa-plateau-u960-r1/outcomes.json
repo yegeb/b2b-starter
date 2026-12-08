@@ -1,0 +1,45 @@
+{
+  "run_id": "d7896c1-fsp26-hpa-plateau-u960-r1",
+  "fixture_batch": "fsp26",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 960,
+    "started": 960,
+    "failed_to_start": 3,
+    "stopped": 960
+  },
+  "journeys": 49148,
+  "successful_journeys": 49118,
+  "checked_records": {
+    "order": 24513,
+    "approval": 7257,
+    "quote": 4918
+  },
+  "backend_orders": 24515,
+  "journal_orders": 24513,
+  "orders_of_unfinished_journeys": 2,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [
+    {
+      "order": "order_01M9B1P95CFKDF8JBY5M7PZAPZ",
+      "cart": "cart_01M9B1P7KBQXADZBG0SQQXW9MD",
+      "customer_id": "cus_01M9AZFH3YN27X53SD2C05A6YA"
+    },
+    {
+      "order": "order_01M9B1PDF9N4ECJEDASYDNNNBT",
+      "cart": "cart_01M9B1PBJWTB14RV29E7REQC08",
+      "customer_id": "cus_01M9AZP1SD2M7VK26KQF7HB2V7"
+    }
+  ],
+  "side_effects": {
+    "orders": 24515,
+    "quote_sends": 4918
+  },
+  "stock": null,
+  "problems": [
+    "Locust exited with 1.",
+    "960 of 960 planned users started, 3 failed to start."
+  ],
+  "result": "fail"
+}

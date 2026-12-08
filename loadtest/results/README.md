@@ -479,3 +479,173 @@ The failed requests came from the load balancer, not from the backend: two HTTP 
 The checks used the cluster from 16:05 to 17:40 UTC: about 8.4 t2d-standard-4 node-hours at USD 0.169, the Locust VM and the data VMs for 1.6 hours, and the GKE cluster fee.
 The estimated cost is about USD 1.90.
 The c2d-standard-4 VM costs about USD 0.18 an hour, USD 0.05 more than e2-standard-4, and stays within the 32 vCPU of the trial.
+
+## Final suite, 8 December 2026
+
+These runs measure main fd807a0 at trial-max against the capacity run [`cf8cd38-balf2-hpa-capacity-u500-r1`](balance-20261206/cf8cd38-balf2-hpa-capacity-u500-r1) of the [balanced trial-max runs](#balanced-trial-max-runs-6-december-2026), the baseline of 159.6 HTTP requests a second at 500 users.
+They cover the ceiling of [#316](https://github.com/yegeb/b2b-starter/issues/316), the HPA target comparison of [#314](https://github.com/yegeb/b2b-starter/issues/314), the overload and recovery of [#299](https://github.com/yegeb/b2b-starter/issues/299) and the scale-up from rest of [#315](https://github.com/yegeb/b2b-starter/issues/315).
+They ran against `https://b2b-starter-48a.site` from the `b2b-locust` VM (e2-standard-2, Locust 2.47.0) with two Locust worker processes.
+[`final-20261208/session.json`](final-20261208/session.json) lists the runs, and [`final-20261208/report/`](final-20261208/report/README.md) holds the tables and figures of `session_report.py`.
+
+### Setup
+
+- The trial-max deployment of main fd807a0: API request 800m, API HPA 3 to 22 pods at 26 %, a scale-up of 16 pods in 15 s ([#331](https://github.com/yegeb/b2b-starter/pull/331)), preStop 60 s and grace period 90 s ([#333](https://github.com/yegeb/b2b-starter/pull/333)), three placeholder pods ([#304](https://github.com/yegeb/b2b-starter/pull/304)), up to six t2d-standard-4 nodes.
+- PostgreSQL on a c2d-standard-4 VM ([#309](https://github.com/yegeb/b2b-starter/issues/309)) with the indexes of #306 and the settings of #307.
+  The shared Redis and the cache Redis of the Caching Module ([#322](https://github.com/yegeb/b2b-starter/pull/322)) on one e2-standard-2 VM.
+- Releases: fd807a0 for the smoke and the ceiling runs (`backend:fd807a0ce98a@sha256:f99d67ff708606ccfacef3865b0518c25bb8bed168b7fd8246bade332260853d`, `storefront:fd807a0ce98a@sha256:02b47743e5206ceed7a57bf90a2d9fcc6aa8399e9ad24cc54c58d6b0de210932`).
+  The other runs used backend d7896c1 of this branch (`backend:d7896c1c7265@sha256:e0ad8810528123e35174172612d8ead1e8fa7801522a8b7647309b178cb6254b`, five event bus jobs at a time) with the same storefront.
+- Realistic pace: think time 10 to 30 s, mix browse 50, cart 25, approval 15 and quote 10, seed 48, triggers paused, a new fixture batch for each run.
+- The project used 32 vCPU: six t2d-standard-4 nodes, the PostgreSQL VM, the Redis VM and the Locust VM.
+
+### Baseline and now
+
+| Measure | Baseline `cf8cd38-balf2` (6 December) | Now `fd807a0-fsceil2` (8 December) | Change |
+| --- | ---: | ---: | ---: |
+| Largest passed step | 500 users | 1,200 users (largest step of the scenario) | 2.4 times |
+| HTTP requests a second at the largest passed step | 159.6 | 370.7 | 2.32 times |
+| p95 read / write at 500 users (ms) | 401 / 1,057 | 122 / 391 | -70 % / -63 % |
+| HTTP requests a second at 500 users | 159.6 | 170.0 | +6 % |
+| Node CPU mean at 500 users | 62.5 % | 44.1 % | -18 points |
+| PostgreSQL CPU at 500 users | 95.3 % | 41.2 % | -54 points |
+| PostgreSQL CPU for each HTTP request a second | 0.60 % | 0.24 to 0.26 % | -58 % |
+| Limit at the largest step | PostgreSQL (95.3 %) | PostgreSQL (96.0 %), then the nodes (86.3 %) | |
+
+Both runs used the same mix, think time, node type and number of nodes, and stayed within the 32 vCPU quota of the trial.
+The changes between them are the PostgreSQL VM type, indexes and settings (#306, #307, #309), the reads removed in #325, the store cache of #322, the deployment changes of #304, #331 and #333, and, for the runs after the ceiling, the event bus fix of this pull request.
+The HTTP rate at 500 users rose less than the capacity because 500 users ask for about 160 to 170 requests a second at this pace: the shorter responses let each user finish its journeys a little faster.
+
+### Ceiling (#316)
+
+The ceiling scenario ran a warm-up of 7 minutes up to 300 users, then steps of 500 to 1,200 users for 5 minutes each (the first minute of each step not measured), then 6 minutes of recovery at 250 users.
+[`fd807a0-fsceil2-hpa-ceiling-u1200-r1`](final-20261208/fd807a0-fsceil2-hpa-ceiling-u1200-r1) passed all eight steps.
+
+| Step | HTTP req/s | p95 read / write (ms) | Errors | Node CPU min to max, mean | PostgreSQL CPU | Redis VM CPU | Generator VM CPU |
+| --- | ---: | --- | --- | --- | ---: | ---: | ---: |
+| 500 | 170.0 | 122 / 391 | 0 of 40,791 | 40 to 49 %, 44.1 % | 41.2 % | 35.0 % | 31.8 % |
+| 600 | 202.0 | 126 / 421 | 1 of 48,488 | 47 to 56 %, 49.2 % | 48.8 % | 36.5 % | 35.8 % |
+| 700 | 234.1 | 155 / 495 | 5 of 56,186 | 52 to 65 %, 55.7 % | 57.0 % | 42.3 % | 43.4 % |
+| 800 | 268.0 | 174 / 603 | 0 of 64,315 | 59 to 73 %, 63.6 % | 68.3 % | 49.9 % | 39.1 % |
+| 900 | 297.0 | 217 / 732 | 1 of 71,284 | 67 to 79 %, 70.3 % | 74.5 % | 51.9 % | 43.8 % |
+| 1,000 | 325.3 | 267 / 932 | 0 of 78,063 | 71 to 85 %, 76.5 % | 83.0 % | 53.4 % | 45.1 % |
+| 1,100 | 345.6 | 436 / 1,659 | 0 of 82,938 | 76 to 85 %, 80.8 % | 89.7 % | 61.3 % | 49.0 % |
+| 1,200 | 370.7 | 557 / 1,891 | 4 of 88,977 | 83 to 90 %, 86.3 % | 96.0 % | 58.5 % | 49.8 % |
+
+The API ran at its maximum of 22 pods from step-500 on, and the node CPU stayed even (coefficient of variation at most 0.09 in every step).
+PostgreSQL reached 96.0 % at 1,200 users and is the first limit; the nodes follow at 86.3 %.
+The p95 rose faster from 1,100 users on, when PostgreSQL passed about 90 %.
+The generator VM stayed below 50 % and the busiest Locust process below 41 % of a core.
+
+The recovery phase failed: 861 requests got HTTP 500 "OOM command not allowed when used memory > 'maxmemory'".
+Since #322 the Caching Module subscribes to every event, so every event is an event bus job, and the worker ran one job at a time, about 250 a second under load.
+From step-700 (13:23 UTC) the queue grew to 925,000 jobs and filled the shared Redis (1 GiB, `noeviction`) at 13:57 UTC, and writes failed until the queue drained.
+Backend d7896c1 runs five jobs at a time and drained 3,200 jobs a second; the later runs at 960 and 1,800 users kept the queue short.
+
+A first ceiling run, [`fd807a0-fsceil-hpa-ceiling-u1200-r1`](final-20261208/fd807a0-fsceil-hpa-ceiling-u1200-r1), stopped after step-500 (passed, 120 / 389 ms): Locust 2.47 parsed all its default arguments for every option of each spawn message, the workers used 63 % of a core at 90 users and missed their heartbeats.
+
+### PostgreSQL at 960 users
+
+[`final-20261208/db-evidence/`](final-20261208/db-evidence/README.md) holds `pg_stat_statements` of 414 s of the 40 % plateau run.
+PostgreSQL ran 4.45 million statements (10,740 a second, about 37 for each API request) and 3.98 million commits in that time, but only 190 s of execution time (0.46 cores) while its VM used about 80 % of 4 vCPU.
+So the cost is the number of round trips, not slow queries: 105 of 115 connections were idle, about 4 active, with no lock waits and 99.8 % buffer hits.
+The cart graph loaded about 375 times a second as separate statements, and the workflow execution records were about 23 % of the execution time.
+
+### HPA target at 960 users (#314)
+
+Two plateau runs at 960 users compared the HPA target of 26 % with 40 % on backend d7896c1, each from its own start state with a new fixture batch.
+The table shows the measured window of each run.
+
+| Run ID | HPA target | HTTP req/s | p95 read / write (ms) | Errors | Node CPU mean | PostgreSQL CPU | API pods |
+| --- | ---: | ---: | --- | --- | ---: | ---: | ---: |
+| [`d7896c1-fsp26-hpa-plateau-u960-r1`](final-20261208/d7896c1-fsp26-hpa-plateau-u960-r1) | 26 % | 310.1 | 403 / 966 | 4 of 130,263 | 71.7 % | 78.0 % | 22 |
+| [`d7896c1-fsp40b-hpa-plateau-u960-r1`](final-20261208/d7896c1-fsp40b-hpa-plateau-u960-r1) | 40 % | 313.8 | 278 / 827 | 0 of 131,781 | 72.8 % | 79.5 % | 22 |
+
+Both runs ran at the HPA maximum of 22 pods for the whole measurement, so the target did not change the pod count at 960 users.
+A pod used about 0.38 to 0.48 cores, more than either target (208m at 26 %, 320m at 40 %): the target matters only below about 340 users at 26 % or about 500 users at 40 %, where 22 pods times the target still cover the API CPU of about 60 ms a request.
+The difference in p95 is within the spread of two runs, and it does not come from the pod count.
+The ramps differed: the 26 % arm had 56 HTTP 503 responses "upstream connect error ... connection timeout" from 14:26 to 14:31 UTC while the HPA added pods ([#336](https://github.com/yegeb/b2b-starter/issues/336)), and 3 of its 960 users failed to start.
+The sizing files keep 26 %.
+
+### Overload and recovery (#299)
+
+The overload scenario ran 600 users for 6 minutes, then 1,800 users (1.5 times the ceiling of 1,200) for 5 minutes, then 600 users for 6 minutes of recovery.
+
+| Window | Users | HTTP req/s | p95 read / write (ms) | Errors | API pods ready | Node CPU min to max, mean | PostgreSQL CPU |
+| --- | ---: | ---: | --- | --- | ---: | --- | ---: |
+| step-600 | 600 | 197.9 | 235 / 1,014 | 0 of 47,483 | 13 | 61 to 84 %, 73.4 % | 48.2 % |
+| step-1800 | 1,800 | 236.1 | 11,500 / 14,623 | 107 of 56,663 | 13 | 81 to 96 %, 89.1 % | 54.3 % |
+| recovery | 600 | 245 in the first 3 minutes | 2,341 / 4,849 | 14 | 13 | 77 to 97 %, 86.9 % | 58.7 % |
+
+The p95 of the recovery came back within the limits of #239 (2 s read, 5 s write) 210 to 240 s after the load dropped, and to the level before the overload (about 250 ms read and 900 ms write) after 270 s.
+Until then the API served about 250 requests a second, the queue of the 1,800-user step.
+The last failed request of the recovery came 158 s after its start.
+In the 1,800-user step the API refused requests with HTTP 503 "The server is busy" from 16:26:44 to 16:26:54 UTC (its admission limit), and the load balancer answered 15 POST requests with HTTP 502 `internal_error` from 16:26 to 16:32 UTC.
+`check_outcomes.py` found all 15,348 orders of the journal in the backend, and one more: an order whose journey failed in the client while the backend completed it.
+
+The run measured four nodes, not six.
+It started at 16:18:57 UTC while the cluster autoscaler still removed two nodes after an earlier run.
+Those nodes still counted against the 32 vCPU quota, so the scale-up from 5 to 6 nodes that the HPA asked for failed with "GCE quota exceeded", and the autoscaler then stayed in its backoff ("in backoff after failed scale-up") for more than 27 minutes.
+The API ran 13 ready pods, and 12 more stayed Pending for the whole run.
+So the 1,800-user step overloaded about two thirds of the ceiling hardware, and the recovery time is for that cluster.
+
+### Scale-up from rest (#315)
+
+The spike scenario started from the rest state (3 API pods and the 3 placeholders on 2 nodes, checked by the preflight): 240 users at 5 a second for 4 minutes, then 960 users at 50 a second for 8 minutes, then 6 minutes back at 240 users.
+At the target of 26 % the 240-user baseline already needs about 22 pods, so the scale-up from rest happened in the baseline, and the spike phase started with 22 ready pods.
+
+| Milestone after the load started (17:09:40 UTC) | [`d7896c1-fsspk-hpa-spike-u960-r1`](final-20261208/d7896c1-fsspk-hpa-spike-u960-r1) | #331 run with 16 pods per 15 s (300-user spike) |
+| --- | ---: | ---: |
+| First new API pod ready | 29.5 s | |
+| 22 API pods desired | 44.5 s | 38.3 s |
+| Six nodes | 74.5 s | 73.3 s |
+| 22 API pods ready | 119.5 s | 133.3 s |
+| New pod's first request through the Gateway, median (19 pods) | 109.2 s | 124.9 s |
+| Pod creation to scheduling, median | 37.0 s | 44.0 s |
+| Image pull, median | 14.0 s | 14.0 s |
+| Container start to ready, median | 12.0 s | 12.0 s |
+
+The stage report of `scale_up_timeline.py` ([#327](https://github.com/yegeb/b2b-starter/issues/327)) is in [`scale-up-timeline.json`](final-20261208/d7896c1-fsspk-hpa-spike-u960-r1/scale-up-timeline.json).
+The longest stage is the wait for new nodes (creation to scheduling); image pull and start take about 26 s together.
+At most 16 API pods waited for a node.
+
+| Phase | Users | HTTP req/s | p95 read / write (ms) | Errors |
+| --- | ---: | ---: | --- | --- |
+| baseline (scale-up from rest) | 240 | 78.5 | 170 / 631 | 23 of 18,907 |
+| spike | 960 | 286.9 | 416 / 2,573 | 33 of 137,689 |
+| recovery | 240 | 87.4 | 115 / 335 | 1 of 31,452 |
+
+All phases stayed within the latency limits.
+The write p95 of the spike phase comes from the 720 users that signed in and created carts within about 15 s.
+`check_outcomes.py` found all 13,268 orders once in the backend.
+The run failed only on the journey failure limit: 27 of 26,648 journeys (0.101 %, limit 0.1 %).
+
+### Order reconciliation
+
+`check_outcomes.py` found every journal order of every run in the backend exactly once, with no unrecorded quote send or approval request:
+
+| Run | Journal orders | Backend orders | Approvals | Quotes |
+| --- | ---: | ---: | ---: | ---: |
+| `fd807a0-fssmk-smoke-u20-r1` | 58 | 58 | 15 | 10 |
+| `fd807a0-fsceil-hpa-ceiling-u1200-r1` | 5,430 | 5,430 | 1,624 | 1,047 |
+| `fd807a0-fsceil2-hpa-ceiling-u1200-r1` | 52,583 | 52,583 | 15,734 | 10,496 |
+| `d7896c1-fsp26-hpa-plateau-u960-r1` | 24,513 | 24,515 | 7,257 | 4,918 |
+| `d7896c1-fsp40b-hpa-plateau-u960-r1` | 24,579 | 24,579 | 7,301 | 4,928 |
+| `d7896c1-fsovb-hpa-overload-u1800-r1` | 15,348 | 15,349 | 4,668 | 3,038 |
+| `d7896c1-fsspk-hpa-spike-u960-r1` | 13,268 | 13,268 | 4,021 | 2,588 |
+
+The extra backend orders of the 26 % plateau (2) and the overload (1) belong to journeys that failed in the client while the backend completed the order.
+The check reports fail for every run except the smoke run only because Locust exits with 1 when any request fails, and for the 26 % plateau also because 3 users failed to start.
+
+### Cost
+
+| Step | Time (UTC) | Node-hours | Estimated cost |
+| --- | --- | ---: | ---: |
+| Ceiling run A | 12:24 to 12:36 | 1.0 | USD 0.26 |
+| Ceiling | 13:06 to 14:01 | 5.3 | USD 1.29 |
+| Plateau 26 % | 14:24 to 14:50 | 2.5 | USD 0.61 |
+| Plateau 40 % | 15:10 to 15:36 | 2.4 | USD 0.59 |
+| Overload, first run | 15:45 to 15:54 | 0.7 | USD 0.18 |
+| Overload | 16:17 to 16:38 | 1.5 | USD 0.40 |
+| Spike | 17:09 to 17:29 | 1.9 | USD 0.47 |
+| Whole window, with seeding, order checks and waits for the rest state | 12:00 to 18:00 | about 26.5 | about USD 7.0 |
+
+The node-hours come from the workstation samples of each run, and for the time between runs from an estimate of 3.5 nodes; a t2d-standard-4 node costs about USD 0.169 an hour, and the estimate adds the PostgreSQL, Redis and Locust VMs, the GKE cluster fee and NAT for the same time.
