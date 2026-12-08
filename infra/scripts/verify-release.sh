@@ -247,7 +247,11 @@ echo "== Worker consumption"
 # to the Service stays on one pod, so it breaks when that pod goes away, for
 # example when the HPA removes it after a load run.
 forward_api() {
-  [ -z "$PF_PID" ] || kill "$PF_PID" 2>/dev/null || true
+  if [ -n "$PF_PID" ]; then
+    kill "$PF_PID" 2>/dev/null || true
+    # Reap the old forward, so the shell does not report it as terminated.
+    wait "$PF_PID" 2>/dev/null || true
+  fi
   # kubectl itself in the background, not the k function: $! of a function is
   # a subshell, and killing it would leave kubectl forwarding the port.
   kubectl -n "$NS" port-forward service/api "$PORT:9000" >> "$RECORD/port-forward.log" 2>&1 &
@@ -295,8 +299,16 @@ update_product() {
 # logs.
 processed_lines() {
   local logs
-  logs="$(k logs -l "app.kubernetes.io/component=$2" --since-time="$1" --tail=-1 --prefix)" || return 1
-  grep 'Processing product.updated' <<<"$logs" || true
+  # The read fails when the HPA removes one of the pods while kubectl reads
+  # them ("pods ... not found"), so read the logs again.
+  for _ in 1 2 3; do
+    if logs="$(k logs -l "app.kubernetes.io/component=$2" --since-time="$1" --tail=-1 --prefix)"; then
+      grep 'Processing product.updated' <<<"$logs" || true
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
 }
 # processed <since> <component>: count of those lines.
 processed() {
