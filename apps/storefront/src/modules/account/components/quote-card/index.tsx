@@ -6,7 +6,6 @@ import { CalendarMini, DocumentText } from "@medusajs/icons"
 import { Button, clx, Container } from "@medusajs/ui"
 import Image from "next/image"
 import { useMemo } from "react"
-import { formatOrderDate } from "@/lib/util/format-order"
 
 type QuoteCardProps = {
   quote: StoreQuoteResponse["quote"]
@@ -67,7 +66,7 @@ const QuoteCard = ({ quote }: QuoteCardProps) => {
 
         <div className="flex pr-2 text-small-regular items-center">
           <CalendarMini className="inline-block mr-1" />
-          {formatOrderDate(createdAt)}
+          {createdAt.getDate()}-{createdAt.getMonth()}-{createdAt.getFullYear()}
         </div>
 
         <div className="flex text-small-regular items-center">

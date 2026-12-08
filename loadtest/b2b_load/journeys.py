@@ -367,10 +367,6 @@ class Journeys:
         created = api.call(
             "POST",
             "/store/carts",
-            # Like the storefront, the cart mutations ask only for the fields
-            # that the journey reads: the default response fields make the
-            # API read the whole cart graph again (#334).
-            query="fields=id",
             body={
                 "region_id": self.fx["region_id"],
                 "email": email,
@@ -395,7 +391,6 @@ class Journeys:
             "POST",
             "/store/carts/{cart}/line-items",
             path={"cart": cart_id},
-            query="fields=id,items.variant_id,items.quantity",
             body={"variant_id": variant_id or self.fx["variant"]["id"], "quantity": quantity},
             token=token,
             check=holds_line,
@@ -418,7 +413,6 @@ class Journeys:
             "POST",
             "/store/carts/{cart}/shipping-methods",
             path={"cart": cart_id},
-            query="fields=id,total",
             body={"option_id": options[0]["id"]},
             token=token,
         )
@@ -464,7 +458,6 @@ class Journeys:
                     "POST",
                     "/store/carts/{cart}/complete",
                     path={"cart": cart_id},
-                    query="fields=id,created_at,total,items.quantity",
                     body={},
                     token=token,
                     record=keep_order,

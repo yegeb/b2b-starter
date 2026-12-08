@@ -1,6 +1,5 @@
 import { HttpTypes } from "@medusajs/types"
 import { Heading, Text } from "@medusajs/ui"
-import { formatOrderDate } from "@/lib/util/format-order"
 
 type OrderDetailsProps = {
   order: HttpTypes.StoreOrder
@@ -23,7 +22,11 @@ const OrderDetails = ({ order }: OrderDetailsProps) => {
 
         <div className="flex justify-between mb-2">
           <Text>Order Date</Text>
-          <Text>{formatOrderDate(createdAt)}</Text>
+          <Text>
+            {" "}
+            {createdAt.getDate()}-{createdAt.getMonth()}-
+            {createdAt.getFullYear()}
+          </Text>
         </div>
 
         <Text>

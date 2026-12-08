@@ -114,21 +114,6 @@ describe.each(actions)("$name", ({ add, request }) => {
   })
 })
 
-describe("addToCart", () => {
-  it("asks only for the cart ID", async () => {
-    vi.mocked(sdk.store.cart.createLineItem).mockResolvedValue({} as never)
-
-    await addOne()
-
-    expect(sdk.store.cart.createLineItem).toHaveBeenCalledWith(
-      "cart_1",
-      { variant_id: "variant_1", quantity: 1 },
-      { fields: "id" },
-      {}
-    )
-  })
-})
-
 describe("setShippingMethod", () => {
   it("asks only for the cart ID and revalidates the cart", async () => {
     vi.mocked(sdk.store.cart.addShippingMethod).mockResolvedValue({
@@ -207,11 +192,6 @@ describe("checkout action failures", () => {
 
     await placeOrder("cart_1")
 
-    expect(sdk.store.cart.complete).toHaveBeenCalledWith(
-      "cart_1",
-      { fields: "id,*shipping_address" },
-      {}
-    )
     expect(redirect).toHaveBeenCalledWith("/dk/order/confirmed/order_1")
   })
 
@@ -275,7 +255,7 @@ describe.each(actions)("$name when the API is busy", ({ add, request }) => {
     await expect(add()).resolves.toEqual({})
     expect(sdk.store.cart.create).toHaveBeenCalledWith(
       { region_id: "reg_1", metadata: { company_id: "comp_1" } },
-      { fields: "id" },
+      {},
       {}
     )
     expect(setCartId).toHaveBeenCalledWith("cart_2")

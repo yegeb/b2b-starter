@@ -37,18 +37,13 @@ export const addLineItemsBulk = (
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },
     body: { line_items: items },
-    // The callers read the cart again: see CART_ID_ONLY in lib/data/cart.ts.
-    query: { fields: "id" },
   })
 
 export const createCartWithItems = async (
   regionId: string,
   items: { variant_id: string; quantity: number }[]
 ) => {
-  const { cart } = await sdk.store.cart.create(
-    { region_id: regionId },
-    { fields: "id" }
-  )
+  const { cart } = await sdk.store.cart.create({ region_id: regionId })
   await addLineItemsBulk(cart.id, items)
   return cart.id
 }

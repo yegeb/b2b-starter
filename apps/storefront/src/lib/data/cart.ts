@@ -28,17 +28,6 @@ import { retrieveCustomer, retrieveCustomerOrThrow } from "./customer"
 import { getRegion } from "./regions"
 
 /**
- * Query of a cart mutation whose caller does not use the returned cart.
- *
- * The backend reads the cart again after each mutation to return it, and the
- * default fields (items with their products and variants, promotions,
- * addresses and totals) cost 10 to 15 PostgreSQL statements. These actions
- * revalidate the cart's cache tag and read the cart again on the next render,
- * so they ask for the cart ID only (#268, #334).
- */
-const CART_ID_ONLY = { fields: "id" }
-
-/**
  * Reads a cart. Returns null only when the API answers 404, so the cart is
  * gone. Any other failure, such as the API's 503 when it is busy (#275), is
  * thrown: the cart may still exist.
@@ -117,7 +106,7 @@ export async function getOrSetCart(countryCode: string) {
       },
     }
 
-    const cartResp = await sdk.store.cart.create(body, CART_ID_ONLY, headers)
+    const cartResp = await sdk.store.cart.create(body, {}, headers)
 
     setCartId(cartResp.cart.id)
 
@@ -128,12 +117,7 @@ export async function getOrSetCart(countryCode: string) {
   }
 
   if (cart && cart?.region_id !== region.id) {
-    await sdk.store.cart.update(
-      cart.id,
-      { region_id: region.id },
-      CART_ID_ONLY,
-      headers
-    )
+    await sdk.store.cart.update(cart.id, { region_id: region.id }, {}, headers)
     const cartCacheTag = await getCacheTag("carts")
     revalidateTag(cartCacheTag, { expire: 0 })
   }
@@ -216,7 +200,7 @@ export async function addToCart({
         variant_id: variantId,
         quantity,
       },
-      CART_ID_ONLY,
+      {},
       headers
     )
   } catch (error) {
@@ -277,7 +261,7 @@ export async function updateLineItem({
   }
 
   await sdk.store.cart
-    .updateLineItem(cartId, lineId, data, CART_ID_ONLY, headers)
+    .updateLineItem(cartId, lineId, data, {}, headers)
     .then(async () => {
       const fullfillmentCacheTag = await getCacheTag("fulfillment")
       revalidateTag(fullfillmentCacheTag, { expire: 0 })
@@ -302,7 +286,7 @@ export async function deleteLineItem(lineId: string) {
   }
 
   await sdk.store.cart
-    .deleteLineItem(cartId, lineId, CART_ID_ONLY, headers)
+    .deleteLineItem(cartId, lineId, {}, headers)
     .then(async () => {
       const fullfillmentCacheTag = await getCacheTag("fulfillment")
       revalidateTag(fullfillmentCacheTag, { expire: 0 })
@@ -347,12 +331,7 @@ const updateCheckoutCart = async (
   }
 
   try {
-    await sdk.store.cart.update(
-      cartId,
-      data,
-      CART_ID_ONLY,
-      await getAuthHeaders()
-    )
+    await sdk.store.cart.update(cartId, data, {}, await getAuthHeaders())
   } catch (error) {
     return checkoutFailure(action, error)
   }
@@ -370,10 +349,14 @@ export async function setShippingMethod({
   shippingMethodId: string
 }): Promise<CheckoutActionResult> {
   try {
+    // The checkout reads the cart again after the cache tag below is
+    // revalidated and does not use the response. Asking only for the cart ID
+    // lets the backend skip its full cart reload and totals after the
+    // workflow (#268).
     await sdk.store.cart.addShippingMethod(
       cartId,
       { option_id: shippingMethodId },
-      CART_ID_ONLY,
+      { fields: "id" },
       await getAuthHeaders()
     )
   } catch (error) {
@@ -558,15 +541,7 @@ export async function placeOrder(
   let response: HttpTypes.StoreCompleteCartResponse
 
   try {
-    // The order confirmation page reads the order, so the response carries
-    // only what the redirect below needs. Medusa drops a nested order field
-    // such as shipping_address.country_code without an error, so it asks for
-    // the whole address.
-    response = await sdk.store.cart.complete(
-      id,
-      { fields: "id,*shipping_address" },
-      await getAuthHeaders()
-    )
+    response = await sdk.store.cart.complete(id, {}, await getAuthHeaders())
   } catch (error) {
     return checkoutFailure("placeOrder", error)
   }

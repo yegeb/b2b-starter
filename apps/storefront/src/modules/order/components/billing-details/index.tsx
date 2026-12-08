@@ -1,6 +1,5 @@
 import { HttpTypes } from "@medusajs/types"
 import { Heading, Text } from "@medusajs/ui"
-import { formatAddressLine } from "@/lib/util/format-order"
 
 type BillingDetailsProps = {
   order: HttpTypes.StoreOrder
@@ -31,7 +30,10 @@ const BillingDetails = ({ order }: BillingDetailsProps) => {
               {order.billing_address?.address_2}
             </Text>
             <Text className="txt-medium text-ui-fg-subtle">
-              {formatAddressLine(order.billing_address)}
+              {order.billing_address?.postal_code},{" "}
+              {order.billing_address?.city},{" "}
+              {order.billing_address?.province},{" "}
+              {order.billing_address?.country_code?.toUpperCase()}
             </Text>
           </div>
         )}
