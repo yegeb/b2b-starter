@@ -50,7 +50,9 @@ test("a bulk add of two laptop variants persists in the cart through the server-
     )?.value
   await expect.poll(cartId).toBeTruthy()
   const cartPath = `/store/carts/${await cartId()}`
-  const bulkAdd = `${cartPath}/line-items/bulk`
+  // The storefront reads the cart again after the add, so it asks only for
+  // the cart ID (CART_ID_ONLY in lib/data/cart.ts).
+  const bulkAdd = `${cartPath}/line-items/bulk?fields=id`
   await expect
     .poll(() =>
       serverBackendRequests().some(
@@ -131,7 +133,7 @@ test("a bulk add that the backend refuses shows an error and leaves the cart unc
 
   await addToCart.click()
 
-  const bulkAdd = `/store/carts/${carts.lateApproval}/line-items/bulk`
+  const bulkAdd = `/store/carts/${carts.lateApproval}/line-items/bulk?fields=id`
   await expect
     .poll(() =>
       serverBackendRequests().some(
