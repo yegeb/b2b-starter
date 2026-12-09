@@ -79,6 +79,20 @@ def page_problem(body: str, expected_texts: tuple[str, ...]) -> str | None:
     return None
 
 
+def response_detail(response) -> str:
+    """The start of the body, or the client error of a request without a response.
+
+    FastHttpUser reports a request that got no response, such as a refused,
+    reset or timed-out connection, as status 0 with an empty body and keeps
+    the exception in ``response.error``. Its type tells a load generator
+    problem from a server one.
+    """
+    error = getattr(response, "error", None)
+    if not response.status_code and error is not None:
+        return f"{type(error).__name__}: {error}"[:300]
+    return (response.text or "")[:300]
+
+
 class Api:
     """Send Store, Admin, auth and storefront requests for one virtual user.
 
@@ -148,7 +162,7 @@ class Api:
                     response.success()
                     raise Refused(f"{method} {template}", reason)
             if response.status_code != expect:
-                detail = (response.text or "")[:300]
+                detail = response_detail(response)
                 response.failure(f"HTTP {response.status_code}, expected {expect}: {detail}")
                 raise JourneyFailure(
                     f"{method} {template}", f"HTTP {response.status_code}: {detail}"
@@ -189,8 +203,11 @@ class Api:
             "GET", url, headers=headers, name=template, catch_response=True
         ) as response:
             if response.status_code != 200:
-                response.failure(f"HTTP {response.status_code}")
-                raise JourneyFailure(f"GET {template}", f"HTTP {response.status_code}")
+                reason = f"HTTP {response.status_code}"
+                if not response.status_code:
+                    reason += f": {response_detail(response)}"
+                response.failure(reason)
+                raise JourneyFailure(f"GET {template}", reason)
             problem = page_problem(response.text or "", expect_texts)
             if problem:
                 response.failure(problem)
