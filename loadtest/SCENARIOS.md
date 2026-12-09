@@ -102,7 +102,7 @@ A `warm` start needs only the HPA and a finished rollout, at any replica and nod
 | `capacity` | #239 | baseline | 500 | 10-30 | paused | 48.0 | 53.0 | 1.32 | 1 |
 | `ceiling` | #316 | warm | 1600 | 10-30 | paused | 75.0 | 80.0 | 2.00 | 1 |
 | `split-check` | #335 | warm | 312 | 10-30 | paused | 34.0 | 39.0 | 0.98 | 2 |
-| `target-steps` | #335 | baseline | 900 | 10-30 | paused | 27.0 | 32.0 | 0.80 | 3 |
+| `target-steps` | #346 | baseline | 900 | 10-30 | paused | 27.0 | 32.0 | 0.80 | 3 |
 | `overload` | #299 | warm | 360 | 10-30 | paused | 19.0 | 24.0 | 0.60 | 2 |
 | `plateau` | #314 | warm | 192 | 10-30 | paused | 12.6 | 17.6 | 0.44 | 4 |
 | `spike` | #239 | baseline | 240 | 10-30 | paused | 20.0 | 25.0 | 0.62 | 2 |
@@ -149,7 +149,7 @@ Seed a batch with 1.3 times the capacity plus 5 slots, and run it with `--proces
 
 ### `target-steps`
 
-Issue [#335](https://github.com/yegeb/b2b-starter/issues/335).
+Issue [#346](https://github.com/yegeb/b2b-starter/issues/346).
 A stepped run from the HPA baseline that compares HPA targets at the loads where they differ.
 On backend `409d27c` an API pod is above every candidate target past about 225 users (26 %) to about 740 users (60 %), so a run that starts warm at the HPA maximum cannot separate the targets.
 The run starts from rest with no warm-up, then holds steps of 150, 300, 450, 600 and 900 users at the realistic pace, 5 minutes each at 5 new users per second, and ends with a cooldown of 2 minutes.

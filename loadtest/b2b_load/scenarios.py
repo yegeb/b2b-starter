@@ -205,9 +205,10 @@ def _split_check(capacity: int) -> SegmentProfile:
     return SegmentProfile((warm_up, *stepped, cooldown))
 
 
-# The HPA target steps (#335): absolute user counts from the two-node rest to
-# past the load at which every candidate target asks for the HPA maximum
-# (about 225 users at 26 %, 435 at 40 % and 740 at 60 % on backend 409d27c).
+# The HPA target steps (#346): absolute user counts from the HPA baseline of
+# three API pods to past the load at which every candidate target asks for
+# the HPA maximum (about 225 users at 26 %, 435 at 40 % and 740 at 60 % on
+# backend 409d27c).
 TARGET_STEPS = (150, 300, 450, 600, 900)
 TARGET_STEPS_SPAWN_RATE = 5.0
 
@@ -381,7 +382,7 @@ CATALOGUE: dict[str, Scenario] = {
         Scenario(
             "target-steps",
             "HPA target steps from rest",
-            "#335",
+            "#346",
             "Compare HPA targets where they differ: from the HPA baseline, steps of 150, 300, "
             "450, 600 and 900 users hold 5 minutes each and are judged from 30 seconds after "
             "their ramp. The first failing step ends the steps.",
