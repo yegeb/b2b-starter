@@ -1,0 +1,7 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+JOURNEY,approval,JourneyFailure('POST /store/payment-collections/{collection}/payment-sessions: HTTP 0: HTTPConnectionClosed: connection closed.'),1,2026-12-09T04:25:18Z,2026-12-09T04:25:18Z
+JOURNEY,cart,JourneyFailure('POST /store/carts: HTTP 0: HTTPConnectionClosed: connection closed.'),7,2026-12-09T04:25:52Z,2026-12-09T04:35:28Z
+JOURNEY,cart,JourneyFailure('POST /store/payment-collections/{collection}/payment-sessions: HTTP 0: HTTPConnectionClosed: connection closed.'),1,2026-12-09T04:35:07Z,2026-12-09T04:35:07Z
+POST,/store/carts,"CatchResponseError('HTTP 0, expected 200: HTTPConnectionClosed: connection closed.')",9,2026-12-09T04:14:06Z,2026-12-09T04:35:28Z
+JOURNEY,approval,JourneyFailure('POST /store/carts: HTTP 0: HTTPConnectionClosed: connection closed.'),2,2026-12-09T04:14:06Z,2026-12-09T04:35:13Z
+POST,/store/payment-collections/{collection}/payment-sessions,"CatchResponseError('HTTP 0, expected 200: HTTPConnectionClosed: connection closed.')",2,2026-12-09T04:25:18Z,2026-12-09T04:35:07Z

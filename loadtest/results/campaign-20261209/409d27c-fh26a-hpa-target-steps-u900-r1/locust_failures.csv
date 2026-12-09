@@ -1,0 +1,3 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+POST,/store/carts,"CatchResponseError('HTTP 0, expected 200: HTTPConnectionClosed: connection closed.')",1,2026-12-09T10:20:17Z,2026-12-09T10:20:17Z
+JOURNEY,approval,JourneyFailure('POST /store/carts: HTTP 0: HTTPConnectionClosed: connection closed.'),1,2026-12-09T10:20:17Z,2026-12-09T10:20:17Z

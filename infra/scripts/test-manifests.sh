@@ -296,7 +296,9 @@ abort "#{nodes} nodes hold #{held} API pods (#{slots.join(" + ")}), the HPA want
 # and the busiest node ran at 100 % CPU with the pool at 72.5 % (#294).
 abort "#{held - max} API slots (#{slots.join(" + ")}) stay idle above the HPA maximum #{max}" if held > max
 trigger = api * hpa["spec"]["metrics"][0]["resource"]["target"]["averageUtilization"] / 100.0
-abort "HPA trigger #{trigger}m" unless (200..220).cover?(trigger)
+# The default profile scales at about the 212m of #69; trial-max at 40 % of
+# 800m, the target that won the sweep of #346.
+abort "HPA trigger #{trigger}m" unless {"default" => 200..220, "trial-max" => 310..330}.fetch(profile).cover?(trigger)
 up_pods, down_pods, up_period = {"default" => [1, 1, 60], "trial-max" => [16, 8, 15]}.fetch(profile)
 up = hpa["spec"]["behavior"]["scaleUp"]
 down = hpa["spec"]["behavior"]["scaleDown"]

@@ -1,0 +1,33 @@
+{
+  "run_id": "409d27c-fh26a-hpa-target-steps-u900-r1",
+  "fixture_batch": "fh26a",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 900,
+    "started": 900,
+    "failed_to_start": 0,
+    "stopped": 900
+  },
+  "journeys": 38325,
+  "successful_journeys": 38324,
+  "checked_records": {
+    "order": 19114,
+    "approval": 5675,
+    "quote": 3791
+  },
+  "backend_orders": 19114,
+  "journal_orders": 19114,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 19114,
+    "quote_sends": 3791
+  },
+  "stock": null,
+  "problems": [
+    "Locust exited with 1."
+  ],
+  "result": "fail"
+}

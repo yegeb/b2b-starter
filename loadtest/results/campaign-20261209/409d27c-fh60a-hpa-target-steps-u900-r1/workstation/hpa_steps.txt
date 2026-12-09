@@ -1,0 +1,10 @@
+== 409d27c-fh60a-hpa-target-steps-u900-r1
+first scale-up 31 s, 20 ready API pods 946 s, peak 22 ready at 1256 s after the start
+step | result | req/s | p95 r/w judged | p95 r/w whole step | failed | desired mean/end | ready mean/end | API pod-min | API cores | nodes
+step-150 | PASS | 51.52 | 97.9 / 270.7 | 102 / 950 | 0 | 9.2 / 10 | 8.8 / 10 | 43.9 | 2.63 | 6
+step-300 | PASS | 101.84 | 100.2 / 305.2 | 103 / 1009 | 0 | 12.6 / 13 | 12.4 / 13 | 62.0 | 4.29 | 6
+step-450 | PASS | 153.67 | 106.3 / 331.3 | 111 / 1074 | 2 | 16.4 / 17 | 16.2 / 17 | 80.7 | 6.69 | 6
+step-600 | PASS | 201.59 | 112.2 / 357.7 | 122 / 1175 | 0 | 19.7 / 20 | 19.6 / 20 | 97.4 | 8.54 | 6
+step-900 | PASS | 302.41 | 182.7 / 550.8 | 259 / 1734 | 0 | 21.8 / 22 | 21.6 / 22 | 107.9 | 12.27 | 6
+cooldown | - | - | - / - | 134 / 1236 | 0 | 22.0 / 22 | 22.0 / 22 | 43.6 | 11.34 | 6
+API pod-minutes over the run: 435.6

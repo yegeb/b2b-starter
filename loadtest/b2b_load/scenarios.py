@@ -205,6 +205,34 @@ def _split_check(capacity: int) -> SegmentProfile:
     return SegmentProfile((warm_up, *stepped, cooldown))
 
 
+# The HPA target steps (#346): absolute user counts from the HPA baseline of
+# three API pods to past the load at which every candidate target asks for
+# the HPA maximum (about 225 users at 26 %, 435 at 40 % and 740 at 60 % on
+# backend 409d27c).
+TARGET_STEPS = (150, 300, 450, 600, 900)
+TARGET_STEPS_SPAWN_RATE = 5.0
+
+
+def _target_steps(_capacity: int) -> SegmentProfile:
+    # From the HPA baseline with no warm-up, so the steps measure how each
+    # target follows a rising load: the pods that it runs, the time to them
+    # and the latency while they start. Each step is measured from 30 seconds
+    # after its ramp ends, as in the split check.
+    stepped = []
+    previous = 0
+    for users in TARGET_STEPS:
+        ramp_s = math.ceil(abs(users - previous) / TARGET_STEPS_SPAWN_RATE)
+        settle_s = max(60, ramp_s + 30)
+        stepped.append(
+            Segment(
+                f"step-{users}", users, 300, TARGET_STEPS_SPAWN_RATE, settle_s=settle_s, step=True
+            )
+        )
+        previous = users
+    cooldown = Segment("cooldown", 0, 120, TARGET_STEPS_SPAWN_RATE, measured=False)
+    return SegmentProfile((*stepped, cooldown))
+
+
 def _overload(capacity: int) -> SegmentProfile:
     # Two steps: half the capacity, then 1.5 times it within about a minute.
     # The overload step fails on purpose, and the recovery at half the
@@ -349,6 +377,22 @@ CATALOGUE: dict[str, Scenario] = {
             notes=(
                 "Run it with --processes 2 and the capacity of the last ceiling run.",
                 "Seed 1.3 times the capacity plus 5 slots.",
+            ),
+        ),
+        Scenario(
+            "target-steps",
+            "HPA target steps from rest",
+            "#346",
+            "Compare HPA targets where they differ: from the HPA baseline, steps of 150, 300, "
+            "450, 600 and 900 users hold 5 minutes each and are judged from 30 seconds after "
+            "their ramp. The first failing step ends the steps.",
+            _target_steps,
+            cold_start=True,
+            drop_order=3,
+            notes=(
+                "Run it with --processes 2 and --sample-cluster, once for each target. The "
+                "fixed mode, or an HPA with its minimum at its maximum, gives the reference.",
+                "Seed 905 slots.",
             ),
         ),
         Scenario(

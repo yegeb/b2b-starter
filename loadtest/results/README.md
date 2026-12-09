@@ -649,3 +649,72 @@ The check reports fail for every run except the smoke run only because Locust ex
 | Whole window, with seeding, order checks and waits for the rest state | 12:00 to 18:00 | about 26.5 | about USD 7.0 |
 
 The node-hours come from the workstation samples of each run, and for the time between runs from an estimate of 3.5 nodes; a t2d-standard-4 node costs about USD 0.169 an hour, and the estimate adds the PostgreSQL, Redis and Locust VMs, the GKE cluster fee and NAT for the same time.
+
+## Final campaign, 9 December 2026
+
+The last measurement campaign ([#346](https://github.com/yegeb/b2b-starter/issues/346)) runs one test for each deployment choice on the release of main, backend `409d27c` and storefront `f312fc4`.
+This section holds test 1 (the HPA CPU target) and test 2 (the node count).
+The run folders are in [`campaign-20261209`](campaign-20261209).
+
+### Setup
+
+- Six fixed t2d-standard-4 nodes (#343), PostgreSQL on c2d-standard-4, Redis on e2-standard-2 and Locust on e2-standard-2, 32 of 32 vCPU.
+- API request 800m, HPA 3 to 22 pods, sixteen pods every 15 s up and eight a minute down, three placeholder pods of API headroom.
+- Locust with 2 processes and the cluster sampler, a fresh fixture batch for each arm, and `check_outcomes.py` after each run.
+- Each arm changed one value and the next arm started only after the value was back on main's setting.
+- The reference of test 2 is arm 0 of 9 December, [`409d27c-spb4-hpa-split-check-u1690-r1`](campaign-20261209/409d27c-spb4-hpa-split-check-u1690-r1), on six nodes.
+
+Each run folder holds `manifest.json`, `summary.json`, `slo.json`, `balance.json`, `balance.md`, `outcomes.json`, the Locust CSV files, the compressed request, journey and sample records, the `telemetry` export and, under `workstation`, the pod and node samples of the workstation and `hpa_steps.txt` (the API pods and pod-minutes of each step).
+
+### Test 1: HPA CPU target
+
+Scenario `target-steps` (added for this test): from rest with three API pods, steps of 150, 300, 450, 600 and 900 users, 5 minutes each.
+The fixed arm is the HPA with its minimum at its maximum (22) and the placeholders scaled to 0, so that the 22 pods fit on the six nodes.
+
+| Value | Run | 150 users | 300 users | 450 users | 600 users | 900 users | 20 ready pods | API pod-minutes |
+| --- | --- | --- | --- | --- | --- | --- | --- | ---: |
+| fixed 22 | [`409d27c-fh22a-hpa-target-steps-u900-r1`](campaign-20261209/409d27c-fh22a-hpa-target-steps-u900-r1) | 51.1, 102 / 282 | 101.8, 99 / 278 | 154.5, 108 / 303 | 203.0, 113 / 343 | 301.9, 179 / 544 | at the start | 592.8 |
+| 26 % (main) | [`409d27c-fh26a-hpa-target-steps-u900-r1`](campaign-20261209/409d27c-fh26a-hpa-target-steps-u900-r1) | 50.9, 102 / 279 | 102.4, 99 / 282 | 154.5, 103 / 302 | 202.5, 113 / 341 | 301.7, 170 / 533 | 55 s | 579.1 |
+| 40 % | [`409d27c-fh40a-hpa-target-steps-u900-r1`](campaign-20261209/409d27c-fh40a-hpa-target-steps-u900-r1) | 50.8, 96 / 275 | 102.9, 97 / 289 | 155.0, 105 / 307 | 201.4, 112 / 343 | 300.7, 178 / 555 | 361 s | 545.7 |
+| 60 % | [`409d27c-fh60a-hpa-target-steps-u900-r1`](campaign-20261209/409d27c-fh60a-hpa-target-steps-u900-r1) | 51.5, 98 / 271 | 101.8, 100 / 305 | 153.7, 106 / 331 | 201.6, 112 / 358 | 302.4, 183 / 551 | 946 s | 435.6 |
+
+Each step cell gives requests per second and the p95 of reads / writes in milliseconds.
+Every arm passed every step, and the order check found every journal order exactly once in the backend.
+At most 3 requests and 3 journeys failed in a step.
+
+- The request rate is the same within 1 % for every arm at every step, so the p95 decides.
+- At 26 % the HPA asked for its maximum within a minute even at 150 users: the sign-in of the first users is enough.
+- At 40 % the p95 stayed within 3 % of 26 % at every step from 150 to 900 users, with 14.7 and 20.2 ready API pods on average at 150 and 300 users against 19.2 and 22, and 6 % fewer pod-minutes.
+- At 60 % the read p95 stayed the same, but the write p95 rose by 8 %, 10 % and 5 % at 300, 450 and 600 users, beyond the noise.
+- The trial-max profile now scales at 40 % (320m of the 800m request).
+
+### Test 2: node count
+
+Scenario `split-check` with C scaled to the nodes: 870 users on 4 nodes, 1,085 on 5, and 1,300 on 6 (arm 0), with the HPA maximum at the API slots of the nodes (14, 18 and 22).
+The 5-node arm counted here is the repeat on a fresh batch, after the PostgreSQL stop described below ended the first one.
+
+| Nodes | Run | Steps (users: req/s, p95 read / write ms) | Highest passed step | Node CPU / PostgreSQL CPU at it |
+| --- | --- | --- | --- | --- |
+| 4 | [`409d27c-fn5b-hpa-split-check-u1131-r1`](campaign-20261209/409d27c-fn5b-hpa-split-check-u1131-r1) | 696: 229.4, 225 / 816; 870: 272.8, 494 / 1,723; 958: 281.2, 1,103 / 2,857; 1,044: 288.6, 1,780 / 3,657; 1,131: fail, read p95 2,019 | 1,044 | 96.4 % / 56.5 % |
+| 5 | [`409d27c-fn5d-hpa-split-check-u1411-r1`](campaign-20261209/409d27c-fn5d-hpa-split-check-u1411-r1) | 868: 288.7, 221 / 713; 1,085: 344.1, 498 / 1,575; 1,194: 362.4, 827 / 2,297; 1,302: 372.4, 1,345 / 2,998; 1,411: 380.0, 1,891 / 3,497 | 1,411 (the last step) | 99.2 % / 76.4 % |
+| 6 | [`409d27c-spb4-hpa-split-check-u1690-r1`](campaign-20261209/409d27c-spb4-hpa-split-check-u1690-r1) | 1,040: 342.4, 302 / 943; 1,300: 401.6, 680 / 1,864; 1,431: 414.6, 1,345 / 2,788; 1,560: fail, read p95 2,116 | 1,431 | 87.7 % / 86.0 % |
+
+- Capacity grows with every node: the request rate at the highest passed step rises by 32 % from 4 to 5 nodes and by 9 % from 5 to 6, where PostgreSQL becomes the limit near 1,450 users.
+- At 4 and 5 nodes the nodes are the limit, not PostgreSQL.
+- At the same load, 1,302 users on 5 nodes against 1,300 on 6, the six nodes serve 7.8 % more requests a second with about half the p95.
+- The node count stays at 6, the quota maximum.
+
+### PostgreSQL disk full
+
+PostgreSQL stopped at 16:15:53 UTC, during the 1,302-user step of the first 5-node arm, [`409d27c-fn5c-hpa-split-check-u1411-r1`](campaign-20261209/409d27c-fn5c-hpa-split-check-u1411-r1).
+Its 30 GiB data disk was full: a WAL write failed with "No space left on device", the server shut down, and crash recovery could not start without free space.
+From that moment the step served 504 and 503 answers, node CPU fell from 91 % to 59 %, and the step failed; the run measures the outage from there on, not the capacity.
+
+- The database had grown to 27 GB with the load runs: 945,099 orders, 434,352 of them on 9 December.
+  `workflow_execution` held 15 GB (666,069 rows, almost all of it the JSON context of each workflow run in TOAST), the order tables about 4.8 GB, the cart and payment tables about 3.5 GB, and `publication_intent` 1.6 GB.
+  That is about 28 kB for each order; `pg_wal` held 2.0 GB, within `max_wal_size`.
+- After a manual snapshot (`b2b-postgres-data-diskfull-202612091645`), the disk grew in place from 30 to 40 GiB with the persistent Terraform root, `resize2fs` grew the file system online, and PostgreSQL recovered and accepted connections at 16:45:08 UTC.
+  `postgres_data_disk_gb` now defaults to 40; the four VM disks use the whole 70 GiB allowance.
+- The settings were unchanged after the restart, the last order before the stop was kept, and `verify-release.sh` passed with 0 failures.
+- The order check of the interrupted run found all 29,153 journal orders in the backend; 12 more backend orders belong to journeys that saw a failure while their order was committed.
+- The 5-node arm ran again on a fresh batch, [`409d27c-fn5d-hpa-split-check-u1411-r1`](campaign-20261209/409d27c-fn5d-hpa-split-check-u1411-r1).

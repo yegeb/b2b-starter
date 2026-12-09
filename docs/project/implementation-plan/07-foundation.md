@@ -185,6 +185,7 @@ The same checks, run with `gcloud` after the default network removal at 18:24 UT
 
 Both VMs run Debian 12 in `us-central1-a`, with a 10 GiB standard boot disk and a balanced data disk: 30 GiB for PostgreSQL and 10 GiB for Redis.
 The four disks total 60 GiB, inside the 70 GiB allowance.
+On 9 December 2026 the PostgreSQL data disk grew to 40 GiB, after the load runs had filled it and PostgreSQL stopped ([#346](https://github.com/yegeb/b2b-starter/issues/346)); the four disks now use the whole 70 GiB allowance.
 The startup script formats the data disk once, mounts it by UUID, keeps the PostgreSQL data and configuration on it, installs the service and the Ops Agent on the first boot and applies the versioned configuration on every boot.
 It writes the PostgreSQL server certificate and key from Secret Manager to `/etc/ssl/b2b` on the boot disk on every boot, so the data disk and its snapshots hold no TLS key (G5, [#214](https://github.com/yegeb/b2b-starter/issues/214)).
 It sets the guest attribute `b2b/ready` to the time at which the service accepts connections. The attribute survives a stop and start, so the G6 recreate waits for a value newer than its own start.

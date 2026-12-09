@@ -1,0 +1,33 @@
+{
+  "run_id": "409d27c-fn5d-hpa-split-check-u1411-r1",
+  "fixture_batch": "fn5d",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 1411,
+    "started": 1411,
+    "failed_to_start": 0,
+    "stopped": 1411
+  },
+  "journeys": 91124,
+  "successful_journeys": 91117,
+  "checked_records": {
+    "order": 45451,
+    "approval": 13531,
+    "quote": 9140
+  },
+  "backend_orders": 45451,
+  "journal_orders": 45451,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 45451,
+    "quote_sends": 9140
+  },
+  "stock": null,
+  "problems": [
+    "Locust exited with 1."
+  ],
+  "result": "fail"
+}

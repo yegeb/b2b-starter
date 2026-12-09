@@ -1,0 +1,107 @@
+{
+  "run_id": "409d27c-fn5c-hpa-split-check-u1411-r1",
+  "fixture_batch": "fn5c",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 1302,
+    "started": 1302,
+    "failed_to_start": 0,
+    "stopped": 1302
+  },
+  "journeys": 66137,
+  "successful_journeys": 58753,
+  "checked_records": {
+    "order": 29153,
+    "approval": 8634,
+    "quote": 5880
+  },
+  "backend_orders": 29165,
+  "journal_orders": 29153,
+  "orders_of_unfinished_journeys": 12,
+  "unrecorded_quote_sends": [
+    {
+      "quote": "quo_01M9DSCQZCGPKAMFW18ME9YZPN",
+      "revision": "qrev_01M9DSCRYHD1Z4XR1T6P00AHSD",
+      "revision_number": 1
+    }
+  ],
+  "unrecorded_approval_requests": [
+    {
+      "approval": "appr_01M9DSCRK5DEKM2KZ501136KJ0",
+      "cart": "cart_01M9DSCPQQ433V8CE0EPYPYZMN",
+      "slot": 1010
+    }
+  ],
+  "unrecorded_orders": [
+    {
+      "order": "order_01M9DS8ESBA9NFR0AA95Y3D9SP",
+      "cart": "cart_01M9DS7JNNN35VQY39J4NHZ5W2",
+      "customer_id": "cus_01M9DPSFJZ2Q62571E5N818QCD"
+    },
+    {
+      "order": "order_01M9DSCQVBHE8BTD7P4JB9ERP2",
+      "cart": "cart_01M9DSCFMZSXBPE18BCEBVSDQZ",
+      "customer_id": "cus_01M9DPBKP9GMEYDYHNTTR7ZF51"
+    },
+    {
+      "order": "order_01M9DSCQXKQ3P1J91D18J4JB96",
+      "cart": "cart_01M9DSCEXA3MBHENYMK1XSRADT",
+      "customer_id": "cus_01M9DP6TY8BSW13WHTNDMXCADT"
+    },
+    {
+      "order": "order_01M9DSCR8DXCZQ2Y9RBVRWXFVE",
+      "cart": "cart_01M9DSCFHH6HZDYANK8E9J1QY7",
+      "customer_id": "cus_01M9DPQK6Q41A52EE5W38TGXRC"
+    },
+    {
+      "order": "order_01M9DSCRARWVSEVRPXSGWX59CZ",
+      "cart": "cart_01M9DSCEECEFX34RY40X2XMB4E",
+      "customer_id": "cus_01M9DP58WQWM5D5P8DB9F57NRS"
+    },
+    {
+      "order": "order_01M9DSCRBE79P96TR5MJBR8JG6",
+      "cart": "cart_01M9DSCD3MFE12G371H6Z0CWT4",
+      "customer_id": "cus_01M9DNRNR27K27WYHKKFN28FDC"
+    },
+    {
+      "order": "order_01M9DSCRMAFM6VFEQZ820A6KZ3",
+      "cart": "cart_01M9DSCHCFZQG79S8YCCAQ57B1",
+      "customer_id": "cus_01M9DP59W9KXGE3WX528EBZKXM"
+    },
+    {
+      "order": "order_01M9DSCRNBCYV50JC5RQHD79V9",
+      "cart": "cart_01M9DSCE6VE6ZFZD08FE34HRHB",
+      "customer_id": "cus_01M9DNME7RBV1KM6KJH6APVPN9"
+    },
+    {
+      "order": "order_01M9DSCRPQSYJHF5XCJGQNSFT9",
+      "cart": "cart_01M9DSCHZN99V75V4RHYX9J384",
+      "customer_id": "cus_01M9DQ6NGKX2VSM8XE5J8J8A21"
+    },
+    {
+      "order": "order_01M9DSCRSRCPAC7RYGJDYJC0HF",
+      "cart": null,
+      "customer_id": "cus_01M9DNZ9WBT1CHB72KNJSBNRYC"
+    },
+    {
+      "order": "order_01M9DSCRX65783S3X0VM5X3B2Q",
+      "cart": null,
+      "customer_id": "cus_01M9DQ7GY81W57TQDY5Y4BSRQJ"
+    },
+    {
+      "order": "order_01M9DSCRYKGJAHKE5K7GJC0F7A",
+      "cart": null,
+      "customer_id": "cus_01M9DNXE2MZSH3V6HC2FX5KMGA"
+    }
+  ],
+  "side_effects": {
+    "orders": 29165,
+    "quote_sends": 5891
+  },
+  "stock": null,
+  "problems": [
+    "Locust exited with 1.",
+    "The backend holds 3 orders of the batch buyers that no journal line accounts for: order_01M9DSCRSRCPAC7RYGJDYJC0HF, order_01M9DSCRX65783S3X0VM5X3B2Q, order_01M9DSCRYKGJAHKE5K7GJC0F7A."
+  ],
+  "result": "fail"
+}
