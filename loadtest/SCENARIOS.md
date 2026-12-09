@@ -142,7 +142,7 @@ Seed a batch with 1605 slots, and run it with `--processes 2` (see [Limits](#lim
 Issue [#335](https://github.com/yegeb/b2b-starter/issues/335).
 A short stepped run that compares two deployments at the same load, one run for each change: a warm-up to half the capacity at two new users per second for 7 minutes, not measured, then steps of 80, 100, 110, 120 and 130 % of the capacity at the realistic pace, 5 minutes each at 5 new users per second, and a cooldown of 2 minutes.
 Use the capacity of the last ceiling run, so the steps cover the limit of the deployment before the change and past it.
-Each step is judged on its last 4 minutes with the pass criteria above, and the first failing step ends the steps.
+Each step is judged from 30 seconds after the ramp to it ends, and at most on its last 4 minutes, with the pass criteria above; the first failing step ends the steps.
 There is no recovery phase, so the next arm can start warm.
 Seed a batch with 1.3 times the capacity plus 5 slots, and run it with `--processes 2` (see [Limits](#limits)).
 

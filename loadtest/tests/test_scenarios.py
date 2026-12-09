@@ -198,10 +198,24 @@ class CatalogueTest(unittest.TestCase):
         self.assertFalse(built.segments[0].measured)
         steps = [s for s in built.segments if s.step]
         self.assertEqual([s.users for s in steps], [960, 1200, 1320, 1440, 1560])
-        self.assertTrue(all(s.duration_s == 300 and s.settle_s == 60 for s in steps))
+        self.assertTrue(all(s.duration_s == 300 for s in steps))
+        # At five users a second the ramps of 360 and 240 users take 72 and 48
+        # seconds, so those steps are measured from 30 seconds after them; the
+        # ramps of 120 users end in time for the minimum of 60 seconds.
+        self.assertEqual([s.settle_s for s in steps], [102, 78, 60, 60, 60])
         self.assertEqual([(s.name, s.users) for s in built.segments[-1:]], [("cooldown", 0)])
         self.assertEqual(check.load_s(1200), 420 + 5 * 300 + 120)
         self.assertEqual((check.modes, check.checks, check.step_limits), (("hpa",), (), "slo"))
+
+    def test_every_split_check_step_is_measured_after_its_ramp(self):
+        for capacity in (100, 1300, 2000):
+            built = scenarios.get("split-check").build(capacity)
+            previous = built.segments[0].users
+            for segment in (s for s in built.segments if s.step):
+                ramp_s = abs(segment.users - previous) / segment.spawn_rate
+                self.assertGreaterEqual(segment.settle_s, ramp_s + 30, (capacity, segment.name))
+                self.assertLess(segment.settle_s, segment.duration_s, (capacity, segment.name))
+                previous = segment.users
 
     def test_the_overload_jumps_past_the_capacity_and_recovers_at_half_of_it(self):
         built = scenarios.get("overload").build(800)

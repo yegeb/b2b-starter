@@ -176,6 +176,7 @@ def _ceiling(_capacity: int) -> SegmentProfile:
 # The split check steps as shares of the capacity (#335): one step below it,
 # the capacity, and three steps past it.
 SPLIT_CHECK_SHARES = (0.8, 1.0, 1.1, 1.2, 1.3)
+SPLIT_CHECK_SPAWN_RATE = 5.0
 
 
 def _split_check(capacity: int) -> SegmentProfile:
@@ -184,10 +185,24 @@ def _split_check(capacity: int) -> SegmentProfile:
     # second lets the HPA and the cluster autoscaler reach the maximum
     # before the first judged step. No recovery: the next arm starts warm.
     warm_up = Segment("warm-up", share(capacity, 0.5), 420, 2.0, measured=False)
-    counts = [share(capacity, factor) for factor in SPLIT_CHECK_SHARES]
-    cooldown = Segment("cooldown", 0, 120, 5.0, measured=False)
-    stepped = steps(counts, 300, 60, 5.0, [cooldown])
-    return SegmentProfile((warm_up, *stepped.segments))
+    counts = sorted({share(capacity, factor) for factor in SPLIT_CHECK_SHARES})
+    stepped = []
+    previous = warm_up.users
+    for users in counts:
+        # The measurement starts 30 seconds after the ramp to the step ends,
+        # and at least 60 seconds into the step. Above a capacity of 500
+        # users the ramp from half the capacity to 0.8 of it takes longer
+        # than 30 seconds: 78 seconds from 650 to 1,040 users at five a second.
+        ramp_s = math.ceil(abs(users - previous) / SPLIT_CHECK_SPAWN_RATE)
+        settle_s = max(60, ramp_s + 30)
+        stepped.append(
+            Segment(
+                f"step-{users}", users, 300, SPLIT_CHECK_SPAWN_RATE, settle_s=settle_s, step=True
+            )
+        )
+        previous = users
+    cooldown = Segment("cooldown", 0, 120, SPLIT_CHECK_SPAWN_RATE, measured=False)
+    return SegmentProfile((warm_up, *stepped, cooldown))
 
 
 def _overload(capacity: int) -> SegmentProfile:
