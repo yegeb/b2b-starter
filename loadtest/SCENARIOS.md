@@ -100,7 +100,7 @@ A `warm` start needs only the HPA and a finished rollout, at any replica and nod
 | Scenario | Issue | Start | Peak users | Think time (s) | Triggers | Load (min) | With overhead (min) | Cost (USD) | Drop order |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `capacity` | #239 | baseline | 500 | 10-30 | paused | 48.0 | 53.0 | 1.32 | 1 |
-| `ceiling` | #316 | warm | 1200 | 10-30 | paused | 55.0 | 60.0 | 1.50 | 1 |
+| `ceiling` | #316 | warm | 1600 | 10-30 | paused | 75.0 | 80.0 | 2.00 | 1 |
 | `overload` | #299 | warm | 360 | 10-30 | paused | 19.0 | 24.0 | 0.60 | 2 |
 | `plateau` | #314 | warm | 192 | 10-30 | paused | 12.6 | 17.6 | 0.44 | 4 |
 | `spike` | #239 | baseline | 240 | 10-30 | paused | 20.0 | 25.0 | 0.62 | 2 |
@@ -116,7 +116,7 @@ A `warm` start needs only the HPA and a finished rollout, at any replica and nod
 | `stress-storefront` | #240 | warm | 600 | 10-30 | paused | 28.0 | 33.0 | 0.83 | 2 |
 | `failures-under-load` | #240 | warm | 144 | 10-30 | paused | 30.5 | 35.5 | 0.89 | 2 |
 | `scale-down` | #239 | baseline | 240 | 10-30 | paused | 53.0 | 58.0 | 1.45 | 3 |
-| All | | | | | | 425.3 | 510.3 | 12.73 | |
+| All | | | | | | 445.3 | 530.3 | 13.23 | |
 
 ### `capacity`
 
@@ -129,11 +129,12 @@ Seed a batch with 505 slots.
 
 Issue [#316](https://github.com/yegeb/b2b-starter/issues/316).
 The capacity run of 6 December passed all its steps up to 500 users, so its capacity is only a lower bound.
-This scenario continues past it: a warm-up to 300 users at one new user a second for 7 minutes, not measured, then steps of 500, 600, 700, 800, 900, 1000, 1100 and 1200 users at the realistic pace, 5 minutes each at 5 new users per second.
+This scenario continues past it: a warm-up to 300 users at one new user a second for 7 minutes, not measured, then steps of 500 to 1600 users, 100 users apart, at the realistic pace, 5 minutes each at 5 new users per second.
 The warm-up lets the HPA scale out before the first judged step, so the run starts warm and needs no two-node baseline.
 Each step is judged on its last 4 minutes with the pass criteria above.
 The first failing step ends the steps, and a recovery of 6 minutes at 250 users and a cooldown of 2 minutes follow.
-Seed a batch with 1205 slots, and run it with `--processes 2` (see [Limits](#limits)).
+The ceiling run of 8 December passed every step up to 1200 users, so the steps go on to 1600 users (#335).
+Seed a batch with 1605 slots, and run it with `--processes 2` (see [Limits](#limits)).
 
 ### `overload`
 

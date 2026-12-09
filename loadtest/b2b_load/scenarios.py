@@ -157,8 +157,10 @@ def _capacity(_capacity: int) -> SegmentProfile:
 
 # The ceiling steps past the largest capacity step (#316). The capacity run
 # of 6 December passed all its steps up to 500 users, so its capacity is a
-# lower bound.
-CEILING_STEPS = (500, 600, 700, 800, 900, 1000, 1100, 1200)
+# lower bound. The ceiling run of 8 December passed every step up to 1200
+# users, so the steps go on to 1600 (#335): the first failing step ends the
+# steps, so a run that fails earlier is unchanged.
+CEILING_STEPS = (500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600)
 CEILING_WARM_UP_USERS = 300
 
 
@@ -288,7 +290,7 @@ CATALOGUE: dict[str, Scenario] = {
             "Ceiling steps past 500 users",
             "#316",
             "Find the request ceiling past the 500-user capacity step at a realistic pace: "
-            "after a 7-minute warm-up to 300 users, steps of 500 to 1200 users hold 5 "
+            "after a 7-minute warm-up to 300 users, steps of 500 to 1600 users hold 5 "
             "minutes each and are judged on their last 4. The first failing step ends the "
             "steps; a recovery phase at 250 users follows.",
             _ceiling,
@@ -298,7 +300,7 @@ CATALOGUE: dict[str, Scenario] = {
             notes=(
                 "Run it with --processes 2: one Locust process uses one core and reaches "
                 "about 70 % of it at 600 to 700 users.",
-                "Seed 1205 slots. The capacity is the user count of the last passed step.",
+                "Seed 1605 slots. The capacity is the user count of the last passed step.",
             ),
         ),
         Scenario(
