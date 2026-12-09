@@ -111,6 +111,21 @@ def journeys(client, seed=1):
 
 
 class ApiTest(unittest.TestCase):
+    def test_a_request_without_a_response_reports_the_client_error(self):
+        client = FakeClient({("POST", "/store/carts"): (0, "")})
+        api = Api(client, "https://shop.example", "https://shop.example", "pk_test")
+        request = client.request
+
+        def failing(method, url, **kwargs):
+            response = request(method, url, **kwargs)
+            response.error = ConnectionResetError(104, "Connection reset by peer")
+            return response
+
+        client.request = failing
+        with self.assertRaisesRegex(JourneyFailure, "HTTP 0: ConnectionResetError: .*reset"):
+            api.call("POST", "/store/carts", body={})
+        self.assertIn("ConnectionResetError", client.sent[-1][3].result)
+
     def test_names_the_request_by_route_template_and_sends_the_keys(self):
         client = FakeClient({("GET", "/store/quotes/{quote}"): (200, {"quote": {}})})
         api = Api(client, "https://shop.example/", "https://api.example/", "pk_test")

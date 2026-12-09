@@ -157,8 +157,10 @@ def _capacity(_capacity: int) -> SegmentProfile:
 
 # The ceiling steps past the largest capacity step (#316). The capacity run
 # of 6 December passed all its steps up to 500 users, so its capacity is a
-# lower bound.
-CEILING_STEPS = (500, 600, 700, 800, 900, 1000, 1100, 1200)
+# lower bound. The ceiling run of 8 December passed every step up to 1200
+# users, so the steps go on to 1600 (#335): the first failing step ends the
+# steps, so a run that fails earlier is unchanged.
+CEILING_STEPS = (500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600)
 CEILING_WARM_UP_USERS = 300
 
 
@@ -169,6 +171,38 @@ def _ceiling(_capacity: int) -> SegmentProfile:
     warm_up = Segment("warm-up", CEILING_WARM_UP_USERS, 420, 1.0, measured=False)
     stepped = steps(list(CEILING_STEPS), 300, 60, 5.0, recovery(250))
     return SegmentProfile((warm_up, *stepped.segments))
+
+
+# The split check steps as shares of the capacity (#335): one step below it,
+# the capacity, and three steps past it.
+SPLIT_CHECK_SHARES = (0.8, 1.0, 1.1, 1.2, 1.3)
+SPLIT_CHECK_SPAWN_RATE = 5.0
+
+
+def _split_check(capacity: int) -> SegmentProfile:
+    # A short stepped run around a known capacity, one for each change of
+    # the deployment. The warm-up to half the capacity at two new users a
+    # second lets the HPA and the cluster autoscaler reach the maximum
+    # before the first judged step. No recovery: the next arm starts warm.
+    warm_up = Segment("warm-up", share(capacity, 0.5), 420, 2.0, measured=False)
+    counts = sorted({share(capacity, factor) for factor in SPLIT_CHECK_SHARES})
+    stepped = []
+    previous = warm_up.users
+    for users in counts:
+        # The measurement starts 30 seconds after the ramp to the step ends,
+        # and at least 60 seconds into the step. Above a capacity of 500
+        # users the ramp from half the capacity to 0.8 of it takes longer
+        # than 30 seconds: 78 seconds from 650 to 1,040 users at five a second.
+        ramp_s = math.ceil(abs(users - previous) / SPLIT_CHECK_SPAWN_RATE)
+        settle_s = max(60, ramp_s + 30)
+        stepped.append(
+            Segment(
+                f"step-{users}", users, 300, SPLIT_CHECK_SPAWN_RATE, settle_s=settle_s, step=True
+            )
+        )
+        previous = users
+    cooldown = Segment("cooldown", 0, 120, SPLIT_CHECK_SPAWN_RATE, measured=False)
+    return SegmentProfile((warm_up, *stepped, cooldown))
 
 
 def _overload(capacity: int) -> SegmentProfile:
@@ -288,7 +322,7 @@ CATALOGUE: dict[str, Scenario] = {
             "Ceiling steps past 500 users",
             "#316",
             "Find the request ceiling past the 500-user capacity step at a realistic pace: "
-            "after a 7-minute warm-up to 300 users, steps of 500 to 1200 users hold 5 "
+            "after a 7-minute warm-up to 300 users, steps of 500 to 1600 users hold 5 "
             "minutes each and are judged on their last 4. The first failing step ends the "
             "steps; a recovery phase at 250 users follows.",
             _ceiling,
@@ -298,7 +332,23 @@ CATALOGUE: dict[str, Scenario] = {
             notes=(
                 "Run it with --processes 2: one Locust process uses one core and reaches "
                 "about 70 % of it at 600 to 700 users.",
-                "Seed 1205 slots. The capacity is the user count of the last passed step.",
+                "Seed 1605 slots. The capacity is the user count of the last passed step.",
+            ),
+        ),
+        Scenario(
+            "split-check",
+            "Short steps around the capacity",
+            "#335",
+            "Compare two deployments at the same load past the capacity: after a 7-minute "
+            "warm-up to half the capacity, steps of 80, 100, 110, 120 and 130 % of it hold 5 "
+            "minutes each and are judged on their last 4. The first failing step ends the "
+            "steps.",
+            _split_check,
+            modes=("hpa",),
+            drop_order=2,
+            notes=(
+                "Run it with --processes 2 and the capacity of the last ceiling run.",
+                "Seed 1.3 times the capacity plus 5 slots.",
             ),
         ),
         Scenario(
