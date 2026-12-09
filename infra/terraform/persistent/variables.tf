@@ -89,10 +89,14 @@ variable "redis_machine_type" {
   }
 }
 
+# 40 GiB since 9 December 2026 (#346): the load runs had filled the 30 GiB disk
+# (27 GB of data, 15 GB of it workflow executions) and PostgreSQL stopped on a
+# failed WAL write. A disk only grows: a smaller value would replace it, which
+# prevent_destroy refuses. The four VM disks now use the 70 GiB allowance.
 variable "postgres_data_disk_gb" {
   description = "Size of the PostgreSQL data disk in GiB."
   type        = number
-  default     = 30
+  default     = 40
 }
 
 variable "redis_data_disk_gb" {
