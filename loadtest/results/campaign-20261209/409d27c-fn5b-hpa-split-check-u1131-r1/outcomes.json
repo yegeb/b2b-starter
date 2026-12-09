@@ -1,0 +1,33 @@
+{
+  "run_id": "409d27c-fn5b-hpa-split-check-u1131-r1",
+  "fixture_batch": "fn5b",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 1131,
+    "started": 1131,
+    "failed_to_start": 0,
+    "stopped": 1131
+  },
+  "journeys": 71004,
+  "successful_journeys": 70996,
+  "checked_records": {
+    "order": 35429,
+    "approval": 10517,
+    "quote": 7118
+  },
+  "backend_orders": 35429,
+  "journal_orders": 35429,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 35429,
+    "quote_sends": 7118
+  },
+  "stock": null,
+  "problems": [
+    "Locust exited with 1."
+  ],
+  "result": "fail"
+}

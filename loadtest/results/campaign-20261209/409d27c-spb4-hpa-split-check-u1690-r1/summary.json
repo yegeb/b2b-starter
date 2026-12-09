@@ -1,0 +1,186 @@
+{
+  "fixture_batch": "spb4",
+  "mode": "mix",
+  "seed": 48,
+  "mix_weights": {
+    "browse": 50,
+    "cart": 25,
+    "approval": 15,
+    "quote": 10
+  },
+  "wait_s": [
+    10.0,
+    30.0
+  ],
+  "test_start_utc": "2026-12-09T04:07:28.795Z",
+  "test_stop_utc": "2026-12-09T04:39:57.994Z",
+  "users": {
+    "planned": 1560,
+    "started": 1560,
+    "failed_to_start": 0,
+    "stopped": 1560
+  },
+  "journeys": {
+    "browse": {
+      "ok": 43421,
+      "failed": 0,
+      "interrupted": 0
+    },
+    "cart": {
+      "ok": 21537,
+      "failed": 8,
+      "interrupted": 0
+    },
+    "approval": {
+      "ok": 12797,
+      "failed": 3,
+      "interrupted": 0
+    },
+    "quote": {
+      "ok": 8640,
+      "failed": 0,
+      "interrupted": 0
+    }
+  },
+  "journey_failures": {
+    "approval: POST /store/carts": 2,
+    "cart: POST /store/carts": 7,
+    "approval: POST /store/payment-collections/{collection}/payment-sessions": 1,
+    "cart: POST /store/payment-collections/{collection}/payment-sessions": 1
+  },
+  "actual_mix_percent": {
+    "browse": 50.3,
+    "cart": 24.9,
+    "approval": 14.8,
+    "quote": 10.0
+  },
+  "side_effects": {
+    "orders": 42974,
+    "quote_sends": 8640
+  },
+  "generator_process_cpu_percent": {
+    "samples": 389,
+    "interval_s": 5,
+    "mean": 30.1,
+    "max": 57.4,
+    "of": "the busiest Locust worker process in each period",
+    "workers": [
+      {
+        "samples": 388,
+        "interval_s": 5,
+        "mean": 29.0,
+        "max": 55.6
+      },
+      {
+        "samples": 388,
+        "interval_s": 5,
+        "mean": 29.4,
+        "max": 57.4
+      }
+    ]
+  },
+  "phases_utc": [
+    {
+      "phase": "warm-up",
+      "start": "2026-12-09T04:07:28.795Z",
+      "end": "2026-12-09T04:14:28.795Z",
+      "measured_start": "2026-12-09T04:07:28.795Z",
+      "measured": false,
+      "step": false,
+      "users": 650
+    },
+    {
+      "phase": "step-1040",
+      "start": "2026-12-09T04:14:28.795Z",
+      "end": "2026-12-09T04:19:28.795Z",
+      "measured_start": "2026-12-09T04:15:28.795Z",
+      "measured": true,
+      "step": true,
+      "users": 1040
+    },
+    {
+      "phase": "step-1300",
+      "start": "2026-12-09T04:19:28.795Z",
+      "end": "2026-12-09T04:24:28.795Z",
+      "measured_start": "2026-12-09T04:20:28.795Z",
+      "measured": true,
+      "step": true,
+      "users": 1300
+    },
+    {
+      "phase": "step-1431",
+      "start": "2026-12-09T04:24:28.795Z",
+      "end": "2026-12-09T04:29:28.795Z",
+      "measured_start": "2026-12-09T04:25:28.795Z",
+      "measured": true,
+      "step": true,
+      "users": 1431
+    },
+    {
+      "phase": "step-1560",
+      "start": "2026-12-09T04:29:28.795Z",
+      "end": "2026-12-09T04:34:28.795Z",
+      "measured_start": "2026-12-09T04:30:28.795Z",
+      "measured": true,
+      "step": true,
+      "users": 1560
+    },
+    {
+      "phase": "cooldown",
+      "start": "2026-12-09T04:34:28.795Z",
+      "end": "2026-12-09T04:36:28.795Z",
+      "measured_start": "2026-12-09T04:34:28.795Z",
+      "measured": false,
+      "step": false,
+      "users": 0
+    }
+  ],
+  "steps": [
+    {
+      "step": "step-1040",
+      "users": 1040,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 0.0 (limit 0.001): 0 of 82180",
+        "PASS journey_failures 0.0 (limit 0.001): 0 of 11726",
+        "PASS p95_read_ms 301.6 (limit 2000.0): 43273 samples",
+        "PASS p95_write_ms 943.4 (limit 5000.0): 38907 samples"
+      ]
+    },
+    {
+      "step": "step-1300",
+      "users": 1300,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 0.0 (limit 0.001): 0 of 96372",
+        "PASS journey_failures 0.0 (limit 0.001): 0 of 13851",
+        "PASS p95_read_ms 680.3 (limit 2000.0): 51633 samples",
+        "PASS p95_write_ms 1864.8 (limit 5000.0): 44739 samples"
+      ]
+    },
+    {
+      "step": "step-1431",
+      "users": 1431,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 1e-05 (limit 0.001): 1 of 99513",
+        "PASS journey_failures 7.1e-05 (limit 0.001): 1 of 14175",
+        "PASS p95_read_ms 1345.3 (limit 2000.0): 52670 samples",
+        "PASS p95_write_ms 2788.3 (limit 5000.0): 46843 samples"
+      ]
+    },
+    {
+      "step": "step-1560",
+      "users": 1560,
+      "result": "FAIL",
+      "criteria": [
+        "PASS request_errors 0.0 (limit 0.001): 0 of 99088",
+        "PASS journey_failures 0.0 (limit 0.001): 0 of 14007",
+        "FAIL p95_read_ms 2116.6 (limit 2000.0): 52281 samples",
+        "PASS p95_write_ms 3618.0 (limit 5000.0): 46807 samples"
+      ]
+    }
+  ],
+  "stopped_at_step": "step-1560",
+  "generator_processes": 2
+}

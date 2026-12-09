@@ -1,0 +1,11 @@
+== 409d27c-fn5b-hpa-split-check-u1131-r1
+first scale-up 25 s, 20 ready API pods - s, peak 14 ready at 210 s after the start
+step | result | req/s | p95 r/w judged | p95 r/w whole step | failed | desired mean/end | ready mean/end | API pod-min | API cores | nodes
+warm-up | - | - | - / - | 122 / 1169 | 0 | 13.0 / 14 | 12.3 / 14 | 86.0 | 5.14 | 4
+step-696 | PASS | 229.4 | 224.8 / 816.3 | 284 / 2275 | 0 | 14.0 / 14 | 14.0 / 14 | 70.0 | 9.26 | 4
+step-870 | PASS | 272.8 | 493.9 / 1723.2 | 564 / 4472 | 4 | 14.0 / 14 | 14.0 / 14 | 70.0 | 11.65 | 4
+step-958 | PASS | 281.23 | 1103.2 / 2856.7 | 1084 / 7231 | 2 | 14.0 / 14 | 14.0 / 14 | 70.0 | 12.36 | 4
+step-1044 | PASS | 288.62 | 1779.8 / 3657.0 | 1788 / 10152 | 0 | 14.0 / 14 | 14.0 / 14 | 70.0 | 12.82 | 4
+step-1131 | FAIL | 297.95 | 2019.0 / 3708.6 | 2046 / 12784 | 10 | 14.0 / 14 | 14.0 / 14 | 70.0 | 13.09 | 4
+cooldown | - | - | - / - | 1173 / 7936 | 0 | 14.0 / 14 | 14.0 / 14 | 28.0 | 12.72 | 4
+API pod-minutes over the run: 463.8

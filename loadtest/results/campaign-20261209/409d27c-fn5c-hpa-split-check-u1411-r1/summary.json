@@ -1,0 +1,211 @@
+{
+  "fixture_batch": "fn5c",
+  "mode": "mix",
+  "seed": 48,
+  "mix_weights": {
+    "browse": 50,
+    "cart": 25,
+    "approval": 15,
+    "quote": 10
+  },
+  "wait_s": [
+    10.0,
+    30.0
+  ],
+  "test_start_utc": "2026-12-09T15:50:03.968Z",
+  "test_stop_utc": "2026-12-09T16:21:35.033Z",
+  "users": {
+    "planned": 1302,
+    "started": 1302,
+    "failed_to_start": 0,
+    "stopped": 1302
+  },
+  "journeys": {
+    "browse": {
+      "ok": 29600,
+      "failed": 3575,
+      "interrupted": 0
+    },
+    "cart": {
+      "ok": 14639,
+      "failed": 1897,
+      "interrupted": 0
+    },
+    "approval": {
+      "ok": 8634,
+      "failed": 1134,
+      "interrupted": 0
+    },
+    "quote": {
+      "ok": 5880,
+      "failed": 778,
+      "interrupted": 0
+    }
+  },
+  "journey_failures": {
+    "approval: POST /store/carts/{cart}/shipping-methods": 16,
+    "quote: GET /admin/quotes/{quote}/preview": 4,
+    "approval: POST /store/payment-collections": 6,
+    "quote: POST /admin/quotes/{quote}/send": 3,
+    "cart: GET /store/shipping-options": 13,
+    "cart: POST /store/carts/{cart}/line-items": 14,
+    "cart: POST /store/carts/{cart}/shipping-methods": 32,
+    "quote: POST /store/quotes": 8,
+    "cart: POST /store/carts": 1776,
+    "quote: POST /store/carts": 748,
+    "cart: POST /store/payment-collections/{collection}/payment-sessions": 9,
+    "approval: POST /store/approvals/{approval}": 7,
+    "approval: GET /store/approvals": 3,
+    "cart: GET /{country}/cart": 23,
+    "approval: POST /store/payment-collections/{collection}/payment-sessions": 4,
+    "approval: POST /store/carts/{cart}/complete": 14,
+    "quote: POST /store/carts/{cart}/line-items": 3,
+    "quote: POST /store/quotes/{quote}/accept": 10,
+    "quote: GET /store/quotes/{quote}": 1,
+    "approval: POST /store/carts": 1069,
+    "browse: POST /store/search": 2538,
+    "cart: POST /store/carts/{cart}/complete": 19,
+    "cart: POST /store/payment-collections": 11,
+    "approval: POST /store/carts/{cart}/line-items": 8,
+    "approval: POST /store/carts/{cart}/approvals": 4,
+    "approval: GET /store/shipping-options": 3,
+    "browse: GET /{country}/store": 967,
+    "browse: unexpected": 70,
+    "quote: POST /admin/order-edits/{order}/items/item/{item}": 1
+  },
+  "actual_mix_percent": {
+    "browse": 50.2,
+    "cart": 25.0,
+    "approval": 14.8,
+    "quote": 10.1
+  },
+  "side_effects": {
+    "orders": 29153,
+    "quote_sends": 5891
+  },
+  "generator_process_cpu_percent": {
+    "samples": 382,
+    "interval_s": 5,
+    "mean": 23.2,
+    "max": 55.8,
+    "of": "the busiest Locust worker process in each period",
+    "workers": [
+      {
+        "samples": 381,
+        "interval_s": 5,
+        "mean": 22.4,
+        "max": 55.0
+      },
+      {
+        "samples": 381,
+        "interval_s": 5,
+        "mean": 22.4,
+        "max": 55.8
+      }
+    ]
+  },
+  "phases_utc": [
+    {
+      "phase": "warm-up",
+      "start": "2026-12-09T15:50:03.968Z",
+      "end": "2026-12-09T15:57:03.968Z",
+      "measured_start": "2026-12-09T15:50:03.968Z",
+      "measured": false,
+      "step": false,
+      "users": 543
+    },
+    {
+      "phase": "step-868",
+      "start": "2026-12-09T15:57:03.968Z",
+      "end": "2026-12-09T16:02:03.968Z",
+      "measured_start": "2026-12-09T15:58:38.968Z",
+      "measured": true,
+      "step": true,
+      "users": 868
+    },
+    {
+      "phase": "step-1085",
+      "start": "2026-12-09T16:02:03.968Z",
+      "end": "2026-12-09T16:07:03.968Z",
+      "measured_start": "2026-12-09T16:03:17.968Z",
+      "measured": true,
+      "step": true,
+      "users": 1085
+    },
+    {
+      "phase": "step-1194",
+      "start": "2026-12-09T16:07:03.968Z",
+      "end": "2026-12-09T16:12:03.968Z",
+      "measured_start": "2026-12-09T16:08:03.968Z",
+      "measured": true,
+      "step": true,
+      "users": 1194
+    },
+    {
+      "phase": "step-1302",
+      "start": "2026-12-09T16:12:03.968Z",
+      "end": "2026-12-09T16:17:03.968Z",
+      "measured_start": "2026-12-09T16:13:03.968Z",
+      "measured": true,
+      "step": true,
+      "users": 1302
+    },
+    {
+      "phase": "cooldown",
+      "start": "2026-12-09T16:17:03.968Z",
+      "end": "2026-12-09T16:19:03.968Z",
+      "measured_start": "2026-12-09T16:17:03.968Z",
+      "measured": false,
+      "step": false,
+      "users": 0
+    }
+  ],
+  "steps": [
+    {
+      "step": "step-868",
+      "users": 868,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 3.4e-05 (limit 0.001): 2 of 58947",
+        "PASS journey_failures 0.000237 (limit 0.001): 2 of 8438",
+        "PASS p95_read_ms 221.3 (limit 2000.0): 31203 samples",
+        "PASS p95_write_ms 782.7 (limit 5000.0): 27744 samples"
+      ]
+    },
+    {
+      "step": "step-1085",
+      "users": 1085,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 0.0 (limit 0.001): 0 of 78051",
+        "PASS journey_failures 0.0 (limit 0.001): 0 of 11205",
+        "PASS p95_read_ms 483.9 (limit 2000.0): 41910 samples",
+        "PASS p95_write_ms 1462.8 (limit 5000.0): 36141 samples"
+      ]
+    },
+    {
+      "step": "step-1194",
+      "users": 1194,
+      "result": "PASS",
+      "criteria": [
+        "PASS request_errors 0.0 (limit 0.001): 0 of 87532",
+        "PASS journey_failures 0.0 (limit 0.001): 0 of 12514",
+        "PASS p95_read_ms 811.8 (limit 2000.0): 46482 samples",
+        "PASS p95_write_ms 1998.6 (limit 5000.0): 41050 samples"
+      ]
+    },
+    {
+      "step": "step-1302",
+      "users": 1302,
+      "result": "FAIL",
+      "criteria": [
+        "FAIL request_errors 0.054229 (limit 0.001): 2927 of 53975",
+        "FAIL journey_failures 0.302304 (limit 0.001): 2926 of 9679",
+        "FAIL p95_read_ms 14930.8 (limit 2000.0): 30004 samples",
+        "FAIL p95_write_ms 20008.7 (limit 5000.0): 23971 samples"
+      ]
+    }
+  ],
+  "stopped_at_step": "step-1302",
+  "generator_processes": 2
+}

@@ -1,0 +1,209 @@
+{
+  "run_id": "409d27c-fn5b-hpa-split-check-u1131-r1",
+  "mode": "hpa",
+  "application_revision": "409d27c",
+  "loadtest_revision": "30be0033482803b4365112bca0f4cde5099af322",
+  "fixture_batch": "fn5b",
+  "fixture_created_at": "2026-12-09T14:03:30+00:00",
+  "host": "https://b2b-starter-48a.site",
+  "api_url": "https://b2b-starter-48a.site",
+  "users": 1131,
+  "repeat": 1,
+  "spawn_rate": null,
+  "phases_s": [
+    [
+      "warm-up",
+      0.0,
+      420.0
+    ],
+    [
+      "step-696",
+      420.0,
+      720.0
+    ],
+    [
+      "step-870",
+      720.0,
+      1020.0
+    ],
+    [
+      "step-958",
+      1020.0,
+      1320.0
+    ],
+    [
+      "step-1044",
+      1320.0,
+      1620.0
+    ],
+    [
+      "step-1131",
+      1620.0,
+      1920.0
+    ],
+    [
+      "cooldown",
+      1920.0,
+      2040.0
+    ]
+  ],
+  "scenario": {
+    "name": "split-check",
+    "capacity_users": 870,
+    "checks": [],
+    "step_limits": "slo",
+    "stock_units": null,
+    "cold_start": false,
+    "judge_latency": true,
+    "segments": [
+      {
+        "name": "warm-up",
+        "users": 435,
+        "duration_s": 420,
+        "spawn_rate": 2.0,
+        "settle_s": 0,
+        "measured": false,
+        "step": false
+      },
+      {
+        "name": "step-696",
+        "users": 696,
+        "duration_s": 300,
+        "spawn_rate": 5.0,
+        "settle_s": 83,
+        "measured": true,
+        "step": true
+      },
+      {
+        "name": "step-870",
+        "users": 870,
+        "duration_s": 300,
+        "spawn_rate": 5.0,
+        "settle_s": 65,
+        "measured": true,
+        "step": true
+      },
+      {
+        "name": "step-958",
+        "users": 958,
+        "duration_s": 300,
+        "spawn_rate": 5.0,
+        "settle_s": 60,
+        "measured": true,
+        "step": true
+      },
+      {
+        "name": "step-1044",
+        "users": 1044,
+        "duration_s": 300,
+        "spawn_rate": 5.0,
+        "settle_s": 60,
+        "measured": true,
+        "step": true
+      },
+      {
+        "name": "step-1131",
+        "users": 1131,
+        "duration_s": 300,
+        "spawn_rate": 5.0,
+        "settle_s": 60,
+        "measured": true,
+        "step": true
+      },
+      {
+        "name": "cooldown",
+        "users": 0,
+        "duration_s": 120,
+        "spawn_rate": 5.0,
+        "settle_s": 0,
+        "measured": false,
+        "step": false
+      }
+    ]
+  },
+  "iterations_per_user": null,
+  "seed": 48,
+  "mix": {
+    "browse": 50,
+    "cart": 25,
+    "approval": 15,
+    "quote": 10
+  },
+  "think_time_s": [
+    10.0,
+    30.0
+  ],
+  "stop_timeout_s": 60,
+  "async_triggers": "paused",
+  "api_replicas": null,
+  "cluster_preflight": {
+    "mode": "hpa",
+    "warm_start": true,
+    "namespace": "b2b",
+    "expected": {
+      "hpa": true,
+      "api_replicas": null,
+      "nodes": null
+    },
+    "observed": {
+      "hpa": {
+        "name": "api",
+        "target": "Deployment/api",
+        "min_replicas": 3,
+        "max_replicas": 14,
+        "current_replicas": 3,
+        "desired_replicas": 3,
+        "able_to_scale": "True",
+        "scaling_active": "True"
+      },
+      "api": {
+        "name": "api",
+        "spec_replicas": 3,
+        "replicas": 3,
+        "updated_replicas": 3,
+        "ready_replicas": 3,
+        "terminating_replicas": 0,
+        "generation": 1184,
+        "observed_generation": 1184
+      },
+      "headroom": {
+        "spec_replicas": 3,
+        "ready_replicas": 3
+      },
+      "nodes": 4,
+      "ready_nodes": 4,
+      "pool_min_nodes": 4
+    },
+    "differences": [],
+    "passed": true,
+    "context": "gke_b2b-starter-48a_us-central1-a_b2b-gke",
+    "credentials": "gcloud dns endpoint",
+    "checked_utc": "2026-12-09T14:31:47+00:00"
+  },
+  "tls_verified": true,
+  "locust": "2.47.0",
+  "python": "3.11.2",
+  "generator_platform": "Linux-6.1.0-57-cloud-amd64-x86_64-with-glibc2.36",
+  "generator_cpus": 2,
+  "generator_processes": 2,
+  "generator_machine_type": "e2-standard-2",
+  "csv_stats_interval_s": 1,
+  "cluster_sampler": {
+    "targets": "~/split/loadtest/telemetry_targets.json",
+    "exit_code": 0,
+    "stopped_before_locust_ended": false,
+    "samples": 433,
+    "samples_with_errors": 0,
+    "last_sample_utc": "2026-12-09T15:07:47.120Z",
+    "warning": null
+  },
+  "data_sampler": null,
+  "started_utc": "2026-12-09T14:31:47+00:00",
+  "worker_merge": {
+    "workers": 2,
+    "journeys": 71004,
+    "requests": 572084
+  },
+  "finished_utc": "2026-12-09T15:07:50+00:00",
+  "locust_exit_code": 1
+}
