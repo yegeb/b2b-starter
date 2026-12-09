@@ -102,6 +102,7 @@ A `warm` start needs only the HPA and a finished rollout, at any replica and nod
 | `capacity` | #239 | baseline | 500 | 10-30 | paused | 48.0 | 53.0 | 1.32 | 1 |
 | `ceiling` | #316 | warm | 1600 | 10-30 | paused | 75.0 | 80.0 | 2.00 | 1 |
 | `split-check` | #335 | warm | 312 | 10-30 | paused | 34.0 | 39.0 | 0.98 | 2 |
+| `target-steps` | #335 | baseline | 900 | 10-30 | paused | 27.0 | 32.0 | 0.80 | 3 |
 | `overload` | #299 | warm | 360 | 10-30 | paused | 19.0 | 24.0 | 0.60 | 2 |
 | `plateau` | #314 | warm | 192 | 10-30 | paused | 12.6 | 17.6 | 0.44 | 4 |
 | `spike` | #239 | baseline | 240 | 10-30 | paused | 20.0 | 25.0 | 0.62 | 2 |
@@ -117,7 +118,7 @@ A `warm` start needs only the HPA and a finished rollout, at any replica and nod
 | `stress-storefront` | #240 | warm | 600 | 10-30 | paused | 28.0 | 33.0 | 0.83 | 2 |
 | `failures-under-load` | #240 | warm | 144 | 10-30 | paused | 30.5 | 35.5 | 0.89 | 2 |
 | `scale-down` | #239 | baseline | 240 | 10-30 | paused | 53.0 | 58.0 | 1.45 | 3 |
-| All | | | | | | 479.3 | 569.3 | 14.21 | |
+| All | | | | | | 506.3 | 601.3 | 15.01 | |
 
 ### `capacity`
 
@@ -145,6 +146,17 @@ Use the capacity of the last ceiling run, so the steps cover the limit of the de
 Each step is judged from 30 seconds after the ramp to it ends, and at most on its last 4 minutes, with the pass criteria above; the first failing step ends the steps.
 There is no recovery phase, so the next arm can start warm.
 Seed a batch with 1.3 times the capacity plus 5 slots, and run it with `--processes 2` (see [Limits](#limits)).
+
+### `target-steps`
+
+Issue [#335](https://github.com/yegeb/b2b-starter/issues/335).
+A stepped run from the HPA baseline that compares HPA targets at the loads where they differ.
+On backend `409d27c` an API pod is above every candidate target past about 225 users (26 %) to about 740 users (60 %), so a run that starts warm at the HPA maximum cannot separate the targets.
+The run starts from rest with no warm-up, then holds steps of 150, 300, 450, 600 and 900 users at the realistic pace, 5 minutes each at 5 new users per second, and ends with a cooldown of 2 minutes.
+Each step is judged from 30 seconds after the ramp to it ends, and at least 60 seconds into the step, with the pass criteria above; the first failing step ends the steps.
+Run it once for each target with `--sample-cluster`, so the samples give the API pods of each step and the time to them.
+A fixed replica count, or an HPA with its minimum at its maximum, gives the reference with every pod up from the start.
+Seed a batch with 905 slots, and run it with `--processes 2` (see [Limits](#limits)).
 
 ### `overload`
 

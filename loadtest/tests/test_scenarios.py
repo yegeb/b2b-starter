@@ -217,6 +217,21 @@ class CatalogueTest(unittest.TestCase):
                 self.assertLess(segment.settle_s, segment.duration_s, (capacity, segment.name))
                 previous = segment.users
 
+    def test_the_target_steps_start_from_the_baseline_and_step_to_900_users(self):
+        target = scenarios.get("target-steps")
+        built = target.build(1300)
+        steps = [s for s in built.segments if s.step]
+        self.assertEqual([s.users for s in steps], [150, 300, 450, 600, 900])
+        self.assertEqual(steps[0], built.segments[0])
+        # Each ramp of 150 users takes 30 seconds, the last one of 300 users 60.
+        self.assertEqual([s.settle_s for s in steps], [60, 60, 60, 60, 90])
+        self.assertTrue(all(s.duration_s == 300 for s in steps))
+        self.assertEqual([(s.name, s.users) for s in built.segments[-1:]], [("cooldown", 0)])
+        self.assertEqual(target.load_s(1300), 5 * 300 + 120)
+        self.assertEqual(built.users, target.build(240).users)
+        self.assertTrue(target.cold_start)
+        self.assertEqual((target.modes, target.step_limits), (("hpa", "fixed"), "slo"))
+
     def test_the_overload_jumps_past_the_capacity_and_recovers_at_half_of_it(self):
         built = scenarios.get("overload").build(800)
         self.assertEqual(
