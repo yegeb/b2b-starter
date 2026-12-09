@@ -20,7 +20,8 @@
 # of the scaling mode starts from the same state. The baseline node count is
 # one, or two for three or four fixed API pods: K2 leaves 1105m CPU per node
 # for workloads, and three 300m API pods, the storefront and the worker
-# request 1350m. K5_BASELINE_NODES overrides it.
+# request 1350m. A node pool with a higher minimum rests on that minimum: the
+# trial-max pool keeps its six nodes (#341). K5_BASELINE_NODES overrides it.
 #
 # The record goes to k5-ramp-<time> in the session record directory: the
 # samples, the HPA description at the peak and at the end, the request
@@ -65,15 +66,23 @@ else
   BASELINE="$(k get deployment api -o jsonpath='{.spec.replicas}')"
 fi
 if [ -n "${K5_BASELINE_NODES:-}" ]; then
-  if ! [[ "$K5_BASELINE_NODES" =~ ^[12]$ ]]; then
-    echo "K5_BASELINE_NODES must be 1 or 2, the K2 node cap. Got: $K5_BASELINE_NODES" >&2
+  if ! [[ "$K5_BASELINE_NODES" =~ ^[1-9][0-9]?$ ]]; then
+    echo "K5_BASELINE_NODES must be a node count from 1 to 99. Got: $K5_BASELINE_NODES" >&2
     exit 2
   fi
   BASELINE_NODES="$K5_BASELINE_NODES"
-elif [ "$BASELINE" -le 2 ]; then
-  BASELINE_NODES=1
 else
-  BASELINE_NODES=2
+  if [ "$BASELINE" -le 2 ]; then
+    BASELINE_NODES=1
+  else
+    BASELINE_NODES=2
+  fi
+  # The sum of the node pool minimums from the cluster autoscaler status, as
+  # in loadtest/b2b_load/preflight.py; 0 when the status cannot be read.
+  POOL_MIN="$(kubectl -n kube-system get configmap cluster-autoscaler-status -o jsonpath='{.data.status}' 2>/dev/null | awk '/^ *minSize:/ { sum += $2 } END { print sum + 0 }' || true)"
+  if [ "${POOL_MIN:-0}" -gt "$BASELINE_NODES" ]; then
+    BASELINE_NODES="$POOL_MIN"
+  fi
 fi
 echo "mode=$MODE baseline_api_replicas=$BASELINE baseline_nodes=$BASELINE_NODES steps=$STEPS step_seconds=$STEP_SECONDS"
 

@@ -60,6 +60,7 @@ from b2b_load.plan import (  # noqa: E402
     run_id,
 )
 from b2b_load.preflight import (  # noqa: E402
+    AUTOSCALER_STATUS,
     FIXED_REPLICAS,
     PREFLIGHT_MODES,
     PreflightError,
@@ -425,6 +426,12 @@ def check_cluster(args) -> tuple[dict | None, str | None]:
         error = cluster_credentials(cluster, targets["project"])
         if error:
             return None, f"the cluster credentials are not available ({error})"
+    # The node pool minimum is part of the baseline (#341). Without the
+    # autoscaler status the preflight expects the baseline nodes alone.
+    namespace, name = AUTOSCALER_STATUS
+    autoscaler_status, _ = kubectl_json(
+        ["get", "configmap", name, "-n", namespace, "-o", "json"], KUBECTL_TIMEOUT_S
+    )
     deadline = time.monotonic() + TERMINATING_WAIT_S
     while True:
         objects, error = kubectl_json(
@@ -442,6 +449,7 @@ def check_cluster(args) -> tuple[dict | None, str | None]:
                 targets["deployments"]["api"],
                 targets["hpa"],
                 warm_start(args),
+                autoscaler_status,
             )
         except PreflightError as error:
             return None, f"the cluster answer is not usable ({error})"

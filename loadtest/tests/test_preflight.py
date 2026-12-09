@@ -5,7 +5,9 @@ fixtures/preflight/objects-hpa-two-nodes.json is the answer of
 cluster on 3 December 2026, after the K5 ramps, reduced to the fields that
 the preflight reads. The HPA ran the API at its minimum of one pod, and the
 second node was still up. The other cluster states are changes of that
-answer. No test needs a cluster.
+answer. AUTOSCALER_STATUS is the ``status`` text of the
+``kube-system/cluster-autoscaler-status`` ConfigMap of 8 December 2026,
+reduced to one node pool. No test needs a cluster.
 """
 
 import copy
@@ -22,7 +24,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
 import run_load  # noqa: E402
-from b2b_load.preflight import PreflightError, observe, preflight  # noqa: E402
+from b2b_load.preflight import PreflightError, observe, pool_min_nodes, preflight  # noqa: E402
 
 RECORDED = json.loads((HERE / "fixtures" / "preflight" / "objects-hpa-two-nodes.json").read_text())
 
@@ -69,8 +71,41 @@ def with_headroom(objects, replicas, ready):
     return objects
 
 
-def check(objects, mode, fixed_replicas=None):
-    return preflight(objects, mode, fixed_replicas, "b2b", "api", "api")
+AUTOSCALER_STATUS = """autoscalerStatus: Running
+clusterWide:
+  health:
+    status: Healthy
+nodeGroups:
+- health:
+    cloudProviderTarget: 3
+    maxSize: 6
+    minSize: {min_size}
+    status: Healthy
+  name: https://www.googleapis.com/compute/v1/projects/b2b-starter-48a/zones/us-central1-a/instanceGroups/gke-b2b-gke-b2b-pool-3fefaf71-grp
+time: 2026-12-08 16:58:38.629258561 +0000 UTC
+"""
+
+
+def autoscaler(min_size):
+    """The ConfigMap answer for a node pool with the minimum ``min_size``."""
+    return {"kind": "ConfigMap", "data": {"status": AUTOSCALER_STATUS.format(min_size=min_size)}}
+
+
+def with_nodes(objects, count):
+    """The answer with ``count`` copies of its first node."""
+    node = item(objects, "Node")
+    objects["items"] = [i for i in objects["items"] if i["kind"] != "Node"]
+    for index in range(count):
+        copied = copy.deepcopy(node)
+        copied["metadata"]["name"] = f"node-{index}"
+        objects["items"].append(copied)
+    return objects
+
+
+def check(objects, mode, fixed_replicas=None, autoscaler_status=None):
+    return preflight(
+        objects, mode, fixed_replicas, "b2b", "api", "api", autoscaler_status=autoscaler_status
+    )
 
 
 class ObserveTest(unittest.TestCase):
@@ -98,6 +133,21 @@ class ObserveTest(unittest.TestCase):
     def test_rejects_an_answer_that_is_not_a_list(self):
         with self.assertRaises(PreflightError):
             observe({"kind": "Status"}, "api", "api")
+
+    def test_reads_the_node_pool_minimum(self):
+        self.assertEqual(pool_min_nodes(autoscaler(6)), 6)
+        self.assertEqual(observe(RECORDED, "api", "api", autoscaler(1))["pool_min_nodes"], 1)
+
+    def test_adds_the_minimums_of_two_node_pools(self):
+        status = autoscaler(5)
+        status["data"]["status"] += "- health:\n    maxSize: 1\n    minSize: 1\n"
+        self.assertEqual(pool_min_nodes(status), 6)
+
+    def test_no_autoscaler_status_has_no_minimum(self):
+        for answer in (None, {}, {"data": {}}, {"data": {"status": "autoscalerStatus: Running"}}):
+            with self.subTest(answer=answer):
+                self.assertIsNone(pool_min_nodes(answer))
+        self.assertIsNone(observe(RECORDED, "api", "api")["pool_min_nodes"])
 
 
 class HpaPreflightTest(unittest.TestCase):
@@ -161,6 +211,27 @@ class HpaPreflightTest(unittest.TestCase):
         record = check(with_headroom(hpa_baseline(), 0, 0), "hpa")
         self.assertEqual(record["differences"], [])
         self.assertEqual(record["expected"]["nodes"], 1)
+
+    def test_a_pool_that_keeps_its_cap_rests_on_all_its_nodes(self):
+        # trial-max (#341): six nodes at the minimum of six, three placeholders.
+        objects = with_headroom(with_nodes(hpa_baseline(), 6), 3, 3)
+        record = check(objects, "hpa", autoscaler_status=autoscaler(6))
+        self.assertEqual(record["differences"], [])
+        self.assertEqual(record["expected"]["nodes"], 6)
+        self.assertEqual(record["observed"]["pool_min_nodes"], 6)
+
+    def test_refuses_a_pool_below_its_minimum(self):
+        objects = with_headroom(with_nodes(hpa_baseline(), 3), 3, 3)
+        found = check(objects, "hpa", autoscaler_status=autoscaler(6))["differences"]
+        self.assertEqual(len(found), 1)
+        self.assertIn("3 nodes, not 6", found[0])
+        self.assertIn("session-recreate.sh adds the missing ones", found[0])
+
+    def test_a_minimum_below_the_baseline_keeps_the_baseline(self):
+        objects = with_headroom(copy.deepcopy(RECORDED), 4, 4)
+        record = check(objects, "hpa", autoscaler_status=autoscaler(1))
+        self.assertEqual(record["differences"], [])
+        self.assertEqual(record["expected"]["nodes"], 2)
 
     def test_a_warm_start_ignores_the_headroom(self):
         objects = with_headroom(hpa_baseline(), 4, 0)
@@ -307,8 +378,11 @@ class RunLoadPreflightTest(unittest.TestCase):
         self.assertIn("the HPA api exists", err)
         self.assertIn("the API runs 1 replica, not 4", err)
         self.assertEqual(calls[0], ("gcloud", "b2b-gke", "us-central1-a", "b2b-starter-48a"))
+        # The autoscaler status once, then the namespace objects.
+        status_request = ["get", "configmap", "cluster-autoscaler-status", "-n", "kube-system"]
+        self.assertEqual(calls[1], ("kubectl", [*status_request, "-o", "json"]))
         self.assertEqual(
-            calls[1], ("kubectl", ["get", "nodes,hpa,deployments", "-n", "b2b", "-o", "json"])
+            calls[2], ("kubectl", ["get", "nodes,hpa,deployments", "-n", "b2b", "-o", "json"])
         )
 
     def test_the_preflight_waits_for_a_scale_in_to_end(self):
@@ -358,7 +432,7 @@ class RunLoadPreflightTest(unittest.TestCase):
             ["hpa", "--users", "4", "--skip-credentials"], hpa_baseline()
         )
         self.assertEqual(status, 0)
-        self.assertEqual([call[0] for call in calls], ["kubectl"])
+        self.assertEqual([call[0] for call in calls], ["kubectl", "kubectl"])
         manifest = json.loads(
             (self.dir / "runs" / "3a14382-b1-hpa-u4-r1" / "manifest.json").read_text()
         )

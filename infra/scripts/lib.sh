@@ -12,6 +12,7 @@ ZONE="${B2B_ZONE:-us-central1-a}"
 DATA_VMS=(b2b-postgres b2b-redis)
 DATA_DISKS=(b2b-postgres-data b2b-redis-data)
 CLUSTER=b2b-gke
+NODE_POOL=b2b-pool
 
 # Session records for the P4 ledger: inventories and start and stop times.
 LOG_DIR="${B2B_SESSION_LOG_DIR:-$HOME/.local/state/b2b-starter-48a/sessions}"

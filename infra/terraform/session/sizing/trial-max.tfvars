@@ -15,6 +15,22 @@
 node_machine_type = "t2d-standard-4"
 max_node_count    = 6
 
+# Measurement layout: the six nodes stay up (#341). At the cap the project
+# has no vCPU left, and the cluster autoscaler does not count a node that it
+# drains: in the overload runs of 8 December it removed nodes after a run,
+# asked for new ones when the next load started, and the new VM failed with
+# "GCE quota exceeded" while the old VMs still ran. The node pool then waited
+# in a backoff of 20 and 30 minutes, and 5 and 9 API pods stayed pending. A
+# node that is never removed never holds quota for a new one.
+#
+# Six resting nodes cost about USD 20 a day more than the two-node rest.
+# After the measurements, return to the resting layout (minimum one node,
+# the autoscaler removes the unused nodes) with one command:
+#   B2B_SIZING=trial-max B2B_FIXED_NODE_POOL=0 B2B_ENABLE_LOCUST=1 B2B_SKIP_RELEASE=1 infra/scripts/session-recreate.sh
+# Run no load test in the resting layout: a scale-up during a drain can
+# exceed the quota again.
+fixed_node_pool = true
+
 # The Locust VM keeps two connections to the Gateway address for each user:
 # 1,500 users need about 3,000 ports to that address. 4096 ports on each of
 # the nine VMs at the peak use 36,864 of the 64,512 ports of the one NAT
