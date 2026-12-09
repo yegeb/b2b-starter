@@ -206,6 +206,98 @@ retry bash -c '[ "$(redis-cli --tls --cacert /etc/redis/tls/ca.crt -h 127.0.0.1 
 retry bash -c '[ "$(redis-cli --tls --cacert /etc/redis/tls/ca.crt -h 127.0.0.1 -p '"$CACHE_PORT"' ping)" = PONG ]'
 unset REDISCLI_AUTH REDIS_PW SERVER_KEY
 
+# Once a minute, report the memory of the shared server against its
+# maxmemory and the backlog of the event bus queue to Cloud Monitoring
+# (#338). The alert policies of monitoring.tf watch both: a full shared
+# server refuses the writes of sessions, events, workflows and locks
+# (noeviction). The service account of this VM may write metrics.
+cat > /usr/local/sbin/b2b-redis-metrics <<'EOF'
+#!/bin/bash
+# Managed by the b2b startup script (infra/terraform/persistent).
+# Write the shared Redis memory used as a fraction of maxmemory and the
+# number of queued event bus jobs to Cloud Monitoring. It never prints a
+# secret value: the password and the access token stay out of the command
+# lines.
+set -euo pipefail
+export LC_ALL=C
+MD=http://metadata.google.internal/computeMetadata/v1
+md() { curl -fsS -H 'Metadata-Flavor: Google' "$MD/$1"; }
+
+REDISCLI_AUTH=$(sed -n 's/^requirepass //p' /etc/redis/b2b-secret.conf)
+export REDISCLI_AUTH
+rc() {
+  redis-cli --no-auth-warning --tls --cacert /etc/redis/tls/ca.crt -h 127.0.0.1 -p 6379 "$@" \
+    </dev/null | tr -d '\r'
+}
+
+info=$(rc INFO memory)
+used=$(awk -F: '$1 == "used_memory" { print $2 }' <<<"$info")
+max=$(awk -F: '$1 == "maxmemory" { print $2 }' <<<"$info")
+# The backlog of Medusa's event bus queue (BullMQ 5): jobs that wait, wait
+# by priority, wait for a retry or run. Completed jobs are removed.
+queued=$(rc EVAL 'local p = "RedisEventBusService:events-queue:"
+  return redis.call("LLEN", p .. "wait") + redis.call("LLEN", p .. "paused")
+    + redis.call("LLEN", p .. "active") + redis.call("ZCARD", p .. "delayed")
+    + redis.call("ZCARD", p .. "prioritized")' 0)
+for value in "$used" "$max" "$queued"; do
+  case "$value" in
+    '' | *[!0-9]*) echo "b2b-redis-metrics: unexpected answer from Redis" >&2; exit 1 ;;
+  esac
+done
+if [ "$max" -eq 0 ]; then
+  echo "b2b-redis-metrics: the shared Redis has no maxmemory" >&2
+  exit 1
+fi
+fraction=$(awk -v u="$used" -v m="$max" 'BEGIN { printf "%.4f", u / m }')
+
+project=$(md project/project-id)
+instance=$(md instance/id)
+zone=$(md instance/zone)
+zone=$${zone##*/}
+token=$(md instance/service-accounts/default/token \
+  | sed -n 's/.*"access_token" *: *"\([^"]*\)".*/\1/p')
+now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+resource='{"type":"gce_instance","labels":{"project_id":"'"$project"'","instance_id":"'"$instance"'","zone":"'"$zone"'"}}'
+series() {
+  printf '{"metric":{"type":"custom.googleapis.com/b2b/redis/%s"},"resource":%s,"points":[{"interval":{"endTime":"%s"},"value":{%s}}]}' \
+    "$1" "$resource" "$now" "$2"
+}
+body=$(printf '{"timeSeries":[%s,%s]}' \
+  "$(series memory_used_fraction "\"doubleValue\":$fraction")" \
+  "$(series event_queue_jobs "\"int64Value\":\"$queued\"")")
+# curl reads the header from its standard input, not from its arguments.
+printf 'header = "Authorization: Bearer %s"\n' "$token" \
+  | curl -fsS --config - -X POST -H 'Content-Type: application/json' --data "$body" \
+    "https://monitoring.googleapis.com/v3/projects/$project/timeSeries" >/dev/null
+EOF
+chmod 0700 /usr/local/sbin/b2b-redis-metrics
+
+cat > /etc/systemd/system/b2b-redis-metrics.service <<'EOF'
+[Unit]
+Description=Report the shared Redis memory and event queue to Cloud Monitoring
+After=redis-server.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/b2b-redis-metrics
+EOF
+
+cat > /etc/systemd/system/b2b-redis-metrics.timer <<'EOF'
+[Unit]
+Description=Report the shared Redis memory and event queue every minute
+
+[Timer]
+OnBootSec=60
+OnUnitActiveSec=60
+AccuracySec=5
+
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
+systemctl enable --now b2b-redis-metrics.timer >/dev/null
+
 log "Redis ready"
 # The ready value is the time of this boot's readiness, in Unix seconds. The
 # attribute survives a stop and start, so the recreate script waits for a

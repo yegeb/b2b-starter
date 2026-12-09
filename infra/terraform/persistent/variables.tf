@@ -142,6 +142,34 @@ variable "redis_cache_maxmemory_mb" {
   }
 }
 
+variable "redis_memory_alert_percent" {
+  description = "Alert when the shared Redis uses more than this percentage of its maxmemory for five minutes (#338). See monitoring.tf."
+  type        = number
+  default     = 50
+
+  validation {
+    condition     = var.redis_memory_alert_percent > 0 && var.redis_memory_alert_percent < 100
+    error_message = "The memory alert needs a percentage between 0 and 100."
+  }
+}
+
+variable "redis_event_queue_alert_jobs" {
+  description = "Alert when more than this many event bus jobs stay queued in the shared Redis for five minutes (#338). See monitoring.tf."
+  type        = number
+  default     = 25000
+
+  validation {
+    condition     = var.redis_event_queue_alert_jobs > 0
+    error_message = "The event queue alert needs a positive number of jobs."
+  }
+}
+
+variable "alert_notification_channels" {
+  description = "IDs of Cloud Monitoring notification channels (projects/<project>/notificationChannels/<id>) of the alert policies. Empty: the incidents appear only in the Cloud Monitoring console."
+  type        = list(string)
+  default     = []
+}
+
 variable "kubernetes_namespace" {
   description = "Namespace of the workload Kubernetes service accounts."
   type        = string
