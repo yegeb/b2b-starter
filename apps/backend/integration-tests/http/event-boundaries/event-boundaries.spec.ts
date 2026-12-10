@@ -31,6 +31,7 @@ import { ApprovalType, IApprovalModuleService } from "../../../src/types";
 import { merchantSendQuoteWorkflow } from "../../../src/workflows/quote/workflows";
 import { describeRuntimeProviders } from "../../../src/utils/runtime-providers";
 import { previewQuote } from "../../utils/quotes";
+import { waitForRedisEventBusIdle } from "../../utils/event-bus";
 
 jest.setTimeout(120_000);
 
@@ -175,7 +176,7 @@ medusaIntegrationTestRunner({
       );
       const eventBus = container.resolve(Modules.EVENT_BUS);
       // TestEventUtils wraps a local bus only; seed completion is awaited by the
-      // fixture in the local suite. Redis uses its own worker and barrier below.
+      // fixture in the local suite. Redis waits for its queue at the end.
       const seeded = process.env.REDIS_URL
         ? undefined
         : TestEventUtils.waitSubscribersExecution(
@@ -194,6 +195,10 @@ medusaIntegrationTestRunner({
         filters: { id: fixtures.storefront.publishable_api_key_id },
       });
       key = apiKey.token;
+      // The runner closes the database connections in the first beforeEach.
+      // A seed subscriber that still runs then fails, and its retry would
+      // reach the observer of a test.
+      if (process.env.REDIS_URL) await waitForRedisEventBusIdle(container);
     });
     beforeEach(() => {
       events = [];

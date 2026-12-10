@@ -5,7 +5,7 @@ import {
   StepResponse,
   WorkflowResponse,
 } from "@medusajs/framework/workflows-sdk";
-import { Modules, TransactionHandlerType } from "@medusajs/framework/utils";
+import { MedusaError, Modules, TransactionHandlerType } from "@medusajs/framework/utils";
 import type {
   IEventBusModuleService,
   ILockingModule,
@@ -13,6 +13,7 @@ import type {
 } from "@medusajs/framework/types";
 import Redis from "ioredis";
 import { adminHeaders, createAdminUser } from "../utils/admin";
+import { waitForRedisEventBusIdle } from "../utils/event-bus";
 import { describeRuntimeProviders } from "../../src/utils/runtime-providers";
 
 jest.setTimeout(120 * 1000);
@@ -149,6 +150,33 @@ medusaIntegrationTestRunner({
       await waitFor(() => received.length === 1, "the subscriber to receive the event");
       expect(received).toEqual([{ marker: "r1" }]);
       expect(Number(await redis.get(EVENT_QUEUE_COUNTER))).toBe(jobsBefore + 1);
+    });
+
+    it("reports the event bus idle only after a delayed retry has run", async () => {
+      const eventBus: IEventBusModuleService = getContainer().resolve(Modules.EVENT_BUS);
+      let attempts = 0;
+      eventBus.subscribe(
+        "r1.redis.retry-probe",
+        async () => {
+          attempts++;
+          if (attempts === 1) {
+            throw new MedusaError(MedusaError.Types.UNEXPECTED_STATE, "R1 deliberate failure");
+          }
+        },
+        { subscriberId: "r1-retry-probe" }
+      );
+
+      // As a seed subscriber whose query the test runner stops: the first
+      // attempt fails, and BullMQ keeps the job delayed for the backoff.
+      await eventBus.emit({
+        name: "r1.redis.retry-probe",
+        data: {},
+        options: { attempts: 2, backoff: { type: "fixed", delay: 1000 } },
+      });
+      await waitFor(() => attempts === 1, "the first attempt");
+
+      await waitForRedisEventBusIdle(getContainer());
+      expect(attempts).toBe(2);
     });
 
     it("keeps a workflow checkpoint in Redis until the async step completes", async () => {
