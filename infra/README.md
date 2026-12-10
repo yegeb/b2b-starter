@@ -183,23 +183,29 @@ In the capacity run `f-cap` of 6 December (release 94a8c5e, 300 realistic users,
 The HPA stayed at its maximum of 20 from 100 users on, the 700m request let one node take four API pods next to the storefront and the worker, and the four placeholders kept the slots of another node.
 
 - A t2d-standard-4 node has 3,307m available after its per-node system pods.
-  Four 700m API requests use 2,800m. A lightly shared node can also hold a 500m storefront pod.
+  Four 700m API requests use 2,800m.
+  A lightly shared node can also hold a 500m storefront pod.
 - The two storefront pods spread across nodes, and the worker prefers a storefront node.
-  The 700m arm with an HPA maximum of 24 placed 22 API pods. Two stayed Pending.
+  The 700m arm with an HPA maximum of 24 placed 22 API pods.
+  Two stayed Pending.
   The [confirmation run](../loadtest/results/campaign-20261209/409d27c-c346confirm700-hpa-split-check-u1690-r1) placed all 22 API pods with the HPA target at 40 %.
 - The placement model uses two of the six nodes at baseline.
   The first holds the HPA minimum of three API pods, a storefront pod and the single system pods: 613m + 206m + 3 x 700m + 500m = 3419m of 3920m.
   The second holds the other storefront pod, the worker and the three placeholders: 613m + 500m + 200m + 3 x 700m = 3413m.
-  A load step starts on three warm pods. The placeholders reserve room for more API pods on the second node.
+  A load step starts on three warm pods.
+  The placeholders reserve room for more API pods on the second node.
   With a minimum of one, the 50-user step of 5 December failed 18 of 2492 journeys while two new pods started next to the one serving pod (#69).
   The migration Job (200m) fits next to the first.
 - The nodes are t2d-standard-4: the vCPU, memory and allocatable CPU of e2-standard-4, but every node is an AMD Milan machine with one physical core for each vCPU.
   E2 places each VM on any CPU platform, and the API needs a different CPU time for each request on each: in the balanced e2 run `cf8cd38-bal2-hpa-u420-r1` it needed 107 to 121 ms on an AMD Rome node and 124 to 150 ms on the Intel Broadwell nodes, so equal request shares left the nodes between 77 % and 103 % busy.
   On t2d-standard-4 the same requests needed 45 to 65 ms, and the busiest node stayed within 1.13 times the mean of the nodes.
-  The node pool uses 24 vCPU. PostgreSQL uses four, Redis uses two, and Locust uses two. The project uses 32 vCPU at the measurement peak.
+  The node pool uses 24 vCPU, all of the T2D quota.
+  PostgreSQL uses four, Redis uses two, and Locust uses two.
+  The project uses 32 vCPU at the measurement peak.
   A t2d-standard-4 node costs about USD 0.169 an hour, against about 0.134 for e2-standard-4.
 - The HPA scales at 40 % of 700m, 280m ([#346](https://github.com/yegeb/b2b-starter/issues/346)).
-  The target sweep of 9 December used an 800m request and load steps of 150, 300, 450, 600 and 900 users. At a 26 % target (208m), the HPA asked for 22 pods within a minute at 150 users.
+  The target sweep of 9 December used an 800m request and load steps of 150, 300, 450, 600 and 900 users.
+  At a 26 % target (208m), the HPA asked for 22 pods within a minute at 150 users.
   40 % reached 20 ready pods after about six minutes, kept the p95 of 26 % within the noise at every step, and used 6 % fewer API pod-minutes.
   60 % used 25 % fewer pod-minutes but raised the write p95 by 5 to 10 % at 300 to 600 users.
   The runs are in [`loadtest/results/campaign-20261209`](../loadtest/results/campaign-20261209).
