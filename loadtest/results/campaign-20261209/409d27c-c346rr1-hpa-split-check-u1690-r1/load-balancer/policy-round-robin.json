@@ -1,0 +1,66 @@
+{
+  "policy": {
+    "generation": 6,
+    "spec": {
+      "default": {
+        "localityLbAlgorithm": "ROUND_ROBIN"
+      },
+      "targetRefs": [
+        {
+          "group": "",
+          "kind": "Service",
+          "name": "api"
+        },
+        {
+          "group": "",
+          "kind": "Service",
+          "name": "storefront"
+        }
+      ]
+    },
+    "status": {
+      "ancestors": [
+        {
+          "ancestorRef": {
+            "group": "gateway.networking.k8s.io",
+            "kind": "Gateway",
+            "name": "b2b",
+            "namespace": "b2b"
+          },
+          "conditions": [
+            {
+              "lastTransitionTime": "2026-12-06T16:26:56Z",
+              "message": "",
+              "reason": "Attached",
+              "status": "True",
+              "type": "Attached"
+            }
+          ],
+          "controllerName": "networking.gke.io/gateway"
+        }
+      ]
+    }
+  },
+  "backends": [
+    {
+      "name": "gkegw1-czlx-b2b-api-9000-xlcay19mrfxb",
+      "localityLbPolicy": "ROUND_ROBIN",
+      "loadBalancingScheme": "EXTERNAL_MANAGED",
+      "logConfig": {
+        "enable": true,
+        "optionalMode": "EXCLUDE_ALL_OPTIONAL",
+        "sampleRate": 1
+      }
+    },
+    {
+      "name": "gkegw1-czlx-b2b-storefront-8000-i6tk6lfrphd0",
+      "localityLbPolicy": "ROUND_ROBIN",
+      "loadBalancingScheme": "EXTERNAL_MANAGED",
+      "logConfig": {
+        "enable": true,
+        "optionalMode": "EXCLUDE_ALL_OPTIONAL",
+        "sampleRate": 1
+      }
+    }
+  ]
+}

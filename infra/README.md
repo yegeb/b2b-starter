@@ -154,14 +154,14 @@ The trial-max profile is in three files:
 | --- | --- |
 | `terraform/session/sizing/trial-max.tfvars` | Node pool of six t2d-standard-4 nodes (#294), all six kept for measurements (`fixed_node_pool = true`, #341). Cloud NAT: 4096 ports for each VM and a 30 s TIME_WAIT |
 | `terraform/persistent/sizing/trial-max.tfvars` | PostgreSQL VM c2d-standard-4 (4 vCPU, 16 GB, #309), `shared_buffers` 4GB, `effective_cache_size` 12GB. `max_connections` stays 150. Redis VM e2-standard-2 (2 dedicated vCPU, 8 GB, #309) |
-| `kubernetes/sizing/trial-max.env` | Storefront HPA two to three pods at 160 % of a 500m request, API CPU request 800m, API HPA three to twenty-two pods at 40 %, sixteen pods every 15 s up and eight a minute down, three placeholder pods of API headroom, the node spread of the API pods as a preference, five PostgreSQL connections for each API and worker process |
+| `kubernetes/sizing/trial-max.env` | Storefront HPA two to three pods at 160 % of a 500m request, API CPU request 700m, API HPA three to twenty-two pods at 40 %, sixteen pods every 15 s up and eight a minute down, three placeholder pods of API headroom, the node spread of the API pods as a preference, five PostgreSQL connections for each API and worker process |
 
 | Setting | default | trial-max |
 | --- | --- | --- |
 | Nodes | 1 to 4 e2-standard-2 | 6 t2d-standard-4, kept for measurements (#341); 1 to 6 in the resting layout |
 | API pods (HPA) | 1 to 8 | 3 to 22 |
 | Storefront pods, CPU request | 1, 250m | 2 to 3 (HPA at 160 %, `storefront-autoscaling.yaml`), 500m |
-| API CPU request, HPA target | 450m, 47 % (212m) | 800m, 40 % (320m) |
+| API CPU request, HPA target | 450m, 47 % (212m) | 700m, 40 % (280m) |
 | HPA step | 1 pod a minute | 16 pods every 15 s up, 8 a minute down |
 | API headroom (placeholder pods, `api-headroom.yaml`) | none | 3 (the API slots of the second baseline node) |
 | API node spread (`API_NODE_SPREAD`, `api.yaml`) | hard (`DoNotSchedule`) | preference (`ScheduleAnyway`) |
@@ -182,29 +182,24 @@ The trial-max values balance the node pool ([#294](https://github.com/yegeb/b2b-
 In the capacity run `f-cap` of 6 December (release 94a8c5e, 300 realistic users, about 75 HTTP requests a second at the plateau), the busiest node ran at 100 % CPU while the six nodes averaged 72.5 % and the coolest had 1.26 cores of pod work.
 The HPA stayed at its maximum of 20 from 100 users on, the 700m request let one node take four API pods next to the storefront and the worker, and the four placeholders kept the slots of another node.
 
-- A t2d-standard-4 node keeps 3920m - 613m = 3307m for workloads, as an e2-standard-4 node does.
-  Four 800m API pods (3200m) fill it: one Node.js process for each vCPU.
-  Nothing else that the release runs fits in the 107m left: the storefront (500m), the worker (200m) and a kube-dns pod (110m) each leave that node with three API pods.
-- 800m is about the use of an API pod when every node is busy: about 19 cores for the API (95 % of the 23.5 allocatable cores, less about 1.8 cores of system use, 1.1 to 1.5 cores of storefront and 0.3 of the worker) over 22 pods is 0.86 cores a pod.
-  A request that leaves three pods on a node would need more than the 1.1 cores that one process can use.
-- The two storefront pods run on two nodes (a hard spread), and the worker prefers a storefront node.
-  Six nodes then hold 3 + 3 + 4 + 4 + 4 + 4 = 22 API pods, the HPA maximum.
-  At the maximum every slot runs an API pod, so the layout is the same whatever order the pods start in, and the placeholders wait without a node.
-  When the worker or a kube-dns pod is on a third node, that node takes three API pods and one API pod waits without a node.
-- The baseline pods use two of the six nodes.
-  The first holds the HPA minimum of three API pods, a storefront pod and the single system pods: 613m + 206m + 3 x 800m + 500m = 3719m of 3920m.
-  The second holds the other storefront pod, the worker and the three placeholders: 613m + 500m + 200m + 3 x 800m = 3713m.
-  A load step then starts on three warm pods, and the new pods of the scale-out start on other nodes, not next to the pods that serve.
+- A t2d-standard-4 node has 3,307m available after its per-node system pods.
+  Four 700m API requests use 2,800m. A lightly shared node can also hold a 500m storefront pod.
+- The two storefront pods spread across nodes, and the worker prefers a storefront node.
+  The 700m arm with an HPA maximum of 24 placed 22 API pods. Two stayed Pending.
+  The [confirmation run](../loadtest/results/campaign-20261209/409d27c-c346confirm700-hpa-split-check-u1690-r1) placed all 22 API pods with the HPA target at 40 %.
+- The placement model uses two of the six nodes at baseline.
+  The first holds the HPA minimum of three API pods, a storefront pod and the single system pods: 613m + 206m + 3 x 700m + 500m = 3419m of 3920m.
+  The second holds the other storefront pod, the worker and the three placeholders: 613m + 500m + 200m + 3 x 700m = 3413m.
+  A load step starts on three warm pods. The placeholders reserve room for more API pods on the second node.
   With a minimum of one, the 50-user step of 5 December failed 18 of 2492 journeys while two new pods started next to the one serving pod (#69).
   The migration Job (200m) fits next to the first.
 - The nodes are t2d-standard-4: the vCPU, memory and allocatable CPU of e2-standard-4, but every node is an AMD Milan machine with one physical core for each vCPU.
   E2 places each VM on any CPU platform, and the API needs a different CPU time for each request on each: in the balanced e2 run `cf8cd38-bal2-hpa-u420-r1` it needed 107 to 121 ms on an AMD Rome node and 124 to 150 ms on the Intel Broadwell nodes, so equal request shares left the nodes between 77 % and 103 % busy.
   On t2d-standard-4 the same requests needed 45 to 65 ms, and the busiest node stayed within 1.13 times the mean of the nodes.
-  The 800m request is a packing value: it places four API pods on a node, and at the HPA maximum each API pod then has the CPU of one vCPU.
-  The node pool uses the T2D quota of 24 vCPU, and the other machines stay E2, so the project still uses 32 vCPU.
+  The node pool uses 24 vCPU. PostgreSQL uses four, Redis uses two, and Locust uses two. The project uses 32 vCPU at the measurement peak.
   A t2d-standard-4 node costs about USD 0.169 an hour, against about 0.134 for e2-standard-4.
-- The HPA scales at 40 % of 800m, 320m ([#346](https://github.com/yegeb/b2b-starter/issues/346)).
-  In the target sweep of 9 December, stepped from rest to 150, 300, 450, 600 and 900 users, 26 % (208m, the trigger of the default profile) asked for the maximum of 22 pods within a minute even at 150 users.
+- The HPA scales at 40 % of 700m, 280m ([#346](https://github.com/yegeb/b2b-starter/issues/346)).
+  The target sweep of 9 December used an 800m request and load steps of 150, 300, 450, 600 and 900 users. At a 26 % target (208m), the HPA asked for 22 pods within a minute at 150 users.
   40 % reached 20 ready pods after about six minutes, kept the p95 of 26 % within the noise at every step, and used 6 % fewer API pod-minutes.
   60 % used 25 % fewer pod-minutes but raised the write p95 by 5 to 10 % at 300 to 600 users.
   The runs are in [`loadtest/results/campaign-20261209`](../loadtest/results/campaign-20261209).
@@ -450,7 +445,7 @@ gcloud compute instances describe b2b-redis --zone us-central1-a --project b2b-s
 infra/scripts/verify-release.sh
 ```
 
-Expect two t2d-standard-4 nodes with 3920m allocatable, three API pods, two storefront pods on different nodes and three placeholder pods, an HPA from 3 to 22 pods at 40 %, a storefront HPA from 2 to 3 pods at 160 %, an API request of 800m, a pool of 5, PostgreSQL `150|4GB`, and the Redis VM on e2-standard-2.
+Expect two t2d-standard-4 nodes with 3920m allocatable, three API pods, two storefront pods on different nodes and three placeholder pods, an HPA from 3 to 22 pods at 40 %, a storefront HPA from 2 to 3 pods at 160 %, an API request of 700m, a pool of 5, PostgreSQL `150|4GB`, and the Redis VM on e2-standard-2.
 If the node has another allocatable CPU, or its system pods request more than 613m, correct the arithmetic and `test-manifests.sh` before the run.
 If PostgreSQL still shows `150|1GB`, the VM booted before its new startup script: run `sudo google_metadata_script_runner startup` on it.
 
@@ -539,7 +534,7 @@ Settings of the workloads:
 
 | Workload | Service account | Requests | Memory limit | Probes and shutdown |
 | --- | --- | --- | --- | --- |
-| API | `api` → `b2b-api` | 450m (700m in trial-max), 768Mi | 1536Mi | Startup on Medusa's `/health`. Readiness (`/ready`) and liveness (`/live`) on port 9001, from a probe thread that reports the age of the main-thread heartbeat, so a busy pod stays in the load balancer (#248). On a node that has run for less than 300 s, `/ready` fails, because the load balancer cannot connect to some connections to a new node yet (#336). A 60 s `preStop` delay, because the load balancer still sends requests to a detached pod for up to about a minute (#323), and a 90 s grace period. One to eight replicas (HPA), three to twenty in trial-max |
+| API | `api` → `b2b-api` | 450m (700m in trial-max), 768Mi | 1536Mi | Startup on Medusa's `/health`. Readiness (`/ready`) and liveness (`/live`) on port 9001, from a probe thread that reports the age of the main-thread heartbeat, so a busy pod stays in the load balancer (#248). On a node that has run for less than 300 s, `/ready` fails, because the load balancer cannot connect to some connections to a new node yet (#336). A 60 s `preStop` delay, because the load balancer still sends requests to a detached pod for up to about a minute (#323), and a 90 s grace period. One to eight replicas (HPA), three to twenty-two in trial-max |
 | Worker | `worker` → `b2b-worker` | 200m, 512Mi | 1Gi | The same probes. A 30 s grace period. No Service |
 | Migration Job | `migration` → `b2b-migration` | 200m, 512Mi | 1Gi | No retry. Deadline 900 s |
 

@@ -1,0 +1,184 @@
+{
+  "run_id": "409d27c-c346cpu1000a-hpa-split-check-u1690-r1",
+  "scenario": "split-check",
+  "result": "PASS",
+  "capacity_users": 1300,
+  "criteria": [
+    {
+      "name": "users_started",
+      "status": "PASS",
+      "value": 1431,
+      "limit": 1431,
+      "detail": "0 failed to start"
+    },
+    {
+      "name": "measurement_complete",
+      "status": "PASS",
+      "value": 3,
+      "limit": 3,
+      "detail": "every measured phase ended"
+    },
+    {
+      "name": "request_errors",
+      "status": "INFO",
+      "value": 2e-06,
+      "limit": 0.001,
+      "detail": "1 of 454950, http_5xx 0, timeout 0, connection 1, business 0"
+    },
+    {
+      "name": "journey_failures",
+      "status": "INFO",
+      "value": 1.6e-05,
+      "limit": 0.001,
+      "detail": "1 of 64316, 0 interrupted at the stop"
+    },
+    {
+      "name": "p95_read_ms",
+      "status": "INFO",
+      "value": 1402.4,
+      "limit": 2000.0,
+      "detail": "127080 samples"
+    },
+    {
+      "name": "p95_write_ms",
+      "status": "INFO",
+      "value": 3139.0,
+      "limit": 5000.0,
+      "detail": "111575 samples"
+    },
+    {
+      "name": "steps",
+      "status": "PASS",
+      "value": "2 passed, 1 failed",
+      "limit": null,
+      "detail": "capacity 1300 users, first failed step step-1431"
+    },
+    {
+      "name": "orders_reconciled",
+      "status": "PASS",
+      "value": "31948 journal / 31948 backend",
+      "limit": null,
+      "detail": ""
+    },
+    {
+      "name": "orders_not_duplicated",
+      "status": "PASS",
+      "value": 0,
+      "limit": 0,
+      "detail": ""
+    }
+  ],
+  "steps": [
+    {
+      "step": "step-1040",
+      "users": 1040,
+      "requests_per_s": 336.1,
+      "result": "PASS",
+      "incomplete": false,
+      "criteria": [
+        {
+          "name": "request_errors",
+          "status": "PASS",
+          "value": 0.0,
+          "limit": 0.001,
+          "detail": "0 of 64532"
+        },
+        {
+          "name": "journey_failures",
+          "status": "PASS",
+          "value": 0.0,
+          "limit": 0.001,
+          "detail": "0 of 9231"
+        },
+        {
+          "name": "p95_read_ms",
+          "status": "PASS",
+          "value": 379.4,
+          "limit": 2000.0,
+          "detail": "34185 samples"
+        },
+        {
+          "name": "p95_write_ms",
+          "status": "PASS",
+          "value": 1357.8,
+          "limit": 5000.0,
+          "detail": "30347 samples"
+        }
+      ]
+    },
+    {
+      "step": "step-1300",
+      "users": 1300,
+      "requests_per_s": 381.83,
+      "result": "PASS",
+      "incomplete": false,
+      "criteria": [
+        {
+          "name": "request_errors",
+          "status": "PASS",
+          "value": 0.0,
+          "limit": 0.001,
+          "detail": "0 of 83240"
+        },
+        {
+          "name": "journey_failures",
+          "status": "PASS",
+          "value": 0.0,
+          "limit": 0.001,
+          "detail": "0 of 12010"
+        },
+        {
+          "name": "p95_read_ms",
+          "status": "PASS",
+          "value": 1066.4,
+          "limit": 2000.0,
+          "detail": "44920 samples"
+        },
+        {
+          "name": "p95_write_ms",
+          "status": "PASS",
+          "value": 2650.6,
+          "limit": 5000.0,
+          "detail": "38320 samples"
+        }
+      ]
+    },
+    {
+      "step": "step-1431",
+      "users": 1431,
+      "requests_per_s": 378.68,
+      "result": "FAIL",
+      "incomplete": false,
+      "criteria": [
+        {
+          "name": "request_errors",
+          "status": "PASS",
+          "value": 1.1e-05,
+          "limit": 0.001,
+          "detail": "1 of 90883"
+        },
+        {
+          "name": "journey_failures",
+          "status": "PASS",
+          "value": 7.7e-05,
+          "limit": 0.001,
+          "detail": "1 of 12966"
+        },
+        {
+          "name": "p95_read_ms",
+          "status": "FAIL",
+          "value": 2213.6,
+          "limit": 2000.0,
+          "detail": "47975 samples"
+        },
+        {
+          "name": "p95_write_ms",
+          "status": "PASS",
+          "value": 3927.0,
+          "limit": 5000.0,
+          "detail": "42908 samples"
+        }
+      ]
+    }
+  ]
+}

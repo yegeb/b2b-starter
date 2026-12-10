@@ -1,0 +1,33 @@
+{
+  "run_id": "409d27c-c346cpu1000a-hpa-split-check-u1690-r1",
+  "fixture_batch": "c346cpu1000a",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 1431,
+    "started": 1431,
+    "failed_to_start": 0,
+    "stopped": 1431
+  },
+  "journeys": 64316,
+  "successful_journeys": 64315,
+  "checked_records": {
+    "order": 31948,
+    "approval": 9467,
+    "quote": 6436
+  },
+  "backend_orders": 31948,
+  "journal_orders": 31948,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 31948,
+    "quote_sends": 6436
+  },
+  "stock": null,
+  "problems": [
+    "Locust exited with 1."
+  ],
+  "result": "fail"
+}

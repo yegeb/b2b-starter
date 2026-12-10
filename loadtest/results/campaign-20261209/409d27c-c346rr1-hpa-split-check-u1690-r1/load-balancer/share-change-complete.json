@@ -1,0 +1,72 @@
+{
+  "least_request": {
+    "log_count": 446,
+    "matched": 446,
+    "by_pod": {
+      "api-5497b799c8-2fgbm": {
+        "requests": 143,
+        "share_percent": 32.062780269058294
+      },
+      "api-5497b799c8-mljfc": {
+        "requests": 152,
+        "share_percent": 34.08071748878924
+      },
+      "api-5497b799c8-p7flx": {
+        "requests": 151,
+        "share_percent": 33.856502242152466
+      }
+    },
+    "by_node": {
+      "gke-b2b-gke-b2b-pool-c3c33755-t1mv": {
+        "requests": 143,
+        "share_percent": 32.062780269058294
+      },
+      "gke-b2b-gke-b2b-pool-c3c33755-n2dg": {
+        "requests": 152,
+        "share_percent": 34.08071748878924
+      },
+      "gke-b2b-gke-b2b-pool-c3c33755-3nh9": {
+        "requests": 151,
+        "share_percent": 33.856502242152466
+      }
+    }
+  },
+  "round_robin": {
+    "log_count": 448,
+    "matched": 448,
+    "by_pod": {
+      "api-5497b799c8-2fgbm": {
+        "requests": 139,
+        "share_percent": 31.026785714285715
+      },
+      "api-5497b799c8-mljfc": {
+        "requests": 163,
+        "share_percent": 36.38392857142857
+      },
+      "api-5497b799c8-p7flx": {
+        "requests": 146,
+        "share_percent": 32.589285714285715
+      }
+    },
+    "by_node": {
+      "gke-b2b-gke-b2b-pool-c3c33755-t1mv": {
+        "requests": 139,
+        "share_percent": 31.026785714285715
+      },
+      "gke-b2b-gke-b2b-pool-c3c33755-n2dg": {
+        "requests": 163,
+        "share_percent": 36.38392857142857
+      },
+      "gke-b2b-gke-b2b-pool-c3c33755-3nh9": {
+        "requests": 146,
+        "share_percent": 32.589285714285715
+      }
+    }
+  },
+  "share_change_pp": {
+    "api-5497b799c8-2fgbm": -1.0359945547725786,
+    "api-5497b799c8-mljfc": 2.3032110826393293,
+    "api-5497b799c8-p7flx": -1.2672165278667507
+  },
+  "total_variation_pp": 2.3032110826393293
+}
