@@ -1,0 +1,33 @@
+{
+  "run_id": "409d27c-c346confirm700-hpa-split-check-u1690-r1",
+  "fixture_batch": "c346confirm700",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 1690,
+    "started": 1690,
+    "failed_to_start": 0,
+    "stopped": 1690
+  },
+  "journeys": 106495,
+  "successful_journeys": 106491,
+  "checked_records": {
+    "order": 53073,
+    "approval": 15729,
+    "quote": 10686
+  },
+  "backend_orders": 53073,
+  "journal_orders": 53073,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 53073,
+    "quote_sends": 10686
+  },
+  "stock": null,
+  "problems": [
+    "Locust exited with 1."
+  ],
+  "result": "fail"
+}

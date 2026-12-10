@@ -1,0 +1,6 @@
+PASS orders 1086580
+PASS cart 1113079
+PASS company 116443
+PASS max_connections 150 to 200
+PASS other PostgreSQL settings and persistence token match
+PASS new PostgreSQL process started 2026-12-09 21:18:02.393236+00

@@ -1,0 +1,33 @@
+{
+  "run_id": "409d27c-c346pool8a-hpa-split-check-u1690-r1",
+  "fixture_batch": "c346pool8a",
+  "locust_exit_code": 1,
+  "users": {
+    "planned": 1560,
+    "started": 1560,
+    "failed_to_start": 0,
+    "stopped": 1560
+  },
+  "journeys": 85209,
+  "successful_journeys": 85206,
+  "checked_records": {
+    "order": 42439,
+    "approval": 12620,
+    "quote": 8537
+  },
+  "backend_orders": 42439,
+  "journal_orders": 42439,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 42439,
+    "quote_sends": 8537
+  },
+  "stock": null,
+  "problems": [
+    "Locust exited with 1."
+  ],
+  "result": "fail"
+}

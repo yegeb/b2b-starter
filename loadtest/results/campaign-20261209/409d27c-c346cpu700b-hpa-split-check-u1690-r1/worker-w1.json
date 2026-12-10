@@ -1,0 +1,47 @@
+{
+  "worker_index": 1,
+  "users": {
+    "planned": 1690,
+    "started": 845,
+    "failed_to_start": 0,
+    "stopped": 843
+  },
+  "journeys": {
+    "browse": {
+      "ok": 26934,
+      "failed": 0,
+      "interrupted": 0
+    },
+    "cart": {
+      "ok": 13416,
+      "failed": 5,
+      "interrupted": 1
+    },
+    "approval": {
+      "ok": 7930,
+      "failed": 1,
+      "interrupted": 0
+    },
+    "quote": {
+      "ok": 5310,
+      "failed": 2,
+      "interrupted": 0
+    }
+  },
+  "journey_failures": {
+    "cart: POST /store/carts": 5,
+    "approval: POST /store/carts/{cart}/shipping-methods": 1,
+    "quote: POST /admin/order-edits/{order}/items/item/{item}": 2,
+    "cart: interrupted": 1
+  },
+  "side_effects": {
+    "orders": 26656,
+    "quote_sends": 5310
+  },
+  "generator_process_cpu_percent": {
+    "samples": 453,
+    "interval_s": 5,
+    "mean": 30.0,
+    "max": 55.7
+  }
+}

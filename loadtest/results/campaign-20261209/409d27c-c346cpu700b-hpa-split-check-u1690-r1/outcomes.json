@@ -1,0 +1,34 @@
+{
+  "run_id": "409d27c-c346cpu700b-hpa-split-check-u1690-r1",
+  "fixture_batch": "c346cpu700b",
+  "locust_exit_code": null,
+  "users": {
+    "planned": 1690,
+    "started": 1690,
+    "failed_to_start": 0,
+    "stopped": 1685
+  },
+  "journeys": 107250,
+  "successful_journeys": 107239,
+  "checked_records": {
+    "order": 53459,
+    "approval": 15917,
+    "quote": 10693
+  },
+  "backend_orders": 53459,
+  "journal_orders": 53459,
+  "orders_of_unfinished_journeys": 0,
+  "unrecorded_quote_sends": [],
+  "unrecorded_approval_requests": [],
+  "unrecorded_orders": [],
+  "side_effects": {
+    "orders": 53459,
+    "quote_sends": 10693
+  },
+  "stock": null,
+  "problems": [
+    "Locust exited with None.",
+    "The journal counts cart as {'ok': 26849, 'failed': 7, 'interrupted': 1}, summary.json as {'ok': 26848, 'failed': 7, 'interrupted': 1}."
+  ],
+  "result": "fail"
+}

@@ -654,6 +654,7 @@ The node-hours come from the workstation samples of each run, and for the time b
 
 The last measurement campaign ([#346](https://github.com/yegeb/b2b-starter/issues/346)) runs one test for each deployment choice on the release of main, backend `409d27c` and storefront `f312fc4`.
 This section holds test 1 (the HPA CPU target) and test 2 (the node count).
+Tests 3 to 5 (the API CPU request, the PostgreSQL pool and the Gateway balancing) and the combined confirmation are in [`tests-3-to-5.md`](campaign-20261209/tests-3-to-5.md).
 The run folders are in [`campaign-20261209`](campaign-20261209).
 
 ### Setup
@@ -686,7 +687,8 @@ At most 3 requests and 3 journeys failed in a step.
 - At 26 % the HPA asked for its maximum within a minute even at 150 users: the sign-in of the first users is enough.
 - At 40 % the p95 stayed within 3 % of 26 % at every step from 150 to 900 users, with 14.7 and 20.2 ready API pods on average at 150 and 300 users against 19.2 and 22, and 6 % fewer pod-minutes.
 - At 60 % the read p95 stayed the same, but the write p95 rose by 8 %, 10 % and 5 % at 300, 450 and 600 users, beyond the noise.
-- The trial-max profile now scales at 40 % (320m of the 800m request).
+- The trial-max profile then scaled at 40 % (320m of the 800m request).
+  After test 3 the request is 700m, so the profile scales at 280m.
 
 ### Test 2: node count
 
