@@ -46,14 +46,17 @@ Use columns for resource, SKU, region, unit, estimate, current rate, actual quan
 The billing account uses TRY and also pays for `project-a54d83b5-6f4d-4636-af6`, which this account cannot inspect.
 Do not attribute that project's charges to this project.
 The team reported about USD 255 of the original USD 300 credit remaining on 2 December and an estimated expiry around 24 December.
-The current credit balance and daily project charges remain **pending console figures**.
+Daily project charges remain pending.
+At about 09:06 UTC on 11 December the console showed TRY 5,969.99 of trial credit remaining and 13 days left.
+At 50.833 TRY per USD the balance is about USD 117.44.
+The credit is held in TRY, so its USD value changes with the exchange rate.
 The estimate below is not a billing statement or a current credit balance.
 
 **Budget check, 11 December 2026.** Read-only `gcloud billing budgets list` and `describe` returned the project-filtered `b2b-starter-48a trial spend` budget.
 Its amount is TRY 12,709 before credits and its current-spend thresholds are 20, 40, 60, 80 and 100 percent.
 The amount represents USD 250 at the bootstrap rate of 50.833 TRY per USD, not a live exchange rate.
 The account also has a separate TRY 1 monthly budget without a project filter.
-Neither budget reports the current credit balance.
+The budget is separate from the credit balance shown in the console.
 Check the console and the exchange rate before the next session and apply the budget gate above.
 
 **List rates, checked 11 December 2026.** These are USD rates for us-central1, before taxes, credits and negotiated discounts.
@@ -112,23 +115,26 @@ Snapshot bytes are from the 11 December inventory, not historical storage measur
 The estimates therefore cannot establish actual spending or a strict upper or lower bound.
 The Monitoring sampling and hourly machine-type assignment also introduce small timing errors.
 
-**Console actual, month to date.** The team supplied a Billing Reports export for `b2b-starter-48a`, exported on 11 December 2026.
+**Console actual, month to date.** The team supplied a Billing Reports export and Cost breakdown for `b2b-starter-48a` on 11 December 2026.
 The report period is 1-31 December, and the export covers usage recorded through the export time on 11 December.
 No other project appears in the export.
 
 | Billing Reports item | TRY | USD at 50.833 TRY per USD |
 | --- | ---: | ---: |
-| Usage cost before trial credit | 8,232.30 | about 161.95 |
-| Other savings, trial credit | -8,232.31 | about -161.95 |
-| Reported subtotal after credit | 0.00 | 0.00 |
+| Usage cost before discounts and credits | 8,232.30 | about 161.95 |
+| Spending-based discounts | -1,137.75 | about -22.38 |
+| Promotional credits, trial credit | -7,094.56 | about -139.57 |
+| Total discounts and credits | -8,232.31 | about -161.95 |
+| Reported subtotal and total | 0.00 | 0.00 |
 
-The export reports the whole usage cost as covered by trial credit, with a TRY 0.01 difference in the displayed amounts.
+The discounts and promotional credits cover the usage cost, with a TRY 0.01 difference in the displayed amounts.
+The trial credit covered TRY 7,094.56, not the full usage cost.
 At the stated rate the usage cost is USD 161.9479, about USD 161.95 when rounded to cents.
 That is USD 7.73, or about 5.0 percent, above the USD 154.22 estimate, using the estimate as the denominator.
 The periods do not match: the export includes 1 December and part of 11 December, while the estimate starts on 2 December and projects all of 11 December.
 The estimate also excludes some charges and keeps the gross GKE management fee.
 The difference is therefore not a like-for-like error measure.
-The export does not supply daily charges or the remaining credit balance.
+The export does not supply daily charges.
 
 The tentative architecture used planning quantities, not course limits.
 The current observations compare with them as follows.
@@ -166,15 +172,18 @@ The modeled 2-11 December total plus the forecast after 11 December is about USD
 As a separate planning comparison, the USD 161.95 month-to-date console usage plus USD 12.21 for 12-24 December and up to USD 0.60 for the rest of 11 December is about USD 174.76.
 This comparison uses the stated fixed exchange rate and includes a conservative full-day amount for 11 December after the export.
 It remains below the USD 225 working target, subject to omitted charges and exchange-rate changes.
-The current credit balance is still pending, so this is not clearance to run.
-Obtain the current credit balance before applying the budget gate.
+The console shows about USD 139.57 in promotional credit consumed by this project in December and about USD 117.44 remaining across the billing account at the stated rate.
+Adding the USD 12.81 gross forecast for the rest of 11 December and 12-24 December gives about USD 152.38 of project credit consumed plus forecast, against USD 257.01 consumed plus remaining.
+That forecast alone is about USD 104.63 below the reported remaining credit.
+This assumes the forecast is covered by trial credit and that the balance, exchange rate and other project usage do not change.
+Recheck the credit balance and project usage before applying the budget gate.
 
 | ID · owner | Depends on | Task and acceptance evidence |
 | --- | --- | --- |
 | P1 · Infrastructure ([#68](https://github.com/yegeb/b2b-starter/issues/68)) | A3, N2, Q3, I4, P5 | Write versioned Locust tasks, seeded fixture instructions and expected outcomes. Ensure concurrent merchant and approver actions select their own synthetic records. Record seed, mix and timings. Save a calibrated smoke result. **Status, 2 December 2026:** the tasks, fixture seeding, outcome check and run records are in [`loadtest/`](../../../loadtest/README.md), with Locust pinned to 2.47.0. The local calibration and local 10-user and 50-user smoke runs passed against the release images behind one path-routed hostname, and the backend records matched every journey ([results](../../../loadtest/results/README.md)). The default mix would exceed the P3 caps of PDFs and notifications, so P2 runs with the notification and quote document function triggers paused, and each run manifest records the trigger state ([side effects](../../../loadtest/README.md#side-effects)). The deployed calibration waits for K4 and P5. |
 | P2 · Infrastructure | P1, K5, P6 | Run fixed/HPA pairs. Capture Locust CSVs with history, the P6 telemetry export, run parameters, commit and UTC timestamps. Hit the same HTTPS routes users use. Verify results include request latency, throughput, CPU/memory, errors and replica count for both configurations. **Preflight, 3 December 2026 ([#201](https://github.com/yegeb/b2b-starter/issues/201)):** `run_load.py` refuses a `fixed` or `hpa` run when the cluster is not at the start state of that mode and records the observed HPA, API replicas and nodes in `manifest.json` ([scaling mode preflight](../../../loadtest/README.md#scaling-mode-preflight)). A fixed run names its replica count with `--api-replicas`. A read-only check on the deployed cluster refused the `hpa` mode with two nodes up after the K5 ramps and refused the `fixed` mode while the HPA existed. |
 | P3 · Infrastructure | P1, N4, Q4, Q5, I4, K4 | Run bounded async and retry checks. Record separate start, acceptance and completion times. Cap total jobs at 1,000 images, 1,000 PDFs and 10,000 notifications across the project. Track the PDF's 120,000 billed vCPU-second and 60,000 GiB-second ceilings across all three functions. Reconcile unique side effects against accepted jobs. **Status, 4 December 2026:** [`async_check.py`](../../../loadtest/README.md#async-check-p3) plans, runs and reconciles the check and refuses a run that would pass a cap. A smoke run and a full run of 25 image, 25 PDF and 185 notification jobs passed on the deployed functions: every job ended in its expected state, with one result and two derivatives for each published image, one PDF for each revision and one receipt for each send key ([results](../../../loadtest/results/README.md#async-check-p3)). A burst of 150 notifications forced 73 HTTP 429 refusals and 88 push timeouts, and Pub/Sub retries delivered every message once in effect, the last after 41 s. Duplicate deliveries of 5 notifications and 5 quote document requests left no second effect. After the runs the project had used 28 image jobs, 56 PDF jobs, 278 notification deliveries, 158 vCPU-seconds and 90 GiB-seconds. |
-| P4 · Reviewer | G1, before each run and after P2–P3 | Reprice billable resources. Allocate 35 cluster test-hours as 5 setup, 15 interactive, 8 async, 7 repeat/analysis. Stop a run for incorrect outcomes, sustained saturation of the generator, projected target overrun or insufficient remaining credit. Save ledger and usage evidence with retained-resource forecast. After each session, check that the G2 budget and its five alert thresholds still exist, and price the G6 persistent inventory. **Status, 11 December 2026:** usage evidence and a partial list-price estimate are recorded above. The project-scoped month-to-date usage cost is recorded above. Daily charges and the current credit balance remain pending. |
+| P4 · Reviewer | G1, before each run and after P2–P3 | Reprice billable resources. Allocate 35 cluster test-hours as 5 setup, 15 interactive, 8 async, 7 repeat/analysis. Stop a run for incorrect outcomes, sustained saturation of the generator, projected target overrun or insufficient remaining credit. Save ledger and usage evidence with retained-resource forecast. After each session, check that the G2 budget and its five alert thresholds still exist, and price the G6 persistent inventory. **Status, 11 December 2026:** usage evidence and a partial list-price estimate are recorded above. The project-scoped month-to-date usage cost is recorded above. The console credit balance and discount split are recorded above. Daily charges remain pending. |
 | P5 · Infrastructure ([#126](https://github.com/yegeb/b2b-starter/issues/126)) | G1 quota, G2, G6, and K4 for the smoke run | Provision the temporary Locust VM in the G6 session root: e2-standard-2, a 10 GiB boot disk, the cluster's zone and no external IP (PDF §§3.1–3.2). It reaches the public entry point through Cloud NAT. Allow SSH only through IAP TCP forwarding. Install the Locust version that the repository pins. Create the VM only for evaluation sessions. Run a smoke test against both hostnames and record generator CPU. Copy the CSV files of each run off the VM before teardown. Check that destroy removes the VM and its disk. Record VM hours against the tentative architecture's 40-hour planning estimate. **Status, 11 December 2026:** the two sessions totaled about 132.80 elapsed hours, including 119.27 hours in the final campaign, as recorded in P4. |
 | P6 · Infrastructure ([#127](https://github.com/yegeb/b2b-starter/issues/127)) | G4 Ops Agent, K2, P5 | Write a versioned telemetry export. For a run ID and a UTC window, it writes CSV series at the Locust sampling interval. The series cover desired and current API replicas, pending pods, CPU and memory for each Deployment, node count, and node CPU and memory. They also include PostgreSQL and Redis VM CPU and memory, generator CPU, and function instances and billable instance time. Read node, VM and function series from Cloud Monitoring. The G4 Ops Agent supplies VM memory, which Compute Engine does not report without an agent. Sample HPA and pod status from the cluster API. Do not enable log exports or VPC Flow Logs (PDF §3.4). On the P1 calibration run, check that each series covers the window and that the export marks gaps. Check that timestamps align with the Locust history within one interval. Record metric and log volume in P4. **Status, 2 December 2026:** the cluster sampler and the export are in [`loadtest/`](../../../loadtest/README.md#telemetry). `run_load.py --sample-cluster` runs the sampler beside Locust. The export writes the series on the 1 s grid of the Locust history, marks each gap, checks the alignment and records the metric reads and the ingested log and metric bytes for P4. Unit tests cover the series assembly, the gaps and the alignment with recorded kubectl and Cloud Monitoring responses. On the local P1 runs the grid aligned with the history. No cluster ran during this work, so the deployed check of each series waits for the first deployed calibration run. |
 
