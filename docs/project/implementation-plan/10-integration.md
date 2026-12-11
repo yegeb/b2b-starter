@@ -85,7 +85,7 @@ Section numbers refer to the PDF's printed headings, and page numbers refer to t
 | Secret Manager for runtime secrets | §3.2 | G2, G3 | Secret containers in the plan, values outside state and accessor grants for each identity. |
 | Logging and Monitoring inside the log allowance | §3.2, §3.4 | P6, P4 | Exported telemetry series. Measured log and metric volume in the ledger. |
 | Optional Cloud DNS and a Google-managed certificate | §3.2, §3.4 | G1, K4 | DNS answers and certificate state, after the HTTPS domain decision. |
-| Temporary e2-standard-2 Locust VM for up to 40 hours | §3.1, §3.3 | P5 | The VM exists only in evaluation sessions. Its hours are in the ledger. |
+| Temporary e2-standard-2 Locust VM, planned for 40 hours in the tentative architecture | §3.1, §3.3 | P5 | The VM exists only in evaluation sessions. Its hours are in the ledger. |
 | Evaluation allowance and staged load of 10, 25 and 50 users, with 100 optional. Latency, throughput, errors, CPU, memory, replicas and the time until a PDF or image is ready | §3.3 | P1, P2, P3, P6 | Run IDs, Locust CSVs, aligned telemetry and completion times. |
 | $225 working target, $75 reserve and the function usage envelope | §3, §3.2 | G1, P3, P4 | Ledger with spend, forecast and the 09 budget gate. |
 | Budget alerts at $50, $100, $150, $200 and $250, and a credit check after each session | §3.4 | G2, P4 | Budget with five thresholds before any other billable resource. Credit recorded after each session. |

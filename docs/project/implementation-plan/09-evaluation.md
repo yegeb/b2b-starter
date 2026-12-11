@@ -42,64 +42,121 @@ Use columns for resource, SKU, region, unit, estimate, current rate, actual quan
 
 ## P4 ledger and forecast
 
-**Account baseline, 2 December 2026.** The team reported about USD 255 of trial credit and 22 trial days left, so the trial ends about 24 December 2026 ([G1](07-foundation.md#g1--account-quota-and-baseline-cost-observed-2-december-2026)).
-The billing account bills in TRY. The G2 budget tracks this project's usage before credits and alerts at USD 50, 100, 150, 200 and 250 (12,709 TRY in total at 50.833 TRY per USD).
-The budget uses a fixed rate, so its alerts fire early if the lira weakens and late if it strengthens. Re-check the rate at each ledger entry and change `usd_exchange_rate` in the bootstrap root when it moves by more than 5 percent.
-The USD 225 working target leaves a USD 30 reserve against the credit. The forecast below stays far below it, so the target does not change.
+**Scope and account.** This ledger covers `b2b-starter-48a` only, in UTC.
+The billing account uses TRY and also pays for `project-a54d83b5-6f4d-4636-af6`, which this account cannot inspect.
+Do not attribute that project's charges to this project.
+The team reported about USD 255 of the original USD 300 credit remaining on 2 December and an estimated expiry around 24 December.
+The current credit balance and daily project charges in TRY and USD are **pending console figures**.
+The estimate below is not a billing statement or a current credit balance.
 
-**Rates.** Rates are the 2 December 2026 Cloud Billing Catalog prices in [G1](07-foundation.md#g1--account-quota-and-baseline-cost-observed-2-december-2026). Cloud NAT uses the PDF rates: USD 0.0014 per VM-hour, USD 0.005 per address-hour and USD 0.045 per GiB.
+**Budget check, 11 December 2026.** Read-only `gcloud billing budgets list` and `describe` returned the project-filtered `b2b-starter-48a trial spend` budget.
+Its amount is TRY 12,709 before credits and its current-spend thresholds are 20, 40, 60, 80 and 100 percent.
+The amount represents USD 250 at the bootstrap rate of 50.833 TRY per USD, not a live exchange rate.
+The account also has a separate TRY 1 monthly budget without a project filter.
+Neither budget proves the balance or charges of this project.
+Check the console and the exchange rate before the next session and apply the budget gate above.
 
-| Scope | Resource | Rate | USD per unit |
-| --- | --- | --- | ---: |
-| Session | GKE management, zonal cluster | 1 cluster-hour | 0.1000 |
-| Session | e2-standard-2 node with a 50 GiB balanced disk | 1 node-hour | 0.0738 |
-| Session | PostgreSQL e2-medium, running | 1 hour | 0.0335 |
-| Session | Redis e2-small, running | 1 hour | 0.0168 |
-| Session | Cloud NAT: address and three VMs | 1 hour | 0.0092 |
-| Session | **One-node session** | **1 hour** | **0.2333** |
-| Persistent | Boot disks 2 × 10 GiB standard, data disks 30 + 10 GiB balanced | 1 day | 0.158 |
-| Persistent | 13 active secret versions | 1 day | 0.026 |
-| Persistent | State and application buckets, topics, internal addresses, service accounts, firewall rules | 1 day | below 0.01 |
-| Persistent | **Persistent inventory after a teardown** | **1 day** | **0.19** |
+**List rates, checked 11 December 2026.** These are USD rates for us-central1, before taxes, credits and negotiated discounts.
+The [saved Cloud Billing Catalog SKUs](../cost/compute-catalog-20261211.json) give the vCPU and memory rates used for the VM prices.
+The estimate uses both vCPU and memory for each machine type.
+The [VM price page](https://cloud.google.com/products/compute/pricing), [disk and snapshot prices](https://cloud.google.com/compute/disks-image-pricing), [network prices](https://cloud.google.com/vpc/network-pricing), [load balancer prices](https://cloud.google.com/load-balancing/pricing), [GKE prices](https://cloud.google.com/kubernetes-engine/pricing), [Cloud Run prices](https://cloud.google.com/run/pricing) and [Artifact Registry prices](https://cloud.google.com/artifact-registry/pricing) define the other rates.
 
-The GKE free tier credits USD 74.40 per month against the management fee of one zonal cluster, so the real session rate is about USD 0.13 per hour. The ledger keeps the gross rate.
-Registry storage starts with K1. At USD 0.10 per GiB-month above the free 0.5 GiB, 2 GiB of images add about USD 0.005 per day.
+| Resource | List rate in USD |
+| --- | ---: |
+| `e2-small` / `e2-medium` / `e2-standard-2` / `e2-standard-4` | 0.01675 / 0.03351 / 0.06701 / 0.13402 per hour |
+| `t2d-standard-4` / `t2d-standard-8` | 0.168984 / 0.337968 per hour |
+| `c2d-standard-4` / `c2d-standard-8` | 0.181596 / 0.363192 per hour |
+| Standard / balanced persistent disk | 0.04 / 0.10 per GiB-month |
+| Standard snapshots, regional / US multi-region | 0.05 / 0.083 per GiB-month, compressed stored bytes |
+| Global static address | 0.01 per idle hour; no address charge when attached to a forwarding rule |
+| HTTPS forwarding rules / processing | 0.025 per hour for the first five / 0.008 per GiB |
+| Public NAT | 0.0014 per assigned VM-hour up to 32 VMs, 0.005 per NAT IP-hour, 0.045 per GiB processed |
+| Zonal GKE Standard management | 0.10 per cluster-hour; up to USD 74.40 monthly credit per billing account |
+| Cloud Run functions, active | 0.000024 per vCPU-second, 0.0000025 per GiB-second, 0.40 per million requests, before free tier |
+| Artifact Registry | 0.10 per GiB-month, first 0.5 GiB-month free per billing account |
 
-**Session ledger.** Times are UTC. Costs are gross estimates from the rates above, before credits. After each session the budget still had its five thresholds (`gcloud billing budgets describe`).
+The GKE credit is shared at the billing-account level, so the table below keeps the full management fee.
+The other project may also use account-level free tiers.
+The three second-generation functions have zero minimum instances.
+Monitoring reports 2,333.14 billable instance-seconds on 4-6 December, with no points returned for the other days in this query.
+Missing points are not proof of zero usage.
+Function configuration and request counts determine its final charge.
+The monitoring export reports 47.34 billion project log bytes for 2-10 December, below the [50 GiB per project monthly logging allotment](https://cloud.google.com/logging/pricing), subject to other December usage and excluded log classes.
 
-| Session | Date | Resources and hours | Estimated USD |
-| --- | --- | --- | ---: |
-| 1 · G2–G4, K2 and the first G6 teardown | 2 December 2026 | Data VMs 13:09–14:25 (1.27 h each). Cluster 13:23–14:20 (1.0 h). Node 1 for 0.8 h, node 2 for 0.35 h during the K2 peak check. NAT 13:23–14:15 (0.9 h) | 0.26 |
-| 2 · G6 recreate 1 and teardown 2 | 2 December 2026 | Cluster and NAT 14:27–14:53 (0.45 h), one node 0.4 h. Data VMs 14:34–14:54 (0.33 h each) | 0.10 |
-| 3 · G6 recreate 2 and teardown 3 | 2 December 2026 | Cluster and NAT 14:55–15:16 (0.35 h), one node 0.3 h. Data VMs 15:02–15:17 (0.25 h each) | 0.07 |
-| 4 · G6 recreate 3, K2 check and teardown 4 | 2 December 2026 | Cluster and NAT 15:41–16:02 (0.35 h), node 1 for 0.35 h, node 2 for 0.1 h. Data VMs 15:49–16:05 (0.27 h each) | 0.09 |
-| 5 · Security review fixes: recreate 4, checks and teardown 5 | 2 December 2026 | Cluster and NAT 16:19–16:48 (0.5 h), one node 0.4 h. Data VMs 16:26–16:50 (0.4 h each) | 0.10 |
-| Persistent inventory | 2 December 2026 | Disks, secrets and buckets for one day | 0.19 |
-| **Total, 2 December 2026** | | | **0.81** |
+**Daily ledger.** The resource-hours are Monitoring uptime, grouped by UTC day.
+Node-hours aggregate nodes of different sizes.
+Data-hours combine PostgreSQL, Redis and the brief G5 restore VMs.
+The cache Redis runs as a second process on the Redis VM, not a second compute VM.
+Cluster and balancer hours use the audit event intervals, rounded to 0.01 hour.
+The [usage evidence and calculation](../cost/README.md) retain machine types, rates, inputs and limitations.
+The 11 December row projects a full idle day using the inventory observed that morning.
 
-**Forecast to the end of the trial, 2 December 2026.**
+| UTC date | Node h | Data h | Locust h | Cluster h | Balancer h | Estimated USD | Actual TRY / USD |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 2 Dec | 2.85 | 6.43 | 0.00 | 3.56 | 0.00 | 0.96 | pending console figure |
+| 3 Dec | 22.32 | 36.29 | 0.00 | 18.15 | 14.09 | 5.23 | pending console figure |
+| 4 Dec | 24.09 | 43.17 | 13.37 | 21.58 | 15.30 | 6.82 | pending console figure |
+| 5 Dec | 43.32 | 29.70 | 14.97 | 14.98 | 14.72 | 10.14 | pending console figure |
+| 6 Dec | 102.84 | 48.00 | 24.00 | 24.00 | 24.00 | 25.15 | pending console figure |
+| 7 Dec | 75.58 | 47.97 | 24.00 | 24.00 | 24.00 | 22.96 | pending console figure |
+| 8 Dec | 104.00 | 48.00 | 24.00 | 24.00 | 24.00 | 31.98 | pending console figure |
+| 9 Dec | 126.87 | 47.97 | 24.00 | 24.00 | 24.00 | 40.39 | pending console figure |
+| 10 Dec | 24.78 | 23.95 | 8.28 | 11.97 | 11.76 | 10.01 | pending console figure |
+| 11 Dec, projected | 0 | 0 | 0 | 0 | 0 | 0.60 | pending console figure |
+| **Total** | **526.65** | **331.48** | **132.62** | **166.24** | **151.87** | **154.22** | **pending console figure** |
 
-| Item | Quantity | USD |
+The total uses unrounded daily estimates.
+The estimates include VM compute, node and generator disks, persistent disks, observed snapshots, the reserved address, registry storage, secrets, forwarding rules, approximate NAT VM and IP hours, measured NAT and balancer bytes, and gross cluster management.
+They exclude internet egress, build, function, bucket and operation charges.
+Snapshot bytes are from the 11 December inventory, not historical storage measurements, and deleted snapshots are missing.
+The estimates therefore cannot establish actual spending or a strict upper or lower bound.
+The Monitoring sampling and hourly machine-type assignment also introduce small timing errors.
+Compare each day with project-scoped console charges when they arrive.
+
+The tentative architecture used planning quantities, not course limits.
+The current observations compare with them as follows.
+
+| Resource | Planning quantity | Observed through 10 December |
+| --- | ---: | ---: |
+| Cluster | 200 hours | about 166.24 hours |
+| GKE nodes | 280 aggregate hours | 526.65 sampled hours |
+| PostgreSQL / Redis | 250 hours each | 165.58 / 165.66 sampled hours |
+| Balancer / NAT | 250 hours each | 151.87 balancer hours / about 166.24 cluster-hours as a NAT proxy |
+| Locust VM | 40 hours | 132.80 elapsed hours across two sessions |
+
+The final Locust VM existed from 5 December 09:01:30 to 10 December 08:17:35 UTC, about 119.27 elapsed hours and USD 7.99 of VM compute at the list rate.
+A previous 4 December session added 13.53 elapsed hours according to its teardown summary.
+Together these are about 132.80 elapsed hours and USD 8.90 of VM compute, compared with the tentative architecture's 40-hour, USD 2.69 planning estimate.
+The final VM stayed up for the multi-day final measurement campaign.
+The course assignment specifies the trial credit, not a 40-hour generator limit.
+The 132.62 Monitoring hours in the table differ from elapsed time because of sampling.
+
+**Forecast from the 11 December inventory.** Teardown ended at 11:59:58 UTC on 10 December.
+The data VMs are stopped, while 20 GiB standard boot disks, 50 GiB balanced data disks, 46 snapshots with 72.51 billion stored bytes, the global address, registry and buckets remain.
+The registry reports about 2.26 GiB.
+Cloud Monitoring reports a daily mean of about 47 MB across the buckets at the 11 December sample, less than USD 0.001 per day at the standard regional storage rate.
+The model prices these retained items and 13 secret versions at about USD 0.60 per day, with bucket storage rounded below one cent per day.
+Actual snapshot storage can change if snapshots are created, expire or are deleted.
+
+| Remaining item | Assumption | Estimated USD |
 | --- | --- | ---: |
-| One-node sessions for K1–K5, P1–P3, D2 and the demonstration | 40 h × 0.2333 | 9.33 |
-| Second node during scaling runs | 10 h × 0.0752 (node and NAT) | 0.75 |
-| HTTPS load balancer while sessions run | 30 h × 0.025 and 5 GiB × 0.008 | 0.79 |
-| Locust VM (P5) | 10 h × 0.0670 and its 10 GiB disk | 0.70 |
-| Persistent inventory | 22 days × 0.19 | 4.18 |
-| Cloud Build, registry storage and internet egress | 200 build-minutes, 2 GiB images, 5 GiB egress | 2.00 |
-| Functions, Pub/Sub, Cloud Storage operations, logging and secrets access | PDF envelope, mostly inside free tiers | 3.00 |
-| **Forecast total** | | **20.75** |
+| Retained inventory after 11 December | 13 full days, 12-24 December, at 0.60 per day | 7.80 |
+| Professor evaluation | 4 hours including `session-recreate` with `B2B_SIZING=trial-max` and `B2B_FIXED_NODE_POOL=0`, two resting `t2d-standard-4` nodes, data VMs, cluster, balancer and NAT, without Locust | 2.94 |
+| Demo recording | 2 hours at the same resting layout | 1.47 |
+| **Forecast after the 11 December row** | | **12.21** |
 
-The first day used about USD 0.81. Spent plus forecast is about USD 21, against the USD 225 target and the USD 255 credit.
-The budget gate above still applies before each run. Record the credit that the console shows after each session in this ledger.
+The modeled 2-11 December total plus forecast is about USD 166.43 before the GKE credit and other adjustments.
+Against the reported USD 255 credit on 2 December this leaves about USD 88.57 as an illustrative remainder, subject to the timing of that balance, omitted charges, account-wide usage and currency conversion.
+The total is also below the USD 225 working target on this incomplete estimate, but that is not clearance to run.
+Obtain the actual project spend and current credit balance before applying the budget gate.
 
 | ID · owner | Depends on | Task and acceptance evidence |
 | --- | --- | --- |
 | P1 · Infrastructure ([#68](https://github.com/yegeb/b2b-starter/issues/68)) | A3, N2, Q3, I4, P5 | Write versioned Locust tasks, seeded fixture instructions and expected outcomes. Ensure concurrent merchant and approver actions select their own synthetic records. Record seed, mix and timings. Save a calibrated smoke result. **Status, 2 December 2026:** the tasks, fixture seeding, outcome check and run records are in [`loadtest/`](../../../loadtest/README.md), with Locust pinned to 2.47.0. The local calibration and local 10-user and 50-user smoke runs passed against the release images behind one path-routed hostname, and the backend records matched every journey ([results](../../../loadtest/results/README.md)). The default mix would exceed the P3 caps of PDFs and notifications, so P2 runs with the notification and quote document function triggers paused, and each run manifest records the trigger state ([side effects](../../../loadtest/README.md#side-effects)). The deployed calibration waits for K4 and P5. |
 | P2 · Infrastructure | P1, K5, P6 | Run fixed/HPA pairs. Capture Locust CSVs with history, the P6 telemetry export, run parameters, commit and UTC timestamps. Hit the same HTTPS routes users use. Verify results include request latency, throughput, CPU/memory, errors and replica count for both configurations. **Preflight, 3 December 2026 ([#201](https://github.com/yegeb/b2b-starter/issues/201)):** `run_load.py` refuses a `fixed` or `hpa` run when the cluster is not at the start state of that mode and records the observed HPA, API replicas and nodes in `manifest.json` ([scaling mode preflight](../../../loadtest/README.md#scaling-mode-preflight)). A fixed run names its replica count with `--api-replicas`. A read-only check on the deployed cluster refused the `hpa` mode with two nodes up after the K5 ramps and refused the `fixed` mode while the HPA existed. |
 | P3 · Infrastructure | P1, N4, Q4, Q5, I4, K4 | Run bounded async and retry checks. Record separate start, acceptance and completion times. Cap total jobs at 1,000 images, 1,000 PDFs and 10,000 notifications across the project. Track the PDF's 120,000 billed vCPU-second and 60,000 GiB-second ceilings across all three functions. Reconcile unique side effects against accepted jobs. **Status, 4 December 2026:** [`async_check.py`](../../../loadtest/README.md#async-check-p3) plans, runs and reconciles the check and refuses a run that would pass a cap. A smoke run and a full run of 25 image, 25 PDF and 185 notification jobs passed on the deployed functions: every job ended in its expected state, with one result and two derivatives for each published image, one PDF for each revision and one receipt for each send key ([results](../../../loadtest/results/README.md#async-check-p3)). A burst of 150 notifications forced 73 HTTP 429 refusals and 88 push timeouts, and Pub/Sub retries delivered every message once in effect, the last after 41 s. Duplicate deliveries of 5 notifications and 5 quote document requests left no second effect. After the runs the project had used 28 image jobs, 56 PDF jobs, 278 notification deliveries, 158 vCPU-seconds and 90 GiB-seconds. |
-| P4 · Reviewer | G1, before each run and after P2–P3 | Reprice billable resources. Allocate 35 cluster test-hours as 5 setup, 15 interactive, 8 async, 7 repeat/analysis. Stop a run for incorrect outcomes, sustained saturation of the generator, projected target overrun or insufficient remaining credit. Save ledger and usage evidence with retained-resource forecast. After each session, check that the G2 budget and its five alert thresholds still exist, and price the G6 persistent inventory. |
-| P5 · Infrastructure ([#126](https://github.com/yegeb/b2b-starter/issues/126)) | G1 quota, G2, G6, and K4 for the smoke run | Provision the temporary Locust VM in the G6 session root: e2-standard-2, a 10 GiB boot disk, the cluster's zone and no external IP (PDF §§3.1–3.2). It reaches the public entry point through Cloud NAT. Allow SSH only through IAP TCP forwarding. Install the Locust version that the repository pins. Create the VM only for evaluation sessions. Run a smoke test against both hostnames and record generator CPU. Copy the CSV files of each run off the VM before teardown. Check that destroy removes the VM and its disk. Record VM hours against the PDF's 40-hour allowance. |
+| P4 · Reviewer | G1, before each run and after P2–P3 | Reprice billable resources. Allocate 35 cluster test-hours as 5 setup, 15 interactive, 8 async, 7 repeat/analysis. Stop a run for incorrect outcomes, sustained saturation of the generator, projected target overrun or insufficient remaining credit. Save ledger and usage evidence with retained-resource forecast. After each session, check that the G2 budget and its five alert thresholds still exist, and price the G6 persistent inventory. **Status, 11 December 2026:** usage evidence and a partial list-price estimate are recorded above. Project-scoped console charges and current credit remain pending. |
+| P5 · Infrastructure ([#126](https://github.com/yegeb/b2b-starter/issues/126)) | G1 quota, G2, G6, and K4 for the smoke run | Provision the temporary Locust VM in the G6 session root: e2-standard-2, a 10 GiB boot disk, the cluster's zone and no external IP (PDF §§3.1–3.2). It reaches the public entry point through Cloud NAT. Allow SSH only through IAP TCP forwarding. Install the Locust version that the repository pins. Create the VM only for evaluation sessions. Run a smoke test against both hostnames and record generator CPU. Copy the CSV files of each run off the VM before teardown. Check that destroy removes the VM and its disk. Record VM hours against the tentative architecture's 40-hour planning estimate. **Status, 11 December 2026:** the two sessions totaled about 132.80 elapsed hours, including 119.27 hours in the final campaign, as recorded in P4. |
 | P6 · Infrastructure ([#127](https://github.com/yegeb/b2b-starter/issues/127)) | G4 Ops Agent, K2, P5 | Write a versioned telemetry export. For a run ID and a UTC window, it writes CSV series at the Locust sampling interval. The series cover desired and current API replicas, pending pods, CPU and memory for each Deployment, node count, and node CPU and memory. They also include PostgreSQL and Redis VM CPU and memory, generator CPU, and function instances and billable instance time. Read node, VM and function series from Cloud Monitoring. The G4 Ops Agent supplies VM memory, which Compute Engine does not report without an agent. Sample HPA and pod status from the cluster API. Do not enable log exports or VPC Flow Logs (PDF §3.4). On the P1 calibration run, check that each series covers the window and that the export marks gaps. Check that timestamps align with the Locust history within one interval. Record metric and log volume in P4. **Status, 2 December 2026:** the cluster sampler and the export are in [`loadtest/`](../../../loadtest/README.md#telemetry). `run_load.py --sample-cluster` runs the sampler beside Locust. The export writes the series on the 1 s grid of the Locust history, marks each gap, checks the alignment and records the metric reads and the ingested log and metric bytes for P4. Unit tests cover the series assembly, the gaps and the alignment with recorded kubectl and Cloud Monitoring responses. On the local P1 runs the grid aligned with the history. No cluster ran during this work, so the deployed check of each series waits for the first deployed calibration run. |
 
 **Exit evidence.** Use paired charts with labeled units and sample intervals. Explain the observed bottleneck, error behavior, HPA delay and any generator limit. Cite actual outcomes. [Locust CSV output](https://docs.locust.io/en/2.37.8/configuration.html)

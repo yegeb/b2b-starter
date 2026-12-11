@@ -106,7 +106,7 @@ Check the telemetry coverage report.
 
 `infra/scripts/session-teardown.sh` destroys the VM, its disk, its service account and its role with the rest of the session root.
 It writes `locust_created`, `locust_deleted` and `locust_hours` to its `summary.txt` in `~/.local/state/b2b-starter-48a/sessions`.
-Add the hours to the P4 ledger and count them against the 40-hour allowance of the PDF.
+Add the hours to the P4 ledger and count them against the 40-hour planning estimate in the tentative architecture.
 
 To remove the VM before the end of the session, record its creation time first, then apply a plan that deletes only the generator:
 

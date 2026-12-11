@@ -276,7 +276,7 @@ locust_deletions() {
 }
 
 # locust_hours <creation time, RFC 3339> <end time, Unix seconds>: print the
-# hours between the two with two decimals, for the 40-hour P5 allowance.
+# hours between the two with two decimals, for the tentative architecture's 40-hour P5 planning estimate.
 locust_hours() {
   awk -v s="$(( $2 - $(date_s "$1") ))" 'BEGIN { printf "%.2f\n", s / 3600 }'
 }

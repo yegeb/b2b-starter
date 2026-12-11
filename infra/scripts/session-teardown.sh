@@ -13,7 +13,7 @@
 # 5. Check that only the persistent inventory remains.
 #
 # It records the hours of the Locust VM (P5), when the session had one, for
-# the 40-hour allowance.
+# the tentative architecture's 40-hour planning estimate.
 #
 # Before step 2 it checks that each data disk has a current snapshot (G5). A
 # stale backup does not stop the teardown, because the session resources cost
