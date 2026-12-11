@@ -327,7 +327,7 @@ After `terraform apply` of the persistent root, run `sudo google_metadata_script
 | `us-central1` `CPUS` | 200 | 32 | 14 |
 | `us-central1` `E2_CPUS` | 24 | 0 expected: it showed 0 in use on 5 December with 6 E2 vCPUs running, so E2 vCPUs count only toward `CPUS`. Check it before the apply | 0 |
 | `us-central1` `INSTANCES` | 24 | 9: six nodes, two data VMs, the Locust VM | 7 |
-| `us-central1` `SSD_TOTAL_GB` (balanced disks) | 500 | 340 GB: six 50 GB node disks and the 30 GB and 10 GB data disks | 240 GB |
+| `us-central1` `SSD_TOTAL_GB` (balanced disks) | 500 | 350 GB: six 50 GB node disks and the 40 GB and 10 GB data disks | 250 GB |
 | Standard persistent disks | | unchanged: three 10 GB boot disks | unchanged |
 | External addresses | | unchanged: the NAT address and the Gateway address. The nodes have no external address | unchanged |
 

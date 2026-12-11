@@ -1,157 +1,9 @@
-<p align="center">
-  <a href="https://www.medusajs.com">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://user-images.githubusercontent.com/59018053/229103275-b5e482bb-4601-46e6-8142-244f531cebdb.svg">
-    <source media="(prefers-color-scheme: light)" srcset="https://user-images.githubusercontent.com/59018053/229103726-e5b529a3-9b3f-4970-8a1f-c6af37f087bf.svg">
-    <img alt="Medusa logo" src="https://user-images.githubusercontent.com/59018053/229103726-e5b529a3-9b3f-4970-8a1f-c6af37f087bf.svg">
-    </picture>
-  </a>
-</p>
-<h1 align="center">
-  Medusa B2B Starter
-</h1>
+# CMPE 48A Cloud Computing Project
 
-<h4 align="center">
-  <a href="https://docs.medusajs.com">Documentation</a> |
-  <a href="https://www.medusajs.com">Website</a>
-</h4>
-
-<p align="center">
-  Building blocks for digital commerce
-</p>
-<p align="center">
-  <a href="https://github.com/medusajs/medusa/blob/develop/LICENSE">
-    <img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="Medusa is released under the MIT license." />
-  </a>
-  <a href="https://github.com/medusajs/medusa/blob/develop/CONTRIBUTING.md">
-    <img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg?style=flat" alt="PRs welcome!" />
-  </a>
-  <a href="https://discord.gg/xpCwq3Kfn8">
-    <img src="https://img.shields.io/badge/chat-on%20discord-7289DA.svg" alt="Discord Chat" />
-  </a>
-  <a href="https://twitter.com/intent/follow?screen_name=medusajs">
-    <img src="https://img.shields.io/twitter/follow/medusajs.svg?label=Follow%20@medusajs" alt="Follow @medusajs" />
-  </a>
-</p>
-
-# Medusa B2B Starter
-
-An official Medusa starter for B2B ecommerce, built with [Medusa](https://medusajs.com) and [Next.js 15](https://nextjs.org). It covers common business-to-business requirements out of the box and is designed to be customized and extended.
-
-## Features
-
-- **Company management** — Create and manage companies, invite employees, and assign roles
-- **Spending limits** — Set per-employee spending limits with configurable reset frequencies
-- **Approval workflows** — Require admin or sales manager approval before orders are placed
-- **Quote management** — Allow customers and merchants to negotiate quotes with messaging
-- **Order editing** — Adjust order items, pricing, and totals after placement
-- **Bulk add-to-cart** — Add multiple products to the cart at once
-- **Promotions** — Manual and automatic promotion support with free shipping progress
-- **Full ecommerce** — Products, collections, cart, checkout, and order history
-
-## Getting Started
-
-For an isolated local container demo, see [Local container preview](./docs/local-container-preview.md).
-To deploy the CMPE 48A system to Google Cloud, see [Deploy to Google Cloud](#deploy-to-google-cloud).
-
-### Deploy with Medusa Cloud
-
-The fastest way to get started is deploying with [Medusa Cloud](https://cloud.medusajs.com):
-
-1. [Create a Medusa Cloud account](https://cloud.medusajs.com)
-2. Deploy this starter directly from your dashboard
-
-### Local Installation
-
-> **Prerequisites:**
->
-> - [Node.js](https://nodejs.org/) v22.23.4+
-> - [PostgreSQL](https://www.postgresql.org/) v15+
-> - [pnpm](https://pnpm.io/) v9 (pinned to `pnpm@9.15.0` via `packageManager`)
-
-1. Clone the repository and install dependencies:
-
-```bash
-git clone https://github.com/medusajs/b2b-starter.git
-cd b2b-starter
-pnpm install
-```
-
-2. Set up environment variables for the backend:
-
-```bash
-cp apps/backend/.env.template apps/backend/.env
-```
-
-3. Set the database URL in `apps/backend/.env`:
-
-```bash
-# Replace with actual database URL, make sure the database exists.
-DATABASE_URL=postgres://postgres:@localhost:5432/medusa-b2b-starter
-```
-
-4. Keep the Cloud Storage emulator settings of the template in `apps/backend/.env`:
-
-```bash
-CLOUD_STORAGE_EMULATOR_HOST=127.0.0.1:4443
-CLOUD_STORAGE_CATALOG_BUCKET=b2b-catalog
-CLOUD_STORAGE_FILES_BUCKET=b2b-files
-```
-
-The backend stores product images that you upload in the Admin, and product imports and exports, in these buckets.
-`pnpm dev` starts the [fake-gcs-server](https://github.com/fsouza/fake-gcs-server) emulator in Docker, in the `b2b-dev-storage-emulator` container, and creates the buckets before the backend starts.
-The emulator keeps its objects in the `b2b-dev-storage` Docker volume, so uploaded images stay after a restart.
-Without Docker, the backend starts with a warning, and every file upload fails.
-
-5. Run migrations:
-
-```bash
-cd apps/backend
-pnpm medusa db:migrate
-```
-
-6. Add admin user:
-
-```bash
-cd apps/backend
-pnpm medusa user -e admin@test.com -p supersecret
-```
-
-7. Start Medusa backend:
-
-```bash
-cd apps/backend
-pnpm dev
-```
-
-8. Open the admin dashboard at `localhost:9000/app` and log in. Retrieve your publishable API key at Settings > Publishable API key.
-
-9. Set up environment variables for the storefront:
-
-```bash
-cp apps/storefront/.env.template apps/storefront/.env.local
-```
-
-10. Update `apps/storefront/.env.local` with your Medusa publishable API key:
-
-```bash
-NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY=pk_6c3...
-```
-
-11. Start storefront:
-
-```bash
-cd apps/storefront
-pnpm dev
-```
-
-The storefront runs on `http://localhost:8000`.
-
-You can also run the following command from the root to start both backend and storefront:
-
-```bash
-pnpm dev
-```
+This repository is a fork of the [Medusa B2B Starter](https://github.com/medusajs/b2b-starter), made only for the CMPE 48A Cloud Computing course at Bogazici University.
+It is educational and non-commercial, and is not affiliated with or endorsed by Medusa.
+The team is [yegeb](https://github.com/yegeb) and [borayilmazer](https://github.com/borayilmazer).
+The upstream project is copyright Medusa and distributed under the [MIT License](LICENSE).
 
 ## Deploy to Google Cloud
 
@@ -161,8 +13,9 @@ Each step links the detailed document of its area. Those documents give the opti
 The [architecture PDF](docs/project/tentative-cloud-architecture.pdf) is the target design, and the [deviation register](docs/project/implementation-plan/10-integration.md#deviations-from-the-architecture-pdf) records each change to it.
 
 Steps 3 to 6 make the first deployment, once per project.
-If the project already has the persistent and edge roots, do steps 1 and 2, start the session with [`session-recreate.sh`](infra/scripts/session-recreate.sh) as the end of step 6 describes, and continue at step 7.
-Set `B2B_SKIP_RELEASE=1` for that recreate when step 7 builds new images.
+For an existing project, complete steps 1 and 2, then start a session as described in step 6.
+Set `B2B_SKIP_RELEASE=1` when step 7 builds new images.
+The [infrastructure reference](infra/README.md) describes the scripts, sizing, operations and recovery in detail.
 Do not apply the step 4 plan with `workload_identity_bindings=false` on an existing project: it deletes the Workload Identity bindings that the workloads need.
 
 ### 1. Tools
@@ -213,8 +66,8 @@ See [First deployment, step 1](infra/README.md#first-deployment).
 
    ```sh
    terraform -chdir=infra/terraform/persistent init
-   terraform -chdir=infra/terraform/persistent plan -var workload_identity_bindings=false
-   terraform -chdir=infra/terraform/persistent apply -var workload_identity_bindings=false
+   terraform -chdir=infra/terraform/persistent plan -var-file=sizing/trial-max.tfvars -var workload_identity_bindings=false
+   terraform -chdir=infra/terraform/persistent apply -var-file=sizing/trial-max.tfvars -var workload_identity_bindings=false
    ```
 
    [`infra/terraform/persistent`](infra/terraform/persistent) makes the VPC, the firewall rules, the service accounts and their grants.
@@ -256,22 +109,33 @@ See [Public entry point (K4)](infra/README.md#public-entry-point-k4).
 
    ```sh
    terraform -chdir=infra/terraform/session init
-   terraform -chdir=infra/terraform/session apply
-   terraform -chdir=infra/terraform/persistent apply
+   terraform -chdir=infra/terraform/session plan -var-file=sizing/trial-max.tfvars -var fixed_node_pool=false
+   terraform -chdir=infra/terraform/session apply -var-file=sizing/trial-max.tfvars -var fixed_node_pool=false
+   terraform -chdir=infra/terraform/persistent plan -var-file=sizing/trial-max.tfvars
+   terraform -chdir=infra/terraform/persistent apply -var-file=sizing/trial-max.tfvars
    ```
 
 2. Restart the data VMs through the recreate script, so that their startup scripts run again with Cloud NAT in place:
 
    ```sh
    gcloud compute instances stop b2b-postgres b2b-redis --zone us-central1-a
-   B2B_SKIP_RELEASE=1 infra/scripts/session-recreate.sh
+   B2B_SIZING=trial-max B2B_FIXED_NODE_POOL=0 B2B_SKIP_RELEASE=1 infra/scripts/session-recreate.sh
    ```
 
    `B2B_SKIP_RELEASE=1` starts the session without workloads, because step 7 builds the first images.
    See [First deployment, steps 4 to 7](infra/README.md#first-deployment).
 
-From the second session on, start each session with [`session-recreate.sh`](infra/scripts/session-recreate.sh) alone.
-It applies the session root, starts both data VMs and waits until both report ready.
+From the second session on, start a resting session with:
+
+```sh
+B2B_SIZING=trial-max B2B_FIXED_NODE_POOL=0 infra/scripts/session-recreate.sh
+```
+
+For a measurement session, omit `B2B_FIXED_NODE_POOL=0` to keep all six nodes.
+Set `B2B_ENABLE_LOCUST=1` when the evaluation session needs the Locust VM.
+Do not run load tests in the resting layout: a node drain can hold quota during scale-up.
+See [sizing profiles](infra/README.md#sizing-profiles).
+The recreate script applies the session root, starts both data VMs and waits until both report ready.
 It writes the `kubectl` credentials and checks that a repeat plan of the persistent and session roots shows no changes.
 Then it deploys the release that [`infra/kubernetes/release.env`](infra/kubernetes/release.env) records.
 
@@ -294,7 +158,7 @@ Then it deploys the release that [`infra/kubernetes/release.env`](infra/kubernet
 3. Deploy the release and check it:
 
    ```sh
-   infra/scripts/deploy-release.sh
+   B2B_SIZING=trial-max infra/scripts/deploy-release.sh
    infra/scripts/verify-release.sh
    ```
 
@@ -308,12 +172,13 @@ Then it deploys the release that [`infra/kubernetes/release.env`](infra/kubernet
    Before step 8, wait until `curl https://b2b-starter-48a.site/health` returns HTTP 200.
    See [Backend release (K3)](infra/README.md#backend-release-k3).
 
-4. Create an Admin user for the operator. Type a new password at the prompt. The command sends it to the pod on stdin, so it is not in a process list or in the shell history:
+4. Replace the example email with the operator email.
+   Create an Admin user and type a new password at the prompt. The command sends it to the pod on stdin, so it is not in a process list or in the shell history:
 
    ```sh
    read -rs ADMIN_PASSWORD
    printf '%s\n' "$ADMIN_PASSWORD" | kubectl -n b2b exec -i deployment/api -- /opt/b2b/entrypoint.sh \
-     /bin/sh -c 'IFS= read -r p; exec medusa user -e "$1" -p "$p"' sh <admin email>
+     /bin/sh -c 'IFS= read -r p; exec medusa user -e "$1" -p "$p"' sh "operator@example.com"
    unset ADMIN_PASSWORD
    ```
 
@@ -324,12 +189,13 @@ Its build does not read the API: the storefront renders each catalog page on its
 Build it after step 7.
 
 1. Sign in to the Admin at `https://b2b-starter-48a.site/app` and copy the publishable key from **Settings > Publishable API Keys**. The key is a browser value, not a secret.
-2. Build and push the image:
+2. Replace `YOUR_PUBLISHABLE_KEY` with the key.
+   Build and push the image:
 
    ```sh
    NEXT_PUBLIC_MEDUSA_BACKEND_URL=https://b2b-starter-48a.site \
    NEXT_PUBLIC_BASE_URL=https://b2b-starter-48a.site \
-   NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY=<publishable key> \
+   NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY="YOUR_PUBLISHABLE_KEY" \
    RELEASE_PUSH=1 node scripts/build-release-images.mjs storefront
    ```
 
@@ -338,7 +204,7 @@ Build it after step 7.
 3. Write the image to [`release.env`](infra/kubernetes/release.env) as `STOREFRONT_IMAGE=<registry>/storefront:<tag>@sha256:<digest>`, commit `release.env` with both images and deploy again:
 
    ```sh
-   infra/scripts/deploy-release.sh
+   B2B_SIZING=trial-max infra/scripts/deploy-release.sh
    ```
 
    The script rolls out the storefront ([`storefront.yaml`](infra/kubernetes/storefront.yaml)). A Job that already succeeded for the backend digest does not run again.
@@ -389,29 +255,28 @@ The checks that sign in make their own synthetic users with generated passwords 
 
 ### 11. Autoscaling
 
-The API scales with a HorizontalPodAutoscaler, [`api-autoscaling.yaml`](infra/kubernetes/api-autoscaling.yaml): one to eight pods at 47 % of the 450m CPU request (about 212m), on one to four nodes with at most two API pods each.
-The storefront and the worker keep one pod each.
+The final [`trial-max` profile](infra/kubernetes/sizing/trial-max.env) sets the API request to 700m.
+The [API autoscaler](infra/kubernetes/api-autoscaling.yaml) scales from three to 22 pods at a 40 % CPU target.
+The storefront scales from two to three pods and the worker keeps one pod.
+The [session profile](infra/terraform/session/sizing/trial-max.tfvars) uses six `t2d-standard-4` nodes for measurements.
+The resting layout autoscales from one to six nodes.
+The [persistent profile](infra/terraform/persistent/sizing/trial-max.tfvars) uses a `c2d-standard-4` PostgreSQL VM and an `e2-standard-2` Redis VM.
+PostgreSQL has a 40 GiB data disk and the API and worker use a pool of five connections each.
+The [Gateway](infra/kubernetes/gateway.yaml) uses `LEAST_REQUEST` balancing.
 A PodDisruptionBudget in [`api.yaml`](infra/kubernetes/api.yaml) allows one unavailable API pod in both modes.
 
 1. `deploy-release.sh` applies the autoscaler by default (steps 7 and 8).
 2. For the fixed configuration of a P2 comparison, remove the autoscaler and run a fixed number of API pods, 1 to 4:
 
    ```sh
-   B2B_API_SCALING=fixed B2B_API_REPLICAS=4 infra/scripts/deploy-release.sh
+   B2B_SIZING=trial-max B2B_API_SCALING=fixed B2B_API_REPLICAS=4 infra/scripts/deploy-release.sh
    ```
 
    P2 compares the autoscaler with four fixed pods, which need two nodes even at rest, and optionally with one.
    A later release without these variables applies the autoscaler again. It keeps the fixed count for its five-minute scale-down window.
-   Start every measured run only after the baseline: the API at its baseline pod count on the baseline node count. `k5-ramp.sh` checks it before its load.
-3. Check the scaling with a stepped load through the public URL:
-
-   ```sh
-   infra/scripts/k5-ramp.sh
-   ```
-
-   It waits for the baseline, sends 2, 4, 8 and 16 parallel clients for three minutes each, samples the autoscaler, the pods and the nodes, and waits for the return to the baseline. It writes its record to `k5-ramp-<time>` in the session record directory. Run it once in each mode.
-
-See [K5 · Autoscaling](docs/project/implementation-plan/08-gke.md#k5--autoscaling-verified-3-december-2026) for the bounds, the measured ramps and the eviction check.
+   Start each measured run only after the API reaches its baseline pod and node counts.
+3. Check scaling during a measurement with the [Locust runbook](loadtest/README.md).
+   Check the HPA, pods and nodes as described in the [sizing reference](infra/README.md#sizing-profiles).
 
 ### 12. Workload generator and telemetry
 
@@ -425,7 +290,7 @@ The [Locust tests](loadtest/README.md) send the storefront and API requests of b
 
 Run the generator on the P5 VM `b2b-locust`, an optional VM of the session root.
 [`locust.md`](infra/terraform/session/locust.md) gives the saved plan with `-var enable_locust=true`, the access roles, the install on the VM and the copy of the run directories to the workstation.
-While the VM exists, start each session with `B2B_ENABLE_LOCUST=1 infra/scripts/session-recreate.sh`. Without that variable, the recreate stops before the apply when its plan deletes the VM.
+While the VM exists, start each session with `B2B_SIZING=trial-max B2B_ENABLE_LOCUST=1 infra/scripts/session-recreate.sh`. Without that variable, the recreate stops before the apply when its plan deletes the VM.
 Copy the run directories off the VM before the teardown, which deletes the VM and its disk.
 Run `export_telemetry.py` on the workstation, because the VM cannot read Cloud Monitoring.
 Keep the generator location the same in all compared runs.
@@ -458,6 +323,30 @@ See [Each cloud session](infra/README.md#each-cloud-session) and [Session teardo
 ### Known gaps
 
 - **Single-zone data (G5, [#62](https://github.com/yegeb/b2b-starter/issues/62)):** the schedule `b2b-data-snapshots` snapshots both data disks every 4 hours and keeps the snapshots for 3 days, so a restore can lose about 4 hours of writes: 4 hours plus the start delay of the schedule, at most 5 hours, which the teardown checks. The snapshots hold the PostgreSQL role password verifiers, so keep snapshot access with the project owners. The PostgreSQL TLS key stays on the boot disk ([#214](https://github.com/yegeb/b2b-starter/issues/214)). Recovery into the production role is manual. See [G5](docs/project/implementation-plan/07-foundation.md#g5--backup-and-isolated-restore) for the restore time, cost and limits.
+
+## Results
+
+The final campaign served 1,560 users at 426.2 requests per second within every SLO.
+See the [results and run artifacts](loadtest/results/) and [campaign issue #346](https://github.com/yegeb/b2b-starter/issues/346).
+
+## Local development
+
+Use Node.js 22.23.4 or later, pnpm 9.15.0, PostgreSQL 15 or later and Docker.
+See the [local container preview](docs/local-container-preview.md) for an isolated demo.
+
+1. Clone this repository and run `pnpm install` from its root.
+2. Copy `apps/backend/.env.template` to `apps/backend/.env` and set `DATABASE_URL` for an existing local database.
+3. Keep the template's Cloud Storage emulator settings.
+   `pnpm dev` starts the emulator in Docker and keeps objects in a Docker volume.
+4. Run `pnpm medusa db:migrate` in `apps/backend`.
+5. Create an Admin user with `pnpm medusa user -e <email> -p <password>` in `apps/backend`.
+   Supply your own credentials and avoid recording them in shell history.
+6. Copy `apps/storefront/.env.template` to `apps/storefront/.env.local`.
+7. Start both apps with `pnpm dev` from the root.
+8. Sign in at `http://localhost:9000/app` and copy a publishable API key from Settings.
+9. Set `NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY` in the storefront environment and restart the storefront.
+
+The storefront runs at `http://localhost:8000`.
 
 ## Project Structure
 
@@ -503,23 +392,6 @@ The repo is a pnpm workspace orchestrated by [Turborepo](https://turborepo.com).
 | `NEXT_PUBLIC_ADYEN_ENVIRONMENT` | Adyen environment, `test` or `live` (optional) |
 | `REVALIDATE_SECRET` | Secret for on-demand cache revalidation |
 
-## Building with AI Agents
-
-- [`AGENTS.md`](./AGENTS.md): commands, structure, where to find things, and conventions for coding agents.
-- Package docs: installed `@medusajs/*` packages ship an `AGENTS.md` in `node_modules/@medusajs/<pkg>/` (Medusa releases after v2.21.2).
-- [Medusa agent skills](https://docs.medusajs.com/learn/introduction/build-with-llms-ai/agentic-skills) for backend, admin, and storefront work.
-- Docs MCP server: `claude mcp add --transport http medusa https://docs.medusajs.com/mcp`
-- Medusa Cloud MCP server (Cloud users): `claude mcp add --transport http medusa-cloud https://cloud.medusajs.com/mcp`
-
-## Resources
-
-- [Medusa Documentation](https://docs.medusajs.com)
-- [Medusa B2B Commerce Recipe](https://docs.medusajs.com/resources/recipes/b2b)
-- [Build with LLMs and AI](https://docs.medusajs.com/learn/introduction/build-with-llms-ai)
-- [Medusa docs for LLMs (llms.txt)](https://docs.medusajs.com/llms.txt)
-- [Next.js Documentation](https://nextjs.org/docs)
-- [Discord Community](https://discord.gg/xpCwq3Kfn8)
-
 ## License
 
-Licensed under the [MIT License](./LICENSE).
+The upstream copyright and MIT license are in [LICENSE](LICENSE).
