@@ -3,7 +3,7 @@
 # must find every plan that deletes a Locust resource, so session-recreate.sh
 # never deletes the VM of an evaluation session, and must never take a failed
 # or empty read for a plan that keeps the VM. locust_hours gives the hours
-# that session-teardown.sh records for the 40-hour allowance.
+# that session-teardown.sh records for the tentative architecture's 40-hour planning estimate.
 set -euo pipefail
 
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
