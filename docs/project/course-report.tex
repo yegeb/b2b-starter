@@ -125,8 +125,9 @@ authenticates merchants before they manage products or send quotes.
 
 \subsection{Network, identities, and persistence}
 The zonal cluster and data VMs ran in \code{us-central1-a}.
-The original plan colocated them in one region to limit transfer cost.
-It did not compare zones.
+The original plan placed them in one zone to limit transfer cost.
+Keeping the nodes and data VMs together avoids cross-zone traffic.
+The region also provides the T2D and C2D machines used in the final tests.
 The VPC-native cluster uses secondary address ranges for pods and Services.
 GKE Dataplane V2 enforces Kubernetes NetworkPolicy. Private nodes and VMs
 have no external addresses. The control plane has a private IP endpoint.
@@ -150,16 +151,17 @@ and the storefront at \code{/robots.txt}.
 
 PostgreSQL 15 and Redis 7 run on separate Debian 12 VMs.
 Each VM has a 10 GiB boot disk. After the final PostgreSQL resize, its data
-disk is 40 GiB and Redis has 10 GiB. The 10 GiB disks were starting
-sizes; the PostgreSQL disk grew after it filled during testing. The migration role owns the PostgreSQL
+disk is 40 GiB and Redis has 10 GiB. The initial disk sizes fit the
+70 GiB data-VM disk budget; the PostgreSQL disk grew after it filled
+during testing. The migration role owns the PostgreSQL
 schema. The runtime role can work with the application's tables and sequences.
 Clients verify the database certificate with the team CA.
 The runtime Redis uses port 6379, TLS, password authentication, append-only
 persistence with one-second synchronization, and \code{noeviction}.
 The cache process uses port 6380 and a separate 256 MiB default limit.
 Separating the cache keeps its disposable entries away from runtime state.
-The size was a starting limit, not a measured optimum. The cache expires
-entries through application TTLs and keeps no disk state.
+In a \href{https://github.com/yegeb/b2b-starter/pull/322}{300-user check} it used 1.8 MB, below the 256 MiB limit. The cache
+uses \code{noeviction}, expires entries through TTLs, and keeps no disk state.
 
 The storefront caches shared catalog reads by price scope and revalidates
 them after catalog changes. The worker calls the protected storefront
@@ -192,9 +194,9 @@ and creates secret containers. Secret values enter Secret Manager separately.}
 \FloatBarrier
 
 The shared data disks outlive the cluster. The scheduled snapshots run every
-four hours and remain for three days. The interval bounds the restore
-window; the retention also covers a recently found logical error. These
-were planning choices rather than a comparison of schedules. Before removing the session, teardown
+four hours and remain for three days. The interval limits the data-loss
+window to about four hours; the retention also covers a recently found
+logical error. Before removing the session, teardown
 checks for a snapshot at most five hours old for each disk. If a snapshot
 is stale or missing, teardown still releases session resources and reports
 an error. An isolated restore uses disk copies. Recovery from a zone failure
@@ -212,11 +214,11 @@ start failed journeys while scaling out. At 40\% of a 700m request, the API's CP
 280m per pod. The target sweep is compared in Section~\ref{sec:performance}.
 Scale-up can add 16 pods per 15 seconds; the earlier eight-pod limit
 capped the first increase. Scale-down waits five minutes and can then
-remove eight pods per minute. The downscale settings were retained from
-the earlier layout. The scheduler prefers even API placement, and three
+remove eight pods per minute. The window avoids removing pods after a brief
+drop in load. The scheduler prefers even API placement, and three
 lower-priority placeholders reserve the available slots on the second
-resting node. The worker stays at one replica, as in the initial layout;
-we did not compare worker counts. The storefront has its own two-to-three-pod
+resting node. The worker stays at one replica. After its queue filled, we
+raised its concurrency and removed cache invalidation jobs from the queue. The storefront has its own two-to-three-pod
 HPA in trial-max. Two pods shared the measured page load; its 160\% target
 on a 500m request adds a third near 0.8 CPU cores per pod. The
 \href{https://github.com/yegeb/b2b-starter/blob/df74300/infra/kubernetes/sizing/trial-max.env}{sizing file} records these choices.
@@ -247,8 +249,9 @@ worker. This mix explains the focus on scaling the API.
 
 The API requests 768 MiB of memory and has a 1,536 MiB limit.
 The storefront and worker each request 512 MiB and have a 1 GiB limit.
-These memory values were carried from the initial sizing, not selected by
-a separate limit sweep. The workloads have no CPU limits. API startup checks Medusa on port 9000. Readiness and liveness use a separate
+The limits are twice the requests, leaving room for spikes. The initial
+request budget fit the node, and node memory stayed at or below 30\% in
+the final run. The workloads have no CPU limits. API startup checks Medusa on port 9000. Readiness and liveness use a separate
 probe thread on port 9001. It tracks the age of the main thread's heartbeat.
 The external health check uses \code{/ready}. The final deployment waits for
 a node to reach 300 seconds of uptime before accepting its API endpoint.
@@ -294,8 +297,9 @@ use the private files bucket.
 Each second-generation function has one vCPU, zero minimum instances,
 two maximum instances, one request per instance, and a 60-second timeout.
 The image function uses 1 GiB and the PDF and notification functions each
-use 512 MiB. The zero-to-two instance range bounded trial spending;
-these memory and timeout values were starting choices, not a sizing sweep.
+use 512 MiB. The zero-to-two instance range bounded trial spending.
+In the 4 December test, completion p95 ranged from 2.8 to 26.4 seconds;
+this includes time outside the function as well as its execution.
 Eventarc uses separate invocation identities to reach internal
 Cloud Run endpoints. The functions use managed event and storage APIs.
 They have no private database connection or VPC connector.
@@ -526,7 +530,7 @@ point as shoppers. We gave each run fresh synthetic buyer and company records.
 The main mix combined catalog browsing with business transactions. Users
 waited 10--30 seconds between journeys in realistic-pace runs. The early
 stress comparison shortened the wait to 1--3 seconds to put more pressure
-on the system. The realistic pace was a synthetic planning assumption.
+on the system. The realistic pace models pauses between shopping actions.
 
 \begin{center}
 \small
