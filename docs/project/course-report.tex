@@ -22,6 +22,11 @@
 \setlength{\parskip}{5pt plus 1pt}
 \renewcommand{\arraystretch}{1.15}
 \emergencystretch=2em
+\makeatletter
+\setlength{\@fptop}{0pt}
+\setlength{\@fpsep}{14pt}
+\setlength{\@fpbot}{0pt plus 1fil}
+\makeatother
 
 \begin{document}
 \thispagestyle{empty}
@@ -58,6 +63,7 @@ approval. Buyers can also request a quote, which the merchant can revise and
 send for the buyer to accept.
 
 We used the MIT-licensed Medusa B2B Starter for the core commerce workflows.
+Medusa is an open-source commerce framework for Node.js.
 Our work covered the Google Cloud architecture, deployment automation, and
 integration with managed cloud services. The storefront, API, and worker run
 as separate workloads. The data services retain orders and other shared records
@@ -74,7 +80,8 @@ the system within the course's cloud trial budget.
 
 \section{Cloud architecture}
 \label{sec:architecture}
-The user enters through one public HTTPS address. The Gateway sends storefront
+The user enters through one public HTTPS address. The Gateway, a Kubernetes
+resource that configures the Google Cloud load balancer, sends storefront
 requests to Next.js and commerce requests to Medusa. Medusa also serves the
 merchant's Admin dashboard. The storefront, API, and background worker each
 run in their own Deployment on Google Kubernetes Engine (GKE). The Horizontal
@@ -115,7 +122,8 @@ Browser requests use the public HTTPS address.
 The company module links employees and their spending limits to a company.
 The approval module tracks approval requests and their state. The quote module
 tracks the buyer's draft order, merchant edits, and sent revisions.
-The publication module records notification intents. The product-media module
+The publication module records notification intents, which are saved records
+of messages still to be published. The product-media module
 tracks image upload state, and the search-refresh module tracks progress through
 scheduled price changes. Medusa workflows coordinate changes across modules.
 
@@ -201,21 +209,25 @@ is manual and can lose writes made after the selected snapshot.
 
 \subsection{Scaling and request protection}
 \label{sec:scaling}
-The HPA adjusts API replicas from CPU demand. The cluster autoscaler adjusts
-the node count in the resting profile when pods cannot fit.
-The measurement profile keeps the six nodes provisioned. This removes node
+The deployment has two sizing profiles, shown in Table~\ref{tab:profiles}. The compact
+profile, named \code{default}, keeps idle use low. The full-size profile, named
+\code{trial-max}, uses the whole 32-vCPU trial quota. The HPA adjusts API
+replicas from CPU demand. In the full-size resting layout, the cluster autoscaler
+adjusts the node count when pods cannot fit. For measurements, the full-size
+profile keeps all six nodes provisioned. This removes node
 startup and drain variability, and the quota conflicts of draining nodes,
 from the final profile comparison. Three API pods stay warm because an earlier one-pod
-start failed journeys while scaling out. At 40\% of a 700m request, the API's CPU target is
-280m per pod. Section~\ref{sec:performance} compares the request, the 22-pod cap,
+start failed journeys while scaling out. The API requests 700m of CPU, or 700 millicores (0.7 of a core). At 40\% of
+that request, the API's CPU target is 280m per pod. Section~\ref{sec:performance} compares the request, the 22-pod cap,
 and the target.
 Scale-up can add 16 pods per 15 seconds; the earlier eight-pod limit
 capped the first increase. Scale-down waits five minutes and can then
 remove eight pods per minute. The scheduler prefers even API placement, and three
-lower-priority placeholders reserve the available slots on the second
-resting node. The worker stays at one replica; Section~\ref{sec:recovery} describes its
+low-priority placeholder pods reserve the available slots on the second
+resting node. A placeholder pod does no work and gives its slot to a new API pod.
+The worker stays at one replica; Section~\ref{sec:recovery} describes its
 queue change. The storefront has its own two-to-three-pod
-HPA in trial-max. Two pods shared the measured page load; its 160\% target
+HPA in the full-size profile. Two pods shared the measured page load; its 160\% target
 on a 500m request adds a third near 0.8 CPU cores per pod. The
 \href{https://github.com/yegeb/b2b-starter/blob/df74300/infra/kubernetes/sizing/trial-max.env}{sizing file} records these choices.
 
@@ -235,6 +247,7 @@ Redis VM & \code{e2-small} & \code{e2-standard-2} \\
 \end{tabularx}
 \caption{The compact profile limits idle resource use. The full-size profile
 scales to six nodes and holds all six during measurement.}
+\label{tab:profiles}
 \end{table}
 \FloatBarrier
 
@@ -266,15 +279,15 @@ lifecycle.
 Commerce transitions first change Medusa state. For an approval, the workflow
 creates the pending state and stages the notification intent.
 An order subscriber uses the placed order to stage its intent.
-The reconciliation pass can recover missing intents from committed business
-records. For a quote send, the module saves the reviewed snapshot and the
+A scheduled reconciliation job can recover missing intents from committed
+business records. For a quote send, the module saves the reviewed snapshot and the
 publication state together on the new revision. That keeps the PDF request
 recoverable if the API stops after saving the revision. The worker polls
 both stores for due records and marks them published after Pub/Sub acknowledges
 the send.
 
 An interrupted publisher can send the same business event again after its
-claim expires. It sends the same event ID on the retry. Each consumer uses
+claim on the record expires. It sends the same event ID on the retry. Each consumer uses
 stable keys and Cloud Storage preconditions to preserve the logical effect.
 For example, the quote function stores the PDF for one revision and saves
 its hash in the status object. The buyer's download passes through Medusa,
@@ -284,8 +297,8 @@ For a merchant image upload, the API records the upload and stores the private
 original. Eventarc invokes the image function on the finalized object generation.
 The function validates the image and writes 320 px and 1,024 px WebP derivatives
 and a private result. The worker verifies the result and applies it only when
-it matches the current product upload. Stock Admin files take a separate
-route. Public stock uploads go to the catalog bucket, while imports and exports
+it matches the current product upload. Files from Medusa's built-in Admin upload
+take a separate route. Public uploads go to the catalog bucket, while imports and exports
 use the private files bucket.
 
 Each second-generation function has one vCPU, zero minimum instances,
@@ -323,7 +336,7 @@ They have no private database connection or VPC connector.
   \node[card] (i2) at (5.18,.71) {Private original\\Object finalized};
   \node[card] (i3) at (8.91,.71) {Product image\\Validate and resize};
   \node[card] (i4) at (12.64,.71) {Public WebP files\\Private result};
-  \node[card] (s1) at (1.45,-.71) {API\\Stock Admin upload};
+  \node[card] (s1) at (1.45,-.71) {API\\Built-in Admin upload};
   \node[card] (s4) at (12.64,-.71) {Catalog or private\\files bucket};
   \draw[flow] (s1.east) -- (s4.west) node[midway,above,font=\scriptsize] {File provider, no processing job};
   \foreach \row in {n,q,i}{
@@ -357,7 +370,7 @@ The merchant action stores a private original. Eventarc invokes the image
 function when the object is finalized. &
 Private result and catalog derivatives. Worker checks the source generation
 before updating the product. \\
-Stock Admin upload &
+Built-in Admin upload &
 The API file provider handles the dashboard upload. &
 Catalog upload object. This path starts no processing job. \\
 \bottomrule
@@ -414,11 +427,11 @@ Confirm that the disks and other persistent resources remain.
 \end{enumerate}
 
 \paragraph{What we reproduced.}
-On 5 December, we rebuilt from application revision \code{b9d678adad31}.
+On 5 December, we rebuilt from a clean checkout of the application.\footnote{Application revision \code{b9d678adad31}.}
 We reused the persistent infrastructure in the existing cloud project,
 created a new session, and verified both images and all three function
 outcomes. This was a clean-checkout rebuild against existing resources,
-not a clean-project deployment. The \href{https://github.com/yegeb/b2b-starter/issues/73#issuecomment-7441372481}{D2 record}
+not a clean-project deployment. The \href{https://github.com/yegeb/b2b-starter/issues/73#issuecomment-7441372481}{rebuild record}
 reports the steps and their limits.
 
 \subsection{Terraform and release details}
@@ -494,7 +507,7 @@ Image completion includes worker reconciliation.}
 \end{table}
 
 The 4 December 150-message notification burst caused HTTP 429 responses and push timeouts.
-The \href{https://github.com/yegeb/b2b-starter/blob/df74300/loadtest/results/README.md#async-check-p3}{P3 record} contains the timing and delivery results.
+The \href{https://github.com/yegeb/b2b-starter/blob/df74300/loadtest/results/README.md#async-check-p3}{function test record} contains the timing and delivery results.
 Retries produced one stored receipt per message, with the last receipt after
 41 seconds. Cloud Run recorded 73 HTTP 429 responses and Pub/Sub recorded
 88 push timeouts. These are different telemetry counters. The test used
@@ -502,13 +515,13 @@ a 10-second push deadline. The final deployment allows at least 70 seconds
 for acknowledgement when the function timeout is 60 seconds, leaving a
 10-second margin for the response.
 
-The 6 December \code{async-active} mixed run kept both Pub/Sub consumers
-enabled.
-Run: \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/p2-20261206/94a8c5e-fasy-hpa-async-active-u40-r1}{94a8c5e-fasy}. Its outcome checker matched 457 notification effects and 72 quote
+On 6 December, a \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/p2-20261206/94a8c5e-fasy-hpa-async-active-u40-r1}{40-user mixed run} kept both Pub/Sub consumers
+enabled. Its outcome checker matched 457 notification effects and 72 quote
 PDFs with zero missing or duplicate effects. With the 70-second deadline, monitoring from
-06:00 to 12:00 UTC on 6 December recorded zero push timeouts across the
-rehearsal and this run. The rehearsal recorded 1,168 HTTP 500 and 36 HTTP 429
-responses, while all 755 notifications and 105 PDFs reconciled. The
+06:00 to 12:00 UTC on 6 December recorded zero push timeouts across this run and a function burst rehearsal
+earlier that morning. In the rehearsal the functions refused 1,168 deliveries
+with HTTP 500 and 36 with HTTP 429 under load. Pub/Sub retried them, and all
+755 notifications and 105 PDFs reconciled. The
 \href{https://github.com/yegeb/b2b-starter/issues/226}{deadline check}
 reports the monitoring window and counts. The deployed replacement-image
 pair also kept the newer upload and marked the older one superseded.
@@ -541,7 +554,8 @@ Quote & 10\% & Request a quote, revise the price as the merchant, and accept as 
 
 \textbf{What we varied.} We changed the number of users, their pace, and the
 deployment settings. We compared fixed replicas with autoscaling and ran
-separate tests for traffic spikes and overload recovery.
+separate tests for traffic spikes and overload recovery. We call each compared
+configuration in a test an arm.
 
 \textbf{What we measured.} We recorded requests per second, read and write p95
 latency, request and journey failures, CPU, memory, and ready replicas. A p95
@@ -549,7 +563,8 @@ of 2 seconds means at least 95\% of requests finished within 2 seconds.
 These are end-to-end request durations measured by the Locust client.
 Reads include GET, HEAD, and the read-only search POST; other requests are writes.
 A passing step required read p95 below 2 seconds, write p95 below 5 seconds,
-and each error rate at or below 0.1\%. We also compared journal orders with
+and each error rate at or below 0.1\%. Each Locust process also kept a journal of the orders and other records its
+journeys created. We compared these journal orders with
 database records to catch duplicate orders and orders committed after a
 client error. The latency limits left more than twice the slowest local
 smoke-test p95 for network and queueing. The error limit allowed about one
@@ -560,17 +575,18 @@ users at two new users per second over seven minutes. Each subsequent
 five-minute step ramped at five users per second. The scheduled loads were
 1,040, 1,300, 1,431, 1,560, and 1,690 users. The corresponding scored
 windows lasted 192, 218, 240, 240, and 240 seconds after settling.
-Cooldown lasted two minutes. The split-check steps bracketed the previous
-capacity and allowed a settling period before scoring. Two workers kept
+Cooldown lasted two minutes. The steps of the split-check scenario (Section~\ref{sec:scoring}) bracketed the
+previous capacity and allowed a settling period before scoring. Two workers kept
 the generator within its CPU budget. The six nodes were already running
 (Section~\ref{sec:scaling}). The notification
 and quote PDF triggers were paused. We tested function completion and
-retry behavior separately. The backend and storefront releases for this
-campaign were \code{409d27c01a70} and \code{f312fc4c8c7b}.
+retry behavior separately. The backend and storefront used the same releases for the whole
+campaign.\footnote{Backend \code{409d27c01a70} and storefront \code{f312fc4c8c7b}.}
 The \href{https://github.com/yegeb/b2b-starter/blob/df74300/loadtest/SCENARIOS.md}{scenario definitions} and
 \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/campaign-20261209/409d27c-c346confirm700-hpa-split-check-u1690-r1}{confirmation run manifest and results} record the settings.
 
 \subsection{Scenario and scoring details}
+\label{sec:scoring}
 The ceiling scenario raises load in 100-user increments every five minutes.
 The 8 December run scheduled steps from 500 to 1,200 users.
 The current scenario extends the schedule through 1,600.
@@ -601,12 +617,16 @@ The final run's highest passing step was \textbf{1,560 users at 426.25
 requests/s}. It served 102,301 requests and completed 14,655 journeys with
 zero failures in that four-minute window. At 1,690 users, throughput rose
 by only 6.73 requests/s and read p95 crossed the 2-second limit.
-The evaluator reconciled all 53,073 journal orders from the full run.
+Our order check found all 53,073 journal orders of the full run in the database.
 The 6 December baseline passed 500 users at 159.6 requests/s.
 The final throughput was about 2.67 times that value, with different
 configurations and dates and the same synthetic journey mix.
-These runs do not isolate a single change. The final arms ran once each
-in one zone with the notification and PDF triggers paused (Section~\ref{sec:methods}).
+These runs do not isolate a single change. The final settings ran once, and
+the read p95 of 1,889 ms at 1,560 users was close to the 2-second limit.
+The earlier \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/campaign-20261209/409d27c-c346cpu700b-hpa-split-check-u1690-r1}{700m arm}, with a 26\% target and a cap of 24 pods, gave the
+same result: it passed 1,560 users with a read p95 of 1,782 ms and failed at
+1,690 users. All runs were in one zone with the notification and PDF triggers
+paused (Section~\ref{sec:methods}).
 The result does not represent production traffic or concurrent function processing.
 See the \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/balance-20261206/cf8cd38-balf2-hpa-capacity-u500-r1}{baseline},
 \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/campaign-20261209/409d27c-c346confirm700-hpa-split-check-u1690-r1}{confirmation},
@@ -676,7 +696,7 @@ and \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/cam
 \end{tikzpicture}
 \caption{The final configuration moved the highest passing step from 1,431 to
 1,560 users. Each point is one measured step. The reference stopped after
-failing the read limit at 1,560 users. The write plot also shows its 5-second limit. Runs: \nolinkurl{409d27c-spb4-hpa-split-check-u1690-r1} and \nolinkurl{409d27c-c346confirm700-hpa-split-check-u1690-r1}.}
+failing the read limit at 1,560 users. The write plot also shows its 5-second limit.}
 \label{fig:capacity}
 \end{figure}
 
@@ -698,7 +718,7 @@ Users & Req/s & \shortstack[r]{Read p95\\(s)} & \shortstack[r]{Write p95\\(s)} &
 \bottomrule
 \end{tabular*}
 \caption{Final confirmation by scored window. Node CPU is the pool mean as
-a share of allocatable CPU. Node memory is the highest node mean as a share
+a share of allocatable CPU, the node CPU left for pods after system reservations. Node memory is the highest node mean as a share
 of allocatable memory.}
 \label{tab:confirm}
 \end{table}
@@ -707,6 +727,17 @@ of allocatable memory.}
 At 1,690 users, 2 of 103,916 HTTP requests and 2 of 14,870 journeys failed.
 Both error rates and the write p95 stayed within their limits. The step
 failed because the read p95 reached 2.423 seconds.
+
+Locust also timed each whole journey, without the pauses between journeys.
+At 1,560 users, a cart journey of eight requests, from creating the cart to
+placing the order, took 10.4 seconds at the median and 16.0 seconds at p95.
+That is about 1.3 seconds for each step at the median. At 1,040 users, the
+same journey took 2.4 and 4.7 seconds. A browse journey of five requests took
+0.9 and 2.8 seconds at 1,560 users. A shopper would notice the slower checkout
+at the highest passing step, but each step still answered within a few seconds.
+When the admission gate is full, a shopper waits up to 20 seconds and then gets
+an HTTP 503 error. The gate refused no request in the final run. It refused
+requests for about 10 seconds in the 1,800-user overload step.
 
 Both the nodes and PostgreSQL were above 90\% CPU near the limit. Node
 memory stayed at or below 30\%, and the load generator averaged 51\% CPU
@@ -804,7 +835,7 @@ failed 310 seconds into recovery, beyond the two-minute recovery allowance.
 \caption{In the 8 December spike run, the initial ramp brought 22 API pods
 and six nodes online before the jump to 960 users. CPU points are
 one-minute samples. Bars count HTTP request failures in each minute.
-The figure ends before cooldown. Run: \nolinkurl{d7896c1-fsspk-hpa-spike-u960-r1}.}
+The figure ends before cooldown.}
 \label{fig:spike}
 \end{figure}
 \FloatBarrier
@@ -826,15 +857,15 @@ The bundled layout passed 500 users at 159.6 req/s, versus 250 at 74.3 in the ea
 Idle connection timeout mismatch & Align backend and load balancer keep-alive &
 Described in Section~\ref{sec:isolation}.
 \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/p2-20261206/94a8c5e-fbrk-hpa-breakpoint-u500-r1}{Run} \\
-Inventory lock and admission: 48 failed journeys in a warm stock burst &
+Inventory lock and admission: 48 failed journeys when many buyers ordered the same low-stock item at once &
 Longer lock wait, retryable conflict, and a longer admission queue wait &
-The warm stock rerun had no failed journeys. The fixes were bundled.
+The rerun had no failed journeys. The fixes were bundled.
 \href{https://github.com/yegeb/b2b-starter/pull/257}{Lock}, \href{https://github.com/yegeb/b2b-starter/pull/288}{gate} \\
 PostgreSQL CPU: 95.3\% at 500 users & Indexes, settings, and C2D VM &
 Compared at 301 write-heavy users in Table~\ref{tab:db}.
 \href{https://github.com/yegeb/b2b-starter/pull/321}{Comparison} \\
 Repeated store and workflow reads: about 37 SQL statements per API request at 960 users &
-Separate cache Redis, shared storefront catalog, trimmed cart fields, and fewer checkpoint reads &
+Separate cache Redis, shared storefront catalog, trimmed cart fields, and no reads of unsaved workflow state &
 The 500-user comparison in Section~\ref{sec:recovery} bundled several changes. Workflow and cart changes followed that comparison.
 \href{https://github.com/yegeb/b2b-starter/pull/322}{Cache}, \href{https://github.com/yegeb/b2b-starter/pull/326}{catalog}, \href{https://github.com/yegeb/b2b-starter/pull/339}{workflow}, \href{https://github.com/yegeb/b2b-starter/pull/342}{cart}, \href{https://github.com/yegeb/b2b-starter/pull/270}{delivery} \\
 Cache invalidation filled the shared Redis queue and writes failed during recovery & Clear cache without event bus jobs &
@@ -880,8 +911,7 @@ It tested deletion of one API pod, a rollout, and draining a node.
 The pod deletion and rollout recorded no failed requests after the
 120-second recovery allowance. The drain took 6 minutes 51 seconds, beyond
 its evaluation window. The drain result does not establish recovery time
-within the target. The run reconciled all 4,743 journal orders.
-Run: \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/p2-20261206/94a8c5e-fful-hpa-failures-under-load-u120-r1}{94a8c5e-fful}.
+within the target. The \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/p2-20261206/94a8c5e-fful-hpa-failures-under-load-u120-r1}{run} reconciled all 4,743 journal orders.
 
 \begin{table}[!htbp]
 \centering\small
@@ -927,15 +957,21 @@ the table with the same load mix.
 
 \subsection{Final configuration}
 The campaign tested HPA targets, node count, CPU requests, database pool size,
-and Gateway balancing. The 40\% target used 545.7 API pod-minutes versus 579.1
-at 26\% in the target sweep. The \href{https://github.com/yegeb/b2b-starter/pull/296}{earlier 26\% target} kept the scale-up
-trigger near 210m per pod when the trial-max request rose from 700m to 800m.
-It was 208m, close to the default profile's 47\% of 450m, or 212m.
+and Gateway balancing. The 40\% target used 545.7 API pod-minutes, the ready API pods added up over
+each minute, versus 579.1 at 26\% in the target sweep. The 40\% target kept
+latency within 3\% of the 26\% target at every step. Its 6\% fewer pod-minutes
+save money only when nodes autoscale, as in the resting layout. With six fixed
+measurement nodes they save nothing. The \href{https://github.com/yegeb/b2b-starter/pull/296}{earlier 26\% target} kept the scale-up
+trigger near 210m per pod when the full-size request rose from 700m to 800m.
+It was 208m, close to the compact profile's 47\% of 450m, or 212m.
 The \href{https://github.com/yegeb/b2b-starter/pull/347}{9 December sweep} compared
 26\%, 40\%, and 60\% and selected 40\%. Every step passed in both arms, and their
 throughput differed by less than 1\% at each step.
-At the 32-vCPU limit, six nodes gave about 7.8\% more throughput than five
-at roughly 1,300 users. A pool of five kept the planned peak connections below PostgreSQL's 150
+At about 1,300 users, six nodes served 7.8\% more requests per second than five
+(401.6 against 372.4) with about half the read p95. The five-node arm passed its
+highest scheduled step of 1,411 users, so its limit was not found and five against
+six was not settled. We used six nodes because the 32-vCPU quota allows no more,
+not because six was a measured optimum. A pool of five kept the planned peak connections below PostgreSQL's 150
 connection limit. PostgreSQL's 4 GiB shared buffers and 12 GiB effective
 cache size use the VM's 16 GiB memory; the other settings were tuned with
 indexes and workflow changes, not isolated one by one.
@@ -975,7 +1011,7 @@ The reference with least-request passed that step. &
 Least-request balancing for the API and storefront Services. \\
 \bottomrule
 \end{tabularx}
-\caption{Controlled configuration arms and the chosen trial-max values.
+\caption{Controlled configuration arms and the chosen full-size values.
 }
 \end{table}
 
@@ -996,7 +1032,7 @@ Least-request balancing for the API and storefront Services. \\
 passed its highest scheduled step.}
 \end{figure}
 
-\begin{figure}[!t]
+\begin{figure}[!htbp]
 \centering
 \begin{tikzpicture}[x=1cm,y=1cm,font=\scriptsize]
   \node[anchor=west,font=\small\bfseries] at (0,1.45) {API pod-minutes};
@@ -1032,6 +1068,16 @@ At 1,800 users, it served 236.1 requests/s. Read and write p95 reached
 11.50 and 14.62 seconds. Latency returned within the targets 210--240
 seconds after demand fell. The last failed request arrived 158 seconds into
 recovery, beyond the two-minute recovery target.
+
+We did not rerun the spike or overload test on the final settings. Since those
+runs, the deployment added the 300-second node readiness gate, the 700m request
+with a 40\% target, and the fixed six-node measurement layout. The 16-pod scale-up
+step was already in the spike run. The gate removed the connection errors on
+new nodes in a later 300-user spike, but full capacity then took 358 seconds.
+At 40\%, fewer API pods would run before a spike, so more of the scale-up would
+happen during it. Six fixed nodes would avoid the quota error that limited the
+overload run to four nodes. We expect fewer failed requests in both tests, but
+we did not measure it.
 
 \subsection{Evidence behind the scaling safeguards}
 The tests below used different starting states and workloads.
@@ -1145,12 +1191,12 @@ Reported net total & 0.00 \\
 \label{tab:actual-cost}
 \end{table}
 
-The \href{https://github.com/yegeb/b2b-starter/blob/docs/cmpe48a-report-tex/docs/project/cost/compute-catalog-try-20261211.json}{Cloud Billing Catalog API} gives a December conversion rate of
+The \href{https://github.com/yegeb/b2b-starter/blob/main/docs/project/cost/compute-catalog-try-20261211.json}{Cloud Billing Catalog API} gives a December conversion rate of
 50.6773 TRY per USD for the billing currency; the remaining credit is held in TRY.
 
 \paragraph{What drove the cost.}
 The later service export shows Compute Engine as the largest charge.
-The project-filtered \href{https://github.com/yegeb/b2b-starter/blob/docs/cmpe48a-report-tex/docs/project/cost/billing-by-service-20261110-20261211.csv}{billing export} was taken on 12 December.
+The project-filtered \href{https://github.com/yegeb/b2b-starter/blob/main/docs/project/cost/billing-by-service-20261110-20261211.csv}{billing export} was taken on 12 December.
 Its total is about USD~0.68 higher than the 11 December reading because charges
 for 10 and 11 December continued to post.
 
@@ -1219,12 +1265,11 @@ We reused the \emph{Medusa B2B Starter} from \href{https://github.com/medusajs/b
 under its \href{https://github.com/medusajs/b2b-starter/blob/master/LICENSE}{MIT license}. Our work
 includes the cloud design, Terraform, Kubernetes manifests, lifecycle
 automation, backend workflow integrations, functions, and Locust tests.
-Our project baseline was \href{https://github.com/yegeb/b2b-starter/commit/fc5f49ab9e05fee4c094c9d7a5a79f6c950d2935}{fc5f49ab9e05},
-the fork main revision recorded on 19 November.
+Our project baseline was the fork's \href{https://github.com/yegeb/b2b-starter/commit/fc5f49ab9e05fee4c094c9d7a5a79f6c950d2935}{main revision} recorded on 19 November.
 The team design and implementation are in the \href{https://github.com/yegeb/b2b-starter/blob/df74300/docs/project/tentative-cloud-architecture.pdf}{architecture design},
 \href{https://github.com/yegeb/b2b-starter/tree/df74300/infra/terraform}{Terraform}, \href{https://github.com/yegeb/b2b-starter/tree/df74300/infra/kubernetes}{manifests},
 \href{https://github.com/yegeb/b2b-starter/tree/df74300/apps/functions}{functions}, \href{https://github.com/yegeb/b2b-starter/tree/df74300/apps/backend/src/workflows}{backend workflows},
-and \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest}{load tests} at revision \code{df74300}.
+and \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest}{load tests} at the final revision.\footnote{Revision \code{df74300}.}
 
 \textbf{GitHub repository}\quad\url{https://github.com/yegeb/b2b-starter}
 
