@@ -30,6 +30,7 @@
 
 \begin{document}
 \maketitle
+\clearpage
 
 \setcounter{tocdepth}{1}
 \makeatletter
@@ -954,33 +955,35 @@ single run per arm. It measures a zonal deployment under the tested workload.
 
 \section{Cost and trial credit}
 \label{sec:cost}
-The project used about \textbf{USD~139.57 of trial credit} by 11 December,
+The project used about \textbf{USD~139.99 of trial credit} by 11 December,
 after spending-based discounts. Cloud Billing reported a zero net total
-for the project. About USD~117.44 of trial credit remained across the
-billing account, which also served another project. The TRY~5,969.99
-balance is shared across those projects.
+for the project. About USD~117.80 (TRY~5,969.99) of trial credit remained across the
+billing account, which also served another project.
 
 \begin{table}[!htbp]
 \centering\small
-\begin{tabularx}{.82\linewidth}{@{}Yrr@{}}
+\begin{tabularx}{.82\linewidth}{@{}Yr@{}}
 \toprule
-Cloud Billing item & TRY & Approx.\ USD \\
+Cloud Billing item & Approx.\ USD \\
 \midrule
-Usage before discounts and credits & 8,232.30 & 161.95 \\
-\mbox{Spending-based discounts} & $-$1,137.75 & $-$22.38 \\
-Promotional trial credit applied & $-$7,094.56 & $-$139.57 \\
-Reported net total & 0.00 & 0.00 \\
+Usage before discounts and credits & 162.45 \\
+\mbox{Spending-based discounts} & $-$22.45 \\
+Promotional trial credit applied & $-$139.99 \\
+Reported net total & 0.00 \\
 \bottomrule
 \end{tabularx}
-\caption{Google Cloud Billing, 10 November--11 December 2026. The conversion uses
-50.833 TRY per USD. Displayed TRY amounts differ by 0.01 from rounding.}
+\caption{Google Cloud Billing, 10 November--11 December 2026, read on
+11 December. Rounded components differ from the net total by USD~0.01.}
 \label{tab:actual-cost}
 \end{table}
+
+The \href{https://github.com/yegeb/b2b-starter/blob/docs/cmpe48a-report-tex/docs/project/cost/compute-catalog-try-20261211.json}{Cloud Billing Catalog API} gives a December conversion rate of
+50.6773 TRY per USD for the billing currency; the remaining credit is held in TRY.
 
 \paragraph{What drove the cost.}
 The later service export shows Compute Engine as the largest charge.
 The project-filtered \href{https://github.com/yegeb/b2b-starter/blob/docs/cmpe48a-report-tex/docs/project/cost/billing-by-service-20261110-20261211.csv}{billing export} was taken on 12 December.
-Its total is TRY~34.23 higher than the 11 December reading because charges
+Its total is about USD~0.68 higher than the 11 December reading because charges
 for 10 and 11 December continued to post.
 
 \paragraph{How we controlled spending.}
@@ -988,12 +991,12 @@ We set up five alerts on the project budget, removed the cluster and load
 generator at the end of sessions, and stopped the data VMs. The retained
 resources cost an estimated USD~0.60 per idle day. The 11 December forecast,
 including time for evaluation and recording, put gross project usage at
-about USD~174.76 through 24 December. The course limit was USD~300.
+about USD~175.26 through 24 December. The course limit was USD~300.
 
 \subsection{Cost model details}
 
 The five project budget thresholds were 20, 40, 60, 80, and 100\% of
-TRY~12,709. The Cloud Billing observation was at about 09:14 UTC on
+USD~250.78 (TRY~12,709). The Cloud Billing observation was at about 09:14 UTC on
 11 December. The filter limited the report to this project. The other
 project also drew credit from the same billing account.
 
@@ -1004,26 +1007,25 @@ compared with its original 40-hour planning estimate.
 
 \begin{table}[!htbp]
 \centering\small
-\begin{tabularx}{.88\linewidth}{@{}Yrrr@{}}
+\begin{tabularx}{.88\linewidth}{@{}Yrr@{}}
 \toprule
-Service & TRY & Approx.\ USD & Share \\
+Service & Approx.\ USD & Share \\
 \midrule
-Compute Engine & 6,343.61 & 124.79 & 76.74\% \\
-Networking & 1,063.20 & 20.92 & 12.86\% \\
-Kubernetes Engine & 842.42 & 16.57 & 10.19\% \\
-Cloud Storage & 6.50 & 0.13 & 0.08\% \\
-Cloud DNS & 6.46 & 0.13 & 0.08\% \\
-Cloud Run Functions & 3.25 & 0.06 & 0.04\% \\
-Secret Manager & 1.09 & 0.02 & 0.01\% \\
-Artifact Registry & 0.00 & 0.00 & 0.00\% \\
-Cloud Pub/Sub & 0.00 & 0.00 & 0.00\% \\
+Compute Engine & 125.18 & 76.74\% \\
+Networking & 20.98 & 12.86\% \\
+Kubernetes Engine & 16.62 & 10.19\% \\
+Cloud Storage & 0.13 & 0.08\% \\
+Cloud DNS & 0.13 & 0.08\% \\
+Cloud Run Functions & 0.06 & 0.04\% \\
+Secret Manager & 0.02 & 0.01\% \\
+Artifact Registry & 0.00 & 0.00\% \\
+Cloud Pub/Sub & 0.00 & 0.00\% \\
 \midrule
-Total & 8,266.53 & 162.62 & 100.00\% \\
+Total & 163.12 & 100.00\% \\
 \bottomrule
 \end{tabularx}
 \caption{Project usage charges by service, 10 November--11 December 2026,
-exported on 12 December. Credits and discounts covered these charges.
-The conversion uses 50.833 TRY per USD.}
+exported on 12 December. Credits and discounts covered these charges.}
 \label{tab:estimated-cost}
 \end{table}
 
@@ -1032,7 +1034,7 @@ secrets, and reserved address cost an estimated USD~0.60 per day.
 The forecast allows USD~12.21 for 12--24 December, including retained resources and
 six hours for evaluation and recording in the resting layout.
 Adding that forecast and up to USD~0.60 for 11 December to the recorded
-usage gives an indicative total of USD~174.76. This is below both the
+usage gives an indicative total of USD~175.26. This is below both the
 USD~225 working target and the USD~300 trial allocation.
 Future charges depend on resource usage, the exchange rate, and any other
 draw on the shared credit.

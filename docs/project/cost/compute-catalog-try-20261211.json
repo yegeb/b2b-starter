@@ -1,0 +1,52 @@
+{
+  "skus": [
+    {
+      "name": "services/6F81-5844-456A/skus/0001-B904-8A40",
+      "skuId": "0001-B904-8A40",
+      "description": "Sole Tenancy Premium for C4 Sole Tenancy Instance Core running in Santiago",
+      "category": {
+        "serviceDisplayName": "Compute Engine",
+        "resourceFamily": "Compute",
+        "resourceGroup": "CPU",
+        "usageType": "OnDemand"
+      },
+      "serviceRegions": [
+        "southamerica-west1"
+      ],
+      "pricingInfo": [
+        {
+          "summary": "",
+          "pricingExpression": {
+            "usageUnit": "h",
+            "displayQuantity": 1,
+            "tieredRates": [
+              {
+                "startUsageAmount": 0,
+                "unitPrice": {
+                  "currencyCode": "TRY",
+                  "units": "0",
+                  "nanos": 251103735
+                }
+              }
+            ],
+            "usageUnitDescription": "hour",
+            "baseUnit": "s",
+            "baseUnitDescription": "second",
+            "baseUnitConversionFactor": 3600
+          },
+          "currencyConversionRate": 50.677349998821242,
+          "effectiveTime": "2026-12-11T00:00:00Z"
+        }
+      ],
+      "serviceProviderName": "Google",
+      "geoTaxonomy": {
+        "type": "REGIONAL",
+        "regions": [
+          "southamerica-west1"
+        ]
+      }
+    }
+  ],
+  "nextPageToken": "MQ=="
+}
+
