@@ -463,7 +463,7 @@ Image completion includes worker reconciliation.}
 \label{tab:async}
 \end{table}
 
-The 150-message notification burst caused HTTP 429 responses and push timeouts.
+The 4 December 150-message notification burst caused HTTP 429 responses and push timeouts.
 The \href{https://github.com/yegeb/b2b-starter/blob/df74300/loadtest/results/README.md#async-check-p3}{P3 record} contains the timing and delivery results.
 Retries produced one stored receipt per message, with the last receipt after
 41 seconds. Cloud Run recorded 73 HTTP 429 responses and Pub/Sub recorded
@@ -474,7 +474,13 @@ for acknowledgement when the function timeout is 60 seconds.
 The 6 December \code{async-active} mixed run kept both Pub/Sub consumers
 enabled.
 Run: \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/p2-20261206/94a8c5e-fasy-hpa-async-active-u40-r1}{94a8c5e-fasy}. Its outcome checker matched 457 notification effects and 72 quote
-PDFs with zero missing or duplicate effects. The deployed replacement-image
+PDFs with zero missing or duplicate effects. With the 70-second deadline, monitoring from
+06:00 to 12:00 UTC on 6 December recorded zero push timeouts across the
+rehearsal and this run. The rehearsal recorded 1,168 HTTP 500 and 36 HTTP 429
+responses, while all 755 notifications and 105 PDFs reconciled. The
+\href{https://github.com/yegeb/b2b-starter/issues/226}{deadline check}
+reports the monitoring window and counts. The final capacity runs paused the
+notification and PDF triggers, so we measured the functions separately. The deployed replacement-image
 pair also kept the newer upload and marked the older one superseded.
 The local image test separately delivered an older result after the newer one
 published and repeated the check after a worker restart.
@@ -574,7 +580,7 @@ and \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/cam
 \begin{figure}[!htbp]
 \centering
 \begin{tikzpicture}[
-  x=1.14cm,y=1.04cm,font=\scriptsize,
+  x=.72cm,y=1.04cm,font=\scriptsize,
   axis/.style={draw=ink!80},
   grid/.style={draw=ink!15},
   refline/.style={draw=rustcurve,thick,dashed,mark=x,mark size=1.8pt},
@@ -582,7 +588,7 @@ and \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/cam
     mark options={fill=tealcurve}}
 ]
   \begin{scope}
-    \node[anchor=west,font=\small\bfseries] at (0,3.45) {HTTP throughput (requests/s)};
+    \node[anchor=west,font=\scriptsize\bfseries] at (0,3.45) {HTTP requests/s};
     \foreach \yy/\lab in {0/300,1/350,2/400,3/450}{
       \draw[grid] (0,\yy) -- (4.22,\yy);
       \node[anchor=east] at (-.09,\yy) {\lab};
@@ -590,13 +596,13 @@ and \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/cam
     \draw[axis] (0,3) -- (0,0) -- (4.22,0);
     \foreach \xx/\lab in {0/1040,1.6/1300,2.406/1431,3.2/1560,4/1690}{
       \draw[axis] (\xx,0) -- (\xx,-.07);
-      \node[below] at (\xx,-.07) {\lab};
+      \node[below,rotate=55,anchor=north east] at (\xx,-.07) {\lab};
     }
     \draw[refline] plot coordinates {(0,.8482) (1.6,2.0312) (2.406,2.2926) (3.2,2.2572)};
     \draw[confline] plot coordinates {(0,.7812) (1.6,1.866) (2.406,2.308) (3.2,2.525) (4,2.6596)};
   \end{scope}
-  \begin{scope}[xshift=7.45cm]
-    \node[anchor=west,font=\small\bfseries] at (0,3.45) {Read latency p95 (seconds)};
+  \begin{scope}[xshift=5.25cm]
+    \node[anchor=west,font=\scriptsize\bfseries] at (0,3.45) {Read p95 (seconds)};
     \foreach \yy/\lab in {0/0,1/1,2/2,3/3}{
       \draw[grid] (0,\yy) -- (4.22,\yy);
       \node[anchor=east] at (-.09,\yy) {\lab};
@@ -604,22 +610,38 @@ and \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/cam
     \draw[axis] (0,3) -- (0,0) -- (4.22,0);
     \foreach \xx/\lab in {0/1040,1.6/1300,2.406/1431,3.2/1560,4/1690}{
       \draw[axis] (\xx,0) -- (\xx,-.07);
-      \node[below] at (\xx,-.07) {\lab};
+      \node[below,rotate=55,anchor=north east] at (\xx,-.07) {\lab};
     }
     \draw[densely dotted,semithick] (0,2) -- (4.22,2)
       node[pos=.33,above] {2 s limit};
     \draw[refline] plot coordinates {(0,.3016) (1.6,.6803) (2.406,1.3453) (3.2,2.1163)};
     \draw[confline] plot coordinates {(0,.287) (1.6,.9518) (2.406,1.2059) (3.2,1.8886) (4,2.4231)};
   \end{scope}
-  \node at (5.37,-.61) {Concurrent Locust users (scheduled steps)};
-  \draw[refline] plot coordinates {(2,-.99) (2.34,-.99) (2.68,-.99)};
-  \node[anchor=west] at (2.83,-.99) {Six-node reference};
-  \draw[confline] plot coordinates {(6.3,-.99) (6.64,-.99) (6.98,-.99)};
-  \node[anchor=west] at (7.13,-.99) {Combined confirmation};
+  \begin{scope}[xshift=10.5cm]
+    \node[anchor=west,font=\scriptsize\bfseries] at (0,3.45) {Write p95 (seconds)};
+    \foreach \yy/\lab in {0/0,1/2,2/4,3/6}{
+      \draw[grid] (0,\yy) -- (4.22,\yy);
+      \node[anchor=east] at (-.09,\yy) {\lab};
+    }
+    \draw[axis] (0,3) -- (0,0) -- (4.22,0);
+    \foreach \xx/\lab in {0/1040,1.6/1300,2.406/1431,3.2/1560,4/1690}{
+      \draw[axis] (\xx,0) -- (\xx,-.07);
+      \node[below,rotate=55,anchor=north east] at (\xx,-.07) {\lab};
+    }
+    \draw[densely dotted,semithick] (0,2.5) -- (4.22,2.5)
+      node[pos=.33,above] {5 s limit};
+    \draw[refline] plot coordinates {(0,.4717) (1.6,.93225) (2.406,1.39415) (3.2,1.80885)};
+    \draw[confline] plot coordinates {(0,.48345) (1.6,1.2866) (2.406,1.48275) (3.2,1.80915) (4,2.151)};
+  \end{scope}
+  \node at (9.4,-1.15) {Concurrent Locust users (scheduled steps)};
+  \draw[refline] plot coordinates {(3.3,-1.53) (3.7,-1.53) (4.1,-1.53)};
+  \node[anchor=west] at (4.3,-1.53) {Six-node reference};
+  \draw[confline] plot coordinates {(10.7,-1.53) (11.1,-1.53) (11.5,-1.53)};
+  \node[anchor=west] at (11.7,-1.53) {Combined confirmation};
 \end{tikzpicture}
 \caption{The final configuration moved the highest passing step from 1,431 to
 1,560 users. Each point is one measured step. The reference stopped after
-failing the read limit at 1,560 users. Runs: \nolinkurl{409d27c-spb4-hpa-split-check-u1690-r1} and \nolinkurl{409d27c-c346confirm700-hpa-split-check-u1690-r1}.}
+failing the read limit at 1,560 users. The write plot also shows its 5-second limit. Runs: \nolinkurl{409d27c-spb4-hpa-split-check-u1690-r1} and \nolinkurl{409d27c-c346confirm700-hpa-split-check-u1690-r1}.}
 \label{fig:capacity}
 \end{figure}
 
@@ -753,14 +775,47 @@ The figure ends before cooldown. Run: \nolinkurl{d7896c1-fsspk-hpa-spike-u960-r1
 \FloatBarrier
 
 \paragraph{What changed across the campaign.}
-The early 25-user stress comparison missed the latency targets in both
-the fixed and autoscaled layouts. Node CPU was the first clear limit.
-After the team changed pod placement and node hardware, a 500-user step
-passed at about 160 requests/s. At that load, PostgreSQL reached 95\% CPU.
-A write-heavy experiment showed that database settings, indexes, and a VM
-resize reduced CPU use. A later run passed at 1,200 users. During recovery,
-the shared Redis queue filled and writes failed. These tests explain why
-the final design combined API scaling with changes to the data path.
+The early stress tests identified the node CPU limit. Later tests exposed
+limits in the database, the shared queue, and scale-up. The table summarizes
+the fixes and the measured comparisons.
+
+\begin{table}[!htbp]
+\centering\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{.27\linewidth}L{.30\linewidth}Y@{}}
+\toprule
+Limit and evidence & Change & Result and scope \\
+\midrule
+Node CPU: busiest node 102--106\% in the early runs & Spread API pods and use T2D nodes &
+The bundled layout passed 500 users at 159.6 req/s, versus 250 at 74.3 in the earlier capacity run.
+\href{https://github.com/yegeb/b2b-starter/blob/df74300/loadtest/results/README.md}{Runs} \\
+Idle connection timeout mismatch & Align backend and load balancer keep-alive &
+The repeated catalog ramp had 12,090 requests and no errors.
+\href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/p2-20261206/94a8c5e-fbrk-hpa-breakpoint-u500-r1}{Run} \\
+Inventory lock and admission: 48 failed journeys in a warm stock burst &
+Longer lock wait, retryable conflict, and a longer admission queue wait &
+The warm stock rerun had no failed journeys. The fixes were bundled.
+\href{https://github.com/yegeb/b2b-starter/pull/257}{Lock}, \href{https://github.com/yegeb/b2b-starter/pull/288}{gate} \\
+PostgreSQL CPU: 95.3\% at 500 users & Indexes, settings, and C2D VM &
+At 301 write-heavy users, CPU fell from 93.9\% to 47.1\% across the bundled changes.
+\href{https://github.com/yegeb/b2b-starter/pull/321}{Comparison} \\
+Repeated store and workflow reads: about 37 SQL statements per API request at 960 users &
+Separate cache Redis, shared storefront catalog, trimmed cart fields, and fewer checkpoint reads &
+The later 500-user comparison bundled these and other changes. Read and write p95 fell from 401/1,057 to 122/391 ms.
+\href{https://github.com/yegeb/b2b-starter/pull/322}{Cache}, \href{https://github.com/yegeb/b2b-starter/pull/326}{catalog}, \href{https://github.com/yegeb/b2b-starter/pull/339}{workflow}, \href{https://github.com/yegeb/b2b-starter/pull/342}{cart}, \href{https://github.com/yegeb/b2b-starter/pull/270}{delivery} \\
+Cache invalidation filled the shared Redis queue and writes failed during recovery & Clear cache without event bus jobs &
+The change removes the duplicate jobs. An isolated capacity effect was not measured.
+\href{https://github.com/yegeb/b2b-starter/pull/340}{Change} \\
+New nodes and terminating pods had connection errors & 300-second readiness gate and 60-second shutdown delay &
+The gate check had no backend connection failures in 43,372 requests. The shutdown check had none in 5,638 requests.
+\href{https://github.com/yegeb/b2b-starter/pull/337}{Gate}, \href{https://github.com/yegeb/b2b-starter/pull/333}{shutdown} \\
+PostgreSQL disk filled at 30 GiB & Snapshot and expand to 40 GiB &
+Service was restored and a fresh batch supplied the five-node result.
+\href{https://github.com/yegeb/b2b-starter/blob/df74300/loadtest/results/README.md}{Record} \\
+\bottomrule
+\end{tabularx}
+\caption{Bottlenecks and changes observed during the campaign.}
+\end{table}
+\FloatBarrier
 
 \subsection{Fixed replicas and the early HPA}
 In the selected 25-user stress pair on 5 December, four fixed pods served
