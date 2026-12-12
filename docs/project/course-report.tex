@@ -92,6 +92,8 @@ handles queued work in a separate process.
   \node[box] (nat) at (12.42,5.84) {Cloud NAT};
   \node[box] (managed) at (7.26,0.47)
     {Pub/Sub, Eventarc, functions, and Cloud Storage};
+  \node[box,font=\scriptsize] (support) at (7.26,-.55)
+    {Artifact Registry $\cdot$ Secret Manager $\cdot$ Cloud Monitoring $\cdot$ Terraform state bucket};
 
   \draw[flow] (users.east) -| (gateway.north);
   \draw[flow] ([xshift=-7mm]gateway.south) -- (6.56,6.04) -| (shop.north);
@@ -111,7 +113,8 @@ handles queued work in a separate process.
   \node[above,font=\scriptsize] at (1.62,.47) {API and worker};
 \end{tikzpicture}
 \caption{Request and data paths. The Locust VM uses Cloud NAT to reach the same
-public entry point as users. Figure~\ref{fig:async} traces the event paths.}
+public entry point as users. The lower box lists supporting services.
+Figure~\ref{fig:async} traces the event paths.}
 \label{fig:architecture}
 \end{figure}
 
@@ -330,6 +333,9 @@ They have no private database connection or VPC connector.
   \node[card] (i2) at (5.18,.71) {Private original\\Object finalized};
   \node[card] (i3) at (8.91,.71) {Product image\\Validate and resize};
   \node[card] (i4) at (12.64,.71) {Public WebP files\\Private result};
+  \node[card] (s1) at (1.45,-.71) {API\\Stock Admin upload};
+  \node[card] (s4) at (12.64,-.71) {Catalog or private\\files bucket};
+  \draw[flow] (s1.east) -- (s4.west) node[midway,above,font=\scriptsize] {File provider, no processing job};
   \foreach \row in {n,q,i}{
     \draw[flow] (\row 1.east) -- (\row 2.west);
     \draw[flow] (\row 2.east) -- (\row 3.west);
@@ -338,6 +344,7 @@ They have no private database connection or VPC connector.
 \end{tikzpicture}
 \caption{The three managed event paths. Medusa serves authorized PDF downloads.
 The worker reads the private image result before attaching a public image.
+Notification capture stores messages and does not send email.
 }
 \label{fig:async}
 \end{figure}
@@ -379,6 +386,8 @@ Terraform uses separate configurations for bootstrap, persistent resources,
 the public gateway, the cluster session, and the functions. Each configuration
 has its own Terraform state. This lets the team remove temporary compute
 while retaining data, network settings, and the public address.
+The \href{https://github.com/yegeb/b2b-starter/blob/df74300/README.md}{root README} gives the full procedure.
+The \href{https://github.com/yegeb/b2b-starter/tree/df74300/infra/scripts}{scripts} and \href{https://github.com/yegeb/b2b-starter/tree/df74300/infra/kubernetes}{manifests} are at the same revision.
 
 \begin{enumerate}
 \item \textbf{Prepare the project.} Verify cloud permissions, regional quota,
@@ -418,7 +427,9 @@ Confirm that the disks and other persistent resources remain.
 On 5 December, we rebuilt from application revision \code{b9d678adad31}.
 We reused the persistent infrastructure in the existing cloud project,
 created a new session, and verified both images and all three function
-outcomes.
+outcomes. This was a clean-checkout rebuild against existing resources,
+not a clean-project deployment. The \href{https://github.com/yegeb/b2b-starter/issues/73#issuecomment-7441372481}{D2 record}
+reports the steps and their limits.
 
 \subsection{Terraform and release details}
 The Terraform state bucket retains earlier state versions. The data disk
@@ -451,6 +462,7 @@ The storefront build check reproduced a build failure and verified the fix.
 Local Locust calibration exercised all four journeys. The 10- and 50-user
 smoke runs completed 430 and 602 journeys, respectively, with no failed
 requests. The recorded orders, approvals, and quotes matched the backend.
+The \href{https://github.com/yegeb/b2b-starter/blob/df74300/loadtest/results/README.md}{results index} records the runs and their IDs.
 
 \subsection{Checks on the deployed system}
 The 5 December rebuild passed 36 release checks and 63 public checks. The
@@ -485,11 +497,13 @@ Approval request to captured receipt & 10 & 0.86 s & 2.96 s \\
 \bottomrule
 \end{tabular}
 \caption{Function timing on 4 December. Completion starts at request acceptance
-and ends at the stored result. Image completion includes worker reconciliation.}
+response and ends at the server timestamp of the stored result.
+Image completion includes worker reconciliation.}
 \label{tab:async}
 \end{table}
 
 The 150-message notification burst caused HTTP 429 responses and push timeouts.
+The \href{https://github.com/yegeb/b2b-starter/blob/df74300/loadtest/results/README.md#async-check-p3}{P3 record} contains the timing and delivery results.
 Retries produced one stored receipt per message, with the last receipt after
 41 seconds. Cloud Run recorded 73 HTTP 429 responses and Pub/Sub recorded
 88 push timeouts. These are different telemetry counters. The test used
@@ -497,7 +511,8 @@ a 10-second push deadline. The final deployment allows at least 70 seconds
 for acknowledgement when the function timeout is 60 seconds.
 
 The 6 December \code{async-active} mixed run kept both Pub/Sub consumers
-enabled. Its outcome checker matched 457 notification effects and 72 quote
+enabled.
+Run: \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/p2-20261206/94a8c5e-fasy-hpa-async-active-u40-r1}{94a8c5e-fasy}. Its outcome checker matched 457 notification effects and 72 quote
 PDFs with zero missing or duplicate effects. The deployed replacement-image
 pair also kept the newer upload and marked the older one superseded.
 The local image test separately delivered an older result after the newer one
@@ -532,6 +547,8 @@ separate tests for traffic spikes and overload recovery.
 \textbf{What we measured.} We recorded requests per second, read and write p95
 latency, request and journey failures, CPU, memory, and ready replicas. A p95
 of 2 seconds means at least 95\% of requests finished within 2 seconds.
+These are end-to-end request durations measured by the Locust client.
+Reads include GET, HEAD, and the read-only search POST; other requests are writes.
 A passing step required read p95 below 2 seconds, write p95 below 5 seconds,
 and each error rate at or below 0.1\%. We also compared journal orders with
 database records to catch duplicate orders and orders committed after a
@@ -547,6 +564,8 @@ startup during the final comparison. The notification
 and quote PDF triggers were paused. We tested function completion and
 retry behavior separately. The backend and storefront releases for this
 campaign were \code{409d27c01a70} and \code{f312fc4c8c7b}.
+The \href{https://github.com/yegeb/b2b-starter/blob/df74300/loadtest/SCENARIOS.md}{scenario definitions} and
+\href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/campaign-20261209/409d27c-c346confirm700-hpa-split-check-u1690-r1}{confirmation run manifest and results} record the settings.
 
 \subsection{Scenario and scoring details}
 The ceiling scenario raises load in 100-user increments every five minutes.
@@ -580,7 +599,16 @@ The final run's highest passing step was \textbf{1,560 users at 426.25
 requests/s}. It served 102,301 requests and completed 14,655 journeys with
 zero failures in that four-minute window. At 1,690 users, throughput rose
 by only 6.73 requests/s and read p95 crossed the 2-second limit.
-The evaluator reconciled all 53,073 journal orders from the run.
+The evaluator reconciled all 53,073 journal orders from the full run.
+The 6 December baseline passed 500 users at 159.6 requests/s.
+The final throughput was about 2.67 times that value, with different
+configurations and dates and the same synthetic journey mix.
+These runs do not isolate a single change. The final arms ran once each
+in one zone, and the notification and PDF triggers were paused.
+The result does not represent production traffic or concurrent function processing.
+See the \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/balance-20261206/cf8cd38-balf2-hpa-capacity-u500-r1}{baseline},
+\href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/campaign-20261209/409d27c-c346confirm700-hpa-split-check-u1690-r1}{confirmation},
+and \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/campaign-20261209/409d27c-spb4-hpa-split-check-u1690-r1}{six-node reference}.
 
 \begin{figure}[!htbp]
 \centering
@@ -630,7 +658,7 @@ The evaluator reconciled all 53,073 journal orders from the run.
 \end{tikzpicture}
 \caption{The final configuration moved the highest passing step from 1,431 to
 1,560 users. Each point is one measured step. The reference stopped after
-failing the read limit at 1,560 users.}
+failing the read limit at 1,560 users. Runs: \nolinkurl{409d27c-spb4-hpa-split-check-u1690-r1} and \nolinkurl{409d27c-c346confirm700-hpa-split-check-u1690-r1}.}
 \label{fig:capacity}
 \end{figure}
 
@@ -675,7 +703,7 @@ settings on the same six-node layout.
 In an earlier test, the API started with three ready pods and the cluster had
 two nodes. The initial 240 users started the scale-out. All 22 API pods
 were ready after about two minutes, before the load jumped to 960.
-The spike therefore shows how the system prepared for higher load during
+The \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/final-20261208/d7896c1-fsspk-hpa-spike-u960-r1}{spike run} shows how the system prepared for higher load during
 the initial ramp. It recorded 57 failed HTTP requests across the run, and
 the journey failure rate of 0.101\% exceeded the 0.1\% target. One request
 failed 310 seconds into recovery, beyond the two-minute recovery allowance.
@@ -758,7 +786,7 @@ failed 310 seconds into recovery, beyond the two-minute recovery allowance.
 \caption{In the 8 December spike run, the initial ramp brought 22 API pods
 and six nodes online before the jump to 960 users. CPU points are
 one-minute samples. Bars count HTTP request failures in each minute.
-The figure ends before cooldown.}
+The figure ends before cooldown. Run: \nolinkurl{d7896c1-fsspk-hpa-spike-u960-r1}.}
 \label{fig:spike}
 \end{figure}
 \FloatBarrier
@@ -780,6 +808,7 @@ HPA (one to four pods) served 8.48 requests/s with p95 of 4.63 and
 17.05 seconds. Fixed four recorded zero request and journey errors.
 HPA recorded 0.35\% request errors and 2.47\% journey errors.
 Both arms missed the latency targets.
+The \href{https://github.com/yegeb/b2b-starter/blob/df74300/loadtest/results/p2-20261205/session.json}{session record} identifies the compared runs.
 
 The busiest node reached about 102--106\% of allocatable CPU in the early
 runs. PostgreSQL and Redis used less of their CPU budgets.
@@ -801,6 +830,7 @@ The pod deletion and rollout recorded no failed requests after the
 120-second recovery allowance. The drain took 6 minutes 51 seconds, beyond
 its evaluation window. The drain result does not establish recovery time
 within the target. The run reconciled all 4,743 journal orders.
+Run: \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/p2-20261206/94a8c5e-fful-hpa-failures-under-load-u120-r1}{94a8c5e-fful}.
 
 \begin{table}[!htbp]
 \centering\small
@@ -814,7 +844,7 @@ C2D with indexes and settings & 113.8 & 377 & 761 & 47.1\% \\
 \bottomrule
 \end{tabularx}
 \caption{7 December database comparison at 301 users with the write-heavy
-mix. All measured arms ran on five GKE nodes.}
+mix. All measured arms ran on five GKE nodes. The \href{https://github.com/yegeb/b2b-starter/blob/df74300/loadtest/results/db-capacity-20261207/session.json}{session record} lists the run IDs.}
 \end{table}
 \FloatBarrier
 
@@ -841,6 +871,7 @@ The six-node reference used 800m and a 26\% target, with 20 API pods serving
 in each scored window. All 22 API pods served across the scored windows in
 the confirmation. These runs compare the combined settings. The separate
 arms provide evidence for each choice.
+The \href{https://github.com/yegeb/b2b-starter/blob/df74300/loadtest/results/README.md#final-campaign-9-december-2026}{campaign record} links each arm and its run ID.
 
 \begin{table}[!htbp]
 \centering\small
@@ -885,7 +916,8 @@ All 13,268 journal orders matched the backend exactly once.
 The 960-user plateaus compared HPA targets of 26\% and 40\%, with a cap of
 22 pods. They served 310.1 and 313.8 requests/s in the scored windows.
 Read and write p95 were 403 and 966 ms at 26\%, and 278 and 827 ms at 40\%.
-Both were at the cap during measurement, and their ramps differed. The
+Both were at the cap during measurement, and their ramps differed.
+The \href{https://github.com/yegeb/b2b-starter/blob/df74300/loadtest/results/README.md#hpa-target-at-960-users-314}{plateau record} identifies both runs. The
 later target sweep compared loads that included steps below the cap.
 
 The four-node overload run passed through 600, 1,800, and 600 users.
@@ -896,7 +928,7 @@ recovery, beyond the two-minute recovery target.
 
 \subsection{Evidence behind the scaling safeguards}
 The tests below used different starting states and workloads.
-Each observation applies to its recorded comparison.
+Each observation applies to its recorded comparison. The \href{https://github.com/yegeb/b2b-starter/blob/df74300/loadtest/results/README.md}{results index} links the run IDs, manifests, and telemetry for these comparisons.
 
 \begin{table}[!htbp]
 \centering\small
@@ -965,7 +997,8 @@ single run per arm. It measures a zonal deployment under the tested workload.
 The project used about \textbf{USD~139.57 of trial credit} by 11 December,
 after spending-based discounts. Cloud Billing reported a zero net total
 for the project. About USD~117.44 of trial credit remained across the
-billing account, which also served another project.
+billing account, which also served another project. The TRY~5,969.99
+balance is shared across those projects.
 
 \begin{table}[!htbp]
 \centering\small
@@ -989,8 +1022,8 @@ In the USD~154.22 resource estimate, VM compute accounted for USD~114.92,
 including GKE nodes, the two data VMs, and the load generator. GKE management
 added USD~16.62 and networking added USD~15.94. The remaining modeled charges
 came from disks and resources kept between sessions. These are list-price
-estimates. The billing record above gives actual project totals across
-services. The cost model below gives its exclusions.
+estimates for 2--11 December. The billing record above gives actual project totals across
+services, but does not give an actual per-service breakdown. The cost model below gives its exclusions.
 
 \paragraph{How we controlled spending.}
 We set up five alerts on the project budget, removed the cluster and load
@@ -1006,6 +1039,7 @@ TRY~12,709. The Cloud Billing observation was at about 09:14 UTC on
 11 December. The filter limited the report to this project. The other
 project also drew credit from the same billing account.
 
+The \href{https://github.com/yegeb/b2b-starter/blob/df74300/docs/project/cost/README.md}{cost ledger} records the model and billing evidence.
 The cost estimate uses sampled VM uptime, audit event intervals, regional
 list prices, and the retained inventory. For compute, we multiplied each
 machine type's hourly rate by its active hours and summed the charges.
@@ -1014,7 +1048,7 @@ hour in compute at USD~0.169 per node-hour. Disks, cluster management,
 and network charges enter the total separately.
 The project used 526.65 node-hours and 166.24 cluster-hours through
 10 December. The generator ran for 132.80 elapsed hours across two sessions,
-compared with its original 40-hour planning allowance.
+compared with its original 40-hour planning estimate.
 
 \begin{table}[!htbp]
 \centering\small
@@ -1063,6 +1097,14 @@ when traffic changes quickly.
 We reused the \emph{Medusa B2B Starter} under the MIT license. Our work
 includes the cloud design, Terraform, Kubernetes manifests, lifecycle
 automation, backend workflow integrations, functions, and Locust tests.
+The upstream starter is at \href{https://github.com/medusajs/b2b-starter}{medusajs/b2b-starter}
+under its \href{https://github.com/medusajs/b2b-starter/blob/master/LICENSE}{MIT license}.
+Our project baseline was \href{https://github.com/yegeb/b2b-starter/commit/fc5f49ab9e05fee4c094c9d7a5a79f6c950d2935}{fc5f49ab9e05},
+the fork main revision recorded on 19 November.
+The team design and implementation are in the \href{https://github.com/yegeb/b2b-starter/blob/df74300/docs/project/tentative-cloud-architecture.pdf}{architecture design},
+\href{https://github.com/yegeb/b2b-starter/tree/df74300/infra/terraform}{Terraform}, \href{https://github.com/yegeb/b2b-starter/tree/df74300/infra/kubernetes}{manifests},
+\href{https://github.com/yegeb/b2b-starter/tree/df74300/apps/functions}{functions}, \href{https://github.com/yegeb/b2b-starter/tree/df74300/apps/backend/src/workflows}{backend workflows},
+and \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest}{load tests} at revision \code{df74300}.
 
 \textbf{GitHub repository}\quad\url{https://github.com/yegeb/b2b-starter}
 
