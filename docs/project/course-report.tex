@@ -953,22 +953,20 @@ the table with the same load mix.
 
 \subsection{Final configuration}
 The campaign tested HPA targets, node count, CPU requests, database pool size,
-and Gateway balancing. The 40\% target used 545.7 API pod-minutes, the ready API pods added up over
-each minute, versus 579.1 at 26\% in the target sweep. The 40\% target kept
-latency within 3\% of the 26\% target at every step. Its 6\% fewer pod-minutes
-lower node use when nodes autoscale in the resting layout. The \href{https://github.com/yegeb/b2b-starter/pull/296}{earlier 26\% target} kept the scale-up
+and Gateway balancing. The 40\% target used 545.7 API pod-minutes, versus
+579.1 at 26\%, a reduction of about 6\%. A pod-minute counts one ready
+API pod for one minute.
+The \href{https://github.com/yegeb/b2b-starter/pull/296}{earlier 26\% target} kept the scale-up
 trigger near 210m per pod when the full-size request rose from 700m to 800m.
 It was 208m, close to the compact profile's 47\% of 450m, or 212m.
 The \href{https://github.com/yegeb/b2b-starter/pull/347}{9 December sweep} compared
-26\%, 40\%, and 60\% and selected 40\%. Every step passed in both arms, and their
-throughput differed by less than 1\% at each step.
+26\%, 40\%, and 60\% and selected 40\%. The 26\% and 40\% arms passed
+every step, and their throughput differed by less than 1\% at each step.
 At about 1,300 users, six nodes served 7.8\% more requests per second than five
 (401.6 against 372.4) with about half the read p95. The five-node arm passed its
 highest scheduled step of 1,411 users. Six nodes is the most the 32-vCPU quota
-allows, and the measurement layout uses all six. A pool of five kept the planned peak connections below PostgreSQL's 150
-connection limit. PostgreSQL's 4 GiB shared buffers and 12 GiB effective
-cache size use the VM's 16 GiB memory; the other settings were tuned together with
-the indexes and workflow changes.
+allows, and the measurement layout uses all six. A pool of five kept the
+planned peak connections below PostgreSQL's 150-connection limit.
 
 The combined confirmation used a 700m API request, 22 maximum replicas,
 the 40\% HPA target, a pool of five, and least-request balancing.
@@ -1254,7 +1252,7 @@ synthetic users in one zone. The separate recovery runs show what can fail
 when traffic changes quickly.
 
 We reused the \emph{Medusa B2B Starter} from \href{https://github.com/medusajs/b2b-starter}{medusajs/b2b-starter}
-under its \href{https://github.com/medusajs/b2b-starter/blob/master/LICENSE}{MIT license}. Our work
+under its \href{https://github.com/medusajs/b2b-starter/blob/main/LICENSE}{MIT license}. Our work
 includes the cloud design, Terraform, Kubernetes manifests, lifecycle
 automation, backend workflow integrations, functions, and Locust tests.
 Our project baseline was the fork's \href{https://github.com/yegeb/b2b-starter/commit/fc5f49ab9e05fee4c094c9d7a5a79f6c950d2935}{main revision} recorded on 19 November.
