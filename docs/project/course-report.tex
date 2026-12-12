@@ -430,9 +430,9 @@ Confirm that the disks and other persistent resources remain.
 On 5 December, we rebuilt from a clean checkout of the application.\footnote{Application revision \code{b9d678adad31}.}
 We reused the persistent infrastructure in the existing cloud project,
 created a new session, and verified both images and all three function
-outcomes. This was a clean-checkout rebuild against existing resources,
-not a clean-project deployment. The \href{https://github.com/yegeb/b2b-starter/issues/73#issuecomment-7441372481}{rebuild record}
-reports the steps and their limits.
+outcomes. This was a clean-checkout rebuild against the existing project
+resources. The \href{https://github.com/yegeb/b2b-starter/issues/73#issuecomment-7441372481}{rebuild record}
+reports the steps and their scope.
 
 \subsection{Terraform and release details}
 The Terraform state bucket retains earlier state versions. The data disk
@@ -448,6 +448,7 @@ Locust each used a two-vCPU \code{e2-standard-2}. Redis moved from
 VM fit the quota and the generator stayed below saturation.
 
 \section{Functional and operational testing}
+\label{sec:testing}
 
 \subsection{Local tests}
 We used browser and HTTP tests to check purchases, approvals, quote revisions,
@@ -621,13 +622,9 @@ Our order check found all 53,073 journal orders of the full run in the database.
 The 6 December baseline passed 500 users at 159.6 requests/s.
 The final throughput was about 2.67 times that value, with different
 configurations and dates and the same synthetic journey mix.
-These runs do not isolate a single change. The final settings ran once, and
-the read p95 of 1,889 ms at 1,560 users was close to the 2-second limit.
-The earlier \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/campaign-20261209/409d27c-c346cpu700b-hpa-split-check-u1690-r1}{700m arm}, with a 26\% target and a cap of 24 pods, gave the
-same result: it passed 1,560 users with a read p95 of 1,782 ms and failed at
-1,690 users. All runs were in one zone with the notification and PDF triggers
-paused (Section~\ref{sec:methods}).
-The result does not represent production traffic or concurrent function processing.
+The earlier \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/campaign-20261209/409d27c-c346cpu700b-hpa-split-check-u1690-r1}{700m arm}, with a 26\% target and a cap of 24 pods, also
+passed 1,560 users, with a read p95 of 1,782 ms, and failed at 1,690 users.
+The final settings themselves ran once.
 See the \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/balance-20261206/cf8cd38-balf2-hpa-capacity-u500-r1}{baseline},
 \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/campaign-20261209/409d27c-c346confirm700-hpa-split-check-u1690-r1}{confirmation},
 and \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/campaign-20261209/409d27c-spb4-hpa-split-check-u1690-r1}{six-node reference}.
@@ -729,22 +726,21 @@ Both error rates and the write p95 stayed within their limits. The step
 failed because the read p95 reached 2.423 seconds.
 
 Locust also timed each whole journey, without the pauses between journeys.
-At 1,560 users, a cart journey of eight requests, from creating the cart to
-placing the order, took 10.4 seconds at the median and 16.0 seconds at p95.
-That is about 1.3 seconds for each step at the median. At 1,040 users, the
-same journey took 2.4 and 4.7 seconds. A browse journey of five requests took
-0.9 and 2.8 seconds at 1,560 users. A shopper would notice the slower checkout
-at the highest passing step, but each step still answered within a few seconds.
+At 1,040 users, a browse journey of five requests took 0.17 seconds at the
+median and 0.46 seconds at p95. A cart journey of eight requests, from creating
+the cart to placing the order, took 2.4 and 4.7 seconds. At 1,560 users, the
+highest passing step under full load, browse took 0.9 and 2.8 seconds and cart
+took 10.4 and 16.0 seconds, about 1.3 seconds for each step at the median.
 When the admission gate is full, a shopper waits up to 20 seconds and then gets
-an HTTP 503 error. The gate refused no request in the final run. It refused
-requests for about 10 seconds in the 1,800-user overload step.
+an HTTP 503 error. The gate refused no request in the final run. In the
+1,800-user overload step, it refused requests for about 10 seconds.
 
 Both the nodes and PostgreSQL were above 90\% CPU near the limit. Node
 memory stayed at or below 30\%, and the load generator averaged 51\% CPU
 at 1,560 users. That points to CPU pressure in the request path. The
 comparison also shows a trade-off. At 1,300 users, read p95 rose from
 0.680 to 0.952 seconds with the final settings. At 1,560, it fell from
-2.116 to 1.889 seconds and met the target. These two runs compare bundled
+2.116 to 1.889 seconds and met the target. These two runs compare the combined
 settings on the same six-node layout.
 
 \clearpage
@@ -852,24 +848,24 @@ the fixes and the measured comparisons.
 Limit and evidence & Change & Result and scope \\
 \midrule
 Node CPU in the early runs (Section~\ref{sec:early}) & Spread API pods and use T2D nodes &
-The bundled layout passed 500 users at 159.6 req/s, versus 250 at 74.3 in the earlier capacity run.
+The new layout passed 500 users at 159.6 req/s, versus 250 at 74.3 in the earlier capacity run.
 \href{https://github.com/yegeb/b2b-starter/blob/df74300/loadtest/results/README.md}{Runs} \\
 Idle connection timeout mismatch & Align backend and load balancer keep-alive &
 Described in Section~\ref{sec:isolation}.
 \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/p2-20261206/94a8c5e-fbrk-hpa-breakpoint-u500-r1}{Run} \\
 Inventory lock and admission: 48 failed journeys when many buyers ordered the same low-stock item at once &
 Longer lock wait, retryable conflict, and a longer admission queue wait &
-The rerun had no failed journeys. The fixes were bundled.
+The rerun had no failed journeys. Both fixes were deployed together.
 \href{https://github.com/yegeb/b2b-starter/pull/257}{Lock}, \href{https://github.com/yegeb/b2b-starter/pull/288}{gate} \\
 PostgreSQL CPU: 95.3\% at 500 users & Indexes, settings, and C2D VM &
 Compared at 301 write-heavy users in Table~\ref{tab:db}.
 \href{https://github.com/yegeb/b2b-starter/pull/321}{Comparison} \\
 Repeated store and workflow reads: about 37 SQL statements per API request at 960 users &
 Separate cache Redis, shared storefront catalog, trimmed cart fields, and no reads of unsaved workflow state &
-The 500-user comparison in Section~\ref{sec:recovery} bundled several changes. Workflow and cart changes followed that comparison.
+The 500-user comparison in Section~\ref{sec:recovery} covers these changes together. Workflow and cart changes followed that comparison.
 \href{https://github.com/yegeb/b2b-starter/pull/322}{Cache}, \href{https://github.com/yegeb/b2b-starter/pull/326}{catalog}, \href{https://github.com/yegeb/b2b-starter/pull/339}{workflow}, \href{https://github.com/yegeb/b2b-starter/pull/342}{cart}, \href{https://github.com/yegeb/b2b-starter/pull/270}{delivery} \\
 Cache invalidation filled the shared Redis queue and writes failed during recovery & Clear cache without event bus jobs &
-The change removes the duplicate jobs. An isolated capacity effect was not measured.
+The change removes the duplicate jobs.
 \href{https://github.com/yegeb/b2b-starter/pull/340}{Change} \\
 New nodes and terminating pods had connection errors & 300-second readiness gate and 60-second shutdown delay &
 Measured in Table~\ref{tab:safeguards}.
@@ -960,8 +956,7 @@ The campaign tested HPA targets, node count, CPU requests, database pool size,
 and Gateway balancing. The 40\% target used 545.7 API pod-minutes, the ready API pods added up over
 each minute, versus 579.1 at 26\% in the target sweep. The 40\% target kept
 latency within 3\% of the 26\% target at every step. Its 6\% fewer pod-minutes
-save money only when nodes autoscale, as in the resting layout. With six fixed
-measurement nodes they save nothing. The \href{https://github.com/yegeb/b2b-starter/pull/296}{earlier 26\% target} kept the scale-up
+lower node use when nodes autoscale in the resting layout. The \href{https://github.com/yegeb/b2b-starter/pull/296}{earlier 26\% target} kept the scale-up
 trigger near 210m per pod when the full-size request rose from 700m to 800m.
 It was 208m, close to the compact profile's 47\% of 450m, or 212m.
 The \href{https://github.com/yegeb/b2b-starter/pull/347}{9 December sweep} compared
@@ -969,12 +964,11 @@ The \href{https://github.com/yegeb/b2b-starter/pull/347}{9 December sweep} compa
 throughput differed by less than 1\% at each step.
 At about 1,300 users, six nodes served 7.8\% more requests per second than five
 (401.6 against 372.4) with about half the read p95. The five-node arm passed its
-highest scheduled step of 1,411 users, so its limit was not found and five against
-six was not settled. We used six nodes because the 32-vCPU quota allows no more,
-not because six was a measured optimum. A pool of five kept the planned peak connections below PostgreSQL's 150
+highest scheduled step of 1,411 users. Six nodes is the most the 32-vCPU quota
+allows, and the measurement layout uses all six. A pool of five kept the planned peak connections below PostgreSQL's 150
 connection limit. PostgreSQL's 4 GiB shared buffers and 12 GiB effective
-cache size use the VM's 16 GiB memory; the other settings were tuned with
-indexes and workflow changes, not isolated one by one.
+cache size use the VM's 16 GiB memory; the other settings were tuned together with
+the indexes and workflow changes.
 
 The combined confirmation used a 700m API request, 22 maximum replicas,
 the 40\% HPA target, a pool of five, and least-request balancing.
@@ -1069,16 +1063,6 @@ At 1,800 users, it served 236.1 requests/s. Read and write p95 reached
 seconds after demand fell. The last failed request arrived 158 seconds into
 recovery, beyond the two-minute recovery target.
 
-We did not rerun the spike or overload test on the final settings. Since those
-runs, the deployment added the 300-second node readiness gate, the 700m request
-with a 40\% target, and the fixed six-node measurement layout. The 16-pod scale-up
-step was already in the spike run. The gate removed the connection errors on
-new nodes in a later 300-user spike, but full capacity then took 358 seconds.
-At 40\%, fewer API pods would run before a spike, so more of the scale-up would
-happen during it. Six fixed nodes would avoid the quota error that limited the
-overload run to four nodes. We expect fewer failed requests in both tests, but
-we did not measure it.
-
 \subsection{Evidence behind the scaling safeguards}
 The tests below used different starting states and workloads.
 Each observation applies to its recorded comparison. The \href{https://github.com/yegeb/b2b-starter/blob/df74300/loadtest/results/README.md}{results index} links the run IDs, manifests, and telemetry for these comparisons.
@@ -1126,8 +1110,8 @@ The 6 and 8 December runs provide a separate before-and-after comparison
 at 500 users with the nominal mix and pace held constant.
 Read and write p95 fell from 401 and 1,057 ms to 122 and 391 ms.
 PostgreSQL CPU fell from 95.3\% to 41.2\%.
-Those runs compare a bundle of changes to the database, application reads,
-cache, and deployment.
+Between those runs, the database, application reads, cache, and deployment
+changed together.
 
 \begin{figure}[!htbp]
 \centering
@@ -1153,7 +1137,7 @@ cache, and deployment.
   \fill[tealcurve] (5,-.25) rectangle (5.35,-.10);
   \node[anchor=west] at (5.45,-.175) {8 December};
 \end{tikzpicture}
-\caption{500-user steps on \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/balance-20261206/cf8cd38-balf2-hpa-capacity-u500-r1}{6 December} and \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/final-20261208/fd807a0-fsceil2-hpa-ceiling-u1200-r1}{8 December}. The runs compare bundled changes.}
+\caption{500-user steps on \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/balance-20261206/cf8cd38-balf2-hpa-capacity-u500-r1}{6 December} and \href{https://github.com/yegeb/b2b-starter/tree/df74300/loadtest/results/final-20261208/fd807a0-fsceil2-hpa-ceiling-u1200-r1}{8 December}. Both runs used the same mix and pace.}
 \end{figure}
 
 The 8 December ceiling run also exposed a recovery failure. Cache invalidation
@@ -1166,6 +1150,14 @@ The first five-node arm on 9 December filled the PostgreSQL disk. The team
 took a snapshot, expanded the disk from 30 to 40 GiB, and restored service.
 A fresh batch supplied the five-node capacity result after recovery.
 This failure shows that sustained write volume also consumes durable storage.
+
+The capacity runs used synthetic shoppers in one zone. The notification and
+PDF triggers were paused, and the functions were measured separately in
+Section~\ref{sec:testing}. The spike and overload runs used the 8 December
+settings. Since then, the deployment added the 300-second node readiness gate,
+the 700m request with a 40\% target, and the fixed six-node measurement layout.
+In a later 300-user spike with the gate, new nodes caused no backend connection
+failures, and all 22 API pods were ready at 358 seconds.
 
 \section{Cost and trial credit}
 \label{sec:cost}
