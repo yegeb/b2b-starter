@@ -978,12 +978,10 @@ Reported net total & 0.00 & 0.00 \\
 \end{table}
 
 \paragraph{What drove the cost.}
-In the USD~154.22 resource estimate, VM compute accounted for USD~114.92,
-including GKE nodes, the two data VMs, and the load generator. GKE management
-added USD~16.62 and networking added USD~15.94. The remaining modeled charges
-came from disks and resources kept between sessions. These are list-price
-estimates for 2--11 December. The billing record above gives actual project totals across
-services, but does not give an actual per-service breakdown. The cost model below gives its exclusions.
+The later service export shows Compute Engine as the largest charge.
+The project-filtered \href{https://github.com/yegeb/b2b-starter/blob/docs/cmpe48a-report-tex/docs/project/cost/billing-by-service-20261110-20261211.csv}{billing export} was taken on 12 December.
+Its total is TRY~34.23 higher than the 11 December reading because charges
+for 10 and 11 December continued to post.
 
 \paragraph{How we controlled spending.}
 We set up five alerts on the project budget, removed the cluster and load
@@ -999,42 +997,35 @@ TRY~12,709. The Cloud Billing observation was at about 09:14 UTC on
 11 December. The filter limited the report to this project. The other
 project also drew credit from the same billing account.
 
-The \href{https://github.com/yegeb/b2b-starter/blob/df74300/docs/project/cost/README.md}{cost ledger} records the model and billing evidence.
-The cost estimate uses sampled VM uptime, audit event intervals, regional
-list prices, and the retained inventory. For compute, we multiplied each
-machine type's hourly rate by its active hours and summed the charges.
-For example, the six \code{t2d-standard-4} nodes cost about USD~1.01 per
-hour in compute at USD~0.169 per node-hour. Disks, cluster management,
-and network charges enter the total separately.
+The \href{https://github.com/yegeb/b2b-starter/blob/df74300/docs/project/cost/README.md}{cost ledger} records the list-price model and billing evidence.
 The project used 526.65 node-hours and 166.24 cluster-hours through
 10 December. The generator ran for 132.80 elapsed hours across two sessions,
 compared with its original 40-hour planning estimate.
 
 \begin{table}[!htbp]
 \centering\small
-\begin{tabularx}{.88\linewidth}{@{}Yr@{}}
+\begin{tabularx}{.88\linewidth}{@{}Yrrr@{}}
 \toprule
-Estimated resource charges, 2--11 December & USD \\
+Service & TRY & Approx.\ USD & Share \\
 \midrule
-VM compute (GKE nodes, data, and Locust) & 114.92 \\
-Gross GKE management fees & 16.62 \\
-NAT, forwarding rules, and measured processing & 15.94 \\
-GKE node and Locust boot disks & 3.68 \\
-Retained disks, snapshots, registry, secrets, and address & 3.05 \\
+Compute Engine & 6,343.61 & 124.79 & 76.74\% \\
+Networking & 1,063.20 & 20.92 & 12.86\% \\
+Kubernetes Engine & 842.42 & 16.57 & 10.19\% \\
+Cloud Storage & 6.50 & 0.13 & 0.08\% \\
+Cloud DNS & 6.46 & 0.13 & 0.08\% \\
+Cloud Run Functions & 3.25 & 0.06 & 0.04\% \\
+Secret Manager & 1.09 & 0.02 & 0.01\% \\
+Artifact Registry & 0.00 & 0.00 & 0.00\% \\
+Cloud Pub/Sub & 0.00 & 0.00 & 0.00\% \\
 \midrule
-Total from unrounded values & 154.22 \\
+Total & 8,266.53 & 162.62 & 100.00\% \\
 \bottomrule
 \end{tabularx}
-\caption{Partial list-price model, including a projected full idle day on
-11 December. Totals use unrounded components.}
+\caption{Project usage charges by service, 10 November--11 December 2026,
+exported on 12 December. Credits and discounts covered these charges.
+The conversion uses 50.833 TRY per USD.}
 \label{tab:estimated-cost}
 \end{table}
-
-VM compute accounted for about 75\% of the modeled total. The estimate
-omits internet egress, Cloud Build, function usage, and several bucket
-charges. It covers a different period from the console total and keeps
-the gross GKE management fee. The console evidence supplies aggregate
-project charges. Daily invoiced amounts remain pending.
 
 After the 10 December teardown, the retained disks, snapshots, registry,
 secrets, and reserved address cost an estimated USD~0.60 per day.
